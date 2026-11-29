@@ -258,7 +258,7 @@ jobs:
 
       - name: Bash approval regression
         if: matrix.lane == 'regressions'
-        run: pnpm --filter @zcode/core exec vitest run tests/bash-empty-command-approval.test.ts
+        run: pnpm --filter @zcode/core exec vitest run tests/bash-empty-command-approval.test.ts tests/bash-command-permission-policy.test.ts tests/bash-privileged-exact-rule.test.ts
 
       - name: CLI workflow option regression
         if: matrix.lane == 'regressions'

@@ -110,11 +110,18 @@ export function createBashPermissionRulePolicy(
       )
     : [];
   const requiredSubjectGroups = requiredCommands.map(buildInvocationRuleSubjects);
-  const suggestedPermissionUpdates = buildSuggestedUpdates(
-    rawCommand,
-    safe && allowParsedRules,
-    requiredCommands,
-  );
+  // OpenZWork(OZ-C017)：依据命令词的位置识别 sudo；参数中的同名文本不是包装器。
+  const needsLiteralGrant =
+    rawCommand.length > 0 &&
+    (!safe ||
+      !allowParsedRules ||
+      analysis.commands.some(({ argv }) => {
+        const executable = unwrapCommand(argv, true)?.executable;
+        return executable !== undefined && isSudoExecutable(executable);
+      }));
+  const suggestedPermissionUpdates = needsLiteralGrant
+    ? exactUpdate(command)
+    : buildSuggestedUpdates(rawCommand, safe && allowParsedRules, requiredCommands);
 
   return {
     evaluateRules(behavior, rules) {
@@ -128,6 +135,7 @@ export function createBashPermissionRulePolicy(
       });
     },
     suggestedPermissionUpdates,
+    ...(needsLiteralGrant && { exactBashCommand: command }),
   };
 }
 
@@ -264,7 +272,12 @@ interface UnwrappedCommand {
   prefix: string[];
 }
 
-function unwrapCommand(argv: readonly string[]): UnwrappedCommand | undefined {
+function isSudoExecutable(token: string): boolean {
+  const name = executableBasename(token);
+  return name === "sudo" || name === "sudo.exe";
+}
+
+function unwrapCommand(argv: readonly string[], stopAtSudo = false): UnwrappedCommand | undefined {
   const prefix: string[] = [];
   let index = 0;
   let wrapperDepth = 0;
@@ -272,11 +285,11 @@ function unwrapCommand(argv: readonly string[]): UnwrappedCommand | undefined {
     const token = argv[index]!;
     const name = executableBasename(token);
     const optionsWithValues = WRAPPER_OPTIONS_WITH_VALUES[name];
-    if (!optionsWithValues) {
+    if (!optionsWithValues || (stopAtSudo && isSudoExecutable(token))) {
       return { executable: token, nextIndex: index + 1, prefix };
     }
     wrapperDepth += 1;
-    if (wrapperDepth > 2) return undefined;
+    if (!stopAtSudo && wrapperDepth > 2) return undefined;
     prefix.push(token);
     index += 1;
     while (index < argv.length) {

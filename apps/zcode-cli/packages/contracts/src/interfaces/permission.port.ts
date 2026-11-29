@@ -26,6 +26,8 @@ export interface PermissionRuleset {
   scope?: "session";
   version?: 1;
   allow?: PermissionRuleValue[];
+  /** OpenZWork(OZ-C017)：旧版忽略此字段；每项只同完整 Bash 输入按字面匹配。 */
+  allowExactBashCommands?: string[];
   deny?: PermissionRuleValue[];
   ask?: PermissionRuleValue[];
   mode?: CollaborationMode;

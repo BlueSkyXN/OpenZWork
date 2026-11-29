@@ -1036,6 +1036,14 @@ export class SqliteSessionStore
     return localSettingsRepository.getProjectPermission(this.db, projectID);
   }
 
+  // OpenZWork(OZ-C017)：SQLite 仓储负责授权更新的事务边界。
+  async updateScopedPermission(
+    sessionID: SessionId,
+    update: (current: PermissionRuleset) => PermissionRuleset,
+  ): Promise<boolean> {
+    return localSettingsRepository.updateScopedPermission(this.db, sessionID, update);
+  }
+
   async saveProjectPermission(input: {
     projectID: ProjectId;
     permission: PermissionRuleset;
