@@ -445,6 +445,70 @@ function matchPaths(context, globs) {
   return [...hits];
 }
 
+// Node 的预加载参数可以指向 .test 文件。只从实际入口向后认领目标；未知启动形式留待显式 CI 点名。
+const NODE_VALUE_OPTIONS = new Set([
+  "--import",
+  "--require",
+  "-r",
+  "--loader",
+  "--experimental-loader",
+  "--conditions",
+  "-C",
+  "--env-file",
+  "--env-file-if-exists",
+  "--test-reporter",
+  "--test-reporter-destination",
+  "--test-timeout",
+  "--test-concurrency",
+  "--disable-warning",
+  "--max-old-space-size",
+]);
+const NODE_SWITCHES = new Set([
+  "--no-warnings",
+  "--trace-warnings",
+  "--enable-source-maps",
+  "--no-deprecation",
+  "--experimental-strip-types",
+  "--experimental-transform-types",
+  "--expose-gc",
+  "--experimental-test-coverage",
+]);
+
+export function nodeTestTargets(words) {
+  const exec = words.indexOf("exec");
+  const node =
+    words[0] === "node"
+      ? 0
+      : words[0] === "pnpm" && exec > 0 && words[exec + 1] === "node"
+        ? exec + 1
+        : -1;
+  if (node < 0) return undefined;
+  let testRunner = false;
+  let index = node + 1;
+  for (; index < words.length; index++) {
+    const word = words[index];
+    if (word === "--") {
+      index++;
+      break;
+    }
+    if (!word.startsWith("-")) break;
+    if (word === "--test") testRunner = true;
+    else if (NODE_VALUE_OPTIONS.has(word)) index++;
+    else if (
+      !NODE_SWITCHES.has(word) &&
+      !(word.includes("=") && process.allowedNodeEnvironmentFlags.has(word.split("=", 1)[0])) &&
+      !/^-[rC].+/u.test(word)
+    )
+      return { targets: [] };
+  }
+  const entry = words[index];
+  if (!entry) return { targets: [] };
+  if (testRunner) return { targets: words.slice(index), runner: true };
+  if (posix.normalize(entry) === "scripts/run-repo-script-tests.mjs")
+    return { targets: words.slice(index + 1), wrapper: true };
+  return { targets: TEST_FILE.test(entry) ? [entry] : [] };
+}
+
 /**
  * 核心 CI 中运行的测试（判定规则见 references/scan/GUIDE.md）：core-tests.json 列出的文件，
  * 加 ci.yml 各步骤 run 中点名的测试文件。返回 runs(path) 与点名却不存在的文件 missing。
@@ -531,22 +595,16 @@ export function loadCiTests(context) {
             /--dir[=\s]+(\S+)/.exec(command)?.[1] ??
             (filter ? packageDirs.get(unquote(filter)) : undefined);
           const words = command.split(/\s+/).map(unquote);
-          const entryIndex =
-            words[0] === "node"
-              ? words.findIndex((word, index) => index > 0 && word && !word.startsWith("-"))
-              : -1;
-          const isRepoScriptWrapper =
-            entryIndex > 0 &&
-            posix.normalize(words[entryIndex]) === "scripts/run-repo-script-tests.mjs";
-          let hasExplicitTestToken = false;
-          for (const token of words) {
+          const { targets, wrapper: isRepoScriptWrapper } = nodeTestTargets(words) ?? {
+            targets: words,
+          };
+          for (const token of targets) {
             if (!token.includes("/") || token.startsWith("!") || !TEST_FILE.test(token)) continue;
-            hasExplicitTestToken = true;
             name(posix.normalize(dir ? `${unquote(dir)}/${token}` : token), where, {
               excludeEngineering: isRepoScriptWrapper,
             });
           }
-          if (isRepoScriptWrapper && !hasExplicitTestToken) {
+          if (isRepoScriptWrapper && !targets.some((word) => word && !word.startsWith("-"))) {
             name("scripts/test/*.test.mjs", where, { excludeEngineering: true });
           }
         }
