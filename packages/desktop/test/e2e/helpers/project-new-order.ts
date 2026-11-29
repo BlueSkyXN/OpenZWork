@@ -6,6 +6,7 @@ import { userInfo } from "node:os";
 import { chromium, type Browser } from "playwright-core";
 import { ServiceChannels } from "@zcode/shared";
 import { DEFAULT_WORKSPACE, waitForWorkspaceApp } from "#e2e/helpers/desktop-app";
+import { openRemoteControlSettings, leaveRemoteControlSettings } from "#e2e/helpers/web-remote-control-settings";
 import { openMobilePairingPage, seedMobileFixtureLogin } from "#e2e/helpers/mobile-pairing";
 import { callHandoffHost, installHandoffRpcProbe } from "#e2e/helpers/remote-project-handoff-probe";
 
@@ -40,22 +41,35 @@ export async function verifyNewProjectOrderOnMobile(): Promise<void> {
   await waitForWorkspaceApp(DEFAULT_WORKSPACE, 45_000);
   const a = await createProject("E2E_PRO02_A");
   const b = await createProject("E2E_PRO02_B");
-  // 创建顺序为 B/A，使用真实键盘拖拽改为 A/B，证明历史手动顺序未被 Host position 覆盖。
+  // OpenZWork(OW-P061)：新安装默认按活动排序，先切到手动顺序才提供拖动操作。
+  const viewMenu = $('[data-testid="sidebar-view-menu"]');
+  await viewMenu.click();
+  await $('[data-testid="sidebar-project-sort"]').click();
+  await $('[data-testid="sidebar-project-sort-manual"]').click();
+  if ((await viewMenu.getAttribute("aria-expanded")) === "true") await browser.keys("Escape");
+  await $('[data-testid="sidebar-view-projects"]').waitForDisplayed({ reverse: true });
+  const pair = (await readProjectOrder()).filter((id) => id === a || id === b);
+  expect(pair).toHaveLength(2);
+  const [upper, lower] = pair as [string, string];
+  // 活动模式切回手动后沿用已有手动顺序；从实际下方的项目开始做一次键盘重排。
   await browser.execute((id) => {
     document
       .querySelector<HTMLElement>(
         `[data-project-id="${id}"] [data-testid="virtual-project-toggle"]`,
       )!
       .focus();
-  }, a);
+  }, lower);
   await browser.keys("Space");
+  await browser.waitUntil(async () =>
+    (await $(`[data-project-id="${lower}"] [data-testid="virtual-project-toggle"]`).getAttribute("aria-pressed")) === "true",
+    { timeoutMsg: "PRO02: desktop keyboard drag did not activate" });
   await browser.keys("ArrowUp");
-  await $(`[data-project-id="${b}"] [data-testid="project-drop-indicator"]`).waitForDisplayed();
+  await $(`[data-project-id="${upper}"] [data-testid="project-drop-indicator"]`).waitForDisplayed();
   await browser.keys("Space");
   await browser.waitUntil(
     async () => {
       const order = await readProjectOrder();
-      return order[0] === a && order[1] === b;
+      return order.indexOf(lower) < order.indexOf(upper);
     },
     { timeoutMsg: "PRO02: desktop manual project order was not saved" },
   );
@@ -94,15 +108,16 @@ export async function verifyNewProjectOrderOnMobile(): Promise<void> {
         await fetch(`http://127.0.0.1:${port}`, { method: "POST", body: value });
       };
     }, address.port);
-    await $(
-      'button[aria-label="移动端远程控制"], button[aria-label="Mobile remote control"]',
-    ).click();
+    await openRemoteControlSettings();
+    await $('[data-testid="web-remote-mode-direct"]').click();
+    await $('[data-testid="web-remote-listen-host"]').setValue("127.0.0.1");
+    await $('[data-testid="web-remote-start"]').click();
     await browser.waitUntil(
       () =>
         browser.execute(() => {
           const button = Array.from(
             document.querySelectorAll<HTMLButtonElement>(
-              '[data-testid="web-remote-control-dialog-scroll"] button',
+              '[data-testid="web-remote-control-copy-link-row"] button',
             ),
           ).find((node) => /^(复制链接|Copy link)$/.test(node.innerText.trim()) && !node.disabled);
           button?.click();
@@ -140,7 +155,8 @@ export async function verifyNewProjectOrderOnMobile(): Promise<void> {
         if (!localStorage.getItem(key))
           localStorage.setItem(key, JSON.stringify({ view: "projects", order }));
       },
-      { key: ORDER_KEY, order: previousOrder.map((id) => JSON.stringify(["local", id])) },
+      // OpenZWork(OW-P061)：两端偏好故意相反，手机须使用 Host 上报的显示顺序。
+      { key: ORDER_KEY, order: [...previousOrder].reverse().map((id) => JSON.stringify(["local", id])) },
     );
     const page = await context.newPage();
     await openMobilePairingPage(page, pairUrl, {
@@ -154,7 +170,7 @@ export async function verifyNewProjectOrderOnMobile(): Promise<void> {
         .locator(PROJECTS)
         .evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).dataset.projectId!));
     expect(await mobileOrder()).toEqual(previousOrder);
-    await browser.keys("Escape");
+    await leaveRemoteControlSettings();
     const c = await createProject("E2E_PRO02_C");
     await page.locator('[data-project-name="E2E_PRO02_C"]').waitFor();
     const first = [c, ...previousOrder];

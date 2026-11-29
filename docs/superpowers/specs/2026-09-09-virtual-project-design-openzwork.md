@@ -165,7 +165,7 @@ CLI 侧已有一份多工作区草案 `apps/zcode-cli/docs/design/v2/multi-works
 - 桌面目录 owner（`ProjectDirectoryProvider`，常驻，`isDesktop` 且首次读取完成后）把侧栏实际显示顺序（置顶区在前、普通区在后，本机与远端统一）经 `window-controller.setProjectDisplayOrder({ order: [{ hostId, projectId }] })` 上报。手机 Web 不上报。
 - Host 只接受 `desktop-continuous` attachment 的上报，手机 attachment 调用为空操作；顺序只存在 Window Host 内存，不落盘、不改 position。内容不变不处理；有手机 attachment 时广播一次 `state:projects`（手机 `window-project-changes` 与 broadcast 两条变化流都由它触发），复用手机「收到即重读」。
 - 手机 attachment 的 `project` / `window-project` 频道 `readTree` 在桌面上报过顺序后带顶层 `projectOrder`（完整列表，每个 Host 的 readTree 都带同一份，离线入口也能排到原位）；桌面自己的 readTree 不变。
-- 分组 / 时间线 / 未读视图不展示项目，手机始终使用项目视图的顺序。
+- 手机侧栏与新建任务的项目选择器共用这份顺序。只改变顺序的刷新也应更新两处。按 Host 与项目 ID 同时匹配，未列入的可见项目沿用原排序追加。分组 / 时间线 / 未读视图不展示项目。
 
 兼容：旧端忽略 `projectOrder`，行为不变；旧桌面不下发该字段，新端回退原排序；Host 重启后在 renderer 再次上报前同样回退。
 

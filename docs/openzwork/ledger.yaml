@@ -173,6 +173,11 @@ entries:
     hooks:
       - packages/ui/src/TaskActionMenuContent.tsx
       - packages/ui/src/useTaskListItemContextActions.ts
+      - packages/ui/src/project-sidebar/ProjectDirectoryProvider.tsx
+      - packages/ui/src/project-sidebar/view.ts
+      - packages/ui/src/project-sidebar/contract.ts
+      - packages/services/src/window-project-directory/index.ts
+      - packages/services/src/index.ts
       - packages/ui/src/project-sidebar/ProjectSidebarListHeader.tsx
       - packages/ui/src/project-sidebar/index.tsx
       - packages/ui/src/project-sidebar/useProjectSidebarPreferences.ts

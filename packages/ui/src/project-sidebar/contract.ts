@@ -46,7 +46,7 @@ export type {
   GroupTaskRef,
   GroupNode,
   MoveGroupNode,
-  ProjectTree,
+  WebRemoteProjectTree as ProjectTree,
   ProjectTask,
   ProjectTaskRef,
   VirtualProject,

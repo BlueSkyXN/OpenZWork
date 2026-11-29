@@ -54,11 +54,21 @@ export function stabilizeProjectTree(previous: ProjectTree, next: ProjectTree): 
     return stable;
   });
   const tasks = stabilizeTaskListItems(previous.tasks, next.tasks);
+  // OpenZWork(OW-P061)：只更新显示顺序时也要发布新树；任务活动单独刷新时复用顺序引用。
+  const projectOrder = areStabilizedValuesEquivalent(previous.projectOrder, next.projectOrder)
+    ? previous.projectOrder
+    : next.projectOrder;
   return sameProjects &&
+    projectOrder === previous.projectOrder &&
     tasks === previous.tasks &&
     areStabilizedValuesEquivalent(previous.deletedTasks, next.deletedTasks)
     ? previous
-    : { ...next, projects: sameProjects ? previous.projects : projects, tasks };
+    : {
+        ...next,
+        ...(projectOrder && { projectOrder }),
+        projects: sameProjects ? previous.projects : projects,
+        tasks,
+      };
 }
 
 export type ProjectRowSelection =
@@ -330,14 +340,20 @@ export function mergeProjectTrees(
     if (retainedHosts.has(hostId)) onlineHostIds.add(hostId);
   }
   return {
-    tree: { projects, tasks, ...(deletedTasks.length ? { deletedTasks } : {}) },
+    // OpenZWork(OW-P061)：窗口 Host 在各个 readTree 上附同一份顺序，聚合只采纳本地窗口这一份。
+    tree: {
+      projects,
+      tasks,
+      ...(local.projectOrder && { projectOrder: local.projectOrder }),
+      ...(deletedTasks.length ? { deletedTasks } : {}),
+    },
     availability,
     onlineHostIds,
   };
 }
 
 /** Host position 仅作为控制端首次初始化的种子；实际显示顺序由侧栏偏好覆盖。 */
-export function selectSortedProjects(tree: ProjectTree): VirtualProject[] {
+export function selectSortedProjects(tree: Pick<ProjectTree, "projects">): VirtualProject[] {
   return tree.projects
     .filter((project) => !project.deleted)
     .sort((a, b) => a.position - b.position);

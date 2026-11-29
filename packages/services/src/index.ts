@@ -95,6 +95,7 @@ export {
   createWebRemoteProjectTreeActivityBridge,
   createWindowProjectChangesService,
   type WebRemoteProjectTask,
+  type WebRemoteProjectTree,
 } from "#src/window-project-directory/index.js";
 export type {
   ProjectDisplayOrderKey,

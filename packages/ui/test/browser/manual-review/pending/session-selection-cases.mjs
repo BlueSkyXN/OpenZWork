@@ -9,6 +9,38 @@ export function registerSessionSelectionCases({
   artifacts,
   trackProjectRenders,
 }) {
+  test("PRO02 手机侧栏和项目选择器响应仅顺序变化的 Host 快照", async () => {
+    const page = await getBrowser().newPage({ viewport: { width: 430, height: 800 } });
+    try {
+      await page.goto(`${getOrigin()}fixture?mobile=1&boundaries=1&activity=1`);
+      const sidebar = page.getByTestId("project-section").locator("[data-project-id]");
+      await sidebar.first().waitFor();
+      const ids = (rows) => rows.evaluateAll((nodes) => nodes.map((node) => node.dataset.projectId));
+      const fallback = await ids(sidebar);
+      await page.evaluate(() => {
+        const service = window.__renderFixture.services.projectService;
+        const read = service.readTree.bind(service);
+        service.readTree = async (...args) => ({
+          ...await read(...args),
+          projectOrder: [
+            { hostId: "other", projectId: "p1" }, { hostId: "local", projectId: "p42" },
+            { hostId: "local", projectId: "p41" },
+          ],
+        });
+      });
+      await page.getByTestId("refresh-directory").click();
+      await page.getByTestId("refresh-count").filter({ hasText: "1" }).waitFor();
+      const expected = ["p42", "p41", ...fallback.filter((id) => !["p42", "p41"].includes(id))];
+      assert.deepEqual(await ids(sidebar), expected);
+      await page.getByTestId("composer-workspace-trigger").click();
+      const picker = page.getByTestId("composer-project-menu").locator("[data-project-id]");
+      await picker.first().waitFor();
+      assert.deepEqual(await ids(picker), expected);
+    } finally {
+      await page.close();
+    }
+  });
+
   for (const mobile of [false, true])
     for (const theme of ["light", "dark"])
       test(
