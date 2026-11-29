@@ -355,15 +355,6 @@ export function hasFullRuntimeModeReminder(entries: readonly RuntimeMessageEntry
 export const OUTPUT_STYLE_RESET_REMINDER =
   "The output style was reset to the default. Respond in your usual style.";
 
-/** output style 指令正文；prompt 为空白时视为未设置。 */
-export function buildOutputStyleInstructionsBody(
-  outputStyle: OutputStylePromptConfig | undefined,
-): string | null {
-  const activePrompt = outputStyle?.prompt.trim();
-  if (!outputStyle || !activePrompt) return null;
-  return `# Output Style: ${outputStyle.name}\n${activePrompt}`;
-}
-
 export function buildRuntimeOutputStyleReminderBody(
   outputStyle: OutputStylePromptConfig | undefined,
 ): string | null {

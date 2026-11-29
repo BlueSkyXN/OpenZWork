@@ -1,3 +1,7 @@
+import {
+  mainSessionPromptSettings,
+  isPromptAnnouncementDisabled,
+} from "../../context/prompt-settings/contract.js";
 import { buildToolExposure } from "../../tool/search/exposure.js";
 import type { ToolSearchMcpState, ModelToolContract } from "@zcode/contracts";
 import type { RuntimeMessageEntry } from "../../agent/message-history.js";
@@ -30,7 +34,8 @@ function requestCapabilityProjectionOptions(model: Pick<Model, "requestCapabilit
 
 type RequestRuntime = {
   readonly mcpServerStatusFacts?: ToolSearchMcpState;
-  readonly config: Pick<AgentRuntimeConfig, "midConversationSystem" | "toolSearch">;
+  readonly config: Pick<AgentRuntimeConfig, "midConversationSystem" | "toolSearch"> &
+    Parameters<typeof mainSessionPromptSettings>[0];
 };
 
 interface MessageProjectionInput {
@@ -90,8 +95,14 @@ export function buildRuntimeProviderRequestMessages(
   runtime: RequestRuntime,
   input: MessageProjectionInput,
 ): ProviderRequestMessageProjectionResult {
+  // OpenZWork(OZ-F002)：在 MCS 合并前过滤具名公告，历史中的日期仍能证明本窗口已判定过 Git。
+  const settings = mainSessionPromptSettings(runtime.config);
+  const entries = settings
+    ? input.entries.filter((entry) => !isPromptAnnouncementDisabled(settings, entry.metadata?.source))
+    : input.entries;
   return buildProviderRequestMessages({
     ...input,
+    entries,
     useMidConversationSystem: shouldUseMidConversationSystem(runtime.config, input.model),
     ...requestCapabilityProjectionOptions(input.model),
   });

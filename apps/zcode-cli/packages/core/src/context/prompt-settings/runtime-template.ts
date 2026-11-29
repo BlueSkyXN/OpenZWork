@@ -1,4 +1,4 @@
-import type { SystemPromptRuntimeTemplate } from "@zcode/shared";
+import { resolveSystemPromptRuntimeSection, type SystemPromptRuntimeTemplate, type SystemPromptSettings } from "@zcode/shared";
 import type { ContextBuilderConfig } from "../types.js";
 import { buildDesktopContextSection, buildDesktopRuntimeContent } from "../sections/desktop.js";
 import {
@@ -84,6 +84,16 @@ export function getRuntimePromptTemplate(
     default:
       return undefined;
   }
+}
+
+/** 真实请求、示例草稿和固定快照共用活跃风格与章节附加规则。 */
+export function resolveAnnouncedOutputStyleInstructions(
+  settings: SystemPromptSettings | undefined,
+  outputStyle: ContextBuilderConfig["outputStyle"],
+): string | null {
+  const template = getRuntimePromptTemplate("output_style", { outputStyle })!;
+  if (!template.defaultContent) return null;
+  return settings ? resolveSystemPromptRuntimeSection(settings, "output_style", template) : template.defaultContent;
 }
 
 export function getPromptPreviewScenarios(id: string) {

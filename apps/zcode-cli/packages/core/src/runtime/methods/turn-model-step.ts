@@ -238,6 +238,7 @@ async function runModelBackedTurnStepImpl(
           blocks: options.promptBlocks ?? [],
           complete: options.promptComplete === true,
           builder: promptBuilder,
+          outputStyle: state.turnOutputStyle,
           settings: mainSessionPromptSettings(this.config),
         });
       }

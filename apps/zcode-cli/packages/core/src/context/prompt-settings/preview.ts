@@ -12,6 +12,9 @@ import {
   type SystemPromptSettings,
 } from "@zcode/shared";
 import { modelMessageContentToText } from "@zcode/contracts";
+import { wrapSystemReminderForSource } from "../../system-reminder/source.js";
+import { PROMPT_ANNOUNCEMENT_SECTIONS } from "./contract.js";
+import { resolveAnnouncedOutputStyleInstructions } from "./runtime-template.js";
 import { ContextBuilder } from "../builder.js";
 import { buildSkillsContent, DEFAULT_SKILL_METADATA_BUDGET } from "../sections/skills.js";
 import type { ContextBuildResult, ContextBuilderConfig } from "../types.js";
@@ -120,28 +123,31 @@ export function buildSystemPromptPreview(
         });
       }
     }
-    return promptDocumentFromBuild(builder.build(), value);
+    const document = promptDocumentFromBuild(builder.build(), value);
+    const style = resolveAnnouncedOutputStyleInstructions(value, config.outputStyle);
+    if (style) document.blocks.push({
+      id: "output_style_instructions:0", source: "output_style_instructions",
+      title: "Output style", target: "meta_user", content: style,
+    });
+    return systemPromptPreviewDocumentSchema.parse(document);
   };
   return { after: build(settings), ...(baseline ? { before: build(baseline) } : {}) };
 }
 
-const CONTEXT_SWITCH_SOURCES: Record<string, string> = {
-  environment: "env_info",
-  model: "env_info",
-  output_style_instructions: "env_info",
-  session_context: "system_context",
-  git_system_context: "system_context",
-  skills_listing: "skills",
-  context_prefix: "request_user_context",
-  date: "current_date",
-};
-export const SYSTEM_PROMPT_OBSERVED_SOURCES: ReadonlySet<string> = new Set(
-  Object.keys(CONTEXT_SWITCH_SOURCES),
-);
+export const SYSTEM_PROMPT_OBSERVED_SOURCES: ReadonlySet<string> = new Set([
+  ...Object.keys(PROMPT_ANNOUNCEMENT_SECTIONS), "language", "output_style", "output_style_instructions",
+]);
+
+function editableStyleRule(settings: SystemPromptSettings | undefined): string | undefined {
+  const rule = settings?.mode === "replace" ? undefined : settings?.sections.output_style;
+  return rule && (rule.mode === "append" || rule.mode === "replace") && rule.content.trim()
+    ? JSON.stringify([rule.mode, rule.content.trim()]) : undefined;
+}
 
 type Observation = {
   snapshot: Extract<SystemPromptObservationResult, { status: "available" }>;
   builder: ContextBuilder | null;
+  outputStyle?: ContextBuilderConfig["outputStyle"];
   settings: SystemPromptSettings | undefined;
 };
 
@@ -159,6 +165,7 @@ export class SystemPromptObservation {
     complete: boolean;
     builder: ContextBuilder | null;
     settings?: SystemPromptSettings;
+    outputStyle?: ContextBuilderConfig["outputStyle"];
   }): void {
     this.observation = undefined;
     this.unavailable = "incomplete";
@@ -176,6 +183,7 @@ export class SystemPromptObservation {
     this.observation = {
       snapshot: parsed.data,
       builder: input.builder,
+      outputStyle: input.outputStyle ? { ...input.outputStyle } : undefined,
       settings: input.settings ? structuredClone(input.settings) : undefined,
     };
   }
@@ -229,7 +237,8 @@ export class SystemPromptObservation {
       (id) => disabled(saved.settings, id) !== disabled(settings, id),
     );
     if (changed.some((id) => disabled(saved.settings, id))) return null;
-    if (changed.length && actual.some((block) => block.source === "runtime_context")) return null;
+    const styleChanged = editableStyleRule(saved.settings) !== editableStyleRule(settings);
+    if ((changed.length || styleChanged) && actual.some((block) => block.source === "runtime_context")) return null;
     const output: SystemPromptPreviewBlock[] = [];
     const replacement = next.systemMessages.map((message, index) => ({
       id: actual[ownedIndices[index] ?? -1]?.id ?? `system:new:${index}`,
@@ -246,8 +255,19 @@ export class SystemPromptObservation {
         continue;
       }
       const sources = block.source.split("+");
+      if (styleChanged && sources.includes("output_style_instructions")) {
+        // 历史可能包含多种风格。仅替换能由固定快照完整重建的独立正文，保留真实消息包装。
+        const before = resolveAnnouncedOutputStyleInstructions(saved.settings, saved.outputStyle);
+        const after = resolveAnnouncedOutputStyleInstructions(settings, saved.outputStyle);
+        if (sources.length !== 1 || !before || !after) return null;
+        if (block.content === before) output.push({ ...block, content: after });
+        else if (block.content === wrapSystemReminderForSource("output_style_instructions", before)) {
+          output.push({ ...block, content: wrapSystemReminderForSource("output_style_instructions", after) });
+        } else return null;
+        continue;
+      }
       const removed = sources.filter((source) =>
-        changed.includes(CONTEXT_SWITCH_SOURCES[source] as (typeof changed)[number]),
+        changed.includes(PROMPT_ANNOUNCEMENT_SECTIONS[source] as (typeof changed)[number]),
       );
       if (removed.length && removed.length !== sources.length) return null;
       if (!removed.length) output.push(block);

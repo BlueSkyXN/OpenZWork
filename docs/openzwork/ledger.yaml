@@ -55,6 +55,7 @@ entries:
       - apps/zcode-cli/packages/core/src/context/sections/memory.ts
       - apps/zcode-cli/packages/core/src/agent/session-history-hydrator.ts
       - apps/zcode-cli/packages/core/src/runtime/helpers/provider-request-messages.ts
+      - apps/zcode-cli/packages/core/src/runtime/helpers/runtime-provider-request-messages.ts
       - apps/zcode-cli/packages/core/src/runtime/helpers/prompt-snapshot.ts
       - apps/zcode-cli/packages/core/src/runtime/methods/context.ts
       - apps/zcode-cli/packages/core/src/runtime/methods/context-refresh.ts

@@ -1,4 +1,4 @@
-import { mainSessionIncludesSkillsListing } from "../../context/prompt-settings/contract.js";
+import { mainSessionIncludesSkillsListing, mainSessionPromptSettings } from "../../context/prompt-settings/contract.js";
 import { restorePermissionGrantMarker } from "../helpers/permission-grant-resume.js";
 import { executionStateSchema, resolveExecutionState } from "@zcode/shared";
 import { SESSION_ENTRY_EXECUTION_STATE } from "@zcode/contracts";
@@ -186,6 +186,7 @@ export async function resumeFromStore(
   );
   const hydration = await hydrateMessageHistoryFromSession({
     includeSkillsListing: mainSessionIncludesSkillsListing(this.config),
+    systemPromptSettings: mainSessionPromptSettings(this.config),
     logger: this.logger,
     artifactStore: this.artifactStore,
     branchCutAfterMessageId,

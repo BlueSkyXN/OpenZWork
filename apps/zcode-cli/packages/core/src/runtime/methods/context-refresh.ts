@@ -1,9 +1,7 @@
 import { formatLocalIsoDate, type TraceContext } from "@zcode/contracts";
 // OpenZWork(OZ-F002)：公告侧消费主会话系统提示词设置的 output_style 与 skills 章节定制。
-import {
-  resolveSystemPromptRuntimeSection,
-  type SystemPromptSettings,
-} from "@zcode/shared";
+import { resolveAnnouncedOutputStyleInstructions } from "../../context/prompt-settings/runtime-template.js";
+export { resolveAnnouncedOutputStyleInstructions } from "../../context/prompt-settings/runtime-template.js";
 import { buildCurrentDateSection } from "../../context/sections/current-date.js";
 import {
   instructionFileRecord,
@@ -31,7 +29,6 @@ import {
 import {
   buildDateChangeReminderBody,
   buildLanguageReminderBody,
-  buildOutputStyleInstructionsBody,
   LANGUAGE_CLEARED_REMINDER,
   languageOfReminderBody,
   OUTPUT_STYLE_RESET_REMINDER,
@@ -189,20 +186,22 @@ export function buildRuntimeContextAnnouncements(
     replyLanguage?: string | null;
   },
 ): RuntimeAttachmentEntry[] {
-  if (!announcesEnvironment(input.contextResult)) return [];
+  const includeEnvironment = announcesEnvironment(input.contextResult);
+  // OpenZWork(OZ-F002)：关闭环境只影响环境和模型公告，语言与风格仍按主会话设置发送。
+  if (!includeEnvironment && mainSessionPromptSettings(runtime.config)?.sections.env_info?.mode !== "disabled") return [];
   const last = lastAnnouncedAttachments(entries);
   const attachments: RuntimeAttachmentEntry[] = [];
   const previous = environmentOf(last.get("environment"))?.snapshot;
   const hasFullBlock = entries.some((entry) => environmentOf(entry)?.full);
   // 环境公告带 Desktop 段与会话的 Gen UI 输出目录（withDesktopContext，纯计算，不建目录）：
   // 正式请求与 context 组成预演走同一份规则，预演出的环境公告与真实首个请求一致。
-  const environment = input.environment && withDesktopContext(runtime, input.environment);
+  const environment = includeEnvironment && input.environment && withDesktopContext(runtime, input.environment);
   const announcement = environment
     ? buildEnvironmentAnnouncement(environment, previous, hasFullBlock)
     : null;
   if (announcement) attachments.push(environmentAttachment(announcement));
   const identity = buildModelSection(input.model)!;
-  if (last.get("model")?.content !== identity.content) {
+  if (includeEnvironment && last.get("model")?.content !== identity.content) {
     attachments.push(systemReminderAttachmentEntry("model", identity.content));
   }
   // output style 只对主线程宣告。内容与最近一次宣告不同时再宣告；
@@ -234,23 +233,6 @@ export function buildRuntimeContextAnnouncements(
     }
   }
   return attachments;
-}
-
-/** 公告侧的 output_style 模板：默认正文与 runtimeAfter 都取当次活跃风格。 */
-export function resolveAnnouncedOutputStyleInstructions(
-  settings: SystemPromptSettings | undefined,
-  outputStyle: OutputStylePromptConfig | undefined,
-): string | null {
-  const body = buildOutputStyleInstructionsBody(outputStyle);
-  if (body === null) return null;
-  if (!settings) return body;
-  return resolveSystemPromptRuntimeSection(settings, "output_style", {
-    available: true,
-    defaultContent: body,
-    runtimeBefore: "",
-    runtimeAfter: body,
-    variables: {},
-  });
 }
 
 /**
@@ -689,6 +671,7 @@ export async function resolveSessionContextAnnouncement(
   // 预取只服务第一次判断，不论这次历史里有没有 Git；否则很久之后的 compaction 会用到旧快照。
   const prefetched = runtime.sessionStartGitPrefetch === true;
   runtime.sessionStartGitPrefetch = false;
+  if (mainSessionPromptSettings(runtime.config)?.sections.system_context?.mode === "disabled") return undefined;
   const last = lastAnnouncedAttachments(entries);
   if (last.has("session_context")) return undefined;
   if (occasion === "request" && last.has("date")) return undefined;
@@ -726,6 +709,7 @@ export function previewSessionContextAnnouncement(
   contextResult: ContextBuildResult | undefined,
 ): RuntimeAttachmentEntry | undefined {
   if (runtime.config.subagentContext || runtime.config.systemPrompt?.trim()) return undefined;
+  if (mainSessionPromptSettings(runtime.config)?.sections.system_context?.mode === "disabled") return undefined;
   const last = lastAnnouncedAttachments(entries);
   if (last.has("session_context") || last.has("date")) return undefined;
   if (runtime.nonGitDirectories?.has(runtime.workingDirectory)) return undefined;

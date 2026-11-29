@@ -18,6 +18,7 @@ import {
 import { createContextBuilder } from "../src/context/builder.js";
 import { buildProviderRequestMessages } from "../src/runtime/helpers/provider-request-messages.js";
 import { systemReminderAttachmentEntry } from "../src/agent/message-history.js";
+import { wrapSystemReminderForSource } from "../src/system-reminder/source.js";
 import { createTestAgentRuntime } from "./test-agent-runtime.js";
 import { createTestModelFactory } from "./test-runtime-model.js";
 import { createTestSessionEventStore } from "./test-event-store.js";
@@ -33,6 +34,43 @@ const envInfo = {
 };
 
 describe("prompt previews and actual request observation", () => {
+  it("SPE05 previews and replays the captured output style with its original wrapping", () => {
+    const settings = createDefaultSystemPromptSettings();
+    const draft = createDefaultSystemPromptSettings();
+    draft.sections.output_style = { mode: "append", content: "STYLE_EXTRA" };
+    const preview = buildSystemPromptPreview({
+      settings: draft, scenario: { ...DEFAULT_SYSTEM_PROMPT_PREVIEW_SCENARIO, outputStyle: true },
+    });
+    expect(systemPromptDocumentText(preview.after)).toContain("Use short paragraphs.");
+    expect(systemPromptDocumentText(preview.after)).toContain("STYLE_EXTRA");
+    const style = { name: "Captured", prompt: "ORIGINAL_STYLE" };
+    const body = "# Output Style: Captured\nORIGINAL_STYLE";
+    const builder = createContextBuilder({ workingDirectory: envInfo.cwd, envInfo, outputStyle: style });
+    const observation = new SystemPromptObservation();
+    const observe = (source: string, content: string) => {
+      const projection = buildProviderRequestMessages({ entries: [
+        ...builder.build().systemMessages.map((message) => ({ message })),
+        systemReminderAttachmentEntry("language", "REPLY_LANGUAGE"),
+        systemReminderAttachmentEntry("output_style_instructions", body),
+      ], useMidConversationSystem: false });
+      expect(projection.promptBlocks?.some((b) => b.source === "language")).toBe(true);
+      const blocks = projection.promptBlocks!.map((b) => b.source === "output_style_instructions"
+        ? { ...b, source, content } : b);
+      observation.capture({ sessionId: "s", requestId: "r", capturedAt: "2030-01-01T00:00:00Z",
+        model: "example", blocks, complete: true, builder, settings, outputStyle: style });
+      const result = observation.read({ settings: draft });
+      if (result.status !== "available") throw new Error("missing observation");
+      return result;
+    };
+    const wrapped = wrapSystemReminderForSource("output_style_instructions", body);
+    const result = observe("output_style_instructions", wrapped);
+    const after = result.comparison?.blocks.find((b) => b.source === "output_style_instructions");
+    expect(after?.content).toContain("STYLE_EXTRA");
+    expect(after?.content).toMatch(/^<system-reminder>\n[\s\S]*\n<\/system-reminder>$/);
+    expect(result.actual.blocks.find((b) => b.source === "output_style_instructions")?.content).toBe(wrapped);
+    expect(observe("output_style_instructions", "EARLIER_STYLE").comparisonUnavailable).toBe("context_unavailable");
+    expect(observe("language+output_style_instructions", wrapped).comparisonUnavailable).toBe("context_unavailable");
+  });
   it("SPE02/04 builds complete example context with the runtime builder", () => {
     const settings = createDefaultSystemPromptSettings();
     const result = buildSystemPromptPreview({

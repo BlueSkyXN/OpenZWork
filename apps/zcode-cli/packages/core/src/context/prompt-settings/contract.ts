@@ -5,6 +5,7 @@ import {
   resolveSystemPromptRuntimeSection,
   type SystemPromptCatalog,
   type SystemPromptSettings,
+  type SystemPromptSectionId,
 } from "@zcode/shared";
 import type { ContextBuilderConfig, ContextSection } from "../types.js";
 import type { AgentRuntimeConfig } from "../../runtime/types.js";
@@ -43,6 +44,22 @@ export function mainSessionPromptSettings(
   config: PromptPreferenceConfig,
 ): SystemPromptSettings | undefined {
   return usesMainSessionSettings(config) ? config.systemPromptSettings : undefined;
+}
+
+// OpenZWork(OZ-F002)：请求投影和草稿对比按公告来源共用五个动态开关。
+export const PROMPT_ANNOUNCEMENT_SECTIONS: Readonly<Partial<Record<string, SystemPromptSectionId>>> = {
+  environment: "env_info",
+  model: "env_info",
+  session_context: "system_context",
+  git_system_context: "system_context",
+  skills_listing: "skills",
+  context_prefix: "request_user_context",
+  date: "current_date",
+};
+
+export function isPromptAnnouncementDisabled(settings: SystemPromptSettings | undefined, source: string | undefined): boolean {
+  const section = source && PROMPT_ANNOUNCEMENT_SECTIONS[source];
+  return Boolean(section && settings?.sections[section]?.mode === "disabled");
 }
 
 export function mainSessionIncludesSkillsListing(config: PromptPreferenceConfig): boolean {
