@@ -30,7 +30,6 @@ import { dirname, join } from "node:path";
 import type { IDisposable } from "@zcode/rpc";
 import { completeNewModelSelection } from "@zcode/provider";
 import {
-  ALL_BOT_WORKSPACES,
   parseRemoteWorkspaceIdentity,
   CONVERSATION_SELECTION_MAX_TEXT_LENGTH,
   generateTraceId,
@@ -373,6 +372,8 @@ type BotAuthorizedCommand =
 interface BindCodeRecord {
   botId: string;
   code: string;
+  generation: string;
+  scope: string;
   allowedWorkspaces: string[];
   expiresAt: number;
 }
@@ -1148,9 +1149,16 @@ export function createBotsService(
     return next;
   }
   async function writeBotConfig(next: BotsConfigFile): Promise<BotsConfigFile> {
-    const invalidatedTopics: BotActor[] = [];
     const previous = await repo.readConfig();
     const saved = await repo.writeConfig(next);
+    return afterBotConfigWrite(previous, saved);
+  }
+
+  async function afterBotConfigWrite(
+    previous: BotsConfigFile,
+    saved: BotsConfigFile,
+  ): Promise<BotsConfigFile> {
+    const invalidatedTopics: BotActor[] = [];
     const changedBindings = new Set(
       previous.bots
         .filter((before) => {
@@ -6522,31 +6530,27 @@ export function createBotsService(
     if (!record || record.expiresAt <= Date.now() || record.botId !== message.botId) {
       return [createOutbound(message.actor, msg(locale, "bindCodeInvalid"))];
     }
-    const config = await repo.readConfig();
-    const bot = findBot(config, record.botId);
-    if (!bot) {
-      return [createOutbound(message.actor, msg(locale, "bindBotMissing"))];
-    }
-    // Bot 配置化后 /bind 只绑定当前 bot，不再向 bot 追加 allowedUsers。
-    // 重新绑定会覆盖旧 providerUserId，保证一个 bot 同一时间只有一个沟通对象。
-    const nextBot: BotConfig = {
-      ...bot,
-      providerUserId: message.actor.providerUserId,
-      displayName: message.actor.displayName,
-      allowedWorkspaces: normalizeAllowedWorkspaces(record.allowedWorkspaces),
-      allowedCommands: normalizeBotCommandPolicy(bot.allowedCommands),
-      replyMode: normalizeBotReplyGranularity(bot.provider, bot.replyMode),
-    };
-    validateBotConfig(config, nextBot);
-    await writeBotConfig({
-      ...config,
-      bots: config.bots.map((item) => (item.id === nextBot.id ? nextBot : item)),
+    // OW-P060：用锁内现行配置完成绑定。等待配置锁期间，码也可能过期。
+    const change = await repo.commitBinding(record.botId, record, (config, bot) => {
+      if (record.expiresAt <= Date.now() || message.actor.provider !== bot.provider) return;
+      const nextBot: BotConfig = {
+        ...bot,
+        providerUserId: message.actor.providerUserId,
+        displayName: message.actor.displayName,
+        allowedWorkspaces: record.allowedWorkspaces,
+        allowedCommands: normalizeBotCommandPolicy(bot.allowedCommands),
+        replyMode: normalizeBotReplyGranularity(bot.provider, bot.replyMode),
+      };
+      validateBotConfig(config, nextBot);
+      return nextBot;
     });
+    if (!change) return [createOutbound(message.actor, msg(locale, "bindCodeInvalid"))];
     bindCodes.delete(record.code);
+    await afterBotConfigWrite(change.previous, change.saved);
     return [
       createOutbound(
         message.actor,
-        [msg(locale, "bindSuccess"), buildHelpText(locale, nextBot)].join("\n\n"),
+        [msg(locale, "bindSuccess"), buildHelpText(locale, change.bound)].join("\n\n"),
       ),
     ];
   }
@@ -8425,24 +8429,22 @@ export function createBotsService(
     },
     async createBindCode(params: BotCreateBindCodeParams): Promise<BotBindCodeResult> {
       await ensureBotStorageMigrated();
-      const config = await repo.readConfig();
-      const botId = params.botId ?? params.botId;
+      const botId = params.botId;
       if (!botId) {
         throw new Error("Bot id is required.");
       }
-      const bot = findBot(config, botId);
-      if (!bot) {
-        throw new Error(`Bot not found: ${botId}`);
+      const grant = await repo.prepareBindCode(botId, params.allowedWorkspaces);
+      const now = Date.now();
+      for (const [key, entry] of bindCodes) {
+        if (entry.expiresAt <= now) bindCodes.delete(key);
       }
-      const code = createCode();
-      const expiresAt = Date.now() + (params.ttlMs ?? BOT_BIND_CODE_TTL_MS);
-      const allowedWorkspaces = normalizeAllowedWorkspaces(
-        params.allowedWorkspaces ?? [ALL_BOT_WORKSPACES],
-      );
+      let code = createCode();
+      while (bindCodes.has(code)) code = createCode();
+      const expiresAt = now + (params.ttlMs ?? BOT_BIND_CODE_TTL_MS);
       bindCodes.set(code, {
-        botId: botId,
+        botId,
         code,
-        allowedWorkspaces,
+        ...grant,
         expiresAt,
       });
       return { code, expiresAt };

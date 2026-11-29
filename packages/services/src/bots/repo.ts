@@ -1,9 +1,11 @@
-import { readFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { atomicWritePrivateTextFile, withFileLock } from "@zcode/shared/node";
 import {
   botsConfigFileSchema,
   botsStateFileSchema,
+  type BotConfig,
   type BotsConfigFile,
   type BotsStateFile,
   type BotContextState,
@@ -18,6 +20,19 @@ import {
   createDefaultBotsConfig,
 } from "./config.js";
 import { importLegacyBotConfig, importLegacyBotState } from "./storageMigration.js";
+import { isWorkspaceAllowed, normalizeAllowedWorkspaces } from "./workspaceHelpers.js";
+
+// OW-P060：改名和调整工作区顺序时，已签发的绑定码仍然有效。
+function bindCodeScope(bot: BotConfig): string {
+  return JSON.stringify([
+    bot.enabled,
+    bot.provider,
+    bot.feishuAppId,
+    bot.credentialRef,
+    bot.providerUserId,
+    normalizeAllowedWorkspaces(bot.allowedWorkspaces).sort(),
+  ]);
+}
 
 async function readOptionalJson(path: string): Promise<unknown | undefined> {
   try {
@@ -34,26 +49,86 @@ async function writeJson(path: string, value: unknown): Promise<void> {
 
 export class BotsRepo {
   private readonly configDir = getAppConfigDir();
+  private readonly configPath = join(this.configDir, BOTS_CONFIG_FILE);
+
   async readConfig(): Promise<BotsConfigFile> {
-    const path = join(this.configDir, BOTS_CONFIG_FILE);
-    return withFileLock(path, async () => {
-      const current = await readOptionalJson(path);
-      // 回滚兼容：v3 已存在就只认 v3；损坏时暴露错误，绝不能恢复旧 Bot 或覆盖用户新修改。
-      if (current !== undefined) return botsConfigFileSchema.parse(current);
-      const legacy = await readOptionalJson(join(this.configDir, BOTS_LEGACY_CONFIG_FILE));
-      const config = botsConfigFileSchema.parse(
-        legacy === undefined ? createDefaultBotsConfig() : importLegacyBotConfig(legacy),
-      );
-      await writeJson(path, config);
-      return config;
-    });
+    return withFileLock(this.configPath, () => this.readConfigLocked());
+  }
+
+  private async readConfigLocked(): Promise<BotsConfigFile> {
+    const current = await readOptionalJson(this.configPath);
+    // 回滚兼容：v3 已存在就只认 v3；损坏时暴露错误，绝不能恢复旧 Bot 或覆盖用户新修改。
+    if (current !== undefined) return botsConfigFileSchema.parse(current);
+    const legacy = await readOptionalJson(join(this.configDir, BOTS_LEGACY_CONFIG_FILE));
+    const config = botsConfigFileSchema.parse(
+      legacy === undefined ? createDefaultBotsConfig() : importLegacyBotConfig(legacy),
+    );
+    await writeJson(this.configPath, config);
+    return config;
+  }
+
+  private bindGenerationPath(botId: string): string {
+    const name = createHash("sha256").update(botId).digest("hex");
+    return join(this.configDir, "bot-bind-generations", name);
   }
 
   async writeConfig(config: BotsConfigFile): Promise<BotsConfigFile> {
     const parsed = botsConfigFileSchema.parse(config);
-    const path = join(this.configDir, BOTS_CONFIG_FILE);
-    await withFileLock(path, () => writeJson(path, parsed));
+    await withFileLock(this.configPath, async () => {
+      const previous = await this.readConfigLocked();
+      const nextById = new Map(parsed.bots.map((bot) => [bot.id, bot]));
+      for (const bot of previous.bots) {
+        const next = nextById.get(bot.id);
+        if (!next || bindCodeScope(next) !== bindCodeScope(bot)) {
+          // OW-P060：先撤销再保存。即使另一窗口稍后恢复原设置，旧授权也不能复活。
+          await rm(this.bindGenerationPath(bot.id), { force: true });
+        }
+      }
+      await writeJson(this.configPath, parsed);
+    });
     return parsed;
+  }
+
+  async prepareBindCode(botId: string, requestedWorkspaces?: string[]) {
+    return withFileLock(this.configPath, async () => {
+      const bot = (await this.readConfigLocked()).bots.find((item) => item.id === botId);
+      if (!bot) throw new Error(`Bot not found: ${botId}`);
+      if (!bot.enabled) throw new Error("Enable the bot before generating a binding code.");
+      const current = normalizeAllowedWorkspaces(bot.allowedWorkspaces);
+      const allowedWorkspaces = normalizeAllowedWorkspaces(requestedWorkspaces ?? current);
+      if (!allowedWorkspaces.every((id) => isWorkspaceAllowed(id, current))) {
+        throw new Error("Workspace access changed. Refresh bot settings and generate a new binding code.");
+      }
+      const path = this.bindGenerationPath(botId);
+      const stored = await readOptionalJson(path);
+      const generation = typeof stored === "string" ? stored : randomUUID();
+      if (stored !== generation) await writeJson(path, generation);
+      return { allowedWorkspaces, generation, scope: bindCodeScope(bot) };
+    });
+  }
+
+  async commitBinding(
+    botId: string,
+    authority: { generation: string; scope: string },
+    bind: (current: BotsConfigFile, bot: BotConfig) => BotConfig | undefined,
+  ) {
+    return withFileLock(this.configPath, async () => {
+      const previous = await this.readConfigLocked();
+      const bot = previous.bots.find((item) => item.id === botId);
+      if (!bot?.enabled || bindCodeScope(bot) !== authority.scope) return;
+      const path = this.bindGenerationPath(botId);
+      if ((await readOptionalJson(path)) !== authority.generation) return;
+      const bound = bind(previous, bot);
+      if (!bound) return;
+      const saved = botsConfigFileSchema.parse({
+        ...previous,
+        bots: previous.bots.map((item) => item.id === botId ? bound : item),
+      });
+      // OW-P060：复核、消耗授权和写入必须共用配置锁，避免其他 Host 的新权限被旧快照覆盖。
+      await rm(path);
+      await writeJson(this.configPath, saved);
+      return { previous, saved, bound };
+    });
   }
 
   async readState(): Promise<BotsStateFile> {
