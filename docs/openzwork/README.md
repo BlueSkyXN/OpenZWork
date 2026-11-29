@@ -54,6 +54,7 @@
 | OZ-C014 | 插件市场来源                            | 默认登记 Claude 公开市场，添加保留名称时显示本地化提示。                         | [spec](../specs/plugin-marketplace-sources-openzwork.md)     |
 | OZ-C015 | 预装文档工具本地回退与无官方 CDN 默认态 | 桌面本地 Host 有下载目标或预装目录已有可执行入口时标记可用。无目标禁用自动预装。 | [整合说明](upstream/v4.0.0-integration.md)                   |
 | OZ-C016 | Office 插件面板手动刷新                 | Word、PDF、演示文稿和电子表格在「更多」中重新读盘，按现有插件规则确认。          | [规格](../specs/plugin-file-preview-fallback-openzwork.md)   |
+| OZ-C017 | 提权 Bash 命令按完整文本授权            | 新的 sudo 项目授权匹配完整命令，旧版继续使用已有规则。                           | [spec](../specs/bash-privileged-exact-rule-openzwork.md)     |
 
 ### OpenZWork 新增的功能
 

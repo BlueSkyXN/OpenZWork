@@ -1,3 +1,5 @@
+import type { SystemPromptSettings } from "@zcode/shared";
+import { isPromptAnnouncementDisabled } from "../context/prompt-settings/contract.js";
 import { genUiModelContextSchema, type GenUiModelContext } from "@zcode/shared/gen-ui";
 import { attachGenUiContext, normalizeGenUiInput } from "./message-history.js";
 import { ModelCallWrapperSchema, ToolSearchDeliverySchema } from "@zcode/contracts";
@@ -88,6 +90,7 @@ export async function hydrateMessageHistoryFromSession(input: {
   branchCutAfterMessageId?: MessageId;
   history: MessageHistory;
   includeSkillsListing?: boolean;
+  systemPromptSettings?: SystemPromptSettings;
   messages: MessageWithParts[];
   rewindCreatedMessageId?: MessageId;
   rewindKeptMessageIds?: readonly MessageId[];
@@ -153,7 +156,7 @@ export async function hydrateMessageHistoryFromSession(input: {
       }
       // session 持久化的是 raw synthetic notice，hydrate 阶段若提前包成
       // user <system-reminder>，后续 mid-conversation system projection 会失去 attachment source。
-      const syntheticAttachment = syntheticSystemReminderAttachmentFromParts(parts);
+      const syntheticAttachment = syntheticSystemReminderAttachmentFromParts(parts, input.systemPromptSettings);
       if (syntheticAttachment) {
         input.history.addEntries(timed([syntheticAttachment]));
         appliedMessageCount++;
@@ -176,6 +179,7 @@ export async function hydrateMessageHistoryFromSession(input: {
         context.success ? context.data : undefined,
         // 空闲整批的每条通知是一个文本 part，按块读回，与 live 写入的 content 相同。
         presentation?.inputPresentation === "task_notification",
+        input.systemPromptSettings,
       );
       if (entries.length === 0) continue;
       const boundaryPart = parts.find(isActiveCompactionBoundaryPart);
@@ -562,6 +566,7 @@ async function userEntriesFromParts(
   artifactStore: ToolArtifactStorePort | undefined,
   genUiContext?: GenUiModelContext,
   keepTextBlocks = false,
+  settings?: SystemPromptSettings,
 ): Promise<RuntimeMessageEntry[]> {
   const attachments: UserMessageAttachment[] = [];
   const promptBlocks: ModelMessageContentBlock[] = [];
@@ -569,7 +574,7 @@ async function userEntriesFromParts(
 
   for (const part of parts) {
     if (part.type === "text" && !part.ignored) {
-      const syntheticAttachment = syntheticSystemReminderAttachmentFromTextPart(part);
+      const syntheticAttachment = syntheticSystemReminderAttachmentFromTextPart(part, settings);
       if (syntheticAttachment) {
         syntheticAttachmentEntries.push(syntheticAttachment);
         continue;
@@ -659,17 +664,19 @@ type SyntheticSystemReminderAttachment = ReturnType<typeof systemReminderAttachm
 
 function syntheticSystemReminderAttachmentFromParts(
   parts: MessagePart[],
+  settings?: SystemPromptSettings,
 ): SyntheticSystemReminderAttachment | undefined {
   const visibleParts = parts.filter((part) => !(part.type === "text" && part.ignored));
   if (visibleParts.length !== 1) return undefined;
 
   const part = visibleParts[0]!;
   if (part.type !== "text" || !part.synthetic) return undefined;
-  return syntheticSystemReminderAttachmentFromTextPart(part);
+  return syntheticSystemReminderAttachmentFromTextPart(part, settings);
 }
 
 function syntheticSystemReminderAttachmentFromTextPart(
   part: Extract<MessagePart, { type: "text" }>,
+  settings?: SystemPromptSettings,
 ): SyntheticSystemReminderAttachment | undefined {
   if (!part.synthetic) return undefined;
   const metadata = metadataFromSyntheticTextPart(part);
@@ -678,13 +685,14 @@ function syntheticSystemReminderAttachmentFromTextPart(
   if (part.text.trim().length === 0 && !announcement) return undefined;
   // 只凭已校验的公告身份适配旧包装，不从普通用户正文推断提醒来源。
   const wrapped = isProviderWrappedSystemReminderText(part.text);
-  if (wrapped && !announcement) return undefined;
+  // OpenZWork(OZ-F002)：关闭的旧包装公告仍保留来源，避免与普通正文合并后绕过投影开关。
+  if (wrapped && !announcement && !isPromptAnnouncementDisabled(settings, metadata.source)) return undefined;
   if (!isRestorableSystemReminderAttachmentSource(metadata.source)) return undefined;
 
   return {
     ...systemReminderAttachmentEntry(
       metadata.source,
-      wrapped && announcement
+      wrapped
         ? part.text
             .trim()
             .replace(/^<system-reminder>\s*/, "")

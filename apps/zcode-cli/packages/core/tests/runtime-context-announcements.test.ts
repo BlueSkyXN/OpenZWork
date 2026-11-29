@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { createDefaultSystemPromptSettings } from "@zcode/shared";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -2067,8 +2068,10 @@ describe("runtime context announcements", () => {
       resolveEnvironment.mockClear();
     });
 
-    it("decides once per window: a non-repository start reads nothing later, also after moving into a repository", async () => {
-      runtime = createRuntime({ now, contextSourcePort: portStartingIn(nonRepository) }, config);
+    it.each([false, true])("decides Git once per window across directory changes (date disabled=%s)", async (disableDate) => {
+      const settings = createDefaultSystemPromptSettings();
+      if (disableDate) settings.sections.current_date = { mode: "disabled", content: "" };
+      runtime = createRuntime({ now, contextSourcePort: portStartingIn(nonRepository) }, { ...config, systemPromptSettings: settings });
       await runtime.executeTurn("first");
       await runtime.executeTurn("second");
       await runtime.executeTurn("third");
@@ -2091,6 +2094,9 @@ describe("runtime context announcements", () => {
       // compaction 开始新窗口，新窗口的首个请求按当前目录读取。
       expect(resolveGitContext).toHaveBeenCalledTimes(1);
       expect(announcedGit()).toEqual([expect.stringContaining("repo:/workspace/repo")]);
+      if (disableDate) {
+        for (const request of requests) expect(JSON.stringify(request.messages)).not.toContain("Today's date is");
+      }
     });
 
     it("reads Git again in a new window and remembers a directory that is not a repository", async () => {

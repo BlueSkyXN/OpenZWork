@@ -1,13 +1,14 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { CollaborationMode, PermissionRuleset, ProjectId } from "@zcode/contracts";
+import type { CollaborationMode, PermissionRuleset, ProjectId, SessionId } from "@zcode/contracts";
 import { isCollaborationMode } from "../codecs.js";
 import { decodeJson } from "../json.js";
 import type { LocalSettingRow, PermissionRow } from "../rows.js";
+import { getSession, updateSession } from "./sessions.js";
 
-export async function getProjectPermission(
+export function getProjectPermission(
   db: DatabaseSync,
   projectID: ProjectId,
-): Promise<PermissionRuleset | null> {
+): PermissionRuleset | null {
   const setting = readLocalSetting(db, {
     key: "ruleset",
     namespace: "permission",
@@ -24,13 +25,13 @@ export async function getProjectPermission(
   return row ? (decodeJson<PermissionRuleset>(row.data) ?? null) : null;
 }
 
-export async function saveProjectPermission(
+export function saveProjectPermission(
   db: DatabaseSync,
   input: {
     projectID: ProjectId;
     permission: PermissionRuleset;
   },
-): Promise<PermissionRuleset> {
+): PermissionRuleset {
   const now = Date.now();
   writeLocalSetting(db, {
     key: "ruleset",
@@ -42,11 +43,37 @@ export async function saveProjectPermission(
     value: JSON.stringify(input.permission),
   });
 
-  const saved = await getProjectPermission(db, input.projectID);
+  const saved = getProjectPermission(db, input.projectID);
   if (!saved) {
     throw new Error(`Project permission not found after write: ${input.projectID}`);
   }
   return saved;
+}
+
+export function updateScopedPermission(
+  db: DatabaseSync,
+  sessionID: SessionId,
+  update: (current: PermissionRuleset) => PermissionRuleset,
+): boolean {
+  // OpenZWork(OZ-C017)：两个连接先读后写会丢失一项授权。先取得写锁，再读取作用域与最新规则。
+  db.exec("begin immediate");
+  try {
+    const session = getSession(db, sessionID);
+    if (session?.permission?.scope === "session") {
+      updateSession(db, { id: sessionID, permission: update(session.permission) });
+    } else if (session?.projectID) {
+      const current = getProjectPermission(db, session.projectID) ?? { version: 1 };
+      saveProjectPermission(db, { projectID: session.projectID, permission: update(current) });
+    } else {
+      db.exec("rollback");
+      return false;
+    }
+    db.exec("commit");
+    return true;
+  } catch (error) {
+    db.exec("rollback");
+    throw error;
+  }
 }
 
 export function getProjectPermissionMode(

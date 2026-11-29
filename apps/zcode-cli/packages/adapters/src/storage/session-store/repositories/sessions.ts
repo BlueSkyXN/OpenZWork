@@ -76,10 +76,11 @@ export function createSession(db: DatabaseSync, input: CreateSessionInput): Sess
   return mustGetSession(db, input.id);
 }
 
-export async function updateSession(
+// OpenZWork(OZ-C017)：仓储操作保持同步，供权限读改写事务复用。公开端口仍返回 Promise。
+export function updateSession(
   db: DatabaseSync,
   input: UpdateSessionInput,
-): Promise<SessionInfo> {
+): SessionInfo {
   const fields: string[] = [];
   const values: SQLInputValue[] = [];
   const set = (column: string, value: SQLInputValue | undefined) => {

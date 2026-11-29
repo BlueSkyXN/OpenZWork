@@ -1444,6 +1444,11 @@ export interface SessionStorePort {
   }): Promise<SessionGoal | null>;
   clearTarget(input: { sessionID: SessionId }): Promise<boolean>;
   getProjectPermission(projectID: ProjectId): Promise<PermissionRuleset | null>;
+  /** OpenZWork(OZ-C017)：在同一事务内选择会话或项目作用域并合并授权。会话不存在时返回 false。 */
+  updateScopedPermission?(
+    sessionID: SessionId,
+    update: (current: PermissionRuleset) => PermissionRuleset,
+  ): Promise<boolean>;
   saveProjectPermission(input: {
     projectID: ProjectId;
     permission: PermissionRuleset;

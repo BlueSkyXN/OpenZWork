@@ -2,6 +2,7 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { VirtualProject } from "@/project-sidebar/contract.js";
+import { mergeProjectTrees, stabilizeProjectTree } from "@/project-sidebar/view.js";
 import { useProjectSidebarPreferences } from "@/project-sidebar/useProjectSidebarPreferences.js";
 
 const projects: VirtualProject[] = ["one", "two"].map((id, position) => ({
@@ -86,4 +87,25 @@ it("OCC05：损坏的新字段回到合法默认，不丢弃旧顺序", () => {
   const result = renderHook(() => useProjectSidebarPreferences(projects, false));
   expect(result.result.current.filters).toEqual({ unreadOnly: false, status: "all" });
   expect(result.result.current.projectSort).toBe("manual");
+});
+
+it("OW-P061：只改桌面顺序会发布新树，同名不同 Host 的项目保持原顺序", () => {
+  const initial = { projects, tasks: [] };
+  const projectOrder = [
+    { hostId: "other", projectId: "one" },
+    { hostId: "local", projectId: "two" },
+  ];
+  const changed = mergeProjectTrees(
+    { ...initial, projectOrder },
+    { hosts: [], entries: [] },
+    new Map(),
+  ).tree;
+  const next = stabilizeProjectTree(initial, changed);
+  expect(next).not.toBe(initial);
+  expect(next.projects).toBe(initial.projects);
+  const { result } = renderHook(() =>
+    useProjectSidebarPreferences(projects, false, undefined, [], next.projectOrder),
+  );
+  expect(result.current.sort(projects).map((p) => p.id)).toEqual(["two", "one"]);
+  expect(stabilizeProjectTree(next, structuredClone(changed))).toBe(next);
 });

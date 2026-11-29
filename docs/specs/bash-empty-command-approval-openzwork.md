@@ -15,7 +15,7 @@ flowchart LR
 
 - Bash handler 是空操作语义的所有者；工具的审批门用相同的 `command.trim().length === 0` 条件识别空操作。仅短路普通询问，不更改权限服务的拒绝、Guarded 单次确认、Plan 判定或规则优先级。
 - 合法空命令不发出审批事件、不调用 broker、不写项目或会话授权、不进入执行端口。非空命令仍走既有审批与执行路径。
-- 工具 schema、模型描述、协议、授权建议格式、已保存规则含义不变。本修复不实现新 sudo 字面规则。
+- 工具 schema、模型描述、协议、授权建议格式、已保存规则含义不变。提权命令的新授权见[完整命令授权规格](bash-privileged-exact-rule-openzwork.md)。
 
 ## 验收
 

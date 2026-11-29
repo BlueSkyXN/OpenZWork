@@ -4,6 +4,7 @@ import type { IWindowProjectChangesService } from "#src/window-project-directory
 export {
   createWebRemoteProjectTreeActivityBridge,
   type WebRemoteProjectTask,
+  type WebRemoteProjectTree,
 } from "#src/window-project-directory/webRemoteProjectTreeActivity.js";
 
 export function createWindowProjectChangesService(

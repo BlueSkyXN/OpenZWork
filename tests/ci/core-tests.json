@@ -51,6 +51,7 @@
         "packages/ui/test/conversationCopyHook.test.ts",
         "packages/ui/test/groupedConversationMenu.test.ts",
         "packages/ui/test/sidebarTaskFilters.test.ts",
+        "packages/ui/test/sidebarFilterPreferences.test.ts",
         "packages/ui/test/sidebarFiltersInteraction.test.ts"
       ]
     },

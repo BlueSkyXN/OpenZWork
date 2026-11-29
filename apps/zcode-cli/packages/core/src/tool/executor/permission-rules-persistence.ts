@@ -8,7 +8,8 @@ import {
   traceContextToLogContext,
   type PermissionRuleset,
   type PermissionUpdate,
-  type ProjectId,
+  type SessionId,
+  type SessionStorePort,
   type TraceContext,
 } from "@zcode/contracts";
 import type { ExecutableToolCall, ToolExecutionResult } from "../types.js";
@@ -27,9 +28,10 @@ export async function loadProjectPermissionRuleset(
 }
 
 export async function persistProjectPermissionUpdates(
-  deps: ToolExecutorDeps,
+  deps: Pick<ToolExecutorDeps, "logger" | "sessionId" | "sessionStore">,
   updates: PermissionUpdate[],
   traceContext: TraceContext,
+  exactBashCommand?: string | null,
 ): Promise<void> {
   if (updates.length === 0) return;
 
@@ -43,16 +45,14 @@ export async function persistProjectPermissionUpdates(
     return;
   }
 
-  const session = await deps.sessionStore.getSession(deps.sessionId);
-  if (session?.permission?.scope === "session") {
-    await deps.sessionStore.updateSession({
-      id: deps.sessionId,
-      permission: applyPermissionUpdates(session.permission, updates),
-    });
-    return;
-  }
-  const projectID = await resolveProjectId(deps);
-  if (!projectID) {
+  const update = (current: PermissionRuleset) =>
+    applyPermissionUpdates(current, updates, exactBashCommand);
+  const store = deps.sessionStore;
+  // OpenZWork(OZ-C017)：有持久存储时由该存储持锁合并；兼容已有的替代端口。
+  const saved = store.updateScopedPermission
+    ? await store.updateScopedPermission(deps.sessionId, update)
+    : await updateLegacyPermissionStore(store, deps.sessionId, update);
+  if (!saved) {
     deps.logger?.warn("Project permission update skipped without persisted session", {
       ...traceContextToLogContext(traceContext),
       event: "tool.permission.project_update.skipped",
@@ -61,10 +61,6 @@ export async function persistProjectPermissionUpdates(
     });
     return;
   }
-
-  const current = (await deps.sessionStore.getProjectPermission(projectID)) ?? { version: 1 };
-  const next = applyPermissionUpdates(current, updates);
-  await deps.sessionStore.saveProjectPermission({ projectID, permission: next });
 
   deps.logger?.info("Project permission updated", {
     ...traceContextToLogContext(traceContext),
@@ -82,6 +78,7 @@ export async function persistProjectPermissionUpdates(
 export async function applyGrantedPermissionUpdates(options: {
   deps: ToolExecutorDeps;
   permissionUpdates: PermissionUpdate[] | undefined;
+  exactBashCommand?: string | null;
   requestId: string;
   sessionPermissionUpdates: PermissionUpdate[] | undefined;
   toolCall: ExecutableToolCall;
@@ -91,7 +88,7 @@ export async function applyGrantedPermissionUpdates(options: {
     options;
   if (permissionUpdates?.length) {
     try {
-      await persistProjectPermissionUpdates(deps, permissionUpdates, traceContext);
+      await persistProjectPermissionUpdates(deps, permissionUpdates, traceContext, options.exactBashCommand);
     } catch (error) {
       return createErrorResult(
         toolCall,
@@ -112,7 +109,7 @@ export async function applyGrantedPermissionUpdates(options: {
   if (sessionPermissionUpdates?.length) {
     // 会话免确认（docs/dynamic-workflow/launch.md「Always allow in this session」）：只进内存里的会话 ruleset，
     // 与上面的项目级持久化互不可见。
-    deps.permissionService.grantSessionPermission(sessionPermissionUpdates);
+    deps.permissionService.grantSessionPermission(sessionPermissionUpdates, options.exactBashCommand);
     deps.logger?.info("Session permission granted", {
       ...traceContextToLogContext(traceContext),
       event: "tool.permission.session_grant.applied",
@@ -127,7 +124,19 @@ export async function applyGrantedPermissionUpdates(options: {
   return undefined;
 }
 
-async function resolveProjectId(deps: ToolExecutorDeps): Promise<ProjectId | undefined> {
-  const session = await deps.sessionStore?.getSession(deps.sessionId);
-  return session?.projectID;
+async function updateLegacyPermissionStore(
+  store: SessionStorePort,
+  sessionID: SessionId,
+  update: (current: PermissionRuleset) => PermissionRuleset,
+): Promise<boolean> {
+  const session = await store.getSession(sessionID);
+  if (session?.permission?.scope === "session") {
+    await store.updateSession({ id: sessionID, permission: update(session.permission) });
+  } else if (session?.projectID) {
+    const current = (await store.getProjectPermission(session.projectID)) ?? { version: 1 };
+    await store.saveProjectPermission({ projectID: session.projectID, permission: update(current) });
+  } else {
+    return false;
+  }
+  return true;
 }

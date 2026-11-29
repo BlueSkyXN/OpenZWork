@@ -5,6 +5,7 @@ import { posix } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 import { parseDocument } from "yaml";
+import { nodeTestTargets } from "../../.agents/skills/openzwork-maintenance/scripts/scan.mjs";
 import { parseOpenZWorkVersion } from "../../scripts/openzwork-version.mjs";
 
 const root = new URL("../../", import.meta.url);
@@ -204,73 +205,34 @@ function globMatches(pattern, file) {
   return new RegExp(`^${escaped}$`).test(file);
 }
 
-function repoScriptWrapperIndex(normalized) {
-  if (normalized[0] !== "node") return -1;
-  const entryIndex = normalized.findIndex(
-    (word, index) => index > 0 && word && !word.startsWith("-"),
-  );
-  return entryIndex > 0 &&
-    posix.normalize(normalized[entryIndex]) === "scripts/run-repo-script-tests.mjs"
-    ? entryIndex
-    : -1;
-}
-
-/** 回归登记在根 Vitest 核心清单，或出现在 ci.yml 步骤中：根路径，或 --filter 包名加包内路径。 */
+/** 根清单及 CI 入口的有效参数可以认领测试，Node 启动参数和旁路脚本不参与。 */
 function isCovered(file, { coreFiles, engineeringFiles = new Set(), runs }, pkg) {
   if (coreFiles.has(file)) return true;
-  if (
-    runs.some((words) => {
-      const normalized = words.map(unquoteWord);
-      if (repoScriptWrapperIndex(normalized) > 0 && engineeringFiles.has(file)) return false;
-      return normalized.some(
-        (word) => !word.startsWith("-") && !word.startsWith("!") && posix.normalize(word) === file,
-      );
-    })
-  )
-    return true;
-  if (
-    /^scripts\/test\/[^/]+\.test\.mjs$/.test(file) &&
-    runs.some((words) => {
-      const normalized = words.map(unquoteWord);
-      const wrapperIndex = repoScriptWrapperIndex(normalized);
-      const viaWrapper = wrapperIndex > 0;
-      if (viaWrapper && engineeringFiles.has(file)) return false;
-      const isNodeTestRunner =
-        viaWrapper || (normalized[0] === "node" && normalized.includes("--test"));
-      const targets = viaWrapper
-        ? normalized.slice(wrapperIndex + 1).filter((word) => word && !word.startsWith("-"))
-        : normalized
-            .slice(1)
-            .filter((word) => word && !word.startsWith("-") && !word.startsWith("!"));
-      const effectiveTargets =
-        viaWrapper && targets.length === 0 ? ["scripts/test/*.test.mjs"] : targets;
-      return (
-        isNodeTestRunner &&
-        effectiveTargets.some(
-          (pattern) => pattern.includes("*") && globMatches(posix.normalize(pattern), file),
-        ) &&
-        !normalized.some(
-          (word) => word.startsWith("!") && globMatches(posix.normalize(word.slice(1)), file),
-        )
-      );
-    })
-  )
-    return true;
-  if (!pkg) return false;
-  const local = posix.relative(pkg.dir, file);
   return runs.some((words) => {
     const normalized = words.map(unquoteWord);
-    const hasFilter = normalized.some(
+    const node = nodeTestTargets(normalized);
+    if (node?.wrapper && engineeringFiles.has(file)) return false;
+    const targets = (node?.targets ?? normalized).filter((word) => word && !word.startsWith("-"));
+    const named = (path) =>
+      targets.some((word) => !word.startsWith("!") && posix.normalize(word) === path);
+    if (named(file)) return true;
+    if ((node?.runner || node?.wrapper) && /^scripts\/test\/[^/]+\.test\.mjs$/.test(file)) {
+      const patterns = node.wrapper && targets.length === 0 ? ["scripts/test/*.test.mjs"] : targets;
+      if (
+        patterns.some((word) => word.includes("*") && globMatches(posix.normalize(word), file)) &&
+        !targets.some(
+          (word) => word.startsWith("!") && globMatches(posix.normalize(word.slice(1)), file),
+        )
+      )
+        return true;
+    }
+    if (!pkg) return false;
+    const filtered = normalized.some(
       (word, index) =>
         (word === pkg.name && normalized[index - 1] === "--filter") ||
         word === `--filter=${pkg.name}`,
     );
-    return (
-      hasFilter &&
-      normalized.some(
-        (word) => !word.startsWith("-") && !word.startsWith("!") && posix.normalize(word) === local,
-      )
-    );
+    return filtered && named(posix.relative(pkg.dir, file));
   });
 }
 
@@ -496,6 +458,24 @@ test("CI coverage accepts the core list, root paths and filtered package steps",
   assert.equal(isCovered("apps/cli/packages/a/tests/only-a.test.ts", multiLineScope, cliA), true);
   assert.equal(isCovered("apps/cli/packages/b/tests/only-a.test.ts", multiLineScope, cliB), false);
   assert.equal(isCovered("apps/cli/packages/a/tests/only-b.test.ts", multiLineScope, cliA), false);
+});
+
+test("Node 预加载文件与普通脚本参数不计入覆盖，独立执行的工程测试计入", () => {
+  const preload = "scripts/test/preload.test.mjs",
+    engineering = "scripts/test/engineering.test.mjs";
+  const scope = {
+    coreFiles: new Set(),
+    engineeringFiles: new Set([engineering]),
+    runs: [
+      ["node", "--import", preload, "./scripts/run-repo-script-tests.mjs", engineering],
+      ["node", "-r", "./scripts/run-repo-script-tests.mjs", "./other.mjs", preload],
+    ],
+  };
+  assert.equal(isCovered(engineering, scope), false);
+  assert.equal(isCovered(preload, scope), false);
+  scope.runs.push(["pnpm", "exec", "node", "--import=" + preload, "--test", engineering]);
+  assert.equal(isCovered(engineering, scope), true);
+  assert.equal(isCovered(preload, scope), false);
 });
 
 test("markers must point to registered files of a registered patch", () => {

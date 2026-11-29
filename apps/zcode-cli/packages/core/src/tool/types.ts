@@ -533,6 +533,8 @@ export interface ToolPermissionRulePolicy {
     rules: readonly PermissionRuleValue[],
   ) => boolean;
   suggestedPermissionUpdates: PermissionUpdate[];
+  /** OpenZWork(OZ-C017)：此输入的项目放行只能写入字面命令集合，旧协议仍传原建议。 */
+  exactBashCommand?: string;
 }
 
 export interface ToolPersistedModelContentInput {

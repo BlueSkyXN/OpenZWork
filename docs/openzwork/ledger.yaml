@@ -55,6 +55,7 @@ entries:
       - apps/zcode-cli/packages/core/src/context/sections/memory.ts
       - apps/zcode-cli/packages/core/src/agent/session-history-hydrator.ts
       - apps/zcode-cli/packages/core/src/runtime/helpers/provider-request-messages.ts
+      - apps/zcode-cli/packages/core/src/runtime/helpers/runtime-provider-request-messages.ts
       - apps/zcode-cli/packages/core/src/runtime/helpers/prompt-snapshot.ts
       - apps/zcode-cli/packages/core/src/runtime/methods/context.ts
       - apps/zcode-cli/packages/core/src/runtime/methods/context-refresh.ts
@@ -173,6 +174,11 @@ entries:
     hooks:
       - packages/ui/src/TaskActionMenuContent.tsx
       - packages/ui/src/useTaskListItemContextActions.ts
+      - packages/ui/src/project-sidebar/ProjectDirectoryProvider.tsx
+      - packages/ui/src/project-sidebar/view.ts
+      - packages/ui/src/project-sidebar/contract.ts
+      - packages/services/src/window-project-directory/index.ts
+      - packages/services/src/index.ts
       - packages/ui/src/project-sidebar/ProjectSidebarListHeader.tsx
       - packages/ui/src/project-sidebar/index.tsx
       - packages/ui/src/project-sidebar/useProjectSidebarPreferences.ts
@@ -886,6 +892,30 @@ entries:
       - apps/zcode-cli/packages/bootstrap/tests/plugins.test.ts
       - apps/zcode-cli/packages/office-runtime/scripts/e2e.mjs
     source: 桌面客户端验收决策，2026-11-26
+  - id: OZ-C017
+    kind: change
+    status: active
+    title: 提权 Bash 命令按完整文本授权
+    summary: 新的 sudo 授权仅匹配本次完整输入，旧版忽略新授权，原有模式规则保持原语义。并发批准按作用域在 SQLite 事务中合并。
+    spec: docs/specs/bash-privileged-exact-rule-openzwork.md
+    paths:
+      - apps/zcode-cli/packages/core/tests/bash-privileged-exact-rule.test.ts
+    hooks:
+      - apps/zcode-cli/packages/contracts/src/interfaces/permission.port.ts
+      - apps/zcode-cli/packages/contracts/src/interfaces/session-store.port.ts
+      - apps/zcode-cli/packages/adapters/src/storage/session-store/repositories/local-settings.ts
+      - apps/zcode-cli/packages/adapters/src/storage/session-store/repositories/sessions.ts
+      - apps/zcode-cli/packages/adapters/src/storage/session-store/sqlite-session-store.ts
+      - apps/zcode-cli/packages/core/src/permission/service.ts
+      - apps/zcode-cli/packages/core/src/tool/types.ts
+      - apps/zcode-cli/packages/core/src/tool/handlers/bash-command-permission-policy.ts
+      - apps/zcode-cli/packages/core/src/tool/executor/permission-flow.ts
+      - apps/zcode-cli/packages/core/src/tool/executor/permission-rules.ts
+      - apps/zcode-cli/packages/core/src/tool/executor/permission-rules-persistence.ts
+    tests:
+      - apps/zcode-cli/packages/core/tests/bash-privileged-exact-rule.test.ts
+      - apps/zcode-cli/packages/core/tests/bash-command-permission-policy.test.ts
+    source: 提权命令审批范围与旧版兼容要求
   - id: OZ-D001
     kind: drop
     status: active

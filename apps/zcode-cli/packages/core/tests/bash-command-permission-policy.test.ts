@@ -42,7 +42,8 @@ describe("Bash command permission rule policy", () => {
     ["pnpm --dir /tmp/project run lint --fix", "pnpm run lint:*"],
     ["git -C packages/app push origin main", "git push:*"],
     ["python3 -m pytest tests/unit", "python3 -m pytest:*"],
-    ["sudo -u build git push origin main", "sudo git push:*"],
+    // OpenZWork(OZ-C017)：sudo 保留原参数；旧前缀规则仍由原匹配器读取。
+    ["sudo -u build git push origin main", "sudo -u build git push origin main"],
     ["docker compose up --detach", "docker compose up:*"],
     ["FOO=bar pnpm run lint --fix", "FOO=bar pnpm run lint:*"],
   ])("resolves a stable prefix for %s", (command, expectedRuleContent) => {

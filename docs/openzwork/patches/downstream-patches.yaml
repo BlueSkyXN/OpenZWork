@@ -1261,3 +1261,25 @@ patches:
     regression:
       - packages/services/test/botBindCode.test.ts
     retire: 上游能够跨窗口撤销绑定授权，且确认绑定与工作区权限变更串行生效。
+
+  - id: OW-P061
+    title: 手机侧栏与项目选择器忽略桌面上报的顺序
+    kind: product
+    status: fixed
+    upstream:
+      since: 4.0.0
+      checked: 4.0.0
+    trigger: 手机远控连接桌面，双方偏好不同，或桌面仅调整项目顺序。
+    impact: 手机显示顺序与桌面不一致，单独排序后也不刷新。
+    cause: 目录聚合丢弃 projectOrder；快照稳定化只比较项目与任务，排序只读取手机偏好。
+    evidence: 浏览器夹具对同一项目集仅改变 Host 顺序，原侧栏仍显示旧顺序。
+    fix: 聚合保留窗口顺序，按 Host 和项目 ID 匹配，侧栏与选择器共享排序函数，未上报的项目沿用原相对顺序。
+    files:
+      - packages/ui/src/project-sidebar/view.ts
+      - packages/ui/src/project-sidebar/useProjectSidebarPreferences.ts
+      - packages/desktop/test/e2e/helpers/project-new-order.ts
+    regression:
+      - packages/ui/test/sidebarFilterPreferences.test.ts
+    refs:
+      - packages/ui/test/browser/manual-review/pending/session-selection-cases.mjs
+    retire: 上游的手机目录在仅排序变化时更新，侧栏与新建任务选择器均显示桌面顺序。

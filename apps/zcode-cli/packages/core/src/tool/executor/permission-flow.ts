@@ -172,6 +172,7 @@ export async function resolveToolPermission(
           }),
         ),
       };
+    const checkedInput = executionInput;
     const { decision: staticDecision, rulePolicy } = checkStaticToolPermission(deps, {
       context,
       entry,
@@ -376,7 +377,14 @@ export async function resolveToolPermission(
           }),
         ),
       };
+    // OpenZWork(OZ-C017)：改写前的提权授权不能落在另一条命令上。
+    const grantedRulePolicy = result.executionInput === checkedInput
+      ? rulePolicy
+      : entry.resolvePermissionRulePolicy?.(result.executionInput, context);
+    const exactBashCommand = grantedRulePolicy?.exactBashCommand ??
+      (rulePolicy?.exactBashCommand === undefined ? undefined : null);
     const updateFailure = await applyGrantedPermissionUpdates({
+      exactBashCommand,
       deps,
       permissionUpdates: resolved.permissionUpdates,
       requestId,

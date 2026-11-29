@@ -101,8 +101,8 @@ export class PermissionService {
 
   constructor(private config: PermissionConfig = defaultPermissionConfig) {}
 
-  grantSessionPermission(updates: PermissionUpdate[]): void {
-    this.sessionRules = applyPermissionUpdates(this.sessionRules, updates);
+  grantSessionPermission(updates: PermissionUpdate[], exactBashCommand?: string | null): void {
+    this.sessionRules = applyPermissionUpdates(this.sessionRules, updates, exactBashCommand);
   }
 
   checkPermission(
@@ -315,6 +315,14 @@ export class PermissionService {
     capability: ResolvedPermissionCapability,
     rulePolicy?: ToolPermissionRulePolicy,
   ): boolean {
+    // OpenZWork(OZ-C017)：新规则匹配完整输入，旧规则继续交给原匹配器。
+    if (
+      behavior === "allow" &&
+      context.toolName === "Bash" &&
+      rulePolicy?.exactBashCommand !== undefined &&
+      Array.isArray(ruleset?.allowExactBashCommands) &&
+      ruleset.allowExactBashCommands.includes(rulePolicy.exactBashCommand)
+    ) return true;
     const rules = ruleset?.[behavior];
     if (!Array.isArray(rules)) return false;
     const toolRules = rules.filter((rule) =>
