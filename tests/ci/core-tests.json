@@ -256,6 +256,7 @@
     {
       "capability": "retained-bot-delivery-and-runtime",
       "files": [
+        "packages/services/test/botBindCode.test.ts",
         "packages/services/test/feishuSdkVersion.test.ts",
         "packages/services/test/telegramDisabledRuntime.test.ts"
       ]

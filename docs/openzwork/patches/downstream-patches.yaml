@@ -1242,3 +1242,22 @@ patches:
     regression:
       - packages/services/test/botCredentialKey.test.ts
     retire: 上游能区分库故障与非本端来源条目，并保留混合库中的其他凭据。
+
+  - id: OW-P060
+    title: 工作区授权变更后 Host 仍可按旧范围提交机器人绑定
+    kind: product
+    status: fixed
+    upstream:
+      since: 4.0.0
+      checked: 4.0.0
+    trigger: 机器人有未到期的绑定码，用户随后更改其工作区范围或启用状态。
+    impact: 完成绑定时可能覆盖当前工作区授权。
+    cause: Host 的绑定记录只保存签发时的范围，配置变更未撤销记录，确认绑定与配置写入分别取锁。
+    evidence: 上游 v4.0.0 的 handleBind 从内存记录取工作区范围，再将整份配置快照写回。
+    fix: 各 Host 共用配置锁和每个机器人的授权标记。签发只允许当前范围的子集，确认时复核配置与标记并一次性提交。
+    files:
+      - packages/services/src/bots/botsService.ts
+      - packages/services/src/bots/repo.ts
+    regression:
+      - packages/services/test/botBindCode.test.ts
+    retire: 上游能够跨窗口撤销绑定授权，且确认绑定与工作区权限变更串行生效。

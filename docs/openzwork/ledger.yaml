@@ -598,13 +598,14 @@ entries:
     kind: change
     status: active
     title: 本地引导与 Bot 数据边界
-    summary: 本地首次偏好、混合来源 Bot 凭据迁移、绑定码启停与 Telegram 菜单清理。
+    summary: 本地首次偏好、混合来源 Bot 凭据迁移、跨窗口绑定码撤销与 Telegram 菜单清理。
     spec: docs/specs/onboarding-local-settings-openzwork.md
     paths:
       - packages/ui/src/onboarding/onboardingVisibility.ts
       - packages/services/src/bots/credentialKeyMigration.ts
     tests:
       - packages/ui/test/onboardingVisibility.test.ts
+      - packages/services/test/botBindCode.test.ts
       - packages/services/test/botCredentialKey.test.ts
       - packages/services/test/telegramDisabledRuntime.test.ts
       - packages/ui/test/botLocalBoundaries.test.ts
@@ -617,6 +618,7 @@ entries:
       - packages/ui/src/BotsDialog/BotSummaryCard.tsx
       - packages/ui/src/BotsDialog/shared.tsx
       - packages/services/src/bots/botsService.ts
+      - packages/services/src/bots/repo.ts
       - packages/services/src/bots/telegramChannelRuntime.ts
       - packages/services/src/bots/feishuChannelRuntime.ts
       - packages/services/src/bots/weixinChannelRuntime.ts
