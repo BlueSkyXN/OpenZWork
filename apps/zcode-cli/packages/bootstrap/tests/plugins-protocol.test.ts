@@ -44,6 +44,7 @@ import { createOfficialPluginPreparation } from "../src/app/bundled-plugins.js";
 import { OFFICIAL_PLUGIN_DEFINITIONS } from "../src/app/official-plugin-definitions.js";
 import {
   addPluginMarketplace,
+  removePluginMarketplace,
   describePlugin,
   getPluginsOverview,
   installPlugin,
@@ -55,7 +56,7 @@ import {
   updatePlugin,
 } from "../src/zcode-protocol/plugins.js";
 import { withPluginStorageLock } from "../src/lib/plugin-storage-lock.js";
-import { toProtocolError, type ZCodeProtocolAgentServerContext } from "../src/zcode-protocol/server-types.js";
+import { type ZCodeProtocolAgentServerContext } from "../src/zcode-protocol/server-types.js";
 
 afterAll(async () => {
   await rm(FAKE_HOME, { force: true, recursive: true });
@@ -293,7 +294,7 @@ describe("plugins protocol contracts", () => {
     }
   });
 
-  it("returns a structured reserved marketplace error and preserves registered sources", async () => {
+  it("adds a marketplace with the bundled name under its own ID and reuses its registration", async () => {
     const root = await mkdtemp(join(tmpdir(), "zcode-protocol-marketplace-reserved-"));
     const previousStorageDir = process.env.ZCODE_STORAGE_DIR;
     const storageDir = join(root, "storage");
@@ -314,19 +315,25 @@ describe("plugins protocol contracts", () => {
         JSON.stringify({ name: reservedId, plugins: [] }),
       );
 
-      const response = await addPluginMarketplace({} as ZCodeProtocolAgentServerContext, {
-        workspace: { workspacePath: root, workspaceKey: root },
-        source,
-      }).catch(toProtocolError);
-
-      // OpenZWork(OZ-C014): UI 按协议错误码显示提示，不依赖英文报错内容。
-      expect(response).toMatchObject({
-        code: -32603,
-        message: expect.stringContaining(reservedId),
-        data: { code: "ZCODE_PLUGIN_MARKETPLACE_RESERVED_ID" },
-      });
+      const workspace = { workspacePath: root, workspaceKey: root };
+      const context = {} as ZCodeProtocolAgentServerContext;
+      const add = (location: string) => addPluginMarketplace(context, { workspace, source: location });
+      // OW-P062：两个同名来源和内置目录各自保留。移除、重加原地址只变更原登记。
+      const first = (await add(source)).marketplace!;
+      expect(first.name).toBe(reservedId);
+      expect(first.id).not.toBe(reservedId);
+      expect(first.isOfficial).toBe(false);
+      expect((await add(source)).marketplace?.id).toBe(first.id);
+      // OW-P063：独立清单与 Host 的存储子目录放在同一父目录，添加时不能递归复制自身。
+      const mirror = join(root, "mirror-marketplace.json");
+      await writeTestFile(mirror, JSON.stringify({ name: reservedId, plugins: [{ name: "mirror-tool" }] }));
+      const second = (await add(mirror)).marketplace!;
+      expect(second.id).not.toBe(first.id);
+      expect(second.pluginCount).toBe(1);
+      await removePluginMarketplace(context, { workspace, marketplace: first.id });
+      expect(JSON.parse(await readFile(knownPath, "utf8")).marketplaces.map((row: { id: string }) => row.id)).toEqual([second.id]);
+      expect((await add(source)).marketplace?.id).toBe(first.id);
       expect(await readFile(builtinPath, "utf8")).toBe(builtin);
-      expect(await readFile(knownPath, "utf8")).toBe(known);
     } finally {
       if (previousStorageDir === undefined) delete process.env.ZCODE_STORAGE_DIR;
       else process.env.ZCODE_STORAGE_DIR = previousStorageDir;

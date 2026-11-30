@@ -1,3 +1,6 @@
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
+
 export interface DefaultPluginMarketplace {
   id: string;
   source: string;
@@ -45,22 +48,58 @@ export const DEFAULT_ENABLED_OFFICIAL_PLUGIN_IDS: ReadonlySet<string> = new Set(
   // bootstrap 的「Settings 默认启用集合与 CLI 的官方插件声明一致」单测机械对照两者。
 ]);
 
-// OpenZWork：官方市场的远端 CDN source 不随上游恢复（WP-08 官方产品域扫描零残留）；
-// 本地 bundled seed 分片仍会在 Agent storage 内合并出官方市场目录；用户可自行添加第三方市场。
-// Claude 官方目录（anthropics/claude-plugins-official）保留注册（2026-11-14 T15 修复）：它是
-// GitHub 公开仓库 shorthand 而非官方产品域，不在 WP-08 净化面（门禁只拦官方域字面量）；
-// Git 不可用时的 GitHub Archive 刷新通道与 no-git 用例都依赖该默认条目存在。
-export const DEFAULT_PLUGIN_MARKETPLACES: DefaultPluginMarketplace[] = [
-  {
-    id: CLAUDE_OFFICIAL_PLUGIN_MARKETPLACE_ID,
-    source: "anthropics/claude-plugins-official",
-    name: CLAUDE_OFFICIAL_PLUGIN_MARKETPLACE_ID,
-    description:
-      "Directory of popular Claude Code extensions including development tools, productivity plugins, and MCP integrations",
-    // 只内置官方 catalog 来源，不把远端 manifest 快照打包进仓库；首次刷新前数量未知。
-    pluginCount: 0,
-  },
-];
+// OpenZWork(OZ-C014)：推荐地址只在用户选择后交给目标 Host；新配置没有在线来源。
+export const DEFAULT_PLUGIN_MARKETPLACES: DefaultPluginMarketplace[] = [];
+const zcodeMarketplace = {
+  key: "zcode", label: "ZCode", source: "https://cdn-zcode.z.ai/zcode/official-plugin/marketplace.json",
+} as const;
+const claudeMarketplace = {
+  key: "claude", label: "Claude Code", source: "anthropics/claude-plugins-official",
+} as const;
+export const RECOMMENDED_PLUGIN_MARKETPLACES = [zcodeMarketplace, claudeMarketplace] as const;
+
+function githubMarketplaceRepo(source: Record<string, unknown>): string | undefined {
+  if (source.source === "github" && typeof source.repo === "string") return source.repo.toLowerCase();
+  if (source.source !== "git" || typeof source.url !== "string") return undefined;
+  const match = /^https:\/\/github\.com\/([^/?#]+\/[^/?#]+?)\/?$/i.exec(source.url);
+  return match?.[1]?.replace(/\.git$/i, "").toLowerCase();
+}
+
+/** 推荐项只识别原始来源。分支、子目录和稀疏检出仍是独立来源。 */
+export function recommendedPluginMarketplace(source: Record<string, unknown>) {
+  if (source.ref || source.path || (Array.isArray(source.sparsePaths) && source.sparsePaths.length)) return undefined;
+  if (source.source === "url" && source.url === zcodeMarketplace.source) return zcodeMarketplace;
+  if (githubMarketplaceRepo(source) === claudeMarketplace.source) return claudeMarketplace;
+  return undefined;
+}
+
+/** Host 登记和跨端同步共用来源指纹，更新访问凭据不改变已安装插件的归属。 */
+export function pluginMarketplaceSourceKey(source: Record<string, unknown>): string {
+  let identity: unknown = source;
+  if (source.source === "url" && typeof source.url === "string") {
+    identity = ["url", URL.canParse(source.url) ? new URL(source.url).href : source.url];
+  } else if (source.source === "git" || source.source === "github") {
+    const repo = githubMarketplaceRepo(source);
+    identity = [
+      "git", repo ? `github:${repo}` : source.url, source.ref ?? "", source.path ?? "",
+      Array.isArray(source.sparsePaths) ? [...source.sparsePaths].sort() : [],
+    ];
+  } else if (source.source === "file" || source.source === "directory") {
+    identity = [source.source, source.path];
+  } else if (source.source === "settings" && source.marketplace && typeof source.marketplace === "object" && "name" in source.marketplace) {
+    identity = ["settings", source.marketplace.name];
+  }
+  return bytesToHex(sha256(new TextEncoder().encode(JSON.stringify(identity))));
+}
+
+/** 受管同步目录中的不同内容快照属于同一镜像，普通目录始终按实际路径识别。 */
+export function mirroredMarketplaceOrigin(source: Record<string, unknown>, pluginRoot: string): string | undefined {
+  if (source.source !== "directory" || typeof source.path !== "string") return undefined;
+  const path = source.path.replaceAll("\\", "/");
+  const prefix = pluginRoot.replaceAll("\\", "/").replace(/\/$/, "") + "/marketplace-sources/";
+  if (!path.startsWith(prefix)) return undefined;
+  return /^sync-([0-9a-f]{64})-[0-9a-f]{12}$/.exec(path.slice(prefix.length))?.[1];
+}
 
 // 商店「公开」分段只有一个 ZCode 官方市场 id，内置与第三方市场不再拆分身份。
 export const PUBLIC_STORE_MARKETPLACE_IDS = [ZCODE_OFFICIAL_PLUGIN_MARKETPLACE_ID] as const;

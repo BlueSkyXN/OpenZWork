@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { writePluginTextIfChanged } from "./helpers.js";
 import { withFileLock } from "@zcode/shared/node";
@@ -34,6 +34,11 @@ export async function writeCdnOfficialMarketplacePartition(input: {
   return publishPartition(input.storageRoot, async () => {
     await writeJsonFile(partitionPath(input.storageRoot, CDN_PARTITION_FILE), input.manifest);
   });
+}
+
+/** OZ-C014：移除旧配置里的官方在线来源时，只撤销 CDN 分片并重新发布随包目录。 */
+export async function removeCdnOfficialMarketplacePartition(storageRoot: string): Promise<void> {
+  await publishPartition(storageRoot, () => rm(partitionPath(storageRoot, CDN_PARTITION_FILE), { force: true }));
 }
 
 async function publishPartition(

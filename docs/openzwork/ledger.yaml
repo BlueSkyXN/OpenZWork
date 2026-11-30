@@ -814,16 +814,28 @@ entries:
   - id: OZ-C014
     kind: change
     status: active
-    title: 插件市场来源与保留名称
-    summary: 随应用提供内置插件及其本地化商店信息，默认登记 Claude 公开市场，添加来源使用保留 ID 时显示本地化提示。
+    title: 可选插件市场与来源身份
+    summary: 内置插件离线可用，在线市场由用户选择；同名来源可并存，按来源安装、刷新、移除和恢复。
     spec: docs/specs/plugin-marketplace-sources-openzwork.md
     paths:
       - docs/specs/plugin-marketplace-sources-openzwork.md
+      - apps/zcode-cli/docs/design/v2/plugin-marketplace-sources-openzwork.md
     hooks:
       - packages/shared/src/plugin-marketplaces.ts
       - apps/zcode-cli/packages/bootstrap/src/app/official-plugin-definitions.ts
       - apps/zcode-cli/packages/bootstrap/src/plugins.ts
       - apps/zcode-cli/packages/adapters/src/plugins/marketplace.ts
+      - apps/zcode-cli/packages/adapters/src/plugins/index.ts
+      - apps/zcode-cli/packages/adapters/src/plugins/official-marketplace.ts
+      - packages/services/src/plugin-sync/pluginSyncService.ts
+      - packages/shared/src/plugin-sync.ts
+      - packages/ui/src/data-sync/app/marketplacePluginSync.ts
+      - packages/ui/src/data-sync/domain/marketplacePlugins.ts
+      - packages/ui/src/settings/PluginStoreSourcesDialog.tsx
+      - packages/ui/src/settings/PluginStoreCard.tsx
+      - packages/ui/src/settings/PluginStoreDetailView.tsx
+      - packages/ui/src/settings/pluginStoreListing.ts
+      - packages/ui/src/settings/pluginSourceLabel.ts
       - packages/ui/src/lib/pluginIconSource.ts
       - packages/ui/src/components/PluginIcon.tsx
       - packages/ui/src/settings/PluginStorePage.tsx
@@ -836,11 +848,14 @@ entries:
       - packages/ui/src/i18n/locales/ru-RU.ts
       - packages/ui/src/i18n/locales/zh-CN.ts
     tests:
+      - apps/zcode-cli/packages/adapters/tests/plugins.test.ts
       - apps/zcode-cli/packages/bootstrap/tests/plugins.test.ts
       - apps/zcode-cli/packages/bootstrap/tests/plugins-protocol.test.ts
       - packages/ui/test/claudeMarketplaceIcon.test.ts
+      - packages/ui/test/pluginMarketplaceSources.test.ts
+      - packages/services/test/data-sync-user-root.test.ts
       - packages/desktop/test/e2e/plugins/marketplace/plugin-localization-creator.test.ts
-    source: https://github.com/BlueSkyXN/OpenZWork/issues/79
+    source: https://github.com/BlueSkyXN/OpenZWork/issues/92
   - id: OZ-C015
     kind: change
     status: active

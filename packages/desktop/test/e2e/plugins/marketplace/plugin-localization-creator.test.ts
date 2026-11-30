@@ -144,14 +144,12 @@ describe("PLM-LC-018/019/020 本地化与插件创建入口", () => {
     }
   });
 
-  it("插件市场 #79：添加菜单、默认来源和保留名称提示", async function () {
+  it("插件市场 #92：推荐来源默认关闭，手动添加同名来源并保留内置目录", async function () {
     this.timeout(120000);
     requirePluginManualReview();
     const collision = await createInvalidOfficialCollisionFixture();
     // 其他用例复用生命周期市场。用独立市场 ID 验证这次重试确实新增了来源。
     const regularMarketId = "e2e-marketplace-79";
-    const englishReservedNameHint =
-      "This source uses a marketplace name reserved by OpenZWork. Add another compatible marketplace source.";
     const regularSource = join(dirname(collision), "marketplace-79-regular.json");
     await writeFile(regularSource, JSON.stringify({ name: regularMarketId, plugins: [] }));
 
@@ -170,7 +168,8 @@ describe("PLM-LC-018/019/020 本地化与插件创建入口", () => {
     await clickPluginControl("plugin-store-detail-back");
     await setInputValueByTestIdDom("plugin-store-search", "");
     await openSourcesDialog();
-    await waitForPluginControl("plugin-store-source-row", { marketplaceId: "claude-plugins-official" });
+    await waitForPluginControl("plugin-store-recommend-claude");
+    expect(await hasPluginControl("plugin-store-source-row", { marketplaceId: "claude-plugins-official" })).toBe(false);
     const before = await getPluginOverview();
     expect(before.marketplaces.some(({ id }) => id === regularMarketId)).toBe(false);
     await browser.keys("Escape");
@@ -184,37 +183,23 @@ describe("PLM-LC-018/019/020 本地化与插件创建入口", () => {
     await setInputValueByTestIdDom("plugin-store-add-source-input", collision);
     await clickPluginControl("plugin-store-add-source-risk-acknowledgement");
     await clickPluginControl("plugin-store-add-source-submit");
-    await waitForPluginControl("plugin-store-add-source-error");
-    expect(await getPluginControlText("plugin-store-add-source-error")).toBe(
-      "此来源使用了 OpenZWork 内置市场的保留名称。请添加其他兼容的市场源。",
+    await waitUntilPluginOverview(
+      (overview) => overview.marketplaces.some((market) => market.name === "zcode-plugins-official" && market.id !== market.name),
+      "同名来源未独立登记",
     );
-    expect((await getPluginOverview()).marketplaces).toEqual(before.marketplaces);
-    await capturePluginManualReview("PLUGIN-MARKETPLACE-79", "zh-light-reserved-name");
-
-    // OpenZWork(OZ-C014): 模拟跨窗口语言更新，当前弹窗保留输入并刷新提示。
-    await setPluginPresentation({ locale: "en-US", theme: "zai-dark", width: 480, height: 800 });
-    expect(await getPluginControlText("plugin-store-add-source-dialog")).toContain("Add marketplace");
-    expect(await getPluginControlText("plugin-store-add-source-error")).toBe(englishReservedNameHint);
-    expect(
-      await browser.$('[data-testid="plugin-store-add-source-input"]').getValue(),
-    ).toBe(collision);
-    await capturePluginManualReview("PLUGIN-MARKETPLACE-79", "reserved-name-after-locale-change");
-    await browser.keys("Escape");
-    expect(await getPluginControlText("plugin-store-error")).toBe(englishReservedNameHint);
-
+    await browser.waitUntil(async () => !(await hasPluginControl("plugin-store-add-source-dialog")));
+    await setPluginPresentation({ locale: "en-US", theme: "zai-dark", width: 480, height: 844 });
     await setRendererViewport(390, 844);
-    expect(await getPluginControlText("plugin-store-create")).toBe("Add");
     await addMarketplaceSourceThroughUi(collision);
-    await waitForPluginControl("plugin-store-add-source-error");
-    expect(await getPluginControlText("plugin-store-add-source-error")).toBe(englishReservedNameHint);
-    expect(
-      await browser.$('[data-testid="plugin-store-add-source-input"]').getValue(),
-    ).toBe(collision);
-    await capturePluginManualReview("PLUGIN-MARKETPLACE-79", "en-dark-narrow-reserved-name");
-
+    await browser.waitUntil(async () => !(await hasPluginControl("plugin-store-add-source-dialog")));
+    const saved = (await getPluginOverview()).marketplaces.filter((market) => market.name === "zcode-plugins-official");
+    expect(saved).toHaveLength(1);
+    await openSourcesDialog();
+    await clickPluginControl("plugin-store-source-remove", { marketplaceId: saved[0]!.id });
+    await waitUntilPluginOverview((overview) => !overview.marketplaces.some((market) => market.id === saved[0]!.id), "来源未移除");
+    await browser.keys("Escape");
     const missingSource = join(dirname(collision), "marketplace-79-missing.json");
-    await setInputValueByTestIdDom("plugin-store-add-source-input", missingSource);
-    await clickPluginControl("plugin-store-add-source-submit");
+    await addMarketplaceSourceThroughUi(missingSource);
     await browser.waitUntil(
       async () => (await getPluginControlText("plugin-store-add-source-error")).includes(missingSource),
       { timeout: 15000, timeoutMsg: "普通来源错误没有显示原始消息" },

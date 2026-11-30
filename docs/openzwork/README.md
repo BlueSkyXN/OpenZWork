@@ -51,7 +51,7 @@
 | OZ-C011 | 工作流查询进程与生命周期                | 工作流总览读取共用独立查询 lane 并空闲回收，UI 读状态分代际。                    | [spec](../specs/saved-workflow-query-lifecycle-openzwork.md) |
 | OZ-C012 | 界面语言持久化兼容合同                  | 保留上游 uiLocale 落盘兼容与旧格式迁移（merge 丢失后恢复）。                     | [spec](../specs/settings-locale-persistence-openzwork.md)    |
 | OZ-C013 | Responses 原生联网搜索                  | 支持协议与模型开关共同启用搜索，结构化来源与正文链接合并去重。                   | [spec](../specs/websearch-openai-responses-openzwork.md)     |
-| OZ-C014 | 插件市场来源                            | 默认登记 Claude 公开市场，添加保留名称时显示本地化提示。                         | [spec](../specs/plugin-marketplace-sources-openzwork.md)     |
+| OZ-C014 | 插件市场来源                            | 在线市场由用户启用，同名来源可并存并独立更新。                                   | [spec](../specs/plugin-marketplace-sources-openzwork.md)     |
 | OZ-C015 | 预装文档工具本地回退与无官方 CDN 默认态 | 桌面本地 Host 有下载目标或预装目录已有可执行入口时标记可用。无目标禁用自动预装。 | [整合说明](upstream/v4.0.0-integration.md)                   |
 | OZ-C016 | Office 插件面板手动刷新                 | Word、PDF、演示文稿和电子表格在「更多」中重新读盘，按现有插件规则确认。          | [规格](../specs/plugin-file-preview-fallback-openzwork.md)   |
 | OZ-C017 | 提权 Bash 命令按完整文本授权            | 新的 sudo 项目授权匹配完整命令，旧版继续使用已有规则。                           | [spec](../specs/bash-privileged-exact-rule-openzwork.md)     |
@@ -142,6 +142,7 @@
 - [可配置数据存储目录与完整迁移](../desktop/configurable-data-directory-openzwork.md)
 - [旧 ZCode 记忆隔离](../specs/memory-migration-openzwork.md)
 - [CUA 空占位边界](../specs/cua-placeholder-boundary-openzwork.md)
+- [CLI 插件市场来源](../../apps/zcode-cli/docs/design/v2/plugin-marketplace-sources-openzwork.md)
 - [标准 Provider 模板](../specs/standard-provider-templates-openzwork.md)
 - [模型能力与渠道匹配](../specs/model-capability-matching-openzwork.md)
 - [模型列表拉取与项目用量查询](../specs/model-discovery-project-usage-openzwork.md)

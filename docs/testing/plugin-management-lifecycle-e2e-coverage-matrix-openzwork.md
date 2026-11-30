@@ -148,11 +148,10 @@ PLM-LC-018/019/020：`plugins/plugin-localization-creator.test.ts`，pending、�
 
 2026-09-16 补充：公开分类与个人市场分组默认全部展开，保留手动收起/展开。PLM-LC-001 的断言同步；plugin-localization-creator E2E 增加 8→6→8 张卡片回归，公开/个人与中英组合由组件交互单测覆盖。
 
-## 插件市场来源反馈 #79
+## 插件市场来源选择（#79、#92）
 
-- 桌面验收覆盖两处添加菜单、Claude Code 市场源、弹窗打开时切换界面语言后同步更新提示并保留输入，普通错误显示原始消息，以及改用有效来源后重试成功。入口为 `plugins/marketplace/plugin-localization-creator.test.ts` 中的 #79 场景。
-- CLI 回归覆盖纯净与已有来源的存储、默认来源离线登记、保留名称错误码和拒绝后的目录保留。
-- macOS Electron 候选回放 1 项通过，0 项跳过。产物位于 `packages/desktop/.e2e-artifacts/desktop-e2e-20261120-030649-475/`。中文浅色和英文深色 390px 截图位于 `packages/desktop/.e2e-artifacts/plugin-management/plugin-marketplace-79/`。该用例仍按人工验收入口执行。[OpenZWork 来源规范](../specs/plugin-marketplace-sources-openzwork.md)
+- `plugin-localization-creator.test.ts` 的 #92 场景从设置添加入口登记与内置市场同名的目录，核对重复添加、来源移除、失败重试及窄屏展示。推荐市场保持未选中，内置电子表格可离线浏览。
+- CLI 的 `plugins.test.ts` 与 `plugins-protocol.test.ts` 覆盖空配置、已有来源、同名插件分别安装与更新、重新关联及内置目录保护。[来源规范](../specs/plugin-marketplace-sources-openzwork.md)
 
 ## PLM-MISSING-CONFIG
 

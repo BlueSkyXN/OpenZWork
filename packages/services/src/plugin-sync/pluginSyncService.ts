@@ -6,7 +6,8 @@ import { homedir, tmpdir } from "node:os";
 // OPENZWORK_DATA_DIR_NAME 为我方数据根身份（保留）。
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import type { PluginSyncMarketplaceMirrorInspection } from "@zcode/shared";
-import { OPENZWORK_DATA_DIR_NAME, PLUGIN_DATA_SYNC_MAX_ITEM_BYTES } from "@zcode/shared";
+import { OPENZWORK_DATA_DIR_NAME, PLUGIN_DATA_SYNC_MAX_ITEM_BYTES, mirroredMarketplaceOrigin, pluginMarketplaceSourceKey } from "@zcode/shared";
+import { atomicWritePrivateTextFile, withFileLock } from "@zcode/shared/node";
 import type { IPluginSyncService } from "./pluginSync.js";
 import {
   createPluginSyncArchive,
@@ -98,7 +99,7 @@ export function createPluginSyncService(options?: {
           // 其他错误（插件不在清单中等）留到推送时由镜像导出报告，不在列表阶段猜测。
         }
       }
-      return { blocked };
+      return { blocked, origin: await marketplaceMirrorOrigin(params.source) };
     },
     async importMarketplaceSourceArchive(params) {
       if (params.overwrite) {
@@ -126,6 +127,21 @@ export function getUserZcodeConfigPath(): string {
 
 export function getUserZcodePluginRoot(): string {
   return join(resolveUserHomeDir(), OPENZWORK_DATA_DIR_NAME, "plugins");
+}
+
+/** 同一路径在两台主机上可以是不同的市场；已导入的镜像沿用发送方的来源身份。 */
+async function marketplaceMirrorOrigin(source: Record<string, unknown>): Promise<string> {
+  const root = getUserZcodePluginRoot();
+  const mirrored = mirroredMarketplaceOrigin(source, root);
+  if (mirrored) return mirrored;
+  const path = join(root, MARKETPLACE_SOURCE_ROOT_DIRECTORY, ".origin");
+  const namespace = await withFileLock(path, async () => {
+    if (existsSync(path)) return await readFile(path, "utf8");
+    const id = randomUUID();
+    await atomicWritePrivateTextFile(path, id);
+    return id;
+  });
+  return createShortHash(JSON.stringify([namespace, pluginMarketplaceSourceKey(source)]));
 }
 
 async function exportMarketplaceSourceArchiveInternal(
@@ -175,7 +191,7 @@ async function exportMarketplaceSourceArchiveInternal(
     ),
   );
   const directoryName = createMarketplaceSourceDirectoryName(
-    marketplaceId,
+    await marketplaceMirrorOrigin(params.source),
     manifestContent,
     sourceFingerprints,
   );
@@ -615,7 +631,7 @@ function buildMirroredMarketplaceManifest(
 }
 
 function createMarketplaceSourceDirectoryName(
-  marketplaceId: string,
+  originKey: string,
   manifestContent: string,
   sourceFingerprints: readonly (string | null)[],
 ): string {
@@ -623,7 +639,7 @@ function createMarketplaceSourceDirectoryName(
     manifestContent,
     sourceFingerprints,
   });
-  return `${toSafeDirectoryName(marketplaceId)}-${createShortHash(hashInput).slice(0, 12)}`;
+  return `sync-${originKey}-${createShortHash(hashInput).slice(0, 12)}`;
 }
 
 export async function readPluginManifestInfo(

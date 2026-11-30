@@ -1283,3 +1283,44 @@ patches:
     refs:
       - packages/ui/test/browser/manual-review/pending/session-selection-cases.mjs
     retire: 上游的手机目录在仅排序变化时更新，侧栏与新建任务选择器均显示桌面顺序。
+
+  - id: OW-P062
+    title: 同名插件市场登记覆盖原地址
+    kind: product
+    status: fixed
+    upstream:
+      since: 4.0.0
+      checked: 4.0.0
+    trigger: 用户添加两个地址不同、清单名称相同的插件市场。
+    impact: 后添加的目录和来源登记占用原 ID，已装插件可能从另一个地址获取更新。
+    cause: 添加操作以清单名称作为本地目录路径及登记更新键。
+    evidence: 上游 addMarketplace 和 upsertKnownMarketplace 均使用 manifest.name 派生的 ID。
+    fix: Host 维护来源与本地 ID 的绑定，刷新、移除和重新添加均使用原绑定。
+    files:
+      - apps/zcode-cli/packages/adapters/src/plugins/marketplace.ts
+    regression:
+      - apps/zcode-cli/packages/bootstrap/tests/plugins-protocol.test.ts
+    refs:
+      - apps/zcode-cli/packages/adapters/tests/plugins.test.ts
+      - docs/specs/plugin-marketplace-sources-openzwork.md
+    retire: 上游可分别添加和移除两个同名来源，重加后原安装仍能按来源更新。
+
+  - id: OW-P063
+    title: 添加位于插件存储上级目录的本地清单时递归复制自身
+    kind: product
+    status: fixed
+    upstream:
+      since: 4.0.0
+      checked: 4.0.0
+    trigger: 用户添加一份本地清单，其父目录同时包含该 Host 的插件存储。
+    impact: 添加兼容市场时文件系统返回 EINVAL，来源无法登记。
+    cause: 文件来源把清单父目录作为复制根，而目录事务的暂存位置就在这棵树内。
+    evidence: 新配置中把独立 JSON 清单放在存储上级目录，CLI 报 cannot copy to a subdirectory of self。
+    fix: 这种布局只暂存清单，安装时相对插件路径从原本地目录解析。
+    files:
+      - apps/zcode-cli/packages/adapters/src/plugins/marketplace.ts
+    regression:
+      - apps/zcode-cli/packages/bootstrap/tests/plugins-protocol.test.ts
+    refs:
+      - apps/zcode-cli/packages/adapters/tests/plugins.test.ts
+    retire: 上游能登记位于存储上方的本地清单，并从相对路径安装插件。

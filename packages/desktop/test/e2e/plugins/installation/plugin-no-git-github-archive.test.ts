@@ -52,6 +52,7 @@ describe("PLM-LC-011 Desktop real Claude plugin HTTP install without Git", () =>
 
     // 走 Renderer test bridge -> Host -> Agent Protocol 的真实服务链路。公网 archive 在抓包
     // 代理下可能耗时数分钟，因此不叠加 278 张商店卡片和第三方图标的渲染噪声。
+    await addMarketplaceSourceThroughAgent("anthropics/claude-plugins-official");
     const refresh = await updateMarketplaceThroughAgent(CLAUDE_MARKETPLACE_ID);
     expect(refresh.diagnostics).not.toEqual(
       expect.arrayContaining([expect.objectContaining({ severity: "error" })]),

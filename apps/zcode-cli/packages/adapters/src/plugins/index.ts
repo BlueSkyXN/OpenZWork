@@ -73,6 +73,8 @@ export {
   installMarketplacePlugin,
   listInstalledPluginRecords,
   loadKnownMarketplacesSync,
+  localMarketplaceId,
+  isMarketplaceSourceRemoved,
   loadMarketplaceManifestSync,
   normalizeAuthorValue,
   parseEntryExtensionSummary,

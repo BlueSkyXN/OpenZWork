@@ -34,6 +34,7 @@ import {
   installZCodeMarketplacePlugin,
   listZCodePlugins,
   resolveZCodePlugins,
+  removeZCodePluginMarketplace,
   resetZCodePluginConfig,
   resolveMarketplaceRefreshTargetIds,
   restoreBuiltinPlugin,
@@ -739,7 +740,7 @@ describe("ZCode plugins", () => {
   });
 
   it.each(["fresh", "legacy"])(
-    "registers the default Claude marketplace without fetching when storage is %s",
+    "only lists explicitly registered sources without fetching when storage is %s",
     async (profile) => {
       const root = await mkdtemp(join(tmpdir(), "zcode-bootstrap-default-marketplace-"));
 
@@ -755,7 +756,7 @@ describe("ZCode plugins", () => {
                 pluginCount: 0,
               }]
             : [];
-        // OpenZWork(OZ-C014): 旧版已经登记的来源随默认市场补登记保留。
+        // OpenZWork(OZ-C014): 已有来源原样保留，空配置没有已启用的网络市场。
         if (legacyMarketplaces.length > 0) {
           await writeKnownMarketplaces(pluginStorageRoot, legacyMarketplaces);
         }
@@ -767,7 +768,7 @@ describe("ZCode plugins", () => {
           skipUserConfig: true,
           workingDirectory: root,
         };
-        const expectedIds = [...legacyMarketplaces.map(({ id }) => id), "claude-plugins-official"];
+        const expectedIds = legacyMarketplaces.map(({ id }) => id);
 
         const overview = await getZCodePluginsOverview(options);
         expect(overview.marketplaces.map(({ id }) => id)).toEqual(expectedIds);
@@ -782,17 +783,36 @@ describe("ZCode plugins", () => {
         expect(reopened.marketplaces.map(({ id }) => id)).toEqual(expectedIds);
         expect(fetchSpy).not.toHaveBeenCalled();
 
-        const known = JSON.parse(await readFile(join(pluginStorageRoot, "known_marketplaces.json"), "utf8"));
-        expect(known.marketplaces).toEqual([
-          ...legacyMarketplaces,
-          expect.objectContaining({ id: "claude-plugins-official" }),
-        ]);
+        if (profile === "legacy") {
+          const known = JSON.parse(await readFile(join(pluginStorageRoot, "known_marketplaces.json"), "utf8"));
+          expect(known.marketplaces).toEqual(legacyMarketplaces);
+        }
       } finally {
         vi.unstubAllGlobals();
         await rm(root, { force: true, recursive: true });
       }
     },
   );
+
+  it("leaves the unused legacy Claude placeholder unchecked and retains a previously refreshed source", async () => {
+    const root = await mkdtemp(join(tmpdir(), "zcode-legacy-source-choice-"));
+    const pluginStorageRoot = join(root, "plugins");
+    const record = {
+      id: "claude-plugins-official", name: "claude-plugins-official",
+      source: { source: "github", repo: "anthropics/claude-plugins-official" },
+      description: "Directory of popular Claude Code extensions including development tools, productivity plugins, and MCP integrations",
+      pluginCount: 0, addedAt: "2026-01-01T00:00:00Z",
+    };
+    const options = { env: {}, pluginStorageRoot, skipUserConfig: true, workingDirectory: root };
+    try {
+      await writeKnownMarketplaces(pluginStorageRoot, [record]);
+      expect((await getZCodePluginsOverview(options)).marketplaces).toEqual([]);
+      await writeKnownMarketplaces(pluginStorageRoot, [{ ...record, lastUpdated: record.addedAt }]);
+      expect((await getZCodePluginsOverview(options)).marketplaces.map((market) => market.id)).toEqual([record.id]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 
   it("installs from a known marketplace by lazy-loading its missing manifest", async () => {
     const root = await mkdtemp(join(tmpdir(), "zcode-bootstrap-lazy-marketplace-install-"));
@@ -2700,20 +2720,14 @@ describe("ZCode plugins", () => {
         workingDirectory: root,
       });
 
-      // OpenZWork(D004，T09 收口）：保留 id 的用户声明被拒；官方市场为本地分区，
-      // 不产生 CDN url 条目（marketplaces 为空即未采纳用户声明）。
-      expect(
-        overview.marketplaces.find((marketplace) => marketplace.id === "zcode-plugins-official"),
-      ).toBeUndefined();
-      expect(overview.diagnostics).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            code: "plugin_marketplace_declaration_reserved",
-            pluginId: "zcode-plugins-official",
-            severity: "warning",
-          }),
-        ]),
-      );
+      // OZ-C014：User 显式设置的外部来源采用独立身份，随包市场仍由本地提供。
+      expect(overview.marketplaces).toEqual([
+        expect.objectContaining({ name: "zcode-plugins-official", isOfficial: false }),
+      ]);
+      expect(overview.marketplaces[0]?.id).not.toBe("zcode-plugins-official");
+      const options = { env: {}, pluginStorageRoot, userConfigPath, workingDirectory: root };
+      await removeZCodePluginMarketplace({ ...options, marketplace: overview.marketplaces[0]!.id });
+      expect((await getZCodePluginsOverview(options)).marketplaces).toEqual([]);
     } finally {
       await rm(root, { force: true, recursive: true });
     }

@@ -463,6 +463,9 @@ function InfoSection({
   const termsOfService = pickHttpsUrl(listing?.termsOfService);
 
   const rows: Array<{ key: string; label: string; value: ReactNode }> = [];
+  if (item.sourceLabel) {
+    rows.push({ key: "source", label: intl.formatMessage({ id: "settings.plugins.detail.source" }), value: item.sourceLabel });
+  }
   if (developer) {
     rows.push({
       key: "developer",

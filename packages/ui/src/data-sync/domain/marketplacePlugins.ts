@@ -1,3 +1,4 @@
+import { mirroredMarketplaceOrigin, OPENZWORK_DATA_DIR_NAME, pluginMarketplaceSourceKey, recommendedPluginMarketplace } from "@zcode/shared";
 import type {
   DataSyncBlockedReason,
   DataSyncListItem,
@@ -16,6 +17,7 @@ import type {
 export type MarketplaceSourcePlan =
   /** 官方 marketplace：两端默认存在，不 add（官方 id 也不允许用户添加）。 */
   | { kind: "official" }
+  | { kind: "optional"; input: string }
   /** 网络来源（github / git / url）：在目标端直接 add。 */
   | { kind: "network"; input: string }
   /** Personal Source 的本地目录类来源（file / directory / settings）：先镜像到目标端再 add。 */
@@ -32,6 +34,8 @@ function readTrimmed(value: unknown): string | undefined {
 export function resolveMarketplaceSourcePlan(
   marketplace: ZCodePluginMarketplaceSummary,
 ): MarketplaceSourcePlan {
+  const preset = recommendedPluginMarketplace(marketplace.source);
+  if (preset) return { kind: "optional", input: preset.source };
   if (marketplace.isOfficial) return { kind: "official" };
   const source = marketplace.source;
   const kind = readTrimmed(source.source) ?? "";
@@ -46,8 +50,14 @@ export function resolveMarketplaceSourcePlan(
   return { kind: "unsupported" };
 }
 
-export function marketplacePluginKey(pluginId: string): string {
-  return pluginId.trim().toLowerCase();
+export function marketplaceSyncOrigin(marketplace: ZCodePluginMarketplaceSummary, homeDir: string): string {
+  const pluginRoot = `${homeDir}/${OPENZWORK_DATA_DIR_NAME}/plugins`;
+  return mirroredMarketplaceOrigin(marketplace.source, pluginRoot) ?? pluginMarketplaceSourceKey(marketplace.source);
+}
+
+export function marketplacePluginKey(pluginId: string, marketplace: ZCodePluginMarketplaceSummary | undefined, homeDir: string, mirrorOrigin?: string): string {
+  if (!marketplace) return pluginId.trim().toLowerCase();
+  return `${pluginId.slice(0, pluginId.lastIndexOf("@"))}@source-${mirrorOrigin ?? marketplaceSyncOrigin(marketplace, homeDir)}`;
 }
 
 export interface UserMarketplacePlugin {
@@ -55,6 +65,7 @@ export interface UserMarketplacePlugin {
   info?: ZCodePluginInfo;
   /** undefined 表示该端没有这个 marketplace（Orphaned Installed Plugin）。 */
   marketplace?: ZCodePluginMarketplaceSummary;
+  mirrorOrigin?: string;
 }
 
 /**
@@ -93,6 +104,7 @@ function resolveExportBlockedReason(
  */
 export function buildMarketplacePluginSyncItems(params: {
   overview: ZCodePluginsOverviewResult;
+  homeDir: string;
   plugins: readonly UserMarketplacePlugin[];
   /** 镜像预检判定不能镜像的插件 id。 */
   mirrorBlocked: ReadonlySet<string>;
@@ -108,7 +120,7 @@ export function buildMarketplacePluginSyncItems(params: {
     const latestVersion = catalogVersionById.get(installed.id);
     const exportBlockedReason = resolveExportBlockedReason(plugin, params.mirrorBlocked);
     return {
-      key: marketplacePluginKey(installed.id),
+      key: marketplacePluginKey(installed.id, plugin.marketplace, params.homeDir, plugin.mirrorOrigin),
       name: installed.name,
       pluginId: installed.id,
       description,
@@ -124,18 +136,18 @@ export function buildMarketplacePluginSyncItems(params: {
 /** 本地目录类来源的插件按 marketplace 分组，供镜像预检与镜像导出使用。 */
 export function groupMirrorMarketplacePlugins(
   plugins: readonly UserMarketplacePlugin[],
-): Map<string, { source: Record<string, unknown>; plugins: UserMarketplacePlugin[] }> {
+): Map<string, { source: Record<string, unknown>; manifestName: string; plugins: UserMarketplacePlugin[] }> {
   const groups = new Map<
     string,
-    { source: Record<string, unknown>; plugins: UserMarketplacePlugin[] }
+    { source: Record<string, unknown>; manifestName: string; plugins: UserMarketplacePlugin[] }
   >();
   for (const plugin of plugins) {
     if (!plugin.marketplace) continue;
     const plan = resolveMarketplaceSourcePlan(plugin.marketplace);
     if (plan.kind !== "mirror") continue;
-    const group = groups.get(plugin.marketplace.id) ?? { source: plan.source, plugins: [] };
-    group.plugins.push(plugin);
-    groups.set(plugin.marketplace.id, group);
+    const group = groups.get(plugin.marketplace.id);
+    if (group) group.plugins.push(plugin);
+    else groups.set(plugin.marketplace.id, { source: plan.source, manifestName: plugin.marketplace.name, plugins: [plugin] });
   }
   return groups;
 }

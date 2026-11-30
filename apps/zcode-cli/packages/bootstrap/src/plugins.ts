@@ -1,6 +1,6 @@
 import { rm } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, resolve, sep, win32 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { basename, dirname, isAbsolute, join, resolve, sep, win32 } from "node:path";
 import {
   addSuppressedBuiltinInFileConfig,
   createConfig,
@@ -19,7 +19,6 @@ import {
   comparePluginUpdate,
   describeMarketplacePlugin,
   enrichCachedClaudeMarketplaceIcons,
-  ensureDefaultPluginMarketplaces,
   discoverNodePlugins,
   ensureMarketplaceManifestAvailable,
   getPluginSourceDiagnosticCode,
@@ -27,6 +26,8 @@ import {
   installMarketplacePlugin,
   listInstalledPluginRecords,
   loadKnownMarketplacesSync,
+  localMarketplaceId,
+  isMarketplaceSourceRemoved,
   loadMarketplaceManifestSync,
   parseMarketplaceSourceInput,
   parseEntryExtensionSummary,
@@ -55,9 +56,6 @@ import type {
 } from "@zcode/contracts";
 import { ZCODE_OFFICIAL_PLUGIN_MARKETPLACE, isOfficialMarketplaceId } from "@zcode/contracts";
 import {resolveOfficialPluginRoots, type OfficialPluginPreparation} from "./app/bundled-plugins.js";
-import {
-  DEFAULT_PLUGIN_MARKETPLACES,
-} from "@zcode/shared";
 import {
   DEFAULT_ENABLED_OFFICIAL_PLUGIN_IDS,
   OFFICIAL_NODE_REPL_HOST_PLUGIN_NAME,
@@ -356,33 +354,20 @@ export async function resolveZCodePluginConfigWithSecrets(
 export async function getZCodePluginsOverview(
   options: ResolveZCodePluginsOptions = {},
 ): Promise<ZCodePluginsOverviewData> {
-  const { configResult, pluginStorageRoot, workingDirectory } = await resolvePluginContext(options);
-  const knownIds = new Set(loadKnownMarketplacesSync(pluginStorageRoot).map(({ id }) => id));
-  if (DEFAULT_PLUGIN_MARKETPLACES.some(({ id }) => !knownIds.has(id))) {
-    // 只有首次登记缺失的默认市场才写入，锁内重读；已有目录的普通浏览无需等下载。
-    await withPluginStorageLock(
-      pluginStorageRoot,
-      async () => ensureDefaultPluginMarketplaces(pluginStorageRoot),
-      options.pluginStorageLock,
-      options.abortSignal ?? options.pluginPreparation?.signal,
-    );
-  }
+  const { configResult, pluginStorageRoot } = await resolvePluginContext(options);
   const outcome = await resolveZCodePlugins({
     ...options,
     configResult,
     pluginStorageRoot,
   });
   const known = loadKnownMarketplacesSync(pluginStorageRoot);
-  const effectiveMarketplaces = resolveEffectiveMarketplaceRecords({
-    configResult,
-    known,
-    workingDirectory,
-  });
-  const marketplaceDeclarationDiagnostics = resolveMarketplaceDeclarationDiagnostics({
-    configResult,
-    known,
-    workingDirectory,
-  });
+  const declarations = resolveDeclaredMarketplaceSources({ configResult, pluginStorageRoot });
+  const knownIds = new Set(known.map((record) => record.id));
+  const effectiveMarketplaces = [
+    ...known.map((record) => ({ record, useCachedManifest: true })),
+    ...[...declarations.values()].filter((record) => !knownIds.has(record.id))
+      .map((record) => ({ record, useCachedManifest: false })),
+  ];
   const installed = listInstalledPluginRecords(pluginStorageRoot);
   const installedIds = new Set(installed.map((record) => record.id));
 
@@ -495,7 +480,6 @@ export async function getZCodePluginsOverview(
     restorableBuiltins,
     diagnostics: [
       ...outcome.diagnostics,
-      ...marketplaceDeclarationDiagnostics,
       ...known.flatMap((record): PluginLoadOutcome["diagnostics"] =>
         record.lastRefreshFailure
           ? [
@@ -627,8 +611,10 @@ export const removeZCodePluginMarketplace = pluginMutation(removeZCodePluginMark
 async function removeZCodePluginMarketplaceLocked(
   options: RemoveZCodeMarketplaceOptions,
 ): Promise<void> {
-  const { pluginStorageRoot } = await resolvePluginContext(options);
+  const { configResult, pluginStorageRoot } = await resolvePluginContext(options);
+  const declaration = resolveDeclaredMarketplaceSources({ configResult, pluginStorageRoot }).get(options.marketplace);
   await removeMarketplace({
+    declaredSource: declaration?.source,
     marketplace: options.marketplace,
     storageRoot: pluginStorageRoot,
   });
@@ -652,11 +638,8 @@ export async function updateZCodePluginMarketplace(
 async function updateZCodePluginMarketplaceLocked(
   options: UpdateZCodeMarketplaceOptions,
 ): Promise<ZCodeMarketplaceUpdateData> {
-  const { configResult, pluginStorageRoot, workingDirectory } = await resolvePluginContext(options);
-  await ensureDefaultPluginMarketplaces(pluginStorageRoot);
-  const declared = resolveDeclaredMarketplaceSources({
-    configResult,
-  });
+  const { configResult, pluginStorageRoot } = await resolvePluginContext(options);
+  const declared = resolveDeclaredMarketplaceSources({ configResult, pluginStorageRoot });
   const known = loadKnownMarketplacesSync(pluginStorageRoot);
   const knownById = new Map(known.map((record) => [record.id, record]));
   const targetIds = resolveMarketplaceRefreshTargetIds({
@@ -675,24 +658,14 @@ async function updateZCodePluginMarketplaceLocked(
   const updated: KnownMarketplaceRecord[] = [];
   const declarationDiagnostics: PluginLoadOutcome["diagnostics"] = [];
   for (const marketplaceId of targetIds) {
-    const declarationSource = declared.get(marketplaceId);
-    const knownRecord = knownById.get(marketplaceId);
-    if (
-      options.marketplace &&
-      declarationSource &&
-      knownRecord &&
-      !isDeepStrictEqual(knownRecord.source, declarationSource)
-    ) {
-      declarationDiagnostics.push(createMarketplaceSourceRepointDiagnostic(marketplaceId));
-      continue;
-    }
-    if (declarationSource && !knownRecord) {
+    const declaration = declared.get(marketplaceId);
+    if (declaration && !isDeepStrictEqual(knownById.get(marketplaceId)?.source, declaration.source)) {
       try {
         updated.push(
           await addMarketplace({
-            expectedId: marketplaceId,
+            expectedId: declaration.name,
             signal: options.abortSignal,
-            source: declarationSource,
+            source: declaration.source,
             storageRoot: pluginStorageRoot,
           }),
         );
@@ -735,34 +708,18 @@ async function installZCodeMarketplacePluginLocked(
   options: InstallZCodeMarketplacePluginOptions,
 ): Promise<ZCodePluginInstallData> {
   const { configResult, pluginStorageRoot, workingDirectory } = await resolvePluginContext(options);
-  await ensureDefaultPluginMarketplaces(pluginStorageRoot);
   if (options.dryRun === true) {
-    const declarationSource = resolveDeclaredMarketplaceSources({
-      configResult,
-    }).get(options.marketplace);
-    const known = loadKnownMarketplacesSync(pluginStorageRoot).find(
-      (record) => record.id === options.marketplace,
-    );
-    if (declarationSource && known && !isDeepStrictEqual(known.source, declarationSource)) {
-      return {
-        dependencyClosure: [],
-        installedPlugins: [],
-        diagnostics: [createMarketplaceSourceRepointDiagnostic(options.marketplace)],
-      };
-    }
-    if (
-      declarationSource &&
-      (!known || !loadMarketplaceManifestSync(pluginStorageRoot, options.marketplace))
-    ) {
+    const declaration = resolveDeclaredMarketplaceSources({ configResult, pluginStorageRoot }).get(options.marketplace);
+    if (declaration && !loadMarketplaceManifestSync(pluginStorageRoot, options.marketplace)) {
       return {
         dependencyClosure: [],
         installedPlugins: [],
         diagnostics: (
           await validateMarketplaceSource({
-            expectedId: options.marketplace,
+            expectedId: declaration.name,
             pluginName: options.pluginName,
             signal: options.abortSignal,
-            source: declarationSource,
+            source: declaration.source,
             storageRoot: pluginStorageRoot,
           })
         ).map(toPluginDiagnostic),
@@ -1102,7 +1059,6 @@ async function validateZCodePluginLocked(
   options: ValidateZCodePluginOptions,
 ): Promise<PluginLoadOutcome["diagnostics"]> {
   const { pluginStorageRoot } = await resolvePluginContext(options);
-  await ensureDefaultPluginMarketplaces(pluginStorageRoot);
   if (options.source) {
     try {
       const source = await parseMarketplaceSourceInput(options.source);
@@ -1197,15 +1153,18 @@ async function resolvePluginContext(options: ResolveZCodePluginsOptions): Promis
 
 function resolveDeclaredMarketplaceSources(input: {
   configResult: ConfigResult;
-}): Map<string, MarketplaceSource> {
-  return new Map(
-    Object.entries(input.configResult.config.plugins.extraKnownMarketplaces ?? {}).map(
-      ([marketplaceId, declaration]) => {
-        const baseDirectory = dirname(input.configResult.sources.plugins.paths.user);
-        return [marketplaceId, resolveDeclaredMarketplaceSource(declaration.source, baseDirectory)];
-      },
-    ),
-  );
+  pluginStorageRoot: string;
+}): Map<string, KnownMarketplaceRecord> {
+  const declared = new Map<string, KnownMarketplaceRecord>();
+  const base = dirname(input.configResult.sources.plugins.paths.user);
+  for (const [name, value] of Object.entries(input.configResult.config.plugins.extraKnownMarketplaces ?? {})) {
+    const source = resolveDeclaredMarketplaceSource(value.source, base);
+    const id = localMarketplaceId(input.pluginStorageRoot, source, name);
+    if (!isMarketplaceSourceRemoved(input.pluginStorageRoot, id)) {
+      declared.set(id, { id, name, source, addedAt: "", pluginCount: 0 });
+    }
+  }
+  return declared;
 }
 
 function resolveDeclaredMarketplaceSource(
@@ -1223,68 +1182,6 @@ function resolveDeclaredMarketplaceSource(
   return source;
 }
 
-function resolveEffectiveMarketplaceRecords(input: {
-  configResult: ConfigResult;
-  known: KnownMarketplaceRecord[];
-  workingDirectory: string;
-}): Array<{ record: KnownMarketplaceRecord; useCachedManifest: boolean }> {
-  const declared = resolveDeclaredMarketplaceSources(input);
-  const knownIds = new Set(input.known.map((record) => record.id));
-  const records = input.known.map((record) => {
-    const declarationSource = declared.get(record.id);
-    if (!declarationSource) return { record, useCachedManifest: true };
-    if (isDeepStrictEqual(record.source, declarationSource)) {
-      return { record, useCachedManifest: true };
-    }
-    // 官方 marketplace id 是 Host 保留身份。Workspace 声明同 id 异 source
-    // 只能产生诊断，不能把官方缓存投影替换成 pluginCount=0 的空目录。
-    if (isOfficialMarketplaceId(record.id)) {
-      return { record, useCachedManifest: true };
-    }
-    return {
-      record: createDeclaredMarketplaceRecord(record.id, declarationSource),
-      useCachedManifest: false,
-    };
-  });
-  for (const [marketplaceId, source] of declared) {
-    if (knownIds.has(marketplaceId)) continue;
-    if (isOfficialMarketplaceId(marketplaceId)) continue;
-    records.push({
-      record: createDeclaredMarketplaceRecord(marketplaceId, source),
-      useCachedManifest: false,
-    });
-  }
-  return records;
-}
-
-function resolveMarketplaceDeclarationDiagnostics(input: {
-  configResult: ConfigResult;
-  known: KnownMarketplaceRecord[];
-  workingDirectory: string;
-}): PluginLoadOutcome["diagnostics"] {
-  const declared = resolveDeclaredMarketplaceSources(input);
-  const knownById = new Map(input.known.map((record) => [record.id, record]));
-  return [...declared.entries()].flatMap(([marketplaceId, source]) => {
-    if (!isOfficialMarketplaceId(marketplaceId)) return [];
-    const known = knownById.get(marketplaceId);
-    if (known && isDeepStrictEqual(known.source, source)) return [];
-    return [createReservedMarketplaceDeclarationDiagnostic(marketplaceId)];
-  });
-}
-
-function createDeclaredMarketplaceRecord(
-  marketplaceId: string,
-  source: MarketplaceSource,
-): KnownMarketplaceRecord {
-  return {
-    id: marketplaceId,
-    source,
-    name: marketplaceId,
-    addedAt: "",
-    pluginCount: 0,
-  };
-}
-
 async function materializeDeclaredMarketplaceForExplicitAction(input: {
   abortSignal?: AbortSignal;
   configResult: ConfigResult;
@@ -1292,23 +1189,14 @@ async function materializeDeclaredMarketplaceForExplicitAction(input: {
   pluginStorageRoot: string;
   workingDirectory: string;
 }): Promise<void> {
-  const source = resolveDeclaredMarketplaceSources(input).get(input.marketplaceId);
-  if (!source) return;
-  const known = loadKnownMarketplacesSync(input.pluginStorageRoot).find(
-    (record) => record.id === input.marketplaceId,
-  );
-  if (known && !isDeepStrictEqual(known.source, source)) {
-    throw new MarketplaceSourceRepointError(
-      createMarketplaceSourceRepointDiagnostic(input.marketplaceId).message,
-    );
-  }
-  if (known && loadMarketplaceManifestSync(input.pluginStorageRoot, input.marketplaceId)) {
-    return;
-  }
+  const declaration = resolveDeclaredMarketplaceSources(input).get(input.marketplaceId);
+  if (!declaration) return;
+  if (loadKnownMarketplacesSync(input.pluginStorageRoot).some((m) => m.id === declaration.id) &&
+      loadMarketplaceManifestSync(input.pluginStorageRoot, declaration.id)) return;
   await addMarketplace({
-    expectedId: input.marketplaceId,
+    expectedId: declaration.name,
     signal: input.abortSignal,
-    source,
+    source: declaration.source,
     storageRoot: input.pluginStorageRoot,
   });
 }
@@ -1503,34 +1391,6 @@ export function resolveMarketplaceRefreshTargetIds(input: {
   return [...new Set(input.knownIds)];
 }
 
-function createMarketplaceSourceRepointDiagnostic(
-  marketplaceId: string,
-): PluginLoadOutcome["diagnostics"][number] {
-  return {
-    code: "plugin_marketplace_invalid",
-    message:
-      `Workspace marketplace declaration "${marketplaceId}" conflicts with an existing Host source. ` +
-      "Remove the existing marketplace or use a different marketplace id before materializing it.",
-    pluginId: marketplaceId,
-    severity: "error",
-  };
-}
-
-function createReservedMarketplaceDeclarationDiagnostic(
-  marketplaceId: string,
-): PluginLoadOutcome["diagnostics"][number] {
-  return {
-    code: "plugin_marketplace_declaration_reserved",
-    message:
-      `Workspace marketplace declaration "${marketplaceId}" uses a reserved official id and was ignored. ` +
-      "Use a different marketplace id for project declarations.",
-    pluginId: marketplaceId,
-    severity: "warning",
-  };
-}
-
-class MarketplaceSourceRepointError extends Error {}
-
 function toPluginDiagnostic(diagnostic: {
   code: string;
   message: string;
@@ -1550,14 +1410,6 @@ function toMarketplaceInstallDiagnostic(
   pluginId: string,
 ): PluginLoadOutcome["diagnostics"][number] {
   const message = error instanceof Error ? error.message : String(error);
-  if (error instanceof MarketplaceSourceRepointError) {
-    return toPluginDiagnostic({
-      code: "plugin_marketplace_invalid",
-      message,
-      pluginId,
-      severity: "error",
-    });
-  }
   const sourceCode = getPluginSourceDiagnosticCode(error);
   if (sourceCode) {
     return toPluginDiagnostic({
