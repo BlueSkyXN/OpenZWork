@@ -1,22 +1,12 @@
 import { AlertTriangle, LoaderCircle, RefreshCw, Trash2 } from "lucide-react";
 import type { ZCodePluginMarketplaceSummary } from "@zcode/shared";
-import { CLAUDE_OFFICIAL_PLUGIN_MARKETPLACE_ID } from "@zcode/shared";
+import { RECOMMENDED_PLUGIN_MARKETPLACES, recommendedPluginMarketplace } from "@zcode/shared";
+import { Checkbox } from "@/components/ui/checkbox.js";
 import { Button } from "@/components/ui/button.js";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
-import { resolveMarketplaceDisplayName } from "@/settings/pluginSourceLabel.js";
-import {
-  isPublicStoreMarketplaceId,
-  sortMarketplaceSources,
-} from "@/settings/pluginStoreListing.js";
-import { DEFAULT_MARKETPLACE_ID } from "@/settings/recommendedPlugins.js";
-
-// 官方市场不可移除：移除后启动时会被重新补种，只会造成「删了又回来」的困惑。
-function isRemovableMarketplace(marketplace: ZCodePluginMarketplaceSummary): boolean {
-  if (isPublicStoreMarketplaceId(marketplace.id)) return false;
-  if (marketplace.id === DEFAULT_MARKETPLACE_ID) return false;
-  return true;
-}
+import { distinguishMarketplaceSource, resolveMarketplaceDisplayName } from "@/settings/pluginSourceLabel.js";
+import { sortMarketplaceSources } from "@/settings/pluginStoreListing.js";
 
 export function PluginStoreSourceRefreshFailure({
   failure,
@@ -46,13 +36,17 @@ export function PluginStoreSourcesDialog({
   open,
   onOpenChange,
   marketplaces,
+  onAddMarketplace,
   onUpdateMarketplace,
+  error,
   onRemoveMarketplace,
   activeOperations,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   marketplaces: ZCodePluginMarketplaceSummary[];
+  onAddMarketplace: (source: string) => void;
+  error: string | null;
   onUpdateMarketplace: (marketplace: string) => void;
   onRemoveMarketplace: (marketplace: string) => void;
   activeOperations: ReadonlyArray<{ id: string }>;
@@ -62,6 +56,9 @@ export function PluginStoreSourcesDialog({
     id: "settings.plugins.marketplace.claudeCodePlugins",
   });
   const sortedMarketplaces = sortMarketplaceSources(marketplaces, locale);
+  const inactivePresets = RECOMMENDED_PLUGIN_MARKETPLACES.filter((preset) =>
+    !marketplaces.some((market) => recommendedPluginMarketplace(market.source)?.key === preset.key),
+  );
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
@@ -72,12 +69,30 @@ export function PluginStoreSourcesDialog({
           {intl.formatMessage({ id: "settings.plugins.store.sources.title" })}
         </DialogTitle>
         <div className="max-h-[min(420px,60vh)] space-y-1 overflow-y-auto">
-          {sortedMarketplaces.length === 0 ? (
-            <p className="px-1 py-2 text-ui-base text-foreground-subtle">
-              {intl.formatMessage({ id: "settings.plugins.store.sources.empty" })}
-            </p>
-          ) : (
-            sortedMarketplaces.map((marketplace) => {
+          {error && <p role="alert" className="break-words text-ui-base text-destructive">{error}</p>}
+          {inactivePresets.map((preset) => {
+            const pending = activeOperations.some((operation) => operation.id === `marketplace:add:${preset.source}`);
+            return (
+              <label key={preset.key} className="flex cursor-pointer items-center gap-3 rounded-lg px-2 py-2 hover:bg-hover">
+                <Checkbox
+                  checked={false}
+                  data-testid={`plugin-store-recommend-${preset.key}`}
+                  disabled={pending}
+                  onCheckedChange={(checked) => {
+                    if (checked) onAddMarketplace(preset.source);
+                  }}
+                />
+                <span className="min-w-0">
+                  <span className="block text-ui-base font-medium">{preset.label}</span>
+                  <span className="block break-all text-ui-base text-foreground-subtle">{preset.source}</span>
+                </span>
+                {pending && <LoaderCircle className="size-4 shrink-0 animate-spin" aria-hidden="true" />}
+              </label>
+            );
+          })}
+          {sortedMarketplaces.map(
+            (marketplace) => {
+              const preset = recommendedPluginMarketplace(marketplace.source);
               const updating = activeOperations.some(
                 (operation) => operation.id === `marketplace:update:${marketplace.id}`,
               );
@@ -91,6 +106,15 @@ export function PluginStoreSourcesDialog({
                   data-marketplace-id={marketplace.id}
                   className="flex items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-hover"
                 >
+                  {preset && (
+                    <Checkbox
+                      checked
+                      aria-label={preset.label}
+                      data-testid={`plugin-store-recommend-${preset.key}`}
+                      disabled={removing || updating}
+                      onCheckedChange={() => onRemoveMarketplace(marketplace.id)}
+                    />
+                  )}
                   <div className="min-w-0 flex-1">
                     <div className="flex min-w-0 items-center gap-1.5">
                       <span className="truncate text-ui-base font-medium text-foreground">
@@ -101,6 +125,7 @@ export function PluginStoreSourcesDialog({
                         )}
                       </span>
                     </div>
+                    <div className="break-all text-ui-base text-foreground-subtle">{distinguishMarketplaceSource(marketplace, marketplaces)}</div>
                     <div className="mt-0.5 truncate text-ui-base text-foreground-subtle">
                       {intl.formatMessage(
                         { id: "settings.plugins.store.sources.pluginCount" },
@@ -113,9 +138,7 @@ export function PluginStoreSourcesDialog({
                           )}`
                         : ""}
                     </div>
-                    {marketplace.refreshFailure &&
-                    // claude-plugins-official 的刷新失败不提示（同 pluginManagementStore.updateMarketplace）。
-                    marketplace.id !== CLAUDE_OFFICIAL_PLUGIN_MARKETPLACE_ID ? (
+                    {marketplace.refreshFailure ? (
                       <PluginStoreSourceRefreshFailure failure={marketplace.refreshFailure} />
                     ) : null}
                   </div>
@@ -136,7 +159,7 @@ export function PluginStoreSourcesDialog({
                       aria-hidden="true"
                     />
                   </Button>
-                  {isRemovableMarketplace(marketplace) ? (
+                  {!preset ? (
                     <Button
                       type="button"
                       data-testid="plugin-store-source-remove"
@@ -159,7 +182,7 @@ export function PluginStoreSourcesDialog({
                   ) : null}
                 </div>
               );
-            })
+            },
           )}
         </div>
       </DialogContent>

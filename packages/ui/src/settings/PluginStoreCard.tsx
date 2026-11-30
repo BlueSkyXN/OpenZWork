@@ -431,6 +431,11 @@ export function PluginStoreCard({
           <PluginStoreUpdateBadge item={item} />
           <PluginStoreTrustPendingBadge item={item} />
         </div>
+        {item.sourceLabel && (
+          <div className="break-all text-ui-sm text-foreground-subtle" data-testid="plugin-store-card-source">
+            {item.sourceLabel}
+          </div>
+        )}
         {item.orphaned ? (
           <div
             data-testid="plugin-store-source-degraded"

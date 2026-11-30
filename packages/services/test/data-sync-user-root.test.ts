@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "vitest";
+import { createPluginSyncService } from "../src/plugin-sync/pluginSyncService.js";
 import { createCommandDataSyncMethods } from "../src/data-sync/commandDataSync.js";
 import { createHookDataSyncMethods } from "../src/data-sync/hookDataSync.js";
 import { createSkillDataSyncMethods } from "../src/data-sync/skillDataSync.js";
@@ -88,5 +89,47 @@ test("命令导入的 createOnly 写入 ~/.openzwork/commands，.zcode 保持不
       existsSync(join(process.env.HOME!, ".openzwork", "commands", "ozw-data-sync-regression.md")),
     );
     assert.equal(existsSync(join(process.env.HOME!, ".zcode")), false);
+  });
+});
+
+test("两个 Host 的同路径市场独立，导入的真实归档沿用发送端身份", async () => {
+  const firstHome = await useIsolatedHome();
+  const secondHome = await useIsolatedHome();
+  const path = join(firstHome, "source");
+  await mkdir(join(path, "hello", ".claude-plugin"), { recursive: true });
+  await writeFile(
+    join(path, "marketplace.json"),
+    JSON.stringify({
+      name: "team",
+      plugins: [{ name: "hello", source: "./hello" }],
+    }),
+  );
+  await writeFile(
+    join(path, "hello", ".claude-plugin", "plugin.json"),
+    JSON.stringify({ name: "hello" }),
+  );
+  const params = {
+    marketplaceId: "team",
+    pluginNames: ["hello"],
+    source: { source: "directory", path },
+  };
+  const service = createPluginSyncService();
+  const source = await withHomeEnv(firstHome, () => service.inspectMarketplaceSourceMirror(params));
+  const unrelated = await withHomeEnv(secondHome, () =>
+    service.inspectMarketplaceSourceMirror(params),
+  );
+  assert.match(source.origin!, /^[a-f0-9]{64}$/);
+  assert.notEqual(source.origin, unrelated.origin);
+  const exported = await withHomeEnv(firstHome, () =>
+    service.exportMarketplaceSourceArchive(params),
+  );
+  await withHomeEnv(secondHome, async () => {
+    const imported = await service.importMarketplaceSourceArchive({ archive: exported.archive });
+    const mirror = await service.inspectMarketplaceSourceMirror({
+      ...params,
+      source: { source: "directory", path: imported.path },
+    });
+    assert.equal(mirror.origin, source.origin);
+    assert.ok(existsSync(join(imported.path, "marketplace.json")));
   });
 });

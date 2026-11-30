@@ -61,6 +61,8 @@ export function pickPortablePluginOptions(
 
 /** 数据同步：marketplace 插件镜像预检的结果（Personal Source 本地目录类来源）。 */
 export interface PluginSyncMarketplaceMirrorInspection {
+  /** 来源 Host 为本地目录分配的同步身份；旧 Host 可省略。 */
+  origin?: string;
   /** 不能镜像的插件 name → 原因；只列出能确定不能镜像的插件。 */
   blocked: Record<string, "cross-marketplace-dependency">;
 }

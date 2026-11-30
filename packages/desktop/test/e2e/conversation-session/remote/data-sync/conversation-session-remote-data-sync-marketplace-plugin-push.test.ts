@@ -36,7 +36,6 @@ import { prepareV4ConversationE2E } from "#e2e/helpers/v4-conversation";
 // 本机从 Personal Source 的本地目录 marketplace 安装插件；推送时先把 marketplace 清单与插件源码镜像到远端，
 // 再在远端 add + install。远端断言用 docker exec 读容器内 ~/.openzwork。覆盖旧插件同步弹窗 WPL-011 的场景。
 const CASE_MARKER = "E2E_DSYNC_08_MARKETPLACE_PLUGIN_PUSH";
-const ROW_KEY = PLUGIN_LIFECYCLE_ID.toLowerCase();
 const REMOTE_PLUGIN_STORAGE = "/home/dev/.openzwork/cli/plugins";
 const REMOTE_CONFIG = "/home/dev/.openzwork/cli/config.json";
 
@@ -144,7 +143,12 @@ describe(`${CASE_MARKER}: 数据同步页推送 marketplace 插件`, () => {
     });
 
     // 只在本机存在的 marketplace 插件显示「推送」并默认勾选。
-    const row = await waitForRowStatus(ROW_KEY, "push", "marketplace 插件没有显示为「推送」");
+    const rowKey = await browser.waitUntil(() => browser.execute((name) => {
+      const rows = document.querySelectorAll<HTMLElement>('[data-testid^="remote-sync-row-"][data-sync-status]');
+      const row = Array.from(rows).find((candidate) => candidate.textContent?.includes(name));
+      return row?.dataset.testid?.slice("remote-sync-row-".length) || false;
+    }, PLUGIN_LIFECYCLE_MARKETPLACE_ID), { timeout: 120_000 });
+    const row = await waitForRowStatus(rowKey, "push", "marketplace 插件没有显示为「推送」");
     expect(row.checked).toBe("true");
     expect(row.text).toContain(PLUGIN_LIFECYCLE_MARKETPLACE_ID);
 
@@ -156,7 +160,7 @@ describe(`${CASE_MARKER}: 数据同步页推送 marketplace 插件`, () => {
       timeout: 300_000,
       timeoutMsg: `${CASE_MARKER}: 推送插件没有完成`,
     });
-    await waitForRowStatus(ROW_KEY, "synced", "推送后 marketplace 插件没有变为「已同步」");
+    await waitForRowStatus(rowKey, "synced", "推送后 marketplace 插件没有变为「已同步」");
     expect(
       await browser.execute(() =>
         document.querySelector('[data-testid^="remote-sync-row-error-"]'),

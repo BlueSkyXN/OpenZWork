@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type {
@@ -12,9 +12,11 @@ import type {
 } from "@zcode/contracts";
 import { isOfficialMarketplaceId, ZCODE_OFFICIAL_PLUGIN_MARKETPLACE } from "@zcode/contracts";
 import {
-  DEFAULT_PLUGIN_MARKETPLACES,
+  recommendedPluginMarketplace,
+  pluginMarketplaceSourceKey,
+  mirroredMarketplaceOrigin,
+  OPENZWORK_DATA_DIR_NAME,
   sanitizeZCodeRuntimeEnv,
-  ZCODE_PLUGIN_MARKETPLACE_RESERVED_ID_ERROR_CODE,
 } from "@zcode/shared";
 import { loadPluginMcpServerDefinitions, resolvePluginMcpServers } from "./mcp.js";
 import {
@@ -29,7 +31,7 @@ import {
 import { enumeratePluginComponents, type PluginComponentGroup } from "./plugin-components.js";
 import { applyNetworkEgressEnv } from "../network/subprocess-env.js";
 import { createNodeWebFetchHttpClientAdapter } from "../http/index.js";
-import { writeCdnOfficialMarketplacePartition } from "./official-marketplace.js";
+import { removeCdnOfficialMarketplacePartition, writeCdnOfficialMarketplacePartition } from "./official-marketplace.js";
 import {
   isZipPluginUrlSource,
   readZipPluginSourceSha256,
@@ -122,6 +124,7 @@ export interface PluginMarketplaceManifest {
 
 export interface KnownMarketplaceRecord {
   id: string;
+  manifestName?: string;
   source: MarketplaceSource;
   name: string;
   description?: string;
@@ -342,39 +345,66 @@ export async function parseMarketplaceSourceInput(input: string): Promise<Market
   throw new Error(`Unsupported marketplace source: ${input}`);
 }
 
-export function loadKnownMarketplacesSync(storageRoot: string): KnownMarketplaceRecord[] {
+// OpenZWork(OZ-C014, OW-P062)：保留已移除来源的指纹与本地 ID，使旧安装只能重新关联原来源。
+function readMarketplaceRegistry(storageRoot: string) {
   const parsed = readJsonFileSync(join(storageRoot, KNOWN_MARKETPLACES_FILE));
-  if (!isRecord(parsed)) return [];
-  const value = parsed.marketplaces;
-  if (Array.isArray(value)) return value.filter(isKnownMarketplaceRecord);
-  if (isRecord(value)) return Object.values(value).filter(isKnownMarketplaceRecord);
-  return [];
+  const value = isRecord(parsed) ? parsed.marketplaces : undefined;
+  const entries = Array.isArray(value) ? value : isRecord(value) ? Object.values(value) : [];
+  const bindings = new Map<string, string>();
+  if (isRecord(parsed) && isRecord(parsed.sourceBindings)) {
+    for (const [id, key] of Object.entries(parsed.sourceBindings)) {
+      if (typeof key === "string") bindings.set(id, key);
+    }
+  }
+  const records = entries.filter(isKnownMarketplaceRecord).filter((record) => {
+    // OZ-C014：旧版启动自动写入的空 Claude 占位不构成用户选择。已下载、尝试刷新或安装过的来源保留。
+    const unusedSeed = record.id === CLAUDE_OFFICIAL_MARKETPLACE &&
+      record.name === CLAUDE_OFFICIAL_MARKETPLACE && !bindings.has(record.id) &&
+      record.description === "Directory of popular Claude Code extensions including development tools, productivity plugins, and MCP integrations" &&
+      record.pluginCount === 0 && !record.lastUpdated && !record.lastRefreshFailure &&
+      recommendedPluginMarketplace(record.source)?.key === "claude";
+    return !unusedSeed || fileExists(getMarketplaceManifestPath(storageRoot, record.id)) ||
+      listInstalledPluginRecords(storageRoot).some((plugin) => plugin.marketplace === record.id);
+  });
+  return { records, bindings };
 }
 
-export async function ensureDefaultPluginMarketplaces(
-  storageRoot: string,
-): Promise<KnownMarketplaceRecord[]> {
-  const known = loadKnownMarketplacesSync(storageRoot);
-  const existingIds = new Set(known.map((record) => record.id));
-  const now = new Date().toISOString();
-  const missing = DEFAULT_PLUGIN_MARKETPLACES.filter(
-    (marketplace) => !existingIds.has(marketplace.id),
-  ).map(
-    (marketplace): KnownMarketplaceRecord => ({
-      id: marketplace.id,
-      source: defaultMarketplaceSourceFromString(marketplace.source),
-      name: marketplace.name,
-      description: marketplace.description,
-      addedAt: now,
-      ...(marketplace.lastUpdated ? { lastUpdated: marketplace.lastUpdated } : {}),
-      pluginCount: marketplace.pluginCount,
-    }),
-  );
-  if (missing.length === 0) return known;
-  const next = [...known, ...missing];
-  // 热查询不持锁，首次登记也必须发布完整一代，不能让读者看见半份 JSON。
-  await writeKnownMarketplaces(storageRoot, next);
-  return next;
+export function loadKnownMarketplacesSync(storageRoot: string): KnownMarketplaceRecord[] {
+  return readMarketplaceRegistry(storageRoot).records;
+}
+
+function registrationSourceKey(source: MarketplaceSource): string {
+  const homeDir = process.env.HOME?.trim() || process.env.USERPROFILE?.trim() || homedir();
+  const origin = mirroredMarketplaceOrigin(source, join(homeDir, OPENZWORK_DATA_DIR_NAME, "plugins"));
+  return origin ? `mirror-${origin}` : pluginMarketplaceSourceKey(source);
+}
+
+export function localMarketplaceId(storageRoot: string, source: MarketplaceSource, name: string): string {
+  const { records, bindings } = readMarketplaceRegistry(storageRoot);
+  const key = registrationSourceKey(source);
+  for (const record of records) bindings.set(record.id, registrationSourceKey(record.source));
+  for (const [id, bound] of bindings) {
+    if (bound === key) return id;
+  }
+  const unavailable = new Set(bindings.keys());
+  for (const installed of listInstalledPluginRecords(storageRoot)) unavailable.add(installed.marketplace);
+  const originalClaude = name === CLAUDE_OFFICIAL_MARKETPLACE && recommendedPluginMarketplace(source)?.key === "claude";
+  if (name !== "inline" && !unavailable.has(name) && (originalClaude || !isOfficialMarketplaceId(name))) {
+    return name;
+  }
+  const base = `${name.slice(0, 88)}--${key.slice(0, 24)}`;
+  let candidate = base;
+  for (let i = 2; unavailable.has(candidate); i++) candidate = `${base}-${i}`;
+  return candidate;
+}
+
+export function isMarketplaceSourceRemoved(storageRoot: string, id: string): boolean {
+  const { records, bindings } = readMarketplaceRegistry(storageRoot);
+  return bindings.has(id) && !records.some((record) => record.id === id);
+}
+
+export async function ensureDefaultPluginMarketplaces(storageRoot: string): Promise<KnownMarketplaceRecord[]> {
+  return loadKnownMarketplacesSync(storageRoot);
 }
 
 export async function ensureMarketplaceManifestAvailable(input: {
@@ -384,7 +414,6 @@ export async function ensureMarketplaceManifestAvailable(input: {
   storageRoot: string;
 }): Promise<KnownMarketplaceRecord | null> {
   throwIfPluginOperationAborted(input.signal);
-  await ensureDefaultPluginMarketplaces(input.storageRoot);
   const manifest = loadMarketplaceManifestSync(input.storageRoot, input.marketplace);
   // 内置分片也会生成目录文件；安装前须确认目标条目存在，否则按已登记来源补齐目录。
   if (
@@ -424,11 +453,21 @@ export async function addMarketplace(input: {
   // 非官方 manifest 名不受此约束，保持既有行为。
   trustedId?: string;
 }): Promise<KnownMarketplaceRecord> {
-  // persist:false 先只解析 manifest，不落盘——否则 marketplace 目录激活会用
-  // 不可信 manifest.name 作为 target，先 rm 掉本地官方目录再 cp，等守卫抛错时
-  // 官方 manifest 已被污染；守卫通过后才持久化。
   throwIfPluginOperationAborted(input.signal);
-  const operationScope = createMarketplaceOperationSignalScope(input.trustedId, input.signal);
+  const sourceKey = registrationSourceKey(input.source);
+  const known = loadKnownMarketplacesSync(input.storageRoot);
+  const existing = input.trustedId ? known.find((record) => record.id === input.trustedId)
+    : known.find((record) => registrationSourceKey(record.source) === sourceKey);
+  if (existing && registrationSourceKey(existing.source) !== sourceKey) {
+    throw new Error(`Marketplace source changed: ${existing.id}`);
+  }
+  if (!input.trustedId && !input.expectedId && input.source.source !== "settings" && existing &&
+      pluginMarketplaceSourceKey(existing.source) === pluginMarketplaceSourceKey(input.source) &&
+      loadMarketplaceManifestSync(input.storageRoot, existing.id)) {
+    return existing;
+  }
+  const operationScope = createMarketplaceOperationSignalScope(input.trustedId ??
+    (recommendedPluginMarketplace(input.source)?.key === "claude" ? CLAUDE_OFFICIAL_MARKETPLACE : undefined), input.signal);
   const operationSignal = operationScope.signal;
   let loaded: LoadMarketplaceResult | undefined;
   let knownMarketplaceActivation: KnownMarketplaceActivation | undefined;
@@ -444,34 +483,20 @@ export async function addMarketplace(input: {
       signal: operationSignal,
     });
     throwIfPluginOperationAborted(operationSignal);
-    if (isOfficialMarketplaceId(loaded.manifest.name) && loaded.manifest.name !== input.trustedId) {
-      // OpenZWork(OZ-C014): 保留拒绝行为，界面通过业务码选择提示。
-      throw Object.assign(
-        new Error(`Cannot add a marketplace named "${loaded.manifest.name}": that id is reserved for the official marketplace.`),
-        { code: ZCODE_PLUGIN_MARKETPLACE_RESERVED_ID_ERROR_CODE },
-      );
+    const expectedName = input.expectedId ?? (existing ? existing.manifestName ?? existing.id : input.trustedId);
+    if (expectedName && loaded.manifest.name !== expectedName) {
+      throw new Error(`Marketplace declaration id mismatch: expected ${expectedName}, received ${loaded.manifest.name}`);
     }
-    if (input.expectedId && loaded.manifest.name !== input.expectedId) {
-      throw new Error(
-        `Marketplace declaration id mismatch: expected ${input.expectedId}, received ${loaded.manifest.name}`,
-      );
-    }
-    if (
-      input.trustedId === ZCODE_OFFICIAL_PLUGIN_MARKETPLACE &&
-      loaded.manifest.name !== ZCODE_OFFICIAL_PLUGIN_MARKETPLACE
-    ) {
-      throw new Error(
-        `Official marketplace source must provide ${ZCODE_OFFICIAL_PLUGIN_MARKETPLACE}, received ${loaded.manifest.name}`,
-      );
-    }
+    // OpenZWork(OZ-C014)：使用来源绑定的本地 ID 写缓存，清单自报名称只用于校验和显示。
+    const marketplaceId = input.trustedId ?? existing?.id ?? localMarketplaceId(input.storageRoot, input.source, loaded.manifest.name);
     const iconSources = iconSourcesPromise ? await iconSourcesPromise : new Map<string, string>();
     const enrichedRaw =
-      loaded.manifest.name === CLAUDE_OFFICIAL_MARKETPLACE
+      marketplaceId === CLAUDE_OFFICIAL_MARKETPLACE
         ? applyClaudePluginIcons(loaded.manifest.raw, iconSources)
         : loaded.manifest.raw;
     const enrichedManifest = parseRequiredMarketplaceManifest(enrichedRaw);
     const persistedManifest =
-      loaded.manifest.name === ZCODE_OFFICIAL_PLUGIN_MARKETPLACE
+      marketplaceId === ZCODE_OFFICIAL_PLUGIN_MARKETPLACE
         ? parseRequiredMarketplaceManifest(
             await writeCdnOfficialMarketplacePartition({
               manifest: loaded.manifest.raw,
@@ -481,18 +506,18 @@ export async function addMarketplace(input: {
         : enrichedManifest;
     // 修复原因：旧流程先删 marketplace target 再复制 source，刷新失败会丢失最后成功快照。
     // source tree 与规范 manifest 在同一 staging 目录准备完毕后一次 rename 激活。
-    if (loaded.sourceRoot) {
+    if (loaded.sourceRoot && !localCatalogRootContainingStorage(input.source, input.storageRoot)) {
       marketplaceActivation = await stageMarketplaceDirectoryPlugins(
         loaded.sourceRoot,
         input.storageRoot,
-        loaded.manifest.name,
+        marketplaceId,
         persistedManifest.raw,
         operationSignal,
       );
-    } else if (loaded.manifest.name !== ZCODE_OFFICIAL_PLUGIN_MARKETPLACE) {
+    } else if (marketplaceId !== ZCODE_OFFICIAL_PLUGIN_MARKETPLACE) {
       marketplaceActivation = await stageMarketplaceManifest(
         input.storageRoot,
-        loaded.manifest.name,
+        marketplaceId,
         enrichedRaw,
         operationSignal,
       );
@@ -500,7 +525,8 @@ export async function addMarketplace(input: {
     throwIfPluginOperationAborted(operationSignal);
     const now = new Date().toISOString();
     const record: KnownMarketplaceRecord = {
-      id: loaded.manifest.name,
+      id: marketplaceId,
+      ...(marketplaceId !== loaded.manifest.name ? { manifestName: loaded.manifest.name } : {}),
       source: input.source,
       name: loaded.manifest.name,
       ...(loaded.manifest.description ? { description: loaded.manifest.description } : {}),
@@ -688,7 +714,6 @@ export async function updateMarketplace(input: {
   signal?: AbortSignal;
   storageRoot: string;
 }): Promise<KnownMarketplaceRecord[]> {
-  await ensureDefaultPluginMarketplaces(input.storageRoot);
   const known = loadKnownMarketplacesSync(input.storageRoot);
   const selected = input.marketplace
     ? known.filter((record) => record.id === input.marketplace)
@@ -729,17 +754,32 @@ export async function updateMarketplace(input: {
 export async function removeMarketplace(input: {
   marketplace: string;
   storageRoot: string;
+  declaredSource?: MarketplaceSource;
 }): Promise<void> {
-  const known = loadKnownMarketplacesSync(input.storageRoot).filter(
-    (record) => record.id !== input.marketplace,
+  if (!MARKETPLACE_NAME_PATTERN.test(input.marketplace)) {
+    throw new Error(`Invalid marketplace ID: ${input.marketplace}`);
+  }
+  const records = loadKnownMarketplacesSync(input.storageRoot);
+  if (!input.declaredSource && !records.some((record) => record.id === input.marketplace) &&
+      !isMarketplaceSourceRemoved(input.storageRoot, input.marketplace)) return;
+  await writeKnownMarketplaces(
+    input.storageRoot,
+    records.filter((record) => record.id !== input.marketplace),
+    input.declaredSource ? [input.marketplace, registrationSourceKey(input.declaredSource)] : undefined,
   );
-  await writeKnownMarketplaces(input.storageRoot, known);
+  // 内置缓存由 seed 管理。外部目录可以从登记中移除，安装和配置仍保存在各自的目录。
+  if (input.marketplace === ZCODE_OFFICIAL_PLUGIN_MARKETPLACE) {
+    await removeCdnOfficialMarketplacePartition(input.storageRoot);
+  } else {
+    await rm(dirname(getMarketplaceManifestPath(input.storageRoot, input.marketplace)), { recursive: true, force: true });
+  }
 }
 
 export function loadMarketplaceManifestSync(
   storageRoot: string,
   marketplace: string,
 ): PluginMarketplaceManifest | null {
+  if (marketplace !== ZCODE_OFFICIAL_PLUGIN_MARKETPLACE && isMarketplaceSourceRemoved(storageRoot, marketplace)) return null;
   const manifestPath = getMarketplaceManifestPath(storageRoot, marketplace);
   // 崩溃残留先恢复；若 writer 仍活跃，则在权威 known state 落盘前读 backup，
   // 落盘后读新 target，避免 overview 看见跨代 manifest/summary。
@@ -1309,7 +1349,7 @@ function resolveDependencyClosure(input: {
     if (!entry) throw new Error(`Dependency not found: ${pluginId} required by ${requiredBy}`);
     visiting.push(pluginId);
     for (const dependency of entry.dependencies ?? []) {
-      walk(qualifyDependency(dependency, marketplace), pluginId);
+      walk(qualifyDependency(dependency, marketplace, manifest.name), pluginId);
     }
     visiting.pop();
     visited.add(pluginId);
@@ -1413,8 +1453,9 @@ async function resolvePluginSourceRoot(input: {
 }): Promise<ResolvedPluginSourceRoot> {
   throwIfPluginOperationAborted(input.signal);
   const source = input.entry.source;
-  const marketplaceDir =
-    input.sourceRoot ?? dirname(getMarketplaceManifestPath(input.storageRoot, input.marketplace));
+  const registered = loadKnownMarketplacesSync(input.storageRoot).find((market) => market.id === input.marketplace);
+  const marketplaceDir = input.sourceRoot ?? localCatalogRootContainingStorage(registered?.source, input.storageRoot)
+    ?? dirname(getMarketplaceManifestPath(input.storageRoot, input.marketplace));
   const manifest =
     input.manifest ?? loadMarketplaceManifestSync(input.storageRoot, input.marketplace);
   const pluginBaseDir = resolveMarketplacePluginBaseDir(marketplaceDir, manifest);
@@ -1424,6 +1465,9 @@ async function resolvePluginSourceRoot(input: {
   // "Unsupported or missing plugin source: filesystem"，导致市场详情页对内置插件枚举不出组件。
   // 这类插件已落盘在 cachePath（缺失时按 cache/<marketplace>/<name>/<version> 兜底），直接定位即可。
   if (source === "filesystem" || source === "sea") {
+    if (input.marketplace !== ZCODE_OFFICIAL_PLUGIN_MARKETPLACE) {
+      throw new Error(`Bundled plugin source is unavailable in marketplace: ${input.marketplace}`);
+    }
     const cachePath = input.entry.cachePath;
     if (cachePath && directoryExists(cachePath)) return { path: cachePath };
     const computed = getPluginCacheDir(
@@ -1652,6 +1696,14 @@ function normalizeGitUrl(value: string): string {
     return `https://github.com/${value}.git`;
   }
   return value;
+}
+
+/** OW-P063：本地清单位于 Host 存储的上级目录时，目录快照只包含清单，安装按用户选择的原目录解析。 */
+function localCatalogRootContainingStorage(source: MarketplaceSource | undefined, storageRoot: string): string | undefined {
+  if (!source || (source.source !== "directory" && source.source !== "file")) return undefined;
+  const root = source.source === "directory" ? source.path : dirname(source.path);
+  const path = relative(root, storageRoot);
+  return !isAbsolute(path) && path !== ".." && !path.startsWith(`..${sep}`) ? root : undefined;
 }
 
 function resolveMarketplacePluginBaseDir(
@@ -2029,7 +2081,8 @@ async function upsertKnownMarketplace(
   storageRoot: string,
   record: KnownMarketplaceRecord,
 ): Promise<KnownMarketplaceActivation> {
-  const known = loadKnownMarketplacesSync(storageRoot);
+  const { records: known, bindings } = readMarketplaceRegistry(storageRoot);
+  const previousBinding = bindings.get(record.id) ?? null;
   const index = known.findIndex((item) => item.id === record.id);
   const previous = index >= 0 ? known[index] : undefined;
   if (index >= 0) {
@@ -2071,7 +2124,7 @@ async function upsertKnownMarketplace(
       } else {
         current.splice(currentIndex, 1);
       }
-      await writeKnownMarketplaces(storageRoot, current);
+      await writeKnownMarketplaces(storageRoot, current, [record.id, previousBinding]);
       settled = true;
     },
   };
@@ -2092,23 +2145,22 @@ async function persistMarketplaceRefreshFailure(
 async function writeKnownMarketplaces(
   storageRoot: string,
   marketplaces: KnownMarketplaceRecord[],
+  bindingOverride?: [id: string, source: string | null],
 ): Promise<void> {
+  const { records, bindings } = readMarketplaceRegistry(storageRoot);
+  for (const record of [...records, ...marketplaces]) {
+    bindings.set(record.id, registrationSourceKey(record.source));
+  }
+  if (bindingOverride) {
+    const [id, source] = bindingOverride;
+    if (source === null) bindings.delete(id);
+    else bindings.set(id, source);
+  }
   await writeJsonFile(join(storageRoot, KNOWN_MARKETPLACES_FILE), {
     version: 1,
     marketplaces,
+    sourceBindings: Object.fromEntries(bindings),
   });
-}
-
-function defaultMarketplaceSourceFromString(source: string): MarketplaceSource {
-  const trimmed = source.trim();
-  if (/^[^/]+\/[^/]+(?:[#@].+)?$/u.test(trimmed) && !trimmed.includes(":")) {
-    const { ref, url } = splitGitHubShorthand(trimmed);
-    return ref ? { source: "github", repo: url, ref } : { source: "github", repo: url };
-  }
-  if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-    return { source: "url", url: trimmed };
-  }
-  return { source: "url", url: trimmed };
 }
 
 export function normalizeInstalledPluginsState(value: unknown): InstalledPluginsState {
@@ -2754,7 +2806,7 @@ function resolveDependencyClosureFromManifest(input: {
 
     visiting.push(pluginId);
     for (const dependency of entry.dependencies ?? []) {
-      walk(qualifyDependency(dependency, marketplace), pluginId);
+      walk(qualifyDependency(dependency, marketplace, manifest.name), pluginId);
     }
     visiting.pop();
     visited.add(pluginId);
@@ -2929,7 +2981,10 @@ function parsePluginId(pluginId: string): { marketplace: string; name: string } 
   };
 }
 
-function qualifyDependency(dependency: string, marketplace: string): string {
+function qualifyDependency(dependency: string, marketplace: string, manifestName: string): string {
+  if (marketplace !== manifestName && dependency.endsWith(`@${manifestName}`)) {
+    return `${dependency.slice(0, dependency.lastIndexOf("@"))}@${marketplace}`;
+  }
   return dependency.includes("@") ? dependency : `${dependency}@${marketplace}`;
 }
 

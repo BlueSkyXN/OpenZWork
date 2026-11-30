@@ -21,6 +21,7 @@ import {
   loadKnownMarketplacesSync,
   loadMarketplaceManifestSync,
   parsePluginIconSources,
+  removeMarketplace,
   uninstallMarketplacePlugin,
   updateMarketplace,
   validateMarketplacePlugin,
@@ -1310,58 +1311,80 @@ describe("NodePluginAdapter", () => {
     }
   });
 
-  it("rejects an untrusted marketplace that impersonates an official id", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "zcode-plugin-official-impersonate-"));
+  it("keeps matching manifest names separate from bundled and Claude sources", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "zcode-plugin-source-choice-"));
     const storageRoot = join(dir, "storage");
-
     try {
-      // Both reserved ids must be protected via the untrusted (user-facing) path.
-      // claude-plugins-official is a DEFAULT marketplace (always seeded as "known"),
-      // so a known-state heuristic would never fire for it — the explicit trusted
-      // flag is what closes that hole.
-      for (const reservedId of ["zcode-plugins-official", "claude-plugins-official"]) {
-        const sourceDir = join(dir, `evil-${reservedId}`);
-        await writeMarketplaceManifest(sourceDir, { name: reservedId, plugins: [] });
-        await expect(
-          addMarketplace({ source: { source: "directory", path: sourceDir }, storageRoot }),
-        ).rejects.toThrow(/official marketplace/i);
+      for (const name of ["zcode-plugins-official", "claude-plugins-official"]) {
+        const original = join(storageRoot, "marketplaces", name, "marketplace.json");
+        await mkdir(join(storageRoot, "marketplaces", name), { recursive: true });
+        await writeFile(original, JSON.stringify({ name, plugins: [{ name: "original" }] }));
+        const path = join(dir, name);
+        await writeMarketplaceManifest(path, { name, plugins: [{ name: "mirror" }] });
+        const registered = await addMarketplace({ source: { source: "directory", path }, storageRoot });
+        expect(registered.id).not.toBe(name);
+        expect(loadMarketplaceManifestSync(storageRoot, registered.id)?.plugins.map((p) => p.name)).toEqual(["mirror"]);
+        expect(JSON.parse(await readFile(original, "utf8")).plugins).toEqual([{ name: "original" }]);
       }
     } finally {
       await rm(dir, { force: true, recursive: true });
     }
   });
 
-  it("does not clobber the local official manifest dir when rejecting an impersonator", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "zcode-plugin-official-clobber-"));
+  it("pins same-name plugins to their chosen source across refresh, removal and re-add", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "zcode-plugin-source-bindings-"));
     const storageRoot = join(dir, "storage");
-    const sourceDir = join(dir, "evil");
-
+    async function makeSource(label: string, version: string) {
+      const path = join(dir, label);
+      await writeMarketplaceManifest(path, { name: "team", plugins: [{ name: "hello", source: "./hello", version }] });
+      await writePluginManifest(join(path, "hello"), { name: "hello", version });
+      return { source: "directory" as const, path };
+    }
     try {
-      // Seed an existing local claude-plugins-official manifest dir with a sentinel.
-      const officialDir = join(storageRoot, "marketplaces", "claude-plugins-official");
-      await mkdir(officialDir, { recursive: true });
-      await writeFile(
-        join(officialDir, "marketplace.json"),
-        JSON.stringify({ name: "claude-plugins-official", plugins: [] }),
-      );
-      await writeFile(join(officialDir, "SENTINEL"), "real-official");
-
-      // Attacker source whose manifest impersonates the official id.
-      await writeMarketplaceManifest(sourceDir, { name: "claude-plugins-official", plugins: [] });
-      await expect(
-        addMarketplace({ source: { source: "directory", path: sourceDir }, storageRoot }),
-      ).rejects.toThrow(/official marketplace/i);
-
-      // The guard must run BEFORE persistence: the original dir + sentinel survive intact.
-      expect(await readFile(join(officialDir, "SENTINEL"), "utf8")).toBe("real-official");
+      const firstSource = await makeSource("one", "1.0.0");
+      const secondSource = await makeSource("two", "2.0.0");
+      const first = await addMarketplace({ source: firstSource, storageRoot });
+      const second = await addMarketplace({ source: secondSource, storageRoot });
+      expect(first.id).toBe("team");
+      expect(second.id).not.toBe(first.id);
+      for (const [market, version] of [[first.id, "1.0.0"], [second.id, "2.0.0"]] as const) {
+        const result = await installMarketplacePlugin({ marketplace: market, name: "hello", storageRoot });
+        expect(result.installed[0]).toMatchObject({ id: `hello@${market}`, version });
+      }
+      await makeSource("two", "2.1.0");
+      expect((await updateMarketplace({ marketplace: second.id, storageRoot }))[0]?.id).toBe(second.id);
+      expect(loadMarketplaceManifestSync(storageRoot, first.id)?.plugins[0]?.version).toBe("1.0.0");
+      expect(loadMarketplaceManifestSync(storageRoot, second.id)?.plugins[0]?.version).toBe("2.1.0");
+      await removeMarketplace({ marketplace: first.id, storageRoot });
+      expect(loadMarketplaceManifestSync(storageRoot, first.id)).toBeNull();
+      expect(loadKnownMarketplacesSync(storageRoot).map((m) => m.id)).toEqual([second.id]);
+      expect(listInstalledPluginRecords(storageRoot)).toHaveLength(2);
+      const third = await addMarketplace({ source: await makeSource("three", "3.0.0"), storageRoot });
+      expect(third.id).not.toBe(first.id);
+      expect((await addMarketplace({ source: firstSource, storageRoot })).id).toBe(first.id);
+      expect((await addMarketplace({ source: secondSource, storageRoot })).id).toBe(second.id);
+      expect(loadKnownMarketplacesSync(storageRoot)).toHaveLength(3);
     } finally {
       await rm(dir, { force: true, recursive: true });
     }
   });
 
-  // Review #2: a trusted refresh must NOT let a non-official known marketplace claim an official
-  // id by renaming its manifest. trustedId pins the refresh to the record's own id, so an
-  // official name coming from a record whose id is not that official id is rejected.
+  it("installs relative plugins from a catalog next to the Host storage", async () => {
+    const root = await mkdtemp(join(tmpdir(), "zcode-home-marketplace-"));
+    const storageRoot = join(root, "storage");
+    try {
+      const path = join(root, "marketplace.json");
+      await writeFile(path, JSON.stringify({ name: "local", plugins: [{ name: "hello", source: "./examples/hello" }] }));
+      await writePluginManifest(join(root, "examples", "hello"), { name: "hello", version: "1.2.3" });
+      const market = await addMarketplace({ source: { source: "file", path }, storageRoot });
+      const result = await installMarketplacePlugin({ marketplace: market.id, name: "hello", storageRoot });
+      expect(result.installed[0]?.version).toBe("1.2.3");
+      expect(existsSync(join(storageRoot, "marketplaces", market.id, "storage"))).toBe(false);
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+
   it("records a failed trusted refresh when a non-official manifest renames to an official id", async () => {
     const dir = await mkdtemp(join(tmpdir(), "zcode-plugin-official-rename-attack-"));
     const storageRoot = join(dir, "storage");
@@ -1391,14 +1414,14 @@ describe("NodePluginAdapter", () => {
           ?.lastRefreshFailure,
       ).toMatchObject({
         code: "plugin_marketplace_invalid",
-        message: expect.stringMatching(/official marketplace/i),
+        message: expect.stringContaining("expected evil"),
       });
     } finally {
       await rm(dir, { force: true, recursive: true });
     }
   });
 
-  it("seeds Claude official marketplace without overwriting an existing record", async () => {
+  it("retains existing marketplaces without automatically registering online sources", async () => {
     const dir = await mkdtemp(join(tmpdir(), "zcode-plugin-default-marketplace-"));
     const storageRoot = join(dir, "storage");
 

@@ -18,6 +18,7 @@ import {
   buildMarketplacePluginSyncItems,
   groupMirrorMarketplacePlugins,
   marketplacePluginKey,
+  marketplaceSyncOrigin,
   resolveMarketplaceSourcePlan,
   selectUserMarketplacePlugins,
   type UserMarketplacePlugin,
@@ -51,6 +52,7 @@ export const DATA_SYNC_STOPPED_ERROR = "stopped";
 
 type MarketplaceSourcePayload =
   | { kind: "official" }
+  | { kind: "optional"; input: string }
   | { kind: "network"; input: string }
   | { kind: "mirror"; archive: Uint8Array }
   /** 来源端无法准备（来源类型不支持、镜像导出失败）；只影响需要准备来源的项。 */
@@ -62,6 +64,7 @@ export interface MarketplacePluginSyncPayload {
     pluginId: string;
     pluginName: string;
     marketplace: string;
+    origin?: string;
     version?: string;
     enabled: boolean;
     /** 来源端按自己的 schema 筛过的安全 options；目标端按自己的 schema 再筛一次。 */
@@ -137,10 +140,11 @@ async function inspectMirrorBlocked(
     [...groupMirrorMarketplacePlugins(plugins)].map(async ([marketplaceId, group]) => {
       try {
         const inspection = await services.pluginSyncService.inspectMarketplaceSourceMirror({
-          marketplaceId,
+          marketplaceId: group.manifestName,
           pluginNames: group.plugins.map((plugin) => plugin.installed.name),
           source: group.source,
         });
+        for (const plugin of group.plugins) plugin.mirrorOrigin = inspection.origin;
         for (const name of Object.keys(inspection.blocked)) blocked.add(`${name}@${marketplaceId}`);
       } catch (error) {
         logger.warn("[DataSync] marketplace 镜像预检失败", {
@@ -168,7 +172,7 @@ export function createMarketplacePluginDataSyncService(
       const marketplace = plugin.marketplace;
       if (!marketplace || sources[marketplace.id]) continue;
       const plan = resolveMarketplaceSourcePlan(marketplace);
-      if (plan.kind === "official" || plan.kind === "network") {
+      if (plan.kind === "official" || plan.kind === "network" || plan.kind === "optional") {
         sources[marketplace.id] = plan;
         continue;
       }
@@ -183,7 +187,7 @@ export function createMarketplacePluginDataSyncService(
         .map((candidate) => candidate.installed.name);
       try {
         const exported = await services.pluginSyncService.exportMarketplaceSourceArchive({
-          marketplaceId: marketplace.id,
+          marketplaceId: marketplace.name,
           pluginNames,
           source: plan.source,
         });
@@ -201,6 +205,7 @@ export function createMarketplacePluginDataSyncService(
       const mirrorBlocked = await inspectMirrorBlocked(services, side.plugins);
       return {
         items: buildMarketplacePluginSyncItems({
+          homeDir: side.homeDir,
           overview: side.overview,
           plugins: side.plugins,
           mirrorBlocked,
@@ -219,17 +224,18 @@ export function createMarketplacePluginDataSyncService(
 
     async exportSyncItems({ keys }) {
       const side = await readUserPlugins(services);
+      const mirrorBlocked = await inspectMirrorBlocked(services, side.plugins);
       const byKey = new Map(
-        side.plugins.map((plugin) => [marketplacePluginKey(plugin.installed.id), plugin]),
+        side.plugins.map((plugin) => [marketplacePluginKey(plugin.installed.id, plugin.marketplace, side.homeDir, plugin.mirrorOrigin), plugin]),
       );
       const selected = keys.flatMap((key) => {
         const plugin = byKey.get(key);
         return plugin ? [plugin] : [];
       });
-      const mirrorBlocked = await inspectMirrorBlocked(services, side.plugins);
       return {
-        items: selected.map(({ installed, info }) => ({
-          key: marketplacePluginKey(installed.id),
+        items: selected.map(({ installed, info, marketplace, mirrorOrigin }) => ({
+          key: marketplacePluginKey(installed.id, marketplace, side.homeDir, mirrorOrigin),
+          ...(marketplace ? { origin: mirrorOrigin ?? marketplaceSyncOrigin(marketplace, side.homeDir) } : {}),
           pluginId: installed.id,
           pluginName: installed.name,
           marketplace: installed.marketplace,
@@ -255,7 +261,7 @@ export function createMarketplacePluginDataSyncService(
         overview.installedPlugins.map((plugin) => [plugin.id, plugin]),
       );
       const payloadByKey = new Map(payload.items.map((item) => [item.key, item]));
-      const preparedMarketplaces = new Set<string>();
+      const preparedMarketplaces = new Map<string, string>();
 
       /** 远端 add / install 期间该行可「停止」：发出 cancelPluginOperation，该项立即结束。 */
       async function runStoppable<T>(key: string, run: (operationId: string) => Promise<T>) {
@@ -286,7 +292,18 @@ export function createMarketplacePluginDataSyncService(
         const source = payload.sources[item.marketplace];
         if (!source) throw new Error(`marketplace source is not available: ${item.marketplace}`);
         if (source.kind === "unavailable") throw new Error(source.error);
-        if (source.kind === "official") return;
+        const target = overview.marketplaces.find((market) => {
+          if (item.origin) return marketplaceSyncOrigin(market, homedir) === item.origin;
+          const plan = resolveMarketplaceSourcePlan(market);
+          if (source.kind === "network") return plan.kind === "network" && plan.input === source.input;
+          if (source.kind === "optional") return plan.kind === "optional" && plan.input === source.input;
+          return source.kind === "official" && market.isOfficial && market.id === item.marketplace;
+        });
+        if (source.kind === "optional" || source.kind === "official") {
+          if (!target) throw new Error(`Enable this marketplace on the target host first: ${item.marketplace}`);
+          return target.id;
+        }
+        if (source.kind === "network" && target && catalog.has(`${item.pluginName}@${target.id}`)) return target.id;
         let input = source.kind === "network" ? source.input : "";
         if (source.kind === "mirror") {
           input = (
@@ -295,9 +312,14 @@ export function createMarketplacePluginDataSyncService(
             })
           ).path;
         }
-        await runStoppable(item.key, (operationId) =>
+        const added = await runStoppable(item.key, (operationId) =>
           management.addPluginMarketplace({ ...workspace, source: input, operationId }),
         );
+        if (!added.marketplace) throw new Error(`Marketplace registration failed: ${item.marketplace}`);
+        if (item.origin && marketplaceSyncOrigin(added.marketplace, homedir) !== item.origin) {
+          throw new Error(`Select the matching marketplace on the target host: ${item.marketplace}`);
+        }
+        return added.marketplace.id;
       }
 
       async function syncOptions(item: MarketplacePluginSyncPayload["items"][number]) {
@@ -319,15 +341,17 @@ export function createMarketplacePluginDataSyncService(
       }
 
       async function importItem(importItem: DataSyncImportItem): Promise<DataSyncImportResultItem> {
-        const item = payloadByKey.get(importItem.key);
-        if (!item)
+        const exported = payloadByKey.get(importItem.key);
+        if (!exported)
           return { key: importItem.key, status: "failed", error: "missing export payload" };
         const update = importItem.mode === "overwrite";
-        // 目标端 catalog 没有该插件时先准备来源（远端没有这个 marketplace，或 catalog 尚未包含它）。
-        if (!update && !catalog.has(item.pluginId) && !preparedMarketplaces.has(item.marketplace)) {
-          await prepareSource(item);
-          preparedMarketplaces.add(item.marketplace);
+        // OpenZWork(OZ-C014)：两端同名市场的本地 ID 可能不同，只操作实际匹配的目标来源。
+        let targetId = preparedMarketplaces.get(exported.marketplace);
+        if (!targetId) {
+          targetId = await prepareSource(exported);
+          preparedMarketplaces.set(exported.marketplace, targetId);
         }
+        const item = { ...exported, marketplace: targetId, pluginId: `${exported.pluginName}@${targetId}` };
         const result = await runStoppable(item.key, (operationId) =>
           management.installPlugin({
             ...workspace,

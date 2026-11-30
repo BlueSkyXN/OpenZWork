@@ -301,11 +301,13 @@ nodes:
     kind: capability
     label: Plugin market publisher classification and UI entry points
     aliases:
+      - 多市场来源与同名插件
       - 插件市场
       - 社区插件
       - UI 插件
       - Side Pane 插件市场
     docs:
+      - docs/specs/plugin-marketplace-sources-openzwork.md
       - docs/plugins/plugin-market-interactions-scope.md
       - docs/plugin-management-lifecycle-case-catalog.md
     codeSeeds:
@@ -319,7 +321,10 @@ nodes:
         symbol: useMarketPluginUi
       - file: packages/ui/src/store/pluginManagementStore.ts
         symbol: createPluginManagementStore
+      - file: apps/zcode-cli/packages/adapters/src/plugins/marketplace.ts
+        symbol: addMarketplace
     invariants:
+      - Online sources are opt-in per Host. Installed plugins retain the selected source across removal and re-add.
       - Publisher, use category and validated UI capability are independent; search stays within the selected
         source segment.
       - Installation is user-scoped; project enabled/config overrides and restoring inheritance remain

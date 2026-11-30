@@ -771,6 +771,11 @@ test("[structural, not runtime] WP-08: official product endpoints are absent out
   const officialDomainRe =
     /zcode\.z\.ai|open\.bigmodel\.cn|chat\.z\.ai|api\.z\.ai|cdn-zcode\.z\.ai|bigmodel\.cn|(?:^|[^a-z0-9.-])z\.ai(?:\/|[^a-z0-9.-]|$)|zcode\.ai/;
   const allowedV1Literals = new Map([
+    // OZ-C014：插件市场推荐项只在用户显式添加时连接。
+    [
+      "packages/shared/src/plugin-marketplaces.ts",
+      ['"https://cdn-zcode.z.ai/zcode/official-plugin/marketplace.json"'],
+    ],
     [
       "packages/shared/src/web-remote-relay/contract.ts",
       ['"wss://zcode.z.ai/ws"', '"https://zcode.z.ai/remote/v4"'],

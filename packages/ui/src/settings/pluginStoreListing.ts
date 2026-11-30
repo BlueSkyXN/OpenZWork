@@ -19,6 +19,7 @@ import {
 } from "@zcode/shared";
 import { isExtensionEngineCompatible } from "@zcode/shared/extension-host";
 import { DEFAULT_MARKETPLACE_ID } from "@/settings/recommendedPlugins.js";
+import { distinguishMarketplaceSource } from "@/settings/pluginSourceLabel.js";
 import { pluginSearchMatches } from "@/settings/pluginSearch.js";
 
 export {
@@ -58,6 +59,7 @@ export interface StorePluginItem {
   id: string;
   name: string;
   marketplace: string;
+  sourceLabel?: string;
   installed: boolean;
   /** 已卸载的内置插件（可恢复）：安装按钮走 restoreBuiltin。 */
   restorable: boolean;
@@ -408,6 +410,15 @@ export function buildStoreItems(input: {
       info,
       ...(metaById.get(info.id) ? { installedMeta: metaById.get(info.id) } : {}),
     });
+  }
+  // OZ-C014：搜索和管理视图会把不同来源的同名插件放在一起，安装前显示来源。
+  const counts = new Map<string, number>();
+  for (const item of items.values()) counts.set(item.name, (counts.get(item.name) ?? 0) + 1);
+  const marketById = new Map(input.marketplaces.map((market) => [market.id, market]));
+  for (const item of items.values()) {
+    if (counts.get(item.name) === 1) continue;
+    const market = marketById.get(item.marketplace);
+    item.sourceLabel = market ? distinguishMarketplaceSource(market, input.marketplaces) : item.marketplace;
   }
   return [...items.values()];
 }
