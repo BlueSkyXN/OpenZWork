@@ -1,0 +1,329 @@
+{
+  "version": 1,
+  "caseName": "zbot-bundled-openzwork",
+  "spec": "./test/e2e/plugins/extensions/zbot-bundled-openzwork.test.ts",
+  "fixtures": [
+    {
+      "id": "zbot-title",
+      "description": "测试任务标题",
+      "metadata": {
+        "kind": "common",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "标题不属于委托断言。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["Generate a concise title", "E2E_ZBOT_"]
+      },
+      "response": {
+        "statusCode": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"id\":\"msg_zbot_title\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"deepseek-v4-flash\",\"content\":[{\"type\":\"text\",\"text\":\"{\\\"title\\\":\\\"Zbot example\\\"}\"}],\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":10,\"output_tokens\":7}}"
+      }
+    },
+    {
+      "id": "zbot-project",
+      "description": "Zbot project",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "lastUserMessageIncludes": ["E2E_ZBOT_DELEGATE"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "ListProjects",
+          "id": "toolu_sct15_zbot_projects",
+          "input": {
+            "query": "OpenZWorkProject"
+          }
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-create",
+      "description": "Zbot create",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "bodyIncludes": ["E2E_ZBOT_DELEGATE", "toolu_sct15_zbot_projects"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "CreateSession",
+          "id": "toolu_sct15_zbot_create",
+          "input": {
+            "project": "{{appControlResult:toolu_sct15_zbot_projects.projects.0.project}}",
+            "prompt": "E2E_ZBOT_TARGET"
+          }
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-target",
+      "description": "Zbot target",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "lastUserMessageIncludes": ["E2E_ZBOT_TARGET"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "ZBOT_TARGET_FINISHED"
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-ack",
+      "description": "Zbot ack",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "bodyIncludes": ["E2E_ZBOT_DELEGATE", "toolu_sct15_zbot_create"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "ZBOT_ASSIGNED"
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-follow",
+      "description": "Zbot follow",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "lastUserMessageIncludes": ["E2E_ZBOT_FOLLOW"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "SendToSession",
+          "id": "toolu_sct15_zbot_send",
+          "input": {
+            "sessionId": "{{appControlResult:toolu_sct15_zbot_create.session.sessionId}}",
+            "prompt": "E2E_ZBOT_SECOND_TASK"
+          }
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-second",
+      "description": "Zbot second",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "lastUserMessageIncludes": ["E2E_ZBOT_SECOND_TASK"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "ZBOT_SECOND_FINISHED"
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-follow-ack",
+      "description": "Zbot follow-ack",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "bodyIncludes": ["E2E_ZBOT_FOLLOW", "toolu_sct15_zbot_send"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "ZBOT_FOLLOWED"
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-report",
+      "description": "合并的操作进展生成一条助理汇报",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["[Zbot operation update v1]"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "ZBOT_PROGRESS_REPORTED"
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-read-history",
+      "description": "Zbot read-history",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "lastUserMessageIncludes": ["E2E_ZBOT_LOOKUP"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "ReadSession",
+          "id": "toolu_sct15_zbot_history",
+          "input": {
+            "sessionId": "{{appControlResult:toolu_sct15_zbot_create.session.sessionId}}",
+            "view": "messages"
+          }
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-history-source",
+      "description": "Zbot history-source",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "bodyIncludes": ["E2E_ZBOT_LOOKUP", "toolu_sct15_zbot_history", "ZBOT_SECOND_FINISHED"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "ZBOT_HISTORY_SOURCE_VERIFIED"
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-web-hook",
+      "description": "Zbot web-hook",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "lastUserMessageIncludes": ["E2E_ZBOT_HOOK"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "WebFetch",
+          "id": "toolu_zbot_web",
+          "input": {
+            "url": "http://127.0.0.1:9/",
+            "prompt": "检查本项目的工具范围"
+          }
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-web-denied",
+      "description": "Zbot web-denied",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "bodyIncludes": ["E2E_ZBOT_HOOK", "toolu_zbot_web", "Zbot 在获准的项目会话中交办联网任务"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "ZBOT_WORKSPACE_HOOK_VERIFIED"
+        }
+      },
+      "maxMatches": 1
+    }
+  ]
+}

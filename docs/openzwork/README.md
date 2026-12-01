@@ -73,6 +73,7 @@
 | OZ-F012 | CI 与桌面验证工程        | Core/Extended 编排、报告校验、桌面 runner 与已有回放材料。                     | [CI 规范](ci/ci-job-orchestration.md)                          |
 | OZ-F013 | 本地内存诊断与采样节拍   | 保留本地内存诊断与 60s 采样节拍，落盘根改为 `.openzwork/cli`，裁剪官方上传链。 | [整合说明](upstream/v3.18.1-integration.md)                    |
 | OZ-F014 | 多机配置包               | 桌面手动迁移七类用户配置，预览后按项导入。                                     | [规格](../specs/config-package-openzwork.md)                   |
+| OZ-F015 | Zbot 个人工作助理 | 随包扩展，跨项目交办、按操作跟进与本人飞书私聊。 | [规格](../specs/zbot-openzwork.md) · [验收](../testing/zbot-e2e-openzwork.md) |
 
 ### 上游已删除、OpenZWork 保留
 

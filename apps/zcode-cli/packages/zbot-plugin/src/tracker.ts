@@ -1,0 +1,226 @@
+import { randomUUID } from "node:crypto";
+import type { ExtensionContext } from "@zcode-dev/plugin-api";
+import type { SessionRow } from "@zcode-dev/plugin-api/sessions";
+import { REPORT_MARKER, type AssistantState, type WorkItem, type WorkStatus } from "./contract.js";
+import {
+  isClosed,
+  operationKey,
+  readDispatch,
+  shouldAnnounce,
+  updateOperation,
+} from "./operations.js";
+
+type TrackerPorts = {
+  save(): Promise<void>;
+  changed(): void;
+  enabled(): boolean;
+  autoReport(): boolean;
+  notify(item: WorkItem): Promise<void>;
+  error(error: unknown): void;
+};
+const REPORT_DELAY_MS = 60_000;
+const RECHECK_MS = 30_000;
+
+/** 列表只唤醒查询。委托状态按发起操作的 commandId 从目标 owner 对账。 */
+export class OperationTracker {
+  private checking = false;
+  private again = false;
+  private closed = false;
+  private reportTimer?: ReturnType<typeof setTimeout>;
+  private retryTimer?: ReturnType<typeof setTimeout>;
+  private sending = false;
+  constructor(
+    private ctx: ExtensionContext,
+    private state: AssistantState,
+    private ports: TrackerPorts,
+  ) {}
+  dispose() {
+    this.closed = true;
+    clearTimeout(this.retryTimer);
+    clearTimeout(this.reportTimer);
+  }
+  private active() {
+    return !this.closed && this.ports.enabled();
+  }
+  ingest(rows: readonly SessionRow[], brain: string, automaticTurns: ReadonlySet<string>): boolean {
+    let changed = false;
+    for (const row of rows) {
+      if (automaticTurns.has(row.turnId)) continue;
+      const parsed = readDispatch(row, brain);
+      if (!parsed) continue;
+      const prior = this.state.items.find(
+        (i) => i.key === parsed.key || i.callId === parsed.callId,
+      );
+      if (!prior) {
+        this.state.items.push(parsed);
+        changed = true;
+      } else if (
+        !prior.operation &&
+        (parsed.operation || (parsed.status === "rejected" && prior.status !== "rejected"))
+      ) {
+        Object.assign(prior, parsed);
+        changed = true;
+      } else if (prior.rowId === undefined) {
+        prior.rowId = row.rowId;
+        changed = true;
+      }
+    }
+    return changed;
+  }
+  refresh() {
+    if (!this.active()) return;
+    if (this.checking) {
+      this.again = true;
+      return;
+    }
+    clearTimeout(this.retryTimer);
+    void this.check().catch(this.ports.error);
+  }
+  private async check() {
+    this.checking = true;
+    try {
+      do {
+        this.again = false;
+        const pending = this.state.items.filter((item) => item.operation && !isClosed(item.status));
+        // API 同时容许每插件四个 wait，分别查操作，个别离线目标不会拖停其他查询。
+        for (let i = 0; i < pending.length && this.active(); i += 3) {
+          await Promise.all(pending.slice(i, i + 3).map((item) => this.observe(item)));
+        }
+      } while (this.again && this.active());
+    } finally {
+      this.checking = false;
+      if (this.active() && this.state.items.some((i) => i.operation && !isClosed(i.status))) {
+        this.retryTimer = setTimeout(() => this.refresh(), RECHECK_MS);
+        this.retryTimer.unref?.();
+      }
+      this.scheduleReport();
+    }
+  }
+  private async observe(item: WorkItem) {
+    const op = item.operation!;
+    let status: WorkStatus | "idle" = "unknown";
+    let attentionId: string | undefined;
+    try {
+      const result = await this.ctx.sessions.waitSessions({
+        operations: [op],
+        mode: "all",
+        timeoutMs: 0,
+      });
+      const observation = result.operations.find(
+        (s) => s.operation.commandId === op.commandId && s.operation.sessionId === op.sessionId,
+      );
+      if (observation) {
+        status = observation.status;
+        if (status === "needs_attention") {
+          // 同一操作可连续请求两次审批。目标行只用于区分提醒，终态仍来自 wait。
+          try {
+            const page = await this.ctx.sessions.readRows({
+              sessionId: op.sessionId,
+              limit: 200,
+            });
+            const header = page.rows.find(
+              (r) => r.kind === "turnHeader" && r.sourceCommandId === op.commandId,
+            );
+            const approval =
+              header &&
+              page.rows.findLast(
+                (r) =>
+                  r.turnId === header.turnId && r.kind === "toolCall" && r.approvalInteractionId,
+              );
+            if (approval?.kind === "toolCall") attentionId = approval.approvalInteractionId;
+          } catch {
+            /* 离开页窗口时仍展示 owner 的待处理状态。 */
+          }
+        }
+      }
+    } catch (error) {
+      this.ports.error(error);
+    }
+    if (
+      !this.active() ||
+      !this.state.items.includes(item) ||
+      !updateOperation(item, status, attentionId)
+    )
+      return;
+    const event = {
+      key: operationKey(op),
+      sessionId: op.sessionId,
+      commandId: op.commandId,
+      status: item.status,
+      sequence: item.sequence,
+    };
+    if (shouldAnnounce(item.status) && this.ports.autoReport()) this.state.events.push(event);
+    await this.ports.save();
+    if (!this.active()) return;
+    this.ports.changed();
+    if (shouldAnnounce(item.status)) await this.ports.notify(item).catch(this.ports.error);
+  }
+  settingsChanged() {
+    if (!this.ports.autoReport()) {
+      clearTimeout(this.reportTimer);
+      this.reportTimer = undefined;
+      this.state.events = [];
+      this.state.reporting = null;
+      void this.ports.save().catch(this.ports.error);
+    } else this.scheduleReport();
+  }
+  scheduleReport() {
+    if (
+      !this.active() ||
+      !this.ports.autoReport() ||
+      this.sending ||
+      this.reportTimer ||
+      (!this.state.events.length && !this.state.reporting)
+    )
+      return;
+    this.reportTimer = setTimeout(() => {
+      this.reportTimer = undefined;
+      void this.flushReport().catch(this.ports.error);
+    }, REPORT_DELAY_MS);
+    this.reportTimer.unref?.();
+  }
+  async flushReport() {
+    const brain = this.state.brainId;
+    if (this.sending || !this.active() || !brain || !this.ports.autoReport()) return;
+    this.sending = true;
+    try {
+      if (!this.state.reporting && this.state.events.length) {
+        this.state.reporting = {
+          requestId: randomUUID(),
+          brainId: brain,
+          events: this.state.events.splice(0, 20),
+        };
+      }
+      const report = this.state.reporting;
+      if (!report || report.brainId !== brain) return;
+      await this.ports.save();
+      if (!this.active() || !this.ports.autoReport() || this.state.reporting !== report) return;
+      const prompt =
+        REPORT_MARKER +
+        "\n请用用户的语言汇报以下委托的进展，附原任务链接。需要核对结论时可读取原任务。\n" +
+        JSON.stringify(
+          report.events.map(({ sessionId, commandId, status, sequence }) => ({
+            sessionId,
+            commandId,
+            status,
+            sequence,
+          })),
+        );
+      const result = await this.ctx.sessions.sendToSession({
+        sessionId: brain,
+        prompt,
+        requestId: report.requestId,
+      });
+      if (!this.active() || this.state.reporting !== report) return;
+      if (result.admission === "unknown") return;
+      if (result.admission === "accepted") this.state.autoCommands.push(result.operation.commandId);
+      else this.ports.error(new Error("Progress report was rejected"));
+      this.state.reporting = null;
+      await this.ports.save();
+      this.ports.changed();
+    } finally {
+      this.sending = false;
+      this.scheduleReport();
+    }
+  }
+}

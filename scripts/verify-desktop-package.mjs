@@ -86,6 +86,7 @@ export const REQUIRED_BUNDLED_PLUGIN_PACKAGES = [
   "spreadsheets-plugin",
   "visualize-plugin",
   "zcode-guide-plugin",
+  "zbot-plugin",
 ];
 
 /**
@@ -95,6 +96,7 @@ export const REQUIRED_BUNDLED_PLUGIN_PACKAGES = [
  * 资产——2026-11-16 对已验收包实测：包内无 dist/，属设计而非缺件。
  */
 export const REQUIRED_PLUGIN_ENTRY_POINTS = {
+  "zbot-plugin": "./dist/extension.js", // OpenZWork(OZ-F015)
   "android-emulator-plugin": "./dist/mcp/server.js",
   "ios-simulator-plugin": "./dist/mcp/server.js",
   "node-repl-host": "./dist/mcp/server.js",

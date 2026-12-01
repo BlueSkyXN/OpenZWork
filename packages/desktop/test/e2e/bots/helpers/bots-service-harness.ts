@@ -34,6 +34,9 @@ export async function readBotSyntheticFixture(filename: string): Promise<BotSynt
 
 export interface BotsServiceHarnessOptions {
   config: BotsConfigFile;
+  // OpenZWork(OZ-F015)：用真实任务列表和隔离目录验证私聊选择、派送与换绑。
+  projectService?: Parameters<typeof createBotsService>[0]["projectService"];
+  resolveZbotDataDirectory?: Parameters<typeof createBotsService>[0]["resolveZbotDataDirectory"];
   state?: BotsStateFile;
   modelSelectionService?: Pick<IModelSelectionService, "getView">;
   fetch?: typeof fetch;
@@ -185,6 +188,8 @@ export function createBotsServiceHarness(options: BotsServiceHarnessOptions): Bo
 
   const service = createBotsService({
     ...createBotProjectFixture(options.projectWorkspaces),
+    ...(options.projectService ? { projectService: options.projectService } : {}),
+    resolveZbotDataDirectory: options.resolveZbotDataDirectory,
     credentialService: {
       load: async () => "app-secret-e2e",
       save: async () => undefined,

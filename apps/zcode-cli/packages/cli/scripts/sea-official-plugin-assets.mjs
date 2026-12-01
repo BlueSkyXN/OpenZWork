@@ -247,6 +247,17 @@ export const officialSeaPlugins = [
     rootPath: join("packages", "design-plugin"),
     version: "0.8.0",
   },
+  // OpenZWork(OZ-F015)：同时交付运行入口、视图和岗位指令。
+  {
+    marketplace: "zcode-plugins-official",
+    name: "zbot",
+    packageName: "@openzwork/zbot-plugin",
+    version: "0.1.0",
+    rootPath: join("packages", "zbot-plugin"),
+    requiresRuntime: true,
+    requiredRuntimePaths: ["dist/extension.js", "dist/view.html"],
+    requiredSeedPaths: ["templates/AGENTS.md", "hooks/hooks.json", "hooks/workspace-web.mjs"],
+  },
   // OpenZWork(OZ-D005, OZ-D006): zcode-site 与 computer-use 已裁剪，不打入 SEA 资源清单。
   // superpowers 已从内置插件下线，改走 UI 推荐区按需安装；这里不再打入 SEA 资源清单。
 ];

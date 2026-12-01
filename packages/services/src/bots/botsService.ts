@@ -27,6 +27,7 @@ import { Buffer } from "node:buffer";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { checkZbotPrivateMirror, isZbotWorkspace, type ZbotDataDirectory } from "./zbot-private-mirror/index.js"; // OpenZWork(OZ-F015)
 import type { IDisposable } from "@zcode/rpc";
 import { completeNewModelSelection } from "@zcode/provider";
 import {
@@ -317,6 +318,7 @@ function validateBotConfig(config: BotsConfigFile, candidate: BotConfig): void {
 }
 
 interface BotsServiceDeps {
+  resolveZbotDataDirectory?: ZbotDataDirectory; // OpenZWork(OZ-F015)：核对随包助理的真实数据目录。
   credentialService: ICredentialService;
   zcodeTaskService: IZCodeTaskService;
   projectService: Pick<IProjectService, "readProjects" | "readTree" | "prepareSession">;
@@ -5002,6 +5004,9 @@ export function createBotsService(
     if (!context.activeTaskId) {
       return;
     }
+    // OpenZWork(OZ-F015)：每个新订阅（包括恢复与换绑）都须属于桌面确认的接收人。
+    const privateAssistant = isZbotWorkspace(context.workspacePath);
+    if (privateAssistant && await checkZbotPrivateMirror(context, bot, actor, deps.resolveZbotDataDirectory) !== "allowed") return;
     for (const [inputId, input] of Object.entries(context.group?.inputs ?? {})) {
       if (
         input.taskId !== context.activeTaskId ||
@@ -5044,6 +5049,12 @@ export function createBotsService(
     let privateDeliveryFailed = false;
     let privateCardDeliveryUnknown = false;
     const isPrivateAuthorized = async (): Promise<boolean> => {
+      // OpenZWork(OZ-F015)：排队发送时重新核对收件人和应用，旧订阅不能沿用已经失效的凭据。
+      if (privateAssistant) {
+        const current = findBot(await repo.readConfig(), bot.id);
+        if (!current || current.credentialRef !== bot.credentialRef ||
+          await checkZbotPrivateMirror(context, current, actor, deps.resolveZbotDataDirectory) !== "allowed") return false;
+      }
       if (!persistentPrivate) {
         if (context.group) return true;
         const currentBot = findBot(await repo.readConfig(), bot.id);
@@ -6491,6 +6502,13 @@ export function createBotsService(
           ),
         ],
       };
+    }
+    // OpenZWork(OZ-F015)：只有选任务时能申请桌面配对，未经核准的绑定不能输入或操作原会话。
+    if (isZbotWorkspace(context.workspacePath) && !["task", "workspace", "help"].includes(requestedCommand)) {
+      const verdict = await checkZbotPrivateMirror(context, bot, message.actor, deps.resolveZbotDataDirectory);
+      if (verdict !== "allowed") {
+        return { ok: false, reply: [createOutbound(message.actor, msg(locale, verdict === "confirm" ? "zbotPrivatePair" : "zbotPrivateUnavailable"))] };
+      }
     }
     const remoteDisconnectedReply = await blockDisconnectedRemoteWorkspace({
       message,
@@ -8028,14 +8046,15 @@ export function createBotsService(
     const selection: SelectionPrompt = {
       id: `task-${Date.now()}`,
       title: msg(auth.locale, "taskSelectTitle", {
-        task: activeTask ? `${activeTask.title} (${activeTask.taskId})` : "draft",
+        task: activeTask ? `${isZbotWorkspace(auth.context.workspacePath) ? "Zbot" : activeTask.title} (${activeTask.taskId})` : "draft",
       }),
       currentId: auth.context.activeTaskId ?? undefined,
       action: "task.set",
       options: taskEntries.map((entry) => ({
         id: entry.task.taskId,
-        label: entry.task.title,
-        description: taskStatus(entry.task),
+        // OpenZWork(OZ-F015)：确认收件人前仅在选择列表显示助理名。
+        label: isZbotWorkspace(entry.workspacePath) ? "Zbot" : entry.task.title,
+        description: isZbotWorkspace(entry.workspacePath) ? undefined : taskStatus(entry.task),
       })),
     };
     if (taskEntries.length > 0) {
@@ -9567,6 +9586,13 @@ export function createBotsService(
             );
             if (!taskEntry) return [createOutbound(message.actor, msg(auth.locale, "taskMissing"))];
             const { task } = taskEntry;
+            // OpenZWork(OZ-F015)：先核对实际任务目录，获准后才写入绑定并建立订阅。
+            if (isZbotWorkspace(taskEntry.workspacePath) || isZbotWorkspace(auth.context.workspacePath)) {
+              const verdict = taskEntry.workspacePath === auth.context.workspacePath
+                ? await checkZbotPrivateMirror({ ...auth.context, activeTaskId: task.taskId }, auth.bot, message.actor, deps.resolveZbotDataDirectory, true)
+                : "unavailable";
+              if (verdict !== "allowed") return [createOutbound(message.actor, msg(auth.locale, verdict === "confirm" ? "zbotPrivatePair" : "zbotPrivateUnavailable"))];
+            }
             const blockReason =
               auth.context.activeTaskId !== task.taskId
                 ? await getContextTaskBlockReason(auth.context)

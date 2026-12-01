@@ -812,6 +812,15 @@ importers:
 
   apps/zcode-cli/packages/visualize-plugin: {}
 
+  apps/zcode-cli/packages/zbot-plugin:
+    devDependencies:
+      '@zcode-dev/plugin-api':
+        specifier: workspace:*
+        version: link:../../../../packages/plugin-api
+      esbuild:
+        specifier: 0.25.12
+        version: 0.25.12
+
   apps/zcode-cli/packages/zcode-guide-plugin: {}
 
   apps/zcode-cli/tools/prompt-trajectory:

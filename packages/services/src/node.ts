@@ -1417,6 +1417,12 @@ export function createLocalServices(options: {
     .register(
       IBotsService,
       createBotsService({
+        // OpenZWork(OZ-F015)：仅为个人助理私聊解析用户级已启用扩展，兼容自定义存储目录。
+        resolveZbotDataDirectory: async (workspacePath) => {
+          const inventory = await zcodeAgentService.listPlugins({ workspacePath, configScope: "user" });
+          return inventory.plugins.find((plugin) => plugin.id === "zbot@zcode-plugins-official" && plugin.enabled &&
+            plugin.enabledSource !== "workspace" && plugin.packageStatus !== "missing")?.dataPath;
+        },
         repo: botsRepo,
         projectService,
         remoteProjectService,

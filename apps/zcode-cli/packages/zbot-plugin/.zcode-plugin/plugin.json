@@ -1,0 +1,59 @@
+{
+  "name": "zbot",
+  "version": "0.1.0",
+  "description": "跟进跨项目委托，查看进展并回到原任务。",
+  "extension": {
+    "main": "./dist/extension.js",
+    "engines": {
+      "zcode": "^1.4.0"
+    },
+    "activationEvents": [
+      "onAvailable"
+    ],
+    "grants": [
+      "sessions.write",
+      "notifications"
+    ],
+    "protocols": {
+      "sessions": 1,
+      "rows": 4
+    },
+    "contributes": {
+      "views": [
+        {
+          "id": "home",
+          "title": {
+            "zh-CN": "Zbot",
+            "en-US": "Zbot",
+            "ja-JP": "Zbot"
+          },
+          "icon": "sparkles",
+          "scope": "app"
+        }
+      ]
+    }
+  },
+  "slots": {
+    "nav.primary": [
+      {
+        "id": "home",
+        "target": {
+          "view": "home"
+        }
+      }
+    ]
+  },
+  "userConfig": {
+    "auto_report": {
+      "type": "boolean",
+      "title": "自动生成进展汇报 / Generate progress reports",
+      "description": "启用后，进展汇报会调用模型，并随已绑定的私聊同步。",
+      "default": false
+    },
+    "chat_model": {
+      "type": "string",
+      "title": "助理模型 / Assistant model",
+      "default": ""
+    }
+  }
+}

@@ -1,0 +1,577 @@
+import { watch, type FSWatcher } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { copyFile, constants, mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import type {
+  Disposable,
+  ExtensionContext,
+  ExtensionModel,
+  ViewInstance,
+} from "@zcode-dev/plugin-api";
+import type {
+  SessionInteractionsEvent,
+  SessionRow,
+  SessionRowsEvent,
+} from "@zcode-dev/plugin-api/sessions";
+import { newState, type AssistantState, type SendIntent, type WorkItem } from "./contract.js";
+import { record, sessionId } from "./operations.js";
+import { acceptMirror, readMirrorRequest } from "./private-mirror.js";
+import { saveState } from "./storage.js";
+import { OperationTracker } from "./tracker.js";
+
+const MAX_CHAT_ROWS = 200;
+const sessionError = (error: unknown) =>
+  record(error) && typeof error.code === "string" ? error.code : undefined;
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const statusNames: Record<string, string> = {
+  completed: "已完成",
+  failed: "失败",
+  interrupted: "已中断",
+  needs_attention: "等你处理",
+};
+export class Assistant {
+  private readonly viewers = new Set<ViewInstance>();
+  private readonly rows = new Map<number, SessionRow>();
+  private readonly subscriptions: Disposable[] = [];
+  private readonly brainSubscriptions: Disposable[] = [];
+  private listSubscription?: Disposable;
+  private pairWatcher?: FSWatcher;
+  private serial: Promise<unknown> = Promise.resolve();
+  private writes: Promise<void> = Promise.resolve();
+  private rowUpdates: Promise<void> = Promise.resolve();
+  private disposed = false;
+  private granted = false;
+  private error = "";
+  private locale = "zh-CN";
+  private model = "";
+  private automatic = false;
+  private initialized = false;
+  private models: ExtensionModel[] = [];
+  private interactions: SessionInteractionsEvent["interactions"] = [];
+  private tracker?: OperationTracker;
+  private brainWatched: string | null = null;
+  private scanHistory?: () => void;
+  private historyGeneration = 0;
+  readonly uri: string;
+  constructor(
+    private ctx: ExtensionContext,
+    private state: AssistantState,
+  ) {
+    this.uri = "ui://" + ctx.extension.id + "/state";
+  }
+  private enqueue<T>(work: () => Promise<T>): Promise<T> {
+    const result = this.serial.then(() => {
+      if (this.disposed) throw new Error("Zbot is closed");
+      return work();
+    });
+    this.serial = result.catch(() => {});
+    return result;
+  }
+  private save = () => {
+    const snapshot = structuredClone(this.state);
+    const result = this.writes.then(() => saveState(this.ctx.extension.dataPath, snapshot));
+    this.writes = result.catch(() => {});
+    return result;
+  };
+  private changed = () => {
+    if (!this.disposed) for (const view of this.viewers) view.notify(this.uri);
+  };
+  private problem = (error: unknown) => {
+    if (this.disposed) return;
+    const code = sessionError(error);
+    if (code === "not-granted" || code === "not-declared") {
+      this.detach();
+      this.granted = false;
+    }
+    this.error = code === "not-granted" ? "" : errorText(error);
+    this.changed();
+  };
+  async start() {
+    this.subscriptions.push(
+      this.ctx.settings.onDidChange((s) => this.setPreferences(s.values)),
+      this.ctx.env.onDidChange((e) => {
+        this.locale = e.locale;
+        this.changed();
+      }),
+    );
+    const settings = await this.ctx.settings.get();
+    this.setPreferences(settings.values);
+    this.locale = (await this.ctx.env.get()).locale;
+    this.initialized = true;
+    await this.authorize(false);
+  }
+  private setPreferences(values: Record<string, unknown>) {
+    const previous = this.automatic;
+    this.automatic = values.auto_report === true;
+    this.model = typeof values.chat_model === "string" ? values.chat_model : "";
+    if (previous !== this.automatic) this.tracker?.settingsChanged();
+    this.changed();
+  }
+  async preferences(model: string, automatic: boolean) {
+    if (!this.granted) throw new Error("Grant session access first");
+    if (model && !this.models.some((m) => m.providerId + "/" + m.modelId === model))
+      throw new Error("Model unavailable");
+    await this.ctx.settings.update({
+      values: { chat_model: model, auto_report: automatic },
+    });
+    this.setPreferences((await this.ctx.settings.get()).values);
+  }
+  authorize(ask: boolean) {
+    return this.enqueue(async () => {
+      if (ask) await this.ctx.grants.request();
+      try {
+        // read 不一定代表 write；实际写操作仍由网关二次校验。
+        await this.ctx.sessions.listProjects({});
+      } catch (error) {
+        this.problem(error);
+        return;
+      }
+      if (this.disposed) return;
+      this.granted = true;
+      this.error = "";
+      if (!this.tracker) {
+        this.tracker = new OperationTracker(this.ctx, this.state, {
+          save: this.save,
+          changed: this.changed,
+          enabled: () => this.granted && !this.disposed,
+          autoReport: () => this.automatic,
+          notify: (item) => this.notify(item),
+          error: this.problem,
+        });
+        this.listSubscription = this.ctx.sessions.onDidChangeList((event) => {
+          this.tracker?.refresh();
+          const brain = this.state.brainId;
+          if (
+            brain &&
+            event.kind === "delta" &&
+            event.removed.some((ref) => ref.sessionId === brain)
+          ) {
+            void this.enqueue(() => this.checkMissingBrain(brain)).catch(this.problem);
+          }
+        }, this.problem);
+        this.pairWatcher = watch(
+          this.ctx.extension.dataPath,
+          { persistent: false },
+          (_event, file) => {
+            if (file === "feishu-request.json") this.changed();
+          },
+        );
+        this.pairWatcher.on("error", this.problem);
+      }
+      this.models = await this.ctx.models.list();
+      if (this.state.brainId) {
+        try {
+          await this.ctx.sessions.readSession({
+            sessionId: this.state.brainId,
+            view: "summary",
+          });
+          this.watchBrain(this.state.brainId);
+        } catch (error) {
+          if (sessionError(error) === "forbidden")
+            await this.checkMissingBrain(this.state.brainId, error);
+          else throw error;
+        }
+      }
+      this.tracker?.refresh();
+      this.changed();
+    });
+  }
+  private async checkMissingBrain(brain: string, cause?: unknown) {
+    // Host 可能在切换连接时暂时拒绝读取。只有含归档的本机目录也找不到原会话才重建。
+    let cursor: string | undefined;
+    do {
+      const page = await this.ctx.sessions.listSessions({
+        archived: "include",
+        limit: 200,
+        ...(cursor ? { cursor } : {}),
+      });
+      if (!this.granted || this.disposed || this.state.brainId !== brain) return;
+      if (page.sessions.some((item) => item.session.sessionId === brain)) {
+        if (cause) this.problem(cause);
+        return;
+      }
+      if (page.nextCursor && page.nextCursor === cursor)
+        throw new Error("Cannot reconcile the assistant session list");
+      cursor = page.nextCursor;
+    } while (cursor);
+    await this.forgetBrain();
+  }
+  private async forgetBrain() {
+    this.stopBrain();
+    this.rows.clear();
+    this.interactions = [];
+    Object.assign(this.state, newState());
+    await this.save();
+    this.changed();
+  }
+  private async notify(item: WorkItem) {
+    this.ctx.slots.update("home", { badge: this.viewers.size ? null : "dot" });
+    const label = this.locale.startsWith("zh")
+      ? statusNames[item.status]
+      : item.status.replaceAll("_", " ");
+    await this.ctx.notifications.show({
+      title: label ?? item.status,
+      body: item.title.slice(0, 220) || "Zbot",
+      target: { view: "home" },
+    });
+  }
+  opened(view: ViewInstance) {
+    this.viewers.add(view);
+    this.ctx.slots.update("home", { badge: null });
+    view.onDidClose(() => this.viewers.delete(view));
+  }
+  private stopBrain() {
+    this.scanHistory = undefined;
+    this.historyGeneration++;
+    this.brainWatched = null;
+    for (const sub of this.brainSubscriptions.splice(0)) sub.dispose();
+  }
+  private detach() {
+    this.listSubscription?.dispose();
+    this.listSubscription = undefined;
+    this.pairWatcher?.close();
+    this.pairWatcher = undefined;
+    this.stopBrain();
+    this.tracker?.dispose();
+    this.tracker = undefined;
+    this.rows.clear();
+    this.interactions = [];
+  }
+  private watchBrain(id: string) {
+    if (this.brainWatched === id) return;
+    this.stopBrain();
+    this.brainWatched = id;
+    const generation = this.historyGeneration;
+    const alive = () =>
+      !this.disposed &&
+      this.granted &&
+      id === this.brainWatched &&
+      generation === this.historyGeneration;
+    const error = (err: unknown) => {
+      if (!alive()) return;
+      if (sessionError(err) === "forbidden") {
+        void this.enqueue(async () => {
+          if (alive()) await this.checkMissingBrain(id, err);
+        }).catch(this.problem);
+      } else this.problem(err);
+    };
+    this.scanHistory = this.historyScanner(id, alive);
+    this.brainSubscriptions.push(
+      this.ctx.sessions.onDidChangeRows(
+        { sessionId: id },
+        (event) => {
+          if (!alive()) return;
+          this.rowUpdates = this.rowUpdates
+            .then(async () => {
+              if (alive()) await this.acceptRows(event, id, alive);
+            })
+            .catch(error);
+        },
+        error,
+      ),
+      this.ctx.sessions.onDidChangeInteractions(
+        { sessionId: id },
+        (event) => {
+          if (alive()) {
+            this.interactions = event.interactions;
+            this.changed();
+          }
+        },
+        error,
+      ),
+    );
+    this.scanHistory();
+  }
+  private automaticTurns(rows: readonly SessionRow[]) {
+    const commands = new Set(this.state.autoCommands);
+    return new Set(
+      rows
+        .filter(
+          (row) =>
+            row.kind === "turnHeader" && row.sourceCommandId && commands.has(row.sourceCommandId),
+        )
+        .map((row) => row.turnId),
+    );
+  }
+  private historyScanner(id: string, alive: () => boolean) {
+    let scanning = false,
+      rescan = false;
+    return () => {
+      rescan = true;
+      if (scanning) return;
+      scanning = true;
+      void (async () => {
+        try {
+          while (rescan && alive()) {
+            rescan = false;
+            let before: number | undefined;
+            let epoch: string | undefined;
+            // 重启和 epoch 换代可能丢掉长历史中的工具行。按页回到起点，操作键幂等。
+            do {
+              const page = await this.ctx.sessions.readRows({
+                sessionId: id,
+                limit: 200,
+                ...(before === undefined ? {} : { beforeRowId: before }),
+              });
+              if (!alive()) return;
+              if (epoch && page.logEpoch !== epoch) {
+                rescan = true;
+                break;
+              }
+              epoch = page.logEpoch;
+              const known = this.automaticTurns([...this.rows.values(), ...page.rows]);
+              if (this.tracker?.ingest(page.rows, id, known)) {
+                await this.save();
+                this.changed();
+                this.tracker?.refresh();
+              }
+              const next = page.rows[0]?.rowId;
+              if (!page.hasMore || next === undefined || (before !== undefined && next >= before))
+                break;
+              before = next;
+            } while (alive());
+          }
+        } catch (err) {
+          if (alive()) this.problem(err);
+        } finally {
+          scanning = false;
+        }
+      })();
+    };
+  }
+  private async acceptRows(event: SessionRowsEvent, id: string, alive: () => boolean) {
+    if (event.kind === "stale") {
+      const page = await this.ctx.sessions.readRows({
+        sessionId: id,
+        limit: 200,
+      });
+      if (alive())
+        await this.acceptRows(
+          {
+            kind: "reset",
+            rows: page.rows,
+            logEpoch: page.logEpoch,
+            revision: page.revision,
+          },
+          id,
+          alive,
+        );
+      return;
+    }
+    const incoming = event.kind === "rows" ? event.upserted : event.rows;
+    if (event.kind === "reset") {
+      this.rows.clear();
+      this.scanHistory?.();
+    }
+    for (const row of incoming) this.rows.set(row.rowId, row);
+    const all = [...this.rows.values()].sort((a, b) => a.rowId - b.rowId);
+    const added = this.tracker?.ingest(incoming, id, this.automaticTurns(all));
+    for (const row of all.slice(0, -MAX_CHAT_ROWS)) this.rows.delete(row.rowId);
+    if (added) {
+      await this.save();
+      if (alive()) this.tracker?.refresh();
+    }
+    this.changed();
+  }
+  send(text: string, retry = false) {
+    return this.enqueue(async () => {
+      if (!this.granted) throw new Error("Grant session access first");
+      const existing = this.state.pending;
+      if (existing && !retry) throw new Error("Retry the pending input before sending another");
+      const prompt = text.trim();
+      if (!existing && (!prompt || prompt.length > 16000))
+        throw new Error("Enter a message of up to 16000 characters");
+      const intent: SendIntent = existing ?? {
+        requestId: randomUUID(),
+        text: prompt,
+        model: this.model,
+        brainId: this.state.brainId,
+      };
+      if (retry && !existing) throw new Error("No pending input");
+      this.state.pending = intent;
+      await this.save();
+      this.changed();
+      try {
+        const common = {
+          prompt: intent.text,
+          requestId: intent.requestId,
+          ...(intent.model ? { model: intent.model } : {}),
+        };
+        if (!intent.brainId) {
+          const workspace = join(this.ctx.extension.dataPath, "workspace");
+          await mkdir(workspace, { recursive: true });
+          try {
+            await copyFile(
+              join(this.ctx.extension.path, "templates", "AGENTS.md"),
+              join(workspace, "AGENTS.md"),
+              constants.COPYFILE_EXCL,
+            );
+          } catch (error) {
+            if (sessionError(error) !== "EEXIST") throw error;
+          }
+          const result = await this.ctx.sessions.createSession({
+            ...common,
+            mode: "build",
+          });
+          if (result.creation === "unknown" || result.firstInput === "unknown")
+            throw new Error("Submission status is unknown. Retry to reconcile.");
+          if (result.creation === "created" && result.session) {
+            this.state.brainId = result.session.sessionId;
+            this.watchBrain(result.session.sessionId);
+          }
+          if (result.firstInput !== "accepted") {
+            this.state.pending = null;
+            throw new Error(result.reason ?? "Input was rejected");
+          }
+        } else {
+          const result = await this.ctx.sessions.sendToSession({
+            ...common,
+            sessionId: intent.brainId,
+          });
+          if (result.admission === "unknown")
+            throw new Error("Submission status is unknown. Retry to reconcile.");
+          if (result.admission === "rejected") {
+            this.state.pending = null;
+            throw new Error(result.reason ?? "Input was rejected");
+          }
+        }
+        this.state.pending = null;
+        this.error = "";
+      } catch (error) {
+        const code = sessionError(error);
+        if (code === "forbidden" && intent.brainId) {
+          await this.checkMissingBrain(intent.brainId, error);
+        }
+        if (["invalid-input", "not-granted", "not-declared", "forbidden"].includes(code ?? ""))
+          this.state.pending = null;
+        this.problem(error);
+        throw error;
+      } finally {
+        await this.save();
+        this.changed();
+      }
+      return { accepted: true };
+    });
+  }
+  async open(id: string) {
+    if (!this.granted || !sessionId(id)) throw new Error("Task is unavailable");
+    return this.ctx.sessions.openSession({ sessionId: id });
+  }
+  async answer(id: string, option: string, answers?: Record<string, string>) {
+    if (!this.granted || !this.state.brainId) throw new Error("Assistant unavailable");
+    const interaction = this.interactions.find((i) => i.interactionId === id);
+    if (!interaction) throw new Error("This request has ended");
+    const payload = interaction.payload;
+    if (payload.kind === "permission" && payload.options.some((o) => o.optionId === option)) {
+      return this.ctx.sessions.resolveInteraction({
+        sessionId: this.state.brainId,
+        interactionId: id,
+        answer: { optionId: option },
+      });
+    }
+    if (
+      payload.kind === "userInput" &&
+      payload.questions?.length &&
+      answers &&
+      payload.questions.every(
+        (q) => typeof answers[q.question] === "string" && answers[q.question]!.trim(),
+      )
+    ) {
+      const ordered = payload.questions.map((q) => answers[q.question]!.trim());
+      const content = {
+        answers,
+        ...Object.fromEntries(ordered.map((answer, index) => ["answer_" + index, answer])),
+        ...(ordered.length === 1 ? { answer: ordered[0] } : {}),
+      };
+      return this.ctx.sessions.resolveInteraction({
+        sessionId: this.state.brainId,
+        interactionId: id,
+        answer: { action: "accept", content },
+      });
+    }
+    throw new Error("Open the original request to answer");
+  }
+  async snapshot() {
+    const brain = this.state.brainId;
+    const automaticTurns = this.automaticTurns([...this.rows.values()]);
+    const pair =
+      this.granted && brain ? await readMirrorRequest(this.ctx.extension.dataPath, brain) : null;
+    return {
+      ready: this.initialized,
+      granted: this.granted,
+      error: this.error,
+      locale: this.locale,
+      brainId: this.granted ? brain : null,
+      pending: this.granted ? this.state.pending?.text : null,
+      autoReport: this.automatic,
+      model: this.model,
+      models: this.granted ? this.models : [],
+      pair: pair ? { nonce: pair.nonce, label: pair.label } : null,
+      messages: this.granted
+        ? [...this.rows.values()]
+            .sort((a, b) => a.rowId - b.rowId)
+            .flatMap((row) =>
+              row.kind === "userInput" || row.kind === "assistantText"
+                ? [
+                    {
+                      id: row.rowId,
+                      role: row.kind === "userInput" ? "user" : "assistant",
+                      text:
+                        row.kind === "userInput" &&
+                        (automaticTurns.has(row.turnId) ||
+                          this.state.autoCommands.includes(row.sourceCommandId ?? ""))
+                          ? this.locale.startsWith("zh")
+                            ? "委托进展"
+                            : "Assignment update"
+                          : row.text,
+                    },
+                  ]
+                : [],
+            )
+        : [],
+      items: this.granted
+        ? this.state.items
+            .toSorted((a, b) => (a.rowId ?? 0) - (b.rowId ?? 0))
+            .slice(-100)
+            .reverse()
+            .map((i) => ({
+              key: i.key,
+              title: i.title,
+              status: i.status,
+              sessionId: i.operation?.sessionId,
+            }))
+        : [],
+      interactions: this.granted
+        ? this.interactions.map(({ interactionId, payload }) => ({
+            id: interactionId,
+            kind: payload.kind,
+            text:
+              payload.kind === "permission"
+                ? payload.summary
+                : payload.kind === "userInput"
+                  ? payload.prompt
+                  : "",
+            options: payload.kind === "permission" ? payload.options : [],
+            questions:
+              payload.kind === "userInput" && !payload.sensitive ? payload.questions : undefined,
+          }))
+        : [],
+    };
+  }
+  async pair(nonce: string) {
+    if (!this.granted || !this.state.brainId) throw new Error("Assistant unavailable");
+    await acceptMirror(this.ctx.extension.dataPath, this.state.brainId, nonce);
+    this.changed();
+  }
+  fail(error: unknown) {
+    this.problem(error);
+  }
+  async dispose() {
+    this.disposed = true;
+    this.detach();
+    for (const s of this.subscriptions.splice(0)) s.dispose();
+    this.viewers.clear();
+    await this.serial;
+    await this.writes;
+  }
+}

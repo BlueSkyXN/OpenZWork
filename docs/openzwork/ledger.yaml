@@ -481,6 +481,39 @@ entries:
       - packages/services/test/configPackageBoundaries.test.ts
       - packages/services/test/configPackageSkillImport.test.ts
     source: docs/specs/config-package-openzwork.md
+  - id: OZ-F015
+    kind: feature
+    status: active
+    title: Zbot 个人工作助理
+    summary: 桌面随包扩展按已接纳操作跟进跨项目委托，用户可在桌面核准接收会话回复的飞书私聊。
+    spec: docs/specs/zbot-openzwork.md
+    modules: [zbot-plugin, zbot-private-mirror]
+    paths:
+      - apps/zcode-cli/packages/zbot-plugin/**
+      - packages/services/src/bots/zbot-private-mirror/**
+      - docs/testing/zbot-e2e-openzwork.md
+      - packages/desktop/test/e2e/plugins/extensions/manual-review/pending/zbot-bundled-openzwork.test.ts
+      - packages/desktop/test/e2e/fixtures/upstream/plugin-management/zbot-bundled-openzwork.json
+    hooks:
+      - apps/zcode-cli/packages/bootstrap/src/app/official-plugin-definitions.ts
+      - apps/zcode-cli/packages/cli/scripts/sea-official-plugin-assets.mjs
+      - apps/zcode-cli/packages/cli/tests/build-sea.test.mjs
+      - packages/desktop/test/e2e/bots/helpers/bots-service-harness.ts
+      - packages/desktop/scripts/prepare-agent-node-bundle.mjs
+      - packages/server/src/remote/zcodeAgentOfficialPluginAssets.ts
+      - packages/services/src/bots/botsService.ts
+      - packages/services/src/bots/messages.ts
+      - packages/services/src/node.ts
+      - scripts/build-desktop-agent-cli.mjs
+      - scripts/verify-desktop-package.mjs
+    tests:
+      - apps/zcode-cli/packages/zbot-plugin/tests/operations.test.ts
+      - apps/zcode-cli/packages/zbot-plugin/tests/assistant.test.ts
+      - apps/zcode-cli/packages/zbot-plugin/tests/mirror-route.test.ts
+      - apps/zcode-cli/packages/zbot-plugin/tests/runtime.test.ts
+      - apps/zcode-cli/packages/zbot-plugin/tests/hook.test.ts
+      - apps/zcode-cli/packages/zbot-plugin/tests/mirror-delivery.test.ts
+    source: docs/specs/zbot-openzwork.md
   - id: OZ-C001
     kind: change
     status: active

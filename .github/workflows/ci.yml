@@ -212,6 +212,13 @@ jobs:
         # 保留用例与期限，限制这个集成步骤的文件并发；平台和 Extended runner 仍并行。
         run: pnpm --filter @zcode/bootstrap exec vitest run tests/provider-registry-app-runtime.test.ts tests/config-package-runtime.test.ts tests/v4-cold-resume.test.ts tests/workflow-concurrency-governor.test.ts tests/workflow-effective-selection.test.ts tests/workflow-fault-matrix.stop.test.ts tests/zcode-protocol-transport.test.ts --no-file-parallelism --maxWorkers=1 --bail=1
 
+      - name: Zbot extension build, typecheck and assignment regression
+        if: matrix.lane == 'regressions'
+        run: |
+          pnpm --filter @openzwork/zbot-plugin build
+          pnpm --filter @openzwork/zbot-plugin typecheck
+          pnpm --filter @openzwork/zbot-plugin test
+
       - name: Local bundled plugins and metadata regression
         if: matrix.lane == 'regressions'
         # Windows 两次在不同冷缓存用例超过默认 5 秒；真实目录播种/清理沿用 30 秒集成预算。

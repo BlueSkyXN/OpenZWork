@@ -1,0 +1,17 @@
+{
+  "name": "@openzwork/zbot-plugin",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "license": "GPL-3.0-only",
+  "description": "OpenZWork personal work assistant",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "vitest run --config scripts/vitest.config.ts",
+    "typecheck": "tsc -b tsconfig.json"
+  },
+  "devDependencies": {
+    "@zcode-dev/plugin-api": "workspace:*",
+    "esbuild": "0.25.12"
+  }
+}

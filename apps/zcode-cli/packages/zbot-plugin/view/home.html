@@ -1,0 +1,557 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Zbot</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font: var(--font-text-md-size, 0.875rem)/1.55 var(--font-sans, system-ui, sans-serif);
+        color: var(--color-text-primary, CanvasText);
+        background: var(--color-background-primary, Canvas);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: 1rem;
+        display: grid;
+        gap: 0.85rem;
+      }
+      header,
+      footer,
+      .actions,
+      .row {
+        display: flex;
+        align-items: center;
+        gap: 0.55rem;
+      }
+      header {
+        justify-content: space-between;
+      }
+      h1,
+      h2,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font: 600 1.2em/1.4 inherit;
+        font-size: 1.2em;
+      }
+      h2,
+      summary {
+        font-size: 1em;
+        font-weight: 600;
+      }
+      button,
+      select,
+      textarea,
+      input {
+        font: inherit;
+        color: inherit;
+      }
+      button,
+      select,
+      textarea,
+      input[type="text"] {
+        border: 1px solid var(--color-border-primary, GrayText);
+        border-radius: 0.45rem;
+        background: var(--color-background-primary, Canvas);
+        padding: 0.35rem 0.6rem;
+      }
+      button,
+      summary {
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.55;
+        cursor: default;
+      }
+      button:focus-visible,
+      select:focus-visible,
+      textarea:focus-visible,
+      summary:focus-visible,
+      input:focus-visible {
+        outline: 2px solid var(--color-text-info, Highlight);
+        outline-offset: 2px;
+      }
+      button.primary {
+        color: var(--color-background-primary, Canvas);
+        background: var(--color-text-primary, CanvasText);
+      }
+      .actions {
+        flex-wrap: wrap;
+      }
+      .secondary {
+        color: var(--color-text-secondary, GrayText);
+      }
+      details,
+      .card {
+        border: 1px solid var(--color-border-primary, GrayText);
+        border-radius: 0.55rem;
+        padding: 0.6rem 0.75rem;
+      }
+      details[open] > summary {
+        margin-bottom: 0.5rem;
+      }
+      #chat {
+        display: grid;
+        gap: 0.6rem;
+        max-height: 45vh;
+        overflow: auto;
+        overflow-anchor: auto;
+      }
+      #chat:empty {
+        display: none;
+      }
+      .message {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      .mine {
+        border-inline-start: 2px solid var(--color-border-primary, GrayText);
+        padding-inline-start: 0.6rem;
+        color: var(--color-text-secondary, GrayText);
+      }
+      form,
+      section,
+      .stack {
+        display: grid;
+        gap: 0.5rem;
+      }
+      textarea {
+        width: 100%;
+        resize: vertical;
+        min-height: 4.2em;
+      }
+      footer {
+        justify-content: flex-end;
+      }
+      button.link {
+        border: 0;
+        background: none;
+        padding: 0;
+        text-decoration: underline;
+        text-align: left;
+      }
+      .row {
+        justify-content: space-between;
+        overflow-wrap: anywhere;
+      }
+      .row span {
+        min-width: 0;
+      }
+      .state {
+        white-space: nowrap;
+        font-size: 0.92em;
+      }
+      .card fieldset {
+        border: 0;
+        margin: 0;
+        padding: 0.35rem 0;
+      }
+      .card label {
+        display: block;
+      }
+      .error {
+        color: var(--color-text-danger, FireBrick);
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      label.setting {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+      }
+      select {
+        max-width: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Zbot</h1>
+      <button id="original" class="link" hidden></button>
+    </header>
+    <p id="err" role="alert" class="error"></p>
+    <section id="consent" hidden>
+      <p id="consentText"></p>
+      <button id="grant" class="primary"></button>
+    </section>
+    <main id="main" hidden class="stack">
+      <section id="chat" aria-label="Conversation"></section>
+      <section id="attention" aria-live="polite"></section>
+      <form id="composer">
+        <label for="prompt" id="askLabel"></label
+        ><textarea id="prompt" maxlength="16000"></textarea>
+        <footer>
+          <button type="button" id="retry" hidden></button
+          ><button class="primary" id="send" type="submit"></button>
+        </footer>
+      </form>
+      <details id="board" open>
+        <summary id="workTitle"></summary>
+        <div id="tasks" class="stack"></div>
+      </details>
+      <details id="settings">
+        <summary id="settingsTitle"></summary>
+        <div class="stack">
+          <label for="model" id="modelLabel"></label
+          ><select id="model"></select
+          ><label class="setting"
+            ><input id="automatic" type="checkbox" /><span id="autoLabel"></span></label
+          ><span id="autoHint" class="secondary"></span><button id="check"></button>
+          <div id="pairbox" hidden class="card">
+            <p id="pairlabel"></p>
+            <button id="pair"></button>
+          </div>
+        </div>
+      </details>
+    </main>
+    <p id="status" role="status" class="secondary"></p>
+    <script>
+      const host = window.zcode;
+      const $ = (id) => document.getElementById(id);
+      const zh = {
+        original: "打开助理原会话",
+        grant: "授予会话权限",
+        consentText: "允许 Zbot 查看和续办本机项目会话，以便交办和跟进工作。",
+        askLabel: "交给 Zbot",
+        send: "发送",
+        retry: "核对并重试上一条",
+        workTitle: "我的委托",
+        settingsTitle: "助理设置",
+        modelLabel: "聊天模型",
+        autoLabel: "自动生成进展汇报",
+        autoHint: "自动汇报会调用模型。已绑定的飞书私聊也会收到助理回复。",
+        check: "检查飞书绑定请求",
+        pair: "确认镜像到此私聊",
+        loading: "正在连接助理…",
+        empty: "还没有交办的事项。",
+        follow: "使用会话模型",
+        open: "打开原任务",
+        answer: "提交回答",
+        accepted: "已接单",
+        queued: "已排队",
+        running: "进行中",
+        needs_attention: "等你处理",
+        completed: "已完成",
+        failed: "失败",
+        interrupted: "已中断",
+        unknown: "待核对",
+        rejected: "未接纳",
+        sendPending: "上一条输入尚待核对。",
+        allowOnce: "允许一次",
+        allowAlways: "始终允许本项目",
+        deny: "拒绝",
+        mirror: "将此助理的全部回复镜像到飞书私聊，包括桌面交办事项。收件人：",
+        other: "其他回答",
+        report: "委托进展",
+        draft: "问进展，或交代一件事…",
+      };
+      const en = {
+        original: "Open assistant session",
+        grant: "Grant session access",
+        consentText:
+          "Allow Zbot to read and continue local project sessions to delegate and follow up on your work.",
+        askLabel: "Message Zbot",
+        send: "Send",
+        retry: "Reconcile and retry",
+        workTitle: "My assignments",
+        settingsTitle: "Assistant settings",
+        modelLabel: "Chat model",
+        autoLabel: "Generate progress reports",
+        autoHint:
+          "Automatic reports use the model. A paired Feishu chat also receives assistant replies.",
+        check: "Check Feishu pairing requests",
+        pair: "Confirm private chat mirror",
+        loading: "Connecting…",
+        empty: "No assignments yet.",
+        follow: "Use session model",
+        open: "Open task",
+        answer: "Submit answers",
+        accepted: "Accepted",
+        queued: "Queued",
+        running: "Running",
+        needs_attention: "Needs your attention",
+        completed: "Completed",
+        failed: "Failed",
+        interrupted: "Interrupted",
+        unknown: "Unconfirmed",
+        rejected: "Rejected",
+        sendPending: "The previous submission needs reconciliation.",
+        allowOnce: "Allow once",
+        allowAlways: "Always allow for this project",
+        deny: "Deny",
+        mirror:
+          "Mirror all assistant replies, including desktop assignments, to this Feishu private chat: ",
+        other: "Other answer",
+        report: "Assignment update",
+        draft: "Ask for progress or delegate work…",
+      };
+      let lang = zh,
+        snapshot,
+        busy = false,
+        refreshing = false,
+        refreshAgain = false,
+        keyMessages = "",
+        keyTasks = "",
+        keyQuestions = "",
+        keyModels = "",
+        keyPair = "",
+        transient = "";
+      function node(tag, txt, klass) {
+        const e = document.createElement(tag);
+        if (txt !== undefined) e.textContent = txt;
+        if (klass) e.className = klass;
+        return e;
+      }
+      function button(txt, fn, klass) {
+        const e = node("button", txt, klass);
+        e.type = "button";
+        e.onclick = () => action(fn);
+        return e;
+      }
+      async function call(name, args = {}) {
+        const result = await host.callTool(name, args);
+        if (result.isError)
+          throw Error(result.content?.find((x) => x.type === "text")?.text ?? "Request failed");
+        return result.structuredContent ?? {};
+      }
+      async function action(fn) {
+        try {
+          transient = "";
+          await fn();
+        } catch (e) {
+          transient = String(e.message ?? e);
+        } finally {
+          await refresh();
+        }
+      }
+      function style() {
+        for (const [k, v] of Object.entries(host.hostContext?.styles?.variables ?? {}))
+          if (typeof v === "string" && k.startsWith("--"))
+            document.documentElement.style.setProperty(k, v);
+      }
+      function sessionButton(id, label) {
+        return button(label, () => call("open", { sessionId: id }), "link");
+      }
+      function messageContent(el, text) {
+        const re = /\[([^\]\n]+)\]\(zcode-session:((?:sess|session)_[\w.-]+)\)/g;
+        let end = 0;
+        for (const m of text.matchAll(re)) {
+          el.append(document.createTextNode(text.slice(end, m.index)), sessionButton(m[2], m[1]));
+          end = m.index + m[0].length;
+        }
+        el.append(document.createTextNode(text.slice(end)));
+      }
+      function render(s) {
+        const wasLang = lang;
+        lang = (s.locale ?? host.locale ?? "zh").startsWith("zh") ? zh : en;
+        document.documentElement.lang = lang === zh ? "zh-CN" : "en";
+        if (wasLang !== lang) {
+          keyMessages = keyTasks = keyQuestions = keyModels = keyPair = "";
+        }
+        for (const id of [
+          "original",
+          "grant",
+          "consentText",
+          "askLabel",
+          "send",
+          "retry",
+          "workTitle",
+          "settingsTitle",
+          "modelLabel",
+          "autoLabel",
+          "autoHint",
+          "check",
+          "pair",
+        ])
+          $(id).textContent = lang[id];
+        $("main").hidden = !s.granted;
+        $("original").hidden = !s.granted || !s.brainId;
+        $("consent").hidden = !s.ready || s.granted;
+        $("status").textContent = !s.ready ? lang.loading : s.pending ? lang.sendPending : "";
+        $("err").textContent = transient || s.error || "";
+        $("prompt").placeholder = lang.draft;
+        $("retry").hidden = !s.pending;
+        $("send").disabled = busy || !!s.pending;
+        const messages = JSON.stringify(s.messages);
+        if (messages !== keyMessages) {
+          keyMessages = messages;
+          const near = $("chat").scrollHeight - $("chat").clientHeight - $("chat").scrollTop < 45;
+          $("chat").replaceChildren(
+            ...s.messages.map((m) => {
+              const el = node("div", undefined, m.role === "user" ? "message mine" : "message");
+              messageContent(el, m.text);
+              return el;
+            }),
+          );
+          if (near) $("chat").scrollTop = $("chat").scrollHeight;
+        }
+        const tasks = JSON.stringify(s.items);
+        if (tasks !== keyTasks) {
+          keyTasks = tasks;
+          $("tasks").replaceChildren(
+            ...(s.items.length
+              ? s.items.map((i) => {
+                  const line = node("div", undefined, "row");
+                  line.append(
+                    i.sessionId ? sessionButton(i.sessionId, i.title) : node("span", i.title),
+                    node("span", lang[i.status] ?? i.status, "secondary state"),
+                  );
+                  return line;
+                })
+              : [node("span", lang.empty, "secondary")]),
+          );
+        }
+        const questions = JSON.stringify(s.interactions);
+        if (questions !== keyQuestions) {
+          keyQuestions = questions;
+          $("attention").replaceChildren(
+            ...s.interactions.map((i) => {
+              const box = node("div", undefined, "card stack");
+              box.append(node("p", i.text));
+              if (i.kind === "permission") {
+                const actions = node("div", undefined, "actions");
+                for (const o of i.options)
+                  actions.append(
+                    button(lang[o.kind] ?? o.label, () =>
+                      call("answer", { id: i.id, option: o.optionId }),
+                    ),
+                  );
+                box.append(actions);
+              } else if (i.questions?.length) {
+                const groups = i.questions.map((q, n) => {
+                  const group = node("fieldset");
+                  group.append(node("legend", q.question));
+                  for (const o of q.options) {
+                    const label = node("label");
+                    const input = node("input");
+                    input.type = q.multiSelect ? "checkbox" : "radio";
+                    input.name = i.id + "-" + n;
+                    input.value = o.label;
+                    label.append(input, document.createTextNode(o.label));
+                    group.append(label);
+                  }
+                  const other = node("input");
+                  other.type = "text";
+                  other.placeholder = lang.other;
+                  other.setAttribute("aria-label", lang.other);
+                  group.append(other);
+                  box.append(group);
+                  return { q, group, other };
+                });
+                box.append(
+                  button(lang.answer, () => {
+                    const answers = {};
+                    for (const { q, group, other } of groups) {
+                      const picked = [...group.querySelectorAll("input:checked")].map(
+                        (i) => i.value,
+                      );
+                      if (other.value.trim()) picked.push(other.value.trim());
+                      answers[q.question] = picked.join(", ");
+                    }
+                    return call("answer", { id: i.id, option: "", answers });
+                  }),
+                );
+              } else if (s.brainId) box.append(sessionButton(s.brainId, lang.open));
+              return box;
+            }),
+          );
+        }
+        const models = JSON.stringify([s.models, s.model]);
+        if (models !== keyModels) {
+          keyModels = models;
+          const option = (v, l) => {
+            const o = node("option", l);
+            o.value = v;
+            return o;
+          };
+          $("model").replaceChildren(
+            option("", lang.follow),
+            ...s.models.map((m) =>
+              option(m.providerId + "/" + m.modelId, m.providerName + " / " + m.label),
+            ),
+          );
+          $("model").value = s.model;
+        }
+        $("automatic").checked = s.autoReport;
+        const pair = JSON.stringify(s.pair);
+        if (pair !== keyPair) {
+          keyPair = pair;
+          $("pairbox").hidden = !s.pair;
+          $("pairlabel").textContent = s.pair ? lang.mirror + s.pair.label : "";
+        }
+      }
+      async function refresh() {
+        if (refreshing) {
+          refreshAgain = true;
+          return;
+        }
+        refreshing = true;
+        try {
+          do {
+            refreshAgain = false;
+            snapshot = await call("snapshot");
+            render(snapshot);
+          } while (refreshAgain);
+        } catch (e) {
+          $("err").textContent = String(e.message ?? e);
+        } finally {
+          refreshing = false;
+        }
+      }
+      $("composer").onsubmit = async (e) => {
+        e.preventDefault();
+        const value = $("prompt").value;
+        if (!value.trim() || busy) return;
+        busy = true;
+        $("send").disabled = true;
+        await action(async () => {
+          await call("send", { text: value });
+          if ($("prompt").value === value) $("prompt").value = "";
+        });
+        busy = false;
+        await refresh();
+      };
+      $("prompt").onkeydown = (e) => {
+        if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing) {
+          e.preventDefault();
+          $("composer").requestSubmit();
+        }
+      };
+      $("grant").onclick = () => action(() => call("grant"));
+      $("retry").onclick = () => action(() => call("retry"));
+      $("original").onclick = () => action(() => call("open", { sessionId: snapshot.brainId }));
+      $("model").onchange = $("automatic").onchange = () =>
+        action(() =>
+          call("preferences", {
+            model: $("model").value,
+            automatic: $("automatic").checked,
+          }),
+        );
+      $("check").onclick = () => action(() => call("refresh"));
+      $("pair").onclick = () => action(() => call("pair", { nonce: snapshot.pair.nonce }));
+      host.subscribe(style);
+      host.onResourceUpdated(() => void refresh());
+      host
+        .ready()
+        .then(async () => {
+          style();
+          const resources = await host.listResources();
+          const uri = resources.resources.find((r) => r.uri.endsWith("/state"))?.uri;
+          if (uri) await host.subscribeResource(uri);
+          await refresh();
+        })
+        .catch((e) => {
+          $("err").textContent = String(e.message ?? e);
+        });
+    </script>
+  </body>
+</html>
