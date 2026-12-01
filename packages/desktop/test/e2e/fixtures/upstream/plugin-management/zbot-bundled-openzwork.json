@@ -171,8 +171,13 @@
       },
       "response": {
         "statusCode": 200,
-        "text": {
-          "text": "ZBOT_SECOND_FINISHED"
+        "toolUse": {
+          "name": "Write",
+          "id": "toolu_zbot_target_approval",
+          "input": {
+            "file_path": "{{e2eRuntimeRoot}}/zbot/target-note.txt",
+            "content": "ZBOT_SECOND_FINISHED\n"
+          }
         }
       },
       "maxMatches": 1
@@ -321,6 +326,169 @@
         "statusCode": 200,
         "text": {
           "text": "ZBOT_WORKSPACE_HOOK_VERIFIED"
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-after-target-approval",
+      "description": "Zbot after-target-approval",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "bodyIncludes": ["E2E_ZBOT_SECOND_TASK", "toolu_zbot_target_approval"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "ZBOT_SECOND_FINISHED"
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-question",
+      "description": "Zbot question",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "lastUserMessageIncludes": ["E2E_ZBOT_QUESTION"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "AskUserQuestion",
+          "id": "toolu_zbot_question",
+          "input": {
+            "questions": [
+              {
+                "question": "ZBOT_QUESTION_CHOICE",
+                "header": "选择",
+                "options": [
+                  {
+                    "label": "ZBOT_CHOICE_A",
+                    "description": "选项 A"
+                  },
+                  {
+                    "label": "ZBOT_CHOICE_B",
+                    "description": "选项 B"
+                  }
+                ],
+                "multiSelect": false
+              }
+            ]
+          }
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-answer",
+      "description": "Zbot answer",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "bodyIncludes": ["E2E_ZBOT_QUESTION", "toolu_zbot_question", "ZBOT_CHOICE_B"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "ZBOT_ANSWER_RECEIVED"
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-saved-approval",
+      "description": "Zbot saved-approval",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "lastUserMessageIncludes": ["E2E_ZBOT_SAVED_APPROVAL"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "SendToSession",
+          "id": "toolu_sct15_zbot_third",
+          "input": {
+            "sessionId": "{{appControlResult:toolu_sct15_zbot_create.session.sessionId}}",
+            "prompt": "E2E_ZBOT_THIRD_TASK"
+          }
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-third-target",
+      "description": "Zbot third-target",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "lastUserMessageIncludes": ["E2E_ZBOT_THIRD_TASK"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "ZBOT_THIRD_FINISHED"
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-saved-done",
+      "description": "Zbot saved-done",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "bodyIncludes": ["E2E_ZBOT_SAVED_APPROVAL", "toolu_sct15_zbot_third"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "ZBOT_SAVED_APPROVAL_RETURNED"
         }
       },
       "maxMatches": 1

@@ -248,6 +248,7 @@
         sendPending: "上一条输入尚待核对。",
         allowOnce: "允许一次",
         allowAlways: "始终允许本项目",
+        allowSession: "本会话始终允许",
         deny: "拒绝",
         mirror: "将此助理的全部回复镜像到飞书私聊，包括桌面交办事项。收件人：",
         other: "其他回答",
@@ -287,6 +288,7 @@
         sendPending: "The previous submission needs reconciliation.",
         allowOnce: "Allow once",
         allowAlways: "Always allow for this project",
+        allowSession: "Always allow in this session",
         deny: "Deny",
         mirror:
           "Mirror all assistant replies, including desktop assignments, to this Feishu private chat: ",
@@ -421,7 +423,7 @@
                 const actions = node("div", undefined, "actions");
                 for (const o of i.options)
                   actions.append(
-                    button(lang[o.kind] ?? o.label, () =>
+                    button(lang[o.optionId] ?? o.label, () =>
                       call("answer", { id: i.id, option: o.optionId }),
                     ),
                   );

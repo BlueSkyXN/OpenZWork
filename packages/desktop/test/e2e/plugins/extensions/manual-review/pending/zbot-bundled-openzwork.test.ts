@@ -16,6 +16,7 @@ import {
 import {
   prepareV4ConversationE2E,
   waitForV4AssistantMessageContaining,
+  approveV4Permission,
 } from "#e2e/helpers/v4-conversation";
 import { restartIntoWorkspacePreservingProfile } from "#e2e/helpers/model-provider-restart-runtime";
 import {
@@ -53,11 +54,11 @@ async function send(sandbox: string, prompt: string) {
     `document.getElementById("prompt").value=${JSON.stringify(prompt)};document.getElementById("composer").requestSubmit();true`,
   );
 }
-async function approve(sandbox: string) {
-  await waitForViewPage(viewId, (p) => p.text.includes("允许一次"), "Zbot 展示派工审批");
+async function approve(sandbox: string, label = "允许一次") {
+  await waitForViewPage(viewId, (p) => p.text.includes(label), "Zbot 展示派工审批");
   await evaluateInViewPage(
     sandbox,
-    '[...document.querySelectorAll("#attention button")].find(b=>b.textContent.includes("允许一次")).click();true',
+    `[...document.querySelectorAll("#attention button")].find(b=>b.textContent===${JSON.stringify(label)}).click();true`,
   );
 }
 function stateFile() {
@@ -107,7 +108,17 @@ describe("Zbot 随包桌面助理", () => {
       "首项委托完成",
     );
     await send(sandbox, "E2E_ZBOT_FOLLOW");
-    await approve(sandbox);
+    await approve(sandbox, "始终允许本项目");
+    await waitForViewPage(
+      viewId,
+      (p) => p.text.includes("等你处理"),
+      "目标任务申请写入，助理提示去原任务处理",
+    );
+    await capturePluginManualReview("ZB-03", "needs-attention");
+    await evaluateInViewPage(sandbox, 'document.querySelector("#tasks button").click();true');
+    await approveV4Permission();
+    await waitForV4AssistantMessageContaining("ZBOT_SECOND_FINISHED", 30000);
+    sandbox = await openView();
     await waitForViewPage(
       viewId,
       (p) => p.text.includes("ZBOT_FOLLOWED") && p.text.split("已完成").length === 3,
@@ -124,6 +135,21 @@ describe("Zbot 随包桌面助理", () => {
     expect(first.operation.sessionId).toBe(second.operation.sessionId);
     expect(first.operation.commandId).not.toBe(second.operation.commandId);
     await capturePluginManualReview("ZB-02", "two-operations");
+    await send(sandbox, "E2E_ZBOT_QUESTION");
+    await waitForViewPage(
+      viewId,
+      (p) => p.text.includes("ZBOT_QUESTION_CHOICE"),
+      "助理面板展示提问",
+    );
+    await evaluateInViewPage(
+      sandbox,
+      'document.querySelector("#attention input[value=ZBOT_CHOICE_B]").click();[...document.querySelectorAll("#attention button")].find(b=>b.textContent.includes("提交回答")).click();true',
+    );
+    await waitForViewPage(
+      viewId,
+      (p) => p.text.includes("ZBOT_ANSWER_RECEIVED"),
+      "用户答案交给大脑",
+    );
     await send(sandbox, "E2E_ZBOT_LOOKUP");
     await waitForViewPage(
       viewId,
@@ -159,6 +185,12 @@ describe("Zbot 随包桌面助理", () => {
     expect(saved.autoCommands).toHaveLength(1);
     expect(saved.events).toHaveLength(0);
     await capturePluginManualReview("ZB-03", "progress-report");
+    await send(sandbox, "E2E_ZBOT_SAVED_APPROVAL");
+    await waitForViewPage(
+      viewId,
+      (p) => p.text.includes("ZBOT_SAVED_APPROVAL_RETURNED") && p.text.split("已完成").length === 4,
+      "重启后复用本人保存的同项目续办规则",
+    );
     await openPluginManagementSettings();
     await openInstalledPluginSettingsDetail(pluginId);
     await clickPluginControl(TID_EXTENSION_PERMISSIONS_REVOKE, { pluginId });
