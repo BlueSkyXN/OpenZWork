@@ -171,6 +171,15 @@
       select {
         max-width: 100%;
       }
+      body.standalone {
+        max-width: 48rem;
+        margin-inline: auto;
+        padding: clamp(1rem, 3vw, 2rem);
+      }
+      .standalone #grant,
+      .standalone #pairbox {
+        display: none;
+      }
     </style>
   </head>
   <body>
@@ -205,7 +214,21 @@
           ><select id="model"></select
           ><label class="setting"
             ><input id="automatic" type="checkbox" /><span id="autoLabel"></span></label
-          ><span id="autoHint" class="secondary"></span><button id="check"></button>
+          ><span id="autoHint" class="secondary"></span>
+          <form id="profileForm" class="stack">
+            <label id="nameLabel" for="assistantName"></label>
+            <input id="assistantName" type="text" maxlength="80" />
+            <label id="roleLabel" for="role"></label>
+            <textarea id="role" maxlength="4000"></textarea>
+            <label id="memoryLabel" for="memory"></label>
+            <textarea id="memory" maxlength="12000"></textarea>
+            <span id="memoryHint" class="secondary"></span>
+            <div class="actions">
+              <button type="submit" id="saveProfile"></button>
+              <button type="button" id="reloadProfile"></button>
+            </div>
+          </form>
+          <button id="check"></button>
           <div id="pairbox" hidden class="card">
             <p id="pairlabel"></p>
             <button id="pair"></button>
@@ -221,6 +244,12 @@
         original: "打开助理原会话",
         grant: "授予会话权限",
         consentText: "允许 Zbot 查看和续办本机项目会话，以便交办和跟进工作。",
+        nameLabel: "助理称呼",
+        roleLabel: "岗位要求",
+        memoryLabel: "补充记忆",
+        memoryHint: "仅填写你愿意随助理消息发给当前模型的偏好和事实。",
+        saveProfile: "保存设定",
+        reloadProfile: "重新载入",
         askLabel: "交给 Zbot",
         send: "发送",
         retry: "核对并重试上一条",
@@ -260,6 +289,12 @@
         grant: "Grant session access",
         consentText:
           "Allow Zbot to read and continue local project sessions to delegate and follow up on your work.",
+        nameLabel: "Assistant name",
+        roleLabel: "Instructions",
+        memoryLabel: "Additional memory",
+        memoryHint: "These preferences and facts accompany messages to the selected model.",
+        saveProfile: "Save profile",
+        reloadProfile: "Reload",
         askLabel: "Message Zbot",
         send: "Send",
         retry: "Reconcile and retry",
@@ -360,6 +395,12 @@
           keyMessages = keyTasks = keyQuestions = keyModels = keyPair = "";
         }
         for (const id of [
+          "nameLabel",
+          "roleLabel",
+          "memoryLabel",
+          "memoryHint",
+          "saveProfile",
+          "reloadProfile",
           "original",
           "grant",
           "consentText",
@@ -378,6 +419,11 @@
         $("main").hidden = !s.granted;
         $("original").hidden = !s.granted || !s.brainId;
         $("consent").hidden = !s.ready || s.granted;
+        if (document.body.classList.contains("standalone")) {
+          $("consentText").textContent = s.locale.startsWith("zh")
+            ? "请在 OpenZWork 桌面的 Zbot 面板中授予会话权限。"
+            : "Grant session access in the Zbot panel in OpenZWork Desktop.";
+        }
         $("status").textContent = !s.ready ? lang.loading : s.pending ? lang.sendPending : "";
         $("err").textContent = transient || s.error || "";
         $("prompt").placeholder = lang.draft;
@@ -528,16 +574,41 @@
           $("composer").requestSubmit();
         }
       };
+      let profileRevision = null;
+      function showProfile(profile) {
+        profileRevision = profile.revision;
+        $("assistantName").value = profile.name;
+        $("role").value = profile.role;
+        $("memory").value = profile.memory;
+      }
+      async function loadProfile() {
+        showProfile(await call("profile"));
+      }
+      $("settings").addEventListener("toggle", () => {
+        if ($("settings").open && snapshot?.granted && profileRevision === null)
+          void action(loadProfile);
+      });
+      $("reloadProfile").onclick = () => action(loadProfile);
+      $("profileForm").onsubmit = (event) => {
+        event.preventDefault();
+        if (profileRevision === null) return;
+        void action(async () =>
+          showProfile(
+            await call("saveProfile", {
+              revision: profileRevision,
+              name: $("assistantName").value,
+              role: $("role").value,
+              memory: $("memory").value,
+            }),
+          ),
+        );
+      };
       $("grant").onclick = () => action(() => call("grant"));
       $("retry").onclick = () => action(() => call("retry"));
       $("original").onclick = () => action(() => call("open", { sessionId: snapshot.brainId }));
-      $("model").onchange = $("automatic").onchange = () =>
-        action(() =>
-          call("preferences", {
-            model: $("model").value,
-            automatic: $("automatic").checked,
-          }),
-        );
+      $("model").onchange = () => action(() => call("preferences", { model: $("model").value }));
+      $("automatic").onchange = () =>
+        action(() => call("preferences", { automatic: $("automatic").checked }));
       $("check").onclick = () => action(() => call("refresh"));
       $("pair").onclick = () => action(() => call("pair", { nonce: snapshot.pair.nonce }));
       host.subscribe(style);

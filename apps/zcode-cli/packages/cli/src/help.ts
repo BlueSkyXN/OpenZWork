@@ -9,5 +9,5 @@ export function formatCliHelp(
 ): string {
   const copy = getZCodeCopy(locale, detectedLocale);
   const help = copy.cli.help(version, OPENZWORK_APP_NAME, distributionVersion);
-  return help + "\n" + copy.cli.providerConfigGuide + "\n  https://github.com/BlueSkyXN/OpenZWork/blob/main/apps/zcode-cli/docs/usage/03-config.md\n";
+  return help + "\n  zcode zbot --help                 OpenZWork Zbot\n" + copy.cli.providerConfigGuide + "\n  https://github.com/BlueSkyXN/OpenZWork/blob/main/apps/zcode-cli/docs/usage/03-config.md\n";
 }

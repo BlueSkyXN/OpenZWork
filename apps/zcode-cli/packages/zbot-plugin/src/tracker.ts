@@ -15,11 +15,13 @@ type TrackerPorts = {
   changed(): void;
   enabled(): boolean;
   autoReport(): boolean;
+  model(): string;
   notify(item: WorkItem): Promise<void>;
   error(error: unknown): void;
 };
 const REPORT_DELAY_MS = 60_000;
 const RECHECK_MS = 30_000;
+const RECENT_LIMIT = 100;
 
 /** 列表只唤醒查询。委托状态按发起操作的 commandId 从目标 owner 对账。 */
 export class OperationTracker {
@@ -29,12 +31,56 @@ export class OperationTracker {
   private reportTimer?: ReturnType<typeof setTimeout>;
   private retryTimer?: ReturnType<typeof setTimeout>;
   private sending = false;
+  private readonly byCall = new Map<string, WorkItem>();
+  private readonly byOperation = new Map<string, WorkItem>();
+  private readonly pending = new Set<WorkItem>();
+  private readonly recent: WorkItem[] = [];
+  private readonly reportCommands = new Set<string>();
   constructor(
     private ctx: ExtensionContext,
     private state: AssistantState,
     private ports: TrackerPorts,
-  ) {}
+  ) {
+    this.rebuildIndex();
+  }
+  rebuildIndex() {
+    this.byCall.clear();
+    this.byOperation.clear();
+    this.pending.clear();
+    this.recent.length = 0;
+    this.reportCommands.clear();
+    for (const id of this.state.autoCommands) this.reportCommands.add(id);
+    for (const item of this.state.items) this.index(item);
+  }
+  recentItems(): readonly WorkItem[] {
+    return this.recent;
+  }
+  isReportCommand(id?: string): boolean {
+    return id !== undefined && this.reportCommands.has(id);
+  }
+  private indexRecent(item: WorkItem) {
+    const id = item.rowId ?? 0;
+    if (this.recent.length === RECENT_LIMIT && id < (this.recent.at(-1)!.rowId ?? 0)) return;
+    const previous = this.recent.indexOf(item);
+    if (previous >= 0) this.recent.splice(previous, 1);
+    const next = this.recent.findIndex((other) => (other.rowId ?? 0) <= id);
+    this.recent.splice(next < 0 ? this.recent.length : next, 0, item);
+    if (this.recent.length > RECENT_LIMIT) this.recent.pop();
+  }
+  private index(item: WorkItem) {
+    this.indexRecent(item);
+    this.byCall.set(item.callId, item);
+    if (item.operation) {
+      this.byOperation.set(item.key, item);
+      if (!isClosed(item.status)) this.pending.add(item);
+    }
+  }
   dispose() {
+    this.byCall.clear();
+    this.byOperation.clear();
+    this.pending.clear();
+    this.recent.length = 0;
+    this.reportCommands.clear();
     this.closed = true;
     clearTimeout(this.retryTimer);
     clearTimeout(this.reportTimer);
@@ -48,20 +94,21 @@ export class OperationTracker {
       if (automaticTurns.has(row.turnId)) continue;
       const parsed = readDispatch(row, brain);
       if (!parsed) continue;
-      const prior = this.state.items.find(
-        (i) => i.key === parsed.key || i.callId === parsed.callId,
-      );
+      const prior = this.byOperation.get(parsed.key) ?? this.byCall.get(parsed.callId);
       if (!prior) {
         this.state.items.push(parsed);
+        this.index(parsed);
         changed = true;
       } else if (
         !prior.operation &&
         (parsed.operation || (parsed.status === "rejected" && prior.status !== "rejected"))
       ) {
         Object.assign(prior, parsed);
+        this.index(prior);
         changed = true;
       } else if (prior.rowId === undefined) {
         prior.rowId = row.rowId;
+        this.indexRecent(prior);
         changed = true;
       }
     }
@@ -81,7 +128,7 @@ export class OperationTracker {
     try {
       do {
         this.again = false;
-        const pending = this.state.items.filter((item) => item.operation && !isClosed(item.status));
+        const pending = [...this.pending];
         // API 同时容许每插件四个 wait，分别查操作，个别离线目标不会拖停其他查询。
         for (let i = 0; i < pending.length && this.active(); i += 3) {
           await Promise.all(pending.slice(i, i + 3).map((item) => this.observe(item)));
@@ -89,7 +136,7 @@ export class OperationTracker {
       } while (this.again && this.active());
     } finally {
       this.checking = false;
-      if (this.active() && this.state.items.some((i) => i.operation && !isClosed(i.status))) {
+      if (this.active() && this.pending.size > 0) {
         this.retryTimer = setTimeout(() => this.refresh(), RECHECK_MS);
         this.retryTimer.unref?.();
       }
@@ -136,12 +183,9 @@ export class OperationTracker {
     } catch (error) {
       this.ports.error(error);
     }
-    if (
-      !this.active() ||
-      !this.state.items.includes(item) ||
-      !updateOperation(item, status, attentionId)
-    )
+    if (!this.active() || !this.pending.has(item) || !updateOperation(item, status, attentionId))
       return;
+    if (isClosed(item.status)) this.pending.delete(item);
     const event = {
       key: operationKey(op),
       sessionId: op.sessionId,
@@ -210,11 +254,17 @@ export class OperationTracker {
         sessionId: brain,
         prompt,
         requestId: report.requestId,
+        ...(this.ports.model() ? { model: this.ports.model() } : {}),
       });
       if (!this.active() || this.state.reporting !== report) return;
       if (result.admission === "unknown") return;
-      if (result.admission === "accepted") this.state.autoCommands.push(result.operation.commandId);
-      else this.ports.error(new Error("Progress report was rejected"));
+      if (result.admission === "accepted") {
+        const command = result.operation.commandId;
+        if (!this.reportCommands.has(command)) {
+          this.reportCommands.add(command);
+          this.state.autoCommands.push(command);
+        }
+      } else this.ports.error(new Error("Progress report was rejected"));
       this.state.reporting = null;
       await this.ports.save();
       this.ports.changed();

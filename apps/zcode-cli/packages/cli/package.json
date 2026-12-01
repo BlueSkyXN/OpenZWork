@@ -27,6 +27,7 @@
   },
   "dependencies": {
     "@zcode/adapters": "workspace:*",
+    "@openzwork/zbot-plugin": "workspace:*",
     "@zcode/bootstrap": "workspace:*",
     "@zcode/contracts": "workspace:*",
     "@zcode/core": "workspace:*",

@@ -1,0 +1,144 @@
+{
+  "version": 1,
+  "caseName": "zbot-bundled-openzwork",
+  "spec": "./test/e2e/plugins/extensions/zbot-bundled-openzwork.test.ts",
+  "providerFixtures": [
+    "./test/e2e/fixtures/upstream/common.json",
+    "./test/e2e/fixtures/upstream/plugin-management/zbot-bundled-openzwork.json"
+  ],
+  "requests": [
+    {
+      "id": "zbot-title",
+      "kind": "common",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "标题不属于委托断言。"
+    },
+    {
+      "id": "zbot-project",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+    },
+    {
+      "id": "zbot-create",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+    },
+    {
+      "id": "zbot-target",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+    },
+    {
+      "id": "zbot-ack",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+    },
+    {
+      "id": "zbot-follow",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+    },
+    {
+      "id": "zbot-second",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+    },
+    {
+      "id": "zbot-follow-ack",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+    },
+    {
+      "id": "zbot-report",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+    },
+    {
+      "id": "zbot-read-history",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+    },
+    {
+      "id": "zbot-history-source",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+    },
+    {
+      "id": "zbot-web-hook",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+    },
+    {
+      "id": "zbot-web-denied",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+    },
+    {
+      "id": "zbot-after-target-approval",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+    },
+    {
+      "id": "zbot-question",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+    },
+    {
+      "id": "zbot-answer",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+    },
+    {
+      "id": "zbot-saved-approval",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+    },
+    {
+      "id": "zbot-third-target",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+    },
+    {
+      "id": "zbot-saved-done",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+    }
+  ]
+}

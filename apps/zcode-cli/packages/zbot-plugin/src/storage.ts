@@ -88,10 +88,17 @@ export async function loadState(root: string): Promise<AssistantState> {
   return data as unknown as AssistantState;
 }
 export async function saveState(root: string, state: AssistantState): Promise<void> {
-  const target = join(root, "state.json");
+  return savePrivateJson(root, "state.json", state);
+}
+export async function savePrivateJson(
+  root: string,
+  name: "state.json" | "profile.json",
+  value: unknown,
+): Promise<void> {
+  const target = join(root, name);
   const tmp = target + "." + randomUUID() + ".tmp";
   try {
-    await writeFile(tmp, JSON.stringify(state), { mode: 0o600, flag: "wx" });
+    await writeFile(tmp, JSON.stringify(value), { mode: 0o600, flag: "wx" });
     await rename(tmp, target);
   } finally {
     await rm(tmp, { force: true });

@@ -490,12 +490,26 @@ entries:
     modules: [zbot-plugin, zbot-private-mirror]
     paths:
       - apps/zcode-cli/packages/zbot-plugin/**
+      - apps/zcode-cli/docs/design/v2/zbot-openzwork.md
       - packages/services/src/bots/zbot-private-mirror/**
       - docs/testing/zbot-e2e-openzwork.md
       - packages/desktop/test/e2e/plugins/extensions/manual-review/pending/zbot-bundled-openzwork.test.ts
       - packages/desktop/test/e2e/fixtures/upstream/plugin-management/zbot-bundled-openzwork.json
+      - packages/desktop/test/e2e/fixtures/cases/plugins/zbot-bundled-openzwork.json
     hooks:
       - apps/zcode-cli/packages/bootstrap/src/app/official-plugin-definitions.ts
+      - apps/zcode-cli/packages/adapters/src/plugins/index.ts
+      - apps/zcode-cli/packages/cli/src/run.ts
+      - apps/zcode-cli/packages/cli/src/help.ts
+      - apps/zcode-cli/packages/cli/package.json
+      - packages/desktop/src/main/desktopOAuthDeepLink.ts
+      - packages/desktop/src/main/index.ts
+      - packages/desktop/src/host/index.ts
+      - packages/services/src/extensions/windowHostExtensions.ts
+      - scripts/build-zcode.mjs
+      - packages/desktop/tsup.config.ts
+      - packages/server/tsup.config.ts
+      - packages/services/package.json
       - apps/zcode-cli/packages/cli/scripts/sea-official-plugin-assets.mjs
       - apps/zcode-cli/packages/cli/tests/build-sea.test.mjs
       - packages/desktop/test/e2e/bots/helpers/bots-service-harness.ts
@@ -513,6 +527,8 @@ entries:
       - apps/zcode-cli/packages/zbot-plugin/tests/runtime.test.ts
       - apps/zcode-cli/packages/zbot-plugin/tests/hook.test.ts
       - apps/zcode-cli/packages/zbot-plugin/tests/mirror-delivery.test.ts
+      - apps/zcode-cli/packages/zbot-plugin/tests/local-channel.test.ts
+      - scripts/test/openzwork-cli-distribution.test.mjs
     source: docs/specs/zbot-openzwork.md
   - id: OZ-C001
     kind: change

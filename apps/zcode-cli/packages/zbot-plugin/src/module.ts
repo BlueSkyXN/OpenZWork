@@ -6,5 +6,5 @@ export const zbotPluginModule = {
   id: "zbot-plugin",
   requires: ["plugin-api"],
   provides: ["zbot-plugin"],
-  publicEntrypoints: ["extension.ts", "contract.ts"],
+  publicEntrypoints: ["extension.ts", "client.ts", "transport.ts", "contract.ts"],
 } as const;

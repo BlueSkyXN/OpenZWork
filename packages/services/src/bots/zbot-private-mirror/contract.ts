@@ -6,3 +6,9 @@ export type ZbotMirrorScope = {
 
 export type ZbotDataDirectory = (workspacePath: string) => Promise<string | undefined>;
 export type ZbotMirrorVerdict = "allowed" | "confirm" | "unavailable";
+
+export interface ZbotPrivateTarget {
+  brainId: string;
+  binding: string;
+  appId: string;
+}

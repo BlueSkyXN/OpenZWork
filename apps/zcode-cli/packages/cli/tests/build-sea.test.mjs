@@ -760,7 +760,7 @@ test("allows skill-only official plugins when SEA runtime assets are required", 
   try {
     await writeVisualizePluginFixture(root);
     // OpenZWork(OZ-F015)：桌面助理的运行入口、视图和岗位说明都须进入独立 CLI 包。
-    for (const path of [".zcode-plugin/plugin.json", "dist/extension.js", "dist/view.html", "templates/AGENTS.md", "hooks/hooks.json", "hooks/workspace-web.mjs"]) {
+    for (const path of [".zcode-plugin/plugin.json", "dist/extension.js", "dist/profile-hook.js", "dist/web-client.js", "dist/view.html", "templates/AGENTS.md", "hooks/hooks.json", "hooks/workspace-web.mjs"]) {
       await writeTestFile(root, `packages/zbot-plugin/${path}`, "");
     }
     await writeTestFile(root, "packages/android-emulator-plugin/.zcode-plugin/plugin.json", "{}");

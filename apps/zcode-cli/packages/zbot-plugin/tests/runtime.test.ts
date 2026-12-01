@@ -192,6 +192,7 @@ it("同目标的两个操作独立，重启和未知的汇报接纳沿用同批�
     changed: vi.fn(),
     enabled: () => true,
     autoReport: () => true,
+    model: () => "provider/assistant",
     notify: vi.fn().mockResolvedValue(undefined),
     error: vi.fn(),
   };
@@ -214,7 +215,39 @@ it("同目标的两个操作独立，重启和未知的汇报接纳沿用同批�
   await resumed.flushReport();
   await resumed.flushReport();
   expect(f.sessions.sendToSession.mock.calls.map(([input]) => input.requestId)).toEqual([id, id]);
+  expect(f.sessions.sendToSession.mock.calls.map(([input]) => input.model)).toEqual([
+    "provider/assistant",
+    "provider/assistant",
+  ]);
   expect(state.reporting).toBeNull();
   expect(state.autoCommands).toEqual(["input"]);
   expect(ports.notify).toHaveBeenCalledTimes(2);
+});
+
+it("旧委托乱序回读与状态更新保持最近一百条，完整操作仍能对账", async () => {
+  const f = await fixture(),
+    state = newState();
+  const tracker = new OperationTracker(f.ctx, state, {
+    save: async () => {},
+    changed: () => {},
+    enabled: () => true,
+    autoReport: () => false,
+    model: () => "",
+    notify: async () => {},
+    error: () => {},
+  });
+  try {
+    for (let id = 700; id > 0; id--)
+      tracker.ingest([{ ...dispatch(String(id)), rowId: id }], brain, new Set());
+    expect(state.items).toHaveLength(700);
+    const expected = Array.from({ length: 100 }, (_, i) => 700 - i);
+    expect(tracker.recentItems().map((item) => item.rowId)).toEqual(expected);
+    tracker.rebuildIndex();
+    expect(tracker.recentItems().map((item) => item.rowId)).toEqual(expected);
+    tracker.ingest([{ ...dispatch("700"), rowId: 700 }], brain, new Set());
+    expect(state.items).toHaveLength(700);
+  } finally {
+    tracker.dispose();
+  }
+  expect(tracker.recentItems()).toHaveLength(0);
 });

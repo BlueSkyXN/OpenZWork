@@ -3765,6 +3765,7 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
                 runtimeSurface: "desktop_local_host",
               },
               serviceAuthorityMode: "desktop-local",
+              hasZbotSessionGrant: () => windowHostExtensions?.hasSessionWriteGrant("zbot@zcode-plugins-official") === true, // OpenZWork(OZ-F015)
               zcodeAgentSpawnFallbackCwd: msg.agentSpawnFallbackCwd,
               zcodeBuiltinProviderConfigFilePath: msg.zcodeBuiltinProviderConfigFilePath,
               // OW-P024：本地 Desktop 才可能共享查询载体；自定义命令/未固定绝对 DB 时

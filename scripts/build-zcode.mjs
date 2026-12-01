@@ -179,6 +179,7 @@ async function stageZCodePackage({ packageRoot, version, platformArchive }) {
   await assertDirectory(webDist, "web dist");
   await assertDirectory(serverDist, "server dist");
   await assertFile(resolve(serverDist, "entry-http.js"), "server HTTP entry");
+  await assertFile(resolve(serverDist, "entry-zbot.js"), "Zbot private channel entry"); // OpenZWork(OZ-F015)
   await assertFile(agentBundle, "agent app-server bundle");
   await assertFile(resolve(agentProvider, "zcode-builtin.json"), "Agent provider config");
 

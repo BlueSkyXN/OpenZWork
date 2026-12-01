@@ -17,9 +17,13 @@ import { newState, type AssistantState, type SendIntent, type WorkItem } from ".
 import { record, sessionId } from "./operations.js";
 import { acceptMirror, readMirrorRequest } from "./private-mirror.js";
 import { saveState } from "./storage.js";
+import { createCheckpointWriter } from "./checkpoint.js";
 import { OperationTracker } from "./tracker.js";
 
-const MAX_CHAT_ROWS = 200;
+import { ConversationPreview } from "./preview.js";
+import { readProfile, saveProfile } from "./profile.js";
+
+type RowsRevision = { logEpoch: string; revision: number };
 const sessionError = (error: unknown) =>
   record(error) && typeof error.code === "string" ? error.code : undefined;
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -31,13 +35,15 @@ const statusNames: Record<string, string> = {
 };
 export class Assistant {
   private readonly viewers = new Set<ViewInstance>();
-  private readonly rows = new Map<number, SessionRow>();
+  private readonly rows = new ConversationPreview();
   private readonly subscriptions: Disposable[] = [];
   private readonly brainSubscriptions: Disposable[] = [];
   private listSubscription?: Disposable;
   private pairWatcher?: FSWatcher;
   private serial: Promise<unknown> = Promise.resolve();
-  private writes: Promise<void> = Promise.resolve();
+  private readonly writer = createCheckpointWriter(() =>
+    saveState(this.ctx.extension.dataPath, this.state),
+  );
   private rowUpdates: Promise<void> = Promise.resolve();
   private disposed = false;
   private granted = false;
@@ -50,12 +56,13 @@ export class Assistant {
   private interactions: SessionInteractionsEvent["interactions"] = [];
   private tracker?: OperationTracker;
   private brainWatched: string | null = null;
-  private scanHistory?: () => void;
+  private scanHistory?: (event?: RowsRevision) => void;
   private historyGeneration = 0;
   readonly uri: string;
   constructor(
     private ctx: ExtensionContext,
     private state: AssistantState,
+    private readonly onUpdate?: () => void,
   ) {
     this.uri = "ui://" + ctx.extension.id + "/state";
   }
@@ -67,14 +74,17 @@ export class Assistant {
     this.serial = result.catch(() => {});
     return result;
   }
-  private save = () => {
-    const snapshot = structuredClone(this.state);
-    const result = this.writes.then(() => saveState(this.ctx.extension.dataPath, snapshot));
-    this.writes = result.catch(() => {});
-    return result;
-  };
+  private save = () => this.writer.save();
+  private signal?: ReturnType<typeof setImmediate>;
   private changed = () => {
-    if (!this.disposed) for (const view of this.viewers) view.notify(this.uri);
+    if (this.disposed || this.signal) return;
+    this.signal = setImmediate(() => {
+      this.signal = undefined;
+      if (this.disposed) return;
+      for (const view of this.viewers) view.notify(this.uri);
+      this.onUpdate?.();
+    });
+    this.signal.unref();
   };
   private problem = (error: unknown) => {
     if (this.disposed) return;
@@ -107,14 +117,42 @@ export class Assistant {
     if (previous !== this.automatic) this.tracker?.settingsChanged();
     this.changed();
   }
-  async preferences(model: string, automatic: boolean) {
-    if (!this.granted) throw new Error("Grant session access first");
-    if (model && !this.models.some((m) => m.providerId + "/" + m.modelId === model))
-      throw new Error("Model unavailable");
-    await this.ctx.settings.update({
-      values: { chat_model: model, auto_report: automatic },
+  async profile() {
+    if (!this.granted) throw new Error("请先授予 Zbot 会话权限。");
+    return readProfile(this.ctx.extension.dataPath);
+  }
+  async privateChannelModel(brain: string) {
+    if (!this.granted || !brain || brain !== this.state.brainId)
+      throw new Error("请在桌面重新确认助理授权与私聊绑定。");
+    await this.ctx.sessions.readSession({ sessionId: brain, view: "summary" });
+    if (!this.model) return null;
+    const model = this.models.find(
+      (entry) => entry.providerId + "/" + entry.modelId === this.model,
+    );
+    if (!model) throw new Error("助理模型已不可用，请在 Zbot 设置中重新选择。");
+    return { providerId: model.providerId, modelId: model.modelId };
+  }
+  updateProfile(revision: string, value: unknown) {
+    return this.enqueue(async () => {
+      if (!this.granted) throw new Error("请先授予 Zbot 会话权限。");
+      const saved = await saveProfile(this.ctx.extension.dataPath, revision, value);
+      this.changed();
+      return saved;
     });
-    this.setPreferences((await this.ctx.settings.get()).values);
+  }
+  preferences(model?: string, automatic?: boolean) {
+    return this.enqueue(async () => {
+      if (!this.granted) throw new Error("Grant session access first");
+      if (model && !this.models.some((m) => m.providerId + "/" + m.modelId === model))
+        throw new Error("Model unavailable");
+      await this.ctx.settings.update({
+        values: {
+          ...(model === undefined ? {} : { chat_model: model }),
+          ...(automatic === undefined ? {} : { auto_report: automatic }),
+        },
+      });
+      this.setPreferences((await this.ctx.settings.get()).values);
+    });
   }
   authorize(ask: boolean) {
     return this.enqueue(async () => {
@@ -135,6 +173,7 @@ export class Assistant {
           changed: this.changed,
           enabled: () => this.granted && !this.disposed,
           autoReport: () => this.automatic,
+          model: () => this.model,
           notify: (item) => this.notify(item),
           error: this.problem,
         });
@@ -201,6 +240,7 @@ export class Assistant {
     this.rows.clear();
     this.interactions = [];
     Object.assign(this.state, newState());
+    this.tracker?.rebuildIndex();
     await this.save();
     this.changed();
   }
@@ -282,13 +322,13 @@ export class Assistant {
     );
     this.scanHistory();
   }
-  private automaticTurns(rows: readonly SessionRow[]) {
-    const commands = new Set(this.state.autoCommands);
+  private automaticTurns(
+    rows: ReadonlyArray<{ kind: string; turnId: string; sourceCommandId?: string }>,
+  ) {
     return new Set(
       rows
         .filter(
-          (row) =>
-            row.kind === "turnHeader" && row.sourceCommandId && commands.has(row.sourceCommandId),
+          (row) => row.kind === "turnHeader" && this.tracker?.isReportCommand(row.sourceCommandId),
         )
         .map((row) => row.turnId),
     );
@@ -296,7 +336,13 @@ export class Assistant {
   private historyScanner(id: string, alive: () => boolean) {
     let scanning = false,
       rescan = false;
-    return () => {
+    let completed: RowsRevision | undefined;
+    let requested: RowsRevision | undefined;
+    const covers = (page?: RowsRevision, event?: RowsRevision) =>
+      !!page && !!event && page.logEpoch === event.logEpoch && page.revision >= event.revision;
+    return (event?: RowsRevision) => {
+      if (covers(completed, event) || (!event && scanning)) return;
+      requested = event;
       rescan = true;
       if (scanning) return;
       scanning = true;
@@ -305,7 +351,8 @@ export class Assistant {
           while (rescan && alive()) {
             rescan = false;
             let before: number | undefined;
-            let epoch: string | undefined;
+            let first: RowsRevision | undefined;
+            let changedEpoch = false;
             // 重启和 epoch 换代可能丢掉长历史中的工具行。按页回到起点，操作键幂等。
             do {
               const page = await this.ctx.sessions.readRows({
@@ -314,12 +361,12 @@ export class Assistant {
                 ...(before === undefined ? {} : { beforeRowId: before }),
               });
               if (!alive()) return;
-              if (epoch && page.logEpoch !== epoch) {
-                rescan = true;
+              if (first && page.logEpoch !== first.logEpoch) {
+                changedEpoch = true;
                 break;
               }
-              epoch = page.logEpoch;
-              const known = this.automaticTurns([...this.rows.values(), ...page.rows]);
+              first ??= { logEpoch: page.logEpoch, revision: page.revision };
+              const known = this.automaticTurns([...this.rows.ordered(), ...page.rows]);
               if (this.tracker?.ingest(page.rows, id, known)) {
                 await this.save();
                 this.changed();
@@ -330,6 +377,11 @@ export class Assistant {
                 break;
               before = next;
             } while (alive());
+            if (changedEpoch) rescan = true;
+            else {
+              completed = first;
+              if (covers(completed, requested)) rescan = false;
+            }
           }
         } catch (err) {
           if (alive()) this.problem(err);
@@ -361,12 +413,11 @@ export class Assistant {
     const incoming = event.kind === "rows" ? event.upserted : event.rows;
     if (event.kind === "reset") {
       this.rows.clear();
-      this.scanHistory?.();
+      this.scanHistory?.(event);
     }
-    for (const row of incoming) this.rows.set(row.rowId, row);
-    const all = [...this.rows.values()].sort((a, b) => a.rowId - b.rowId);
-    const added = this.tracker?.ingest(incoming, id, this.automaticTurns(all));
-    for (const row of all.slice(0, -MAX_CHAT_ROWS)) this.rows.delete(row.rowId);
+    const known = this.automaticTurns([...this.rows.ordered(), ...incoming]);
+    const added = this.tracker?.ingest(incoming, id, known);
+    this.rows.update(incoming);
     if (added) {
       await this.save();
       if (alive()) this.tracker?.refresh();
@@ -493,7 +544,8 @@ export class Assistant {
   }
   async snapshot() {
     const brain = this.state.brainId;
-    const automaticTurns = this.automaticTurns([...this.rows.values()]);
+    const rows = this.rows.ordered();
+    const automaticTurns = this.automaticTurns(rows);
     const pair =
       this.granted && brain ? await readMirrorRequest(this.ctx.extension.dataPath, brain) : null;
     return {
@@ -508,38 +560,32 @@ export class Assistant {
       models: this.granted ? this.models : [],
       pair: pair ? { nonce: pair.nonce, label: pair.label } : null,
       messages: this.granted
-        ? [...this.rows.values()]
-            .sort((a, b) => a.rowId - b.rowId)
-            .flatMap((row) =>
-              row.kind === "userInput" || row.kind === "assistantText"
-                ? [
-                    {
-                      id: row.rowId,
-                      role: row.kind === "userInput" ? "user" : "assistant",
-                      text:
-                        row.kind === "userInput" &&
-                        (automaticTurns.has(row.turnId) ||
-                          this.state.autoCommands.includes(row.sourceCommandId ?? ""))
-                          ? this.locale.startsWith("zh")
-                            ? "委托进展"
-                            : "Assignment update"
-                          : row.text,
-                    },
-                  ]
-                : [],
-            )
+        ? rows.flatMap((row) =>
+            row.kind === "userInput" || row.kind === "assistantText"
+              ? [
+                  {
+                    id: row.rowId,
+                    role: row.kind === "userInput" ? "user" : "assistant",
+                    text:
+                      row.kind === "userInput" &&
+                      (automaticTurns.has(row.turnId) ||
+                        this.tracker?.isReportCommand(row.sourceCommandId))
+                        ? this.locale.startsWith("zh")
+                          ? "委托进展"
+                          : "Assignment update"
+                        : row.text,
+                  },
+                ]
+              : [],
+          )
         : [],
       items: this.granted
-        ? this.state.items
-            .toSorted((a, b) => (a.rowId ?? 0) - (b.rowId ?? 0))
-            .slice(-100)
-            .reverse()
-            .map((i) => ({
-              key: i.key,
-              title: i.title,
-              status: i.status,
-              sessionId: i.operation?.sessionId,
-            }))
+        ? (this.tracker?.recentItems() ?? []).map((i) => ({
+            key: i.key,
+            title: i.title,
+            status: i.status,
+            sessionId: i.operation?.sessionId,
+          }))
         : [],
       interactions: this.granted
         ? this.interactions.map(({ interactionId, payload }) => ({
@@ -568,10 +614,11 @@ export class Assistant {
   }
   async dispose() {
     this.disposed = true;
+    clearImmediate(this.signal);
     this.detach();
     for (const s of this.subscriptions.splice(0)) s.dispose();
     this.viewers.clear();
     await this.serial;
-    await this.writes;
+    await this.writer.idle();
   }
 }

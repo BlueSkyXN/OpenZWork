@@ -317,6 +317,17 @@ const runZCodeProtocolCommand = async (
 };
 
 export const run = async (ctx: RunContext, deps: RunDependencies = {}): Promise<number> => {
+  // OpenZWork(OZ-F015)：跨入口共享助理；管理命令本身无需加载模型或创建会话。
+  if (ctx.argv[0] === "zbot") {
+    const { runZbotClient, assistantDataPath } = await import("@openzwork/zbot-plugin/client");
+    return runZbotClient(ctx.argv.slice(1), { stdout: ctx.stdout, stderr: ctx.stderr, root: async (enabledOnly) => {
+      const { createConfig, resolvePath } = await import("@zcode/adapters/config");
+      const config = createConfig({ env: deps.env ?? process.env });
+      const plugins = config.config.plugins;
+      if (enabledOnly && (!plugins.enabledPlugins["zbot@zcode-plugins-official"] || plugins.suppressedBuiltins.includes("zbot@zcode-plugins-official"))) return "";
+      return assistantDataPath(resolvePath(config.config.storage.dir));
+    }});
+  }
   if (ctx.argv[0] === STORAGE_RELOCATION_COMMAND) {
     try {
       if (ctx.argv.length !== 2) throw new Error("storage-relocate requires one relocation plan");

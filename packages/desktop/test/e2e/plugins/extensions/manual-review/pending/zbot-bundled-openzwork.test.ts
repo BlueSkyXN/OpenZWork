@@ -1,4 +1,8 @@
 import { readFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { promisify } from "node:util";
 import { dirname, join } from "node:path";
 import {
   TID_CONFIRM_DIALOG_CONFIRM,
@@ -37,6 +41,76 @@ import {
 const pluginId = "zbot@zcode-plugins-official";
 const viewId = pluginId + "/home";
 
+async function zbotCli(...args: string[]) {
+  const { homeDir, workspace } = getE2EAppDataPaths();
+  const agent = join(
+    process.cwd(),
+    "bundled-agents",
+    process.platform + "-" + process.arch,
+    "glm",
+    "zcode.cjs",
+  );
+  const result = await promisify(execFile)(process.execPath, [agent, "zbot", ...args], {
+    cwd: workspace,
+    env: { ...process.env, ZCODE_DATA_BASE_DIR: homeDir, HOME: homeDir, USERPROFILE: homeDir },
+    timeout: 15000,
+  });
+  return result.stdout.trim();
+}
+async function saveMemoryInBrowser() {
+  const link = await zbotCli("web", "--print-link");
+  // WebDriver 只接收空白的本机跳转入口。一次性票据仅在隔离测试浏览器与本机服务间传递。
+  const redirect = createServer((_req, res) => {
+    res.writeHead(302, { location: link });
+    res.end();
+  });
+  redirect.listen(0, "127.0.0.1");
+  await once(redirect, "listening");
+  const address = redirect.address();
+  if (!address || typeof address === "string") throw new Error("missing test origin");
+  let id: number | undefined;
+  try {
+    id = await browser.electron.execute(async (electron, url) => {
+      const win = new electron.BrowserWindow({
+        show: false,
+        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+      });
+      await win.loadURL(url);
+      return win.id;
+    }, "http://127.0.0.1:" + address.port);
+    const evalWeb = (source: string) =>
+      browser.electron.execute(
+        (electron, winId, js) =>
+          electron.BrowserWindow.fromId(winId)?.webContents.executeJavaScript(js),
+        id!,
+        source,
+      );
+    await browser.waitUntil(
+      async () => (await evalWeb('!document.getElementById("main").hidden')) === true,
+      { timeout: 20000 },
+    );
+    await evalWeb('document.getElementById("settings").open=true;true');
+    await browser.waitUntil(
+      async () =>
+        (await evalWeb('document.getElementById("assistantName").value')) === "E2E_ZBOT_NAME",
+      { timeout: 15000 },
+    );
+    await evalWeb(
+      'document.getElementById("memory").value="E2E_ZBOT_REVISED_MEMORY";document.getElementById("profileForm").requestSubmit();true',
+    );
+    await browser.waitUntil(
+      async () => JSON.parse(await zbotCli("profile")).memory === "E2E_ZBOT_REVISED_MEMORY",
+      { timeout: 15000 },
+    );
+  } finally {
+    if (id)
+      await browser.electron.execute(
+        (electron, winId) => electron.BrowserWindow.fromId(winId)?.destroy(),
+        id,
+      );
+    redirect.close();
+  }
+}
 async function openView() {
   const nav = await $(`[data-testid="${TID_NAV_PRIMARY_ITEM}"][data-extension-item="${viewId}"]`);
   await nav.waitForDisplayed({ timeout: 60000 });
@@ -100,7 +174,19 @@ describe("Zbot 随包桌面助理", () => {
     await browser.waitUntil(
       async () => (await evaluateInViewPage(sandbox, autoControl + ".checked")) === true,
     );
-    await send(sandbox, "E2E_ZBOT_DELEGATE");
+    const initial = JSON.parse(
+      await zbotCli(
+        "profile",
+        "--name",
+        "E2E_ZBOT_NAME",
+        "--role",
+        "E2E_ZBOT_ROLE",
+        "--memory",
+        "E2E_ZBOT_PERSONAL_MEMORY",
+      ),
+    );
+    expect(initial.name).toBe("E2E_ZBOT_NAME");
+    expect(JSON.parse(await zbotCli("send", "E2E_ZBOT_DELEGATE")).accepted).toBe(true);
     await approve(sandbox);
     await waitForViewPage(
       viewId,
@@ -150,6 +236,8 @@ describe("Zbot 随包桌面助理", () => {
       (p) => p.text.includes("ZBOT_ANSWER_RECEIVED"),
       "用户答案交给大脑",
     );
+    await saveMemoryInBrowser();
+    expect(JSON.parse(await zbotCli("status")).brainId).toBe(original.brainId);
     await send(sandbox, "E2E_ZBOT_LOOKUP");
     await waitForViewPage(
       viewId,
@@ -165,7 +253,37 @@ describe("Zbot 随包桌面助理", () => {
       (p) => p.text.includes("ZBOT_WORKSPACE_HOOK_VERIFIED"),
       "岗位工作区的联网 hook 由 CLI 执行",
     );
-    await restartIntoWorkspacePreservingProfile(DEFAULT_WORKSPACE);
+    const wake = Promise.withResolvers<string>();
+    let coldStatus: Promise<number> | undefined;
+    let output = "",
+      failure = "";
+    await restartIntoWorkspacePreservingProfile(DEFAULT_WORKSPACE, {
+      async afterElectronProcessExit() {
+        // 原 Electron 进程退出后才启动客户端。测试接管系统 URL 打开动作，指向原隔离配置。
+        const { runZbotClient } = await import("@openzwork/zbot-plugin/client");
+        coldStatus = runZbotClient(["status", "--wake"], {
+          root: async () => dirname(stateFile()),
+          open: async (url) => {
+            wake.resolve(url);
+          },
+          stdout: {
+            write: (text) => {
+              output += text;
+            },
+          },
+          stderr: {
+            write: (text) => {
+              failure += text;
+            },
+          },
+        });
+        const url = await Promise.race([wake.promise, coldStatus.then(() => "")]);
+        expect(url).toBe("openzwork://zbot/open");
+      },
+    });
+    expect(await coldStatus).toBe(0);
+    expect(failure).toBe("");
+    expect(JSON.parse(output).brainId).toBe(original.brainId);
     sandbox = await openView();
     await waitForViewPage(
       viewId,

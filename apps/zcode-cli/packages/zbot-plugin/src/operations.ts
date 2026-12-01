@@ -84,7 +84,8 @@ export function readDispatch(row: SessionRow, brain: string): WorkItem | undefin
     return;
   const title =
     record(row.input) && typeof row.input.prompt === "string"
-      ? row.input.prompt.trim().slice(0, 180)
+      ? // 委托长期保留，复制标题前缀，防止 V8 子串持有整份派工正文。
+        Buffer.from(row.input.prompt.trim().slice(0, 180)).toString()
       : row.toolName;
   const item: WorkItem = {
     key: "call:" + row.toolCallId,

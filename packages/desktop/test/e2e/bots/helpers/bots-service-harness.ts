@@ -37,6 +37,7 @@ export interface BotsServiceHarnessOptions {
   // OpenZWork(OZ-F015)：用真实任务列表和隔离目录验证私聊选择、派送与换绑。
   projectService?: Parameters<typeof createBotsService>[0]["projectService"];
   resolveZbotDataDirectory?: Parameters<typeof createBotsService>[0]["resolveZbotDataDirectory"];
+  enableDesktopZbotRelay?: boolean;
   state?: BotsStateFile;
   modelSelectionService?: Pick<IModelSelectionService, "getView">;
   fetch?: typeof fetch;
@@ -190,6 +191,7 @@ export function createBotsServiceHarness(options: BotsServiceHarnessOptions): Bo
     ...createBotProjectFixture(options.projectWorkspaces),
     ...(options.projectService ? { projectService: options.projectService } : {}),
     resolveZbotDataDirectory: options.resolveZbotDataDirectory,
+    enableDesktopZbotRelay: options.enableDesktopZbotRelay,
     credentialService: {
       load: async () => "app-secret-e2e",
       save: async () => undefined,
