@@ -7,6 +7,7 @@ import type { ExtensionContext } from "@zcode-dev/plugin-api";
 import type { SessionRow } from "@zcode-dev/plugin-api/sessions";
 import { Assistant } from "../src/assistant.js";
 import { newState } from "../src/contract.js";
+import { readDelivery } from "../src/delivery.js";
 import { OperationTracker } from "../src/tracker.js";
 import { loadState } from "../src/storage.js";
 import { assistantDataPath, runZbotClient } from "../src/client.js";
@@ -275,7 +276,9 @@ it("重启只在完整对账且代际及修订相同时跳过老页", async () =
     try {
       await assistant.start();
       await vi.waitFor(() => {
-        expect(f.sessions.readRows).toHaveBeenCalledTimes(pages);
+        expect(
+          f.sessions.readRows.mock.calls.filter(([args]) => args.sessionId === brain),
+        ).toHaveLength(pages);
         expect(current.history).toMatchObject({ logEpoch, revision: rev });
         expect(current.items.find((item) => item.callId === epoch + rev)?.status).toBe("completed");
       });
@@ -332,12 +335,13 @@ it("同目标的两个操作独立，重启和未知的汇报接纳沿用同批�
   const f = await fixture(),
     state = newState();
   state.brainId = brain;
+  let reportModel = "provider/assistant";
   const ports = {
     save: vi.fn().mockResolvedValue(undefined),
     changed: vi.fn(),
     enabled: () => true,
     autoReport: () => true,
-    model: () => "provider/assistant",
+    model: () => reportModel,
     notify: vi.fn().mockResolvedValue(undefined),
     error: vi.fn(),
   };
@@ -354,6 +358,9 @@ it("同目标的两个操作独立，重启和未知的汇报接纳沿用同批�
   const id = state.reporting?.requestId;
   expect(id).toBeTruthy();
   first.dispose();
+  // 恢复时用户可能已换模型，也可能刚刚手动取回原先不可读的交付。
+  reportModel = "provider/new-model";
+  state.items[0]!.delivery = { text: "稍后补取的版本", files: [] };
   const resumed = new OperationTracker(f.ctx, state, ports);
   cleanup.push(async () => resumed.dispose());
   resumed.refresh();
@@ -364,6 +371,9 @@ it("同目标的两个操作独立，重启和未知的汇报接纳沿用同批�
     "provider/assistant",
     "provider/assistant",
   ]);
+  expect(f.sessions.sendToSession.mock.calls[0]![0].prompt).toEqual(
+    f.sessions.sendToSession.mock.calls[1]![0].prompt,
+  );
   expect(state.reporting).toBeNull();
   expect(state.autoCommands).toEqual(["input"]);
   expect(ports.notify).toHaveBeenCalledTimes(2);
@@ -395,4 +405,224 @@ it("旧委托乱序回读与状态更新保持最近一百条，完整操作仍�
     tracker.dispose();
   }
   expect(tracker.recentItems()).toHaveLength(0);
+});
+
+it("交付按命令跨页找到原回合，只展示该回合的结论和文件名", async () => {
+  const f = await fixture();
+  const h = (rowId: number, turnId: string, sourceCommandId: string) => ({
+    kind: "turnHeader",
+    rowId,
+    turnId,
+    sourceCommandId,
+    state: "completedSuccess",
+  });
+  const t = (rowId: number, turnId: string, text: string) => ({
+    kind: "assistantText",
+    rowId,
+    turnId,
+    text,
+    state: "complete",
+  });
+  let changedEpoch = false;
+  f.sessions.readRows.mockImplementation(async ({ beforeRowId }) => ({
+    logEpoch: beforeRowId && changedEpoch ? "new" : "same",
+    revision: 2,
+    hasMore: !beforeRowId,
+    rows: beforeRowId
+      ? [h(1, "first", "one")]
+      : [
+          t(2, "first", "周一预算"),
+          {
+            kind: "artifact",
+            rowId: 3,
+            turnId: "first",
+            displayName: "预算.md",
+            artifactVersionId: "v1",
+            ref: "本机私有引用",
+          },
+          h(4, "second", "two"),
+          t(5, "second", "周五预算"),
+        ],
+  }));
+  expect(await readDelivery(f.ctx.sessions, operation("one"), () => true)).toEqual({
+    text: "周一预算",
+    files: [{ name: "预算.md", version: "v1" }],
+  });
+  expect(await readDelivery(f.ctx.sessions, operation("two"), () => true)).toMatchObject({
+    text: "周五预算",
+  });
+  expect(await readDelivery(f.ctx.sessions, operation("one"), () => true, 0, 2)).toMatchObject({
+    text: "周一",
+    nextOffset: 2,
+  });
+  expect(await readDelivery(f.ctx.sessions, operation("one"), () => true, 2, 2)).toMatchObject({
+    text: "预算",
+  });
+  changedEpoch = true;
+  expect(await readDelivery(f.ctx.sessions, operation("one"), () => true)).toBeUndefined();
+});
+
+it("对旧交付的返工经原会话接纳，丢回执后重试不会派到另一项", async () => {
+  const f = await fixture(),
+    state = newState();
+  state.brainId = brain;
+  const { readDispatch } = await import("../src/operations.js");
+  const parent = readDispatch(dispatch("one"), brain)!;
+  parent.status = "completed";
+  state.items.push(parent);
+  const assistant = new Assistant(f.ctx, state);
+  cleanup.push(() => assistant.dispose());
+  await assistant.start();
+  const requestId = randomUUID();
+  f.sessions.sendToSession.mockResolvedValueOnce({ admission: "unknown" }).mockResolvedValue({
+    admission: "accepted",
+    delivery: "queued",
+    operation: operation("rev1"),
+  });
+  await expect(assistant.send("修改第三节", false, requestId, parent.key)).rejects.toThrow();
+  expect((await loadState(f.root)).pending?.revisionOf).toBe(parent.key);
+  await expect(assistant.send("", true, requestId)).resolves.toMatchObject({ accepted: true });
+  await expect(assistant.send("修改第三节", false, requestId, parent.key)).resolves.toMatchObject({
+    accepted: true,
+  });
+  await expect(assistant.send("修改第三节", false, requestId)).resolves.toMatchObject({
+    accepted: false,
+  });
+  expect(f.sessions.sendToSession).toHaveBeenCalledTimes(2);
+  expect(f.sessions.sendToSession.mock.calls.map(([input]) => input)).toEqual(
+    Array(2).fill({
+      session,
+      requestId,
+      prompt: expect.stringContaining('"commandId":"one"'),
+    }),
+  );
+  expect(state.items.filter((i) => i.revisionOf === parent.key)).toHaveLength(1);
+});
+
+it("宿主只返回本人可回答的普通问题，过期请求和敏感交互都留在原会话", async () => {
+  const { createSessionControls } =
+    await import("../../../../../packages/services/src/extensions/sessionControls.js");
+  const { grantsCover } = await import("@zcode/shared/extension-host");
+  expect(grantsCover(["sessions.write", "sessions.fullAccess"], "sessions.questions")).toBe(false);
+  const ordinary = {
+    kind: "userInput",
+    toolName: "AskUserQuestion",
+    prompt: "请选择口径",
+    questions: [{ question: "预算版本", header: "预算", options: [], multiSelect: false }],
+  };
+  const interactions = [
+    { interactionId: "ordinary", payload: ordinary },
+    { interactionId: "sensitive", payload: { ...ordinary, sensitive: true } },
+    { interactionId: "plan", payload: { ...ordinary, toolName: "ExitPlanMode" } },
+    {
+      interactionId: "permission",
+      payload: { kind: "permission", summary: "需要批准", options: [] },
+    },
+  ];
+  const target = { sessionId: "sess_manual", workspacePath: "/manual" };
+  const command = vi.fn().mockResolvedValue({ status: "accepted" });
+  const read = vi.fn().mockResolvedValue({ target, event: { interactions } });
+  const controls = createSessionControls({
+    agent: { sendConversationCommandV4: command },
+    reads: { readInteractions: read },
+    sessions: {
+      run: (_call: unknown, _cap: string, run: (ctx: object) => Promise<unknown>) => run({}),
+    },
+    logger: { info: vi.fn(), warn: vi.fn() },
+  } as unknown as Parameters<typeof createSessionControls>[0]);
+  const call = { pluginId: "zbot@zcode-plugins-official", gen: 1 };
+  const input = {
+    sessionId: target.sessionId,
+    interactionId: "ordinary",
+    requestId: "a",
+    answers: { 预算版本: ["周一版"] },
+  };
+  expect(
+    (await controls.readUserQuestions(call, target.sessionId)).questions.map((q) => q.id),
+  ).toEqual(["ordinary"]);
+  for (const interactionId of ["sensitive", "plan", "permission", "expired"])
+    await expect(controls.answerUserQuestion(call, { ...input, interactionId })).resolves.toEqual({
+      status: "stale",
+    });
+  await expect(
+    controls.answerUserQuestion(call, { ...input, answers: { 其他问题: ["周一版"] } }),
+  ).rejects.toThrow();
+  expect(command).not.toHaveBeenCalled();
+  await expect(controls.answerUserQuestion(call, input)).resolves.toEqual({ status: "accepted" });
+  expect(read).toHaveBeenLastCalledWith(call, target.sessionId, true);
+  expect(command.mock.calls[0]?.[0]).toMatchObject({
+    envelope: {
+      sessionId: target.sessionId,
+      payload: {
+        interactionId: "ordinary",
+        answer: { action: "accept", content: { answer: "周一版" } },
+      },
+    },
+  });
+  read.mockResolvedValue({ target, event: { interactions: [] } });
+  await expect(controls.answerUserQuestion(call, input)).resolves.toEqual({ status: "stale" });
+  expect(command).toHaveBeenCalledTimes(1);
+});
+
+it("跨会话提问仅向随包助理开放，远端或只读会话在挂镜像前拒绝", async () => {
+  const { createSessionReads } =
+    await import("../../../../../packages/services/src/extensions/sessionReads.js");
+  let ref: Record<string, unknown> = session,
+    actions = ["sendToSession"];
+  const reads = createSessionReads({
+    sessions: {
+      run: async () => ({ view: "summary", summary: { session: ref, availableActions: actions } }),
+    },
+    currentGen: () => 1,
+    localSourceServerId: () => "local",
+    logger: { warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
+  } as unknown as Parameters<typeof createSessionReads>[0]);
+  const allowed = { pluginId: "zbot@zcode-plugins-official", gen: 1 };
+  await expect(
+    reads.readInteractions({ ...allowed, pluginId: "other" }, session.sessionId, true),
+  ).rejects.toMatchObject({ code: "forbidden" });
+  ref = { ...session, sourceServerId: "remote" };
+  await expect(reads.readInteractions(allowed, session.sessionId, true)).rejects.toMatchObject({
+    code: "forbidden",
+  });
+  ref = session;
+  actions = [];
+  await expect(reads.readInteractions(allowed, session.sessionId, true)).rejects.toMatchObject({
+    code: "forbidden",
+  });
+  reads.dispose();
+});
+
+it("升级时已待核对的旧汇报按原正文和原请求重放", async () => {
+  const f = await fixture(),
+    state = newState(),
+    event = {
+      key: "old",
+      sessionId: session.sessionId,
+      commandId: "old",
+      status: "completed" as const,
+      sequence: 1,
+    };
+  state.brainId = brain;
+  state.reporting = { brainId: brain, requestId: "legacy-id", events: [event] };
+  const tracker = new OperationTracker(f.ctx, state, {
+    save: async () => {},
+    changed: () => {},
+    enabled: () => true,
+    autoReport: () => true,
+    model: () => "",
+    notify: async () => {},
+    error: vi.fn(),
+  });
+  cleanup.push(async () => tracker.dispose());
+  await tracker.flushReport();
+  const { key: _key, ...facts } = event;
+  expect(f.sessions.sendToSession).toHaveBeenCalledWith({
+    sessionId: brain,
+    requestId: "legacy-id",
+    textOnly: true,
+    prompt:
+      "[Zbot operation update v1]\n请按下面的操作回执汇报进展，附原任务链接。仅回执明确的事实可以写入汇报。\n" +
+      JSON.stringify([facts]),
+  });
 });

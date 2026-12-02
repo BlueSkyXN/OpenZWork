@@ -12,7 +12,10 @@ const HELP = `zcode zbot <command> [--wake] [--json]
   status | tasks | models                查看会话、委托或模型
   send <message> | retry [--request-id UUID]                 提交一条消息，或核对上次未确定的提交
   answer <interaction-id> <option-id>    回答助理审批
-  answer <interaction-id> --answers JSON 回答助理提问
+  chats [title] [--cursor CURSOR]        查找本人可操作的本机会话
+  questions <session-id>                 查看该会话当前的普通提问
+  answer <interaction-id> --answers JSON [--chat SESSION]  提交本人对当前问题的回答
+  send <message> --revision-of KEY       要求修改指定委托的交付
   profile [--name N] [--role TEXT] [--memory TEXT]  查看或更新人设与补充记忆
   model <provider/model|default>         选择模型
   reports <on|off>                       设置自动汇报
@@ -81,6 +84,9 @@ export async function runZbotClient(argv: string[], options: ClientOptions): Pro
         role: { type: "string" },
         memory: { type: "string" },
         answers: { type: "string" },
+        chat: { type: "string" },
+        cursor: { type: "string" },
+        "revision-of": { type: "string" },
       },
     });
     const [command, ...args] = positionals;
@@ -94,6 +100,8 @@ export async function runZbotClient(argv: string[], options: ClientOptions): Pro
       "status",
       "tasks",
       "models",
+      "chats",
+      "questions",
       "send",
       "retry",
       "answer",
@@ -105,19 +113,22 @@ export async function runZbotClient(argv: string[], options: ClientOptions): Pro
     ];
     if (!supported.includes(command))
       throw new Error("未知 Zbot 命令。运行 zcode zbot --help 查看用法。");
-    const expected = ["send", "model", "reports", "daemon"].includes(command)
+    const expected = ["send", "model", "reports", "daemon", "questions"].includes(command)
       ? 1
       : command === "answer"
         ? values.answers !== undefined
           ? 1
           : 2
         : 0;
-    if (args.length !== expected)
+    if (command === "chats" ? args.length > 1 : args.length !== expected)
       throw new Error("命令参数不正确。运行 zcode zbot --help 查看用法。");
     if (
       (command !== "profile" &&
         [values.name, values.role, values.memory].some((v) => v !== undefined)) ||
       (command !== "answer" && values.answers !== undefined) ||
+      (values.chat !== undefined && (command !== "answer" || !values.answers)) ||
+      (values.cursor !== undefined && command !== "chats") ||
+      (values["revision-of"] !== undefined && command !== "send") ||
       (command !== "web" && values["print-link"])
     )
       throw new Error("选项与命令不匹配。");
@@ -150,6 +161,10 @@ export async function runZbotClient(argv: string[], options: ClientOptions): Pro
       options.stdout.write(JSON.stringify(v, null, values.json ? undefined : 2) + "\n");
     const snapshot = () => client.action("snapshot");
     if (command === "start" || command === "status") write(await snapshot());
+    else if (command === "chats")
+      write(await client.action("chats", { query: args[0], cursor: values.cursor }));
+    else if (command === "questions")
+      write(await client.action("questions", { sessionId: args[0] }));
     else if (command === "tasks" || command === "models") {
       const state = await snapshot();
       write(command === "tasks" ? state.items : state.models);
@@ -160,13 +175,14 @@ export async function runZbotClient(argv: string[], options: ClientOptions): Pro
         root,
         command === "send" ? args[0] : undefined,
         explicit,
+        values["revision-of"],
       );
       const id = entry?.requestId ?? explicit;
       let result;
       try {
         result = await client.action(command, {
           ...(id ? { requestId: id } : {}),
-          ...(entry ? { text: entry.text } : {}),
+          ...(entry ? { text: entry.text, revisionOf: entry.revisionOf } : {}),
         });
       } catch (error) {
         if (id)
@@ -182,7 +198,8 @@ export async function runZbotClient(argv: string[], options: ClientOptions): Pro
       write(result);
     } else if (command === "answer")
       write(
-        await client.action("answer", {
+        await client.action(values.chat ? "answerQuestion" : "answer", {
+          ...(values.chat ? { sessionId: values.chat } : {}),
           id: args[0],
           option: args[1] ?? "",
           ...(values.answers === undefined ? {} : { answers: JSON.parse(values.answers) }),

@@ -54,6 +54,27 @@ export async function loadState(root: string): Promise<AssistantState> {
       ].includes(String(item.status))
     )
       throw new Error("Invalid Zbot task record");
+    if (item.delivery !== undefined) {
+      const d = item.delivery;
+      // 交付预览可从原任务重取。损坏的预览不影响已有委托与输入回执。
+      if (
+        !record(d) ||
+        typeof d.text !== "string" ||
+        d.text.length > 3000 ||
+        (d.nextOffset !== undefined && d.nextOffset !== d.text.length) ||
+        !Array.isArray(d.files) ||
+        d.files.length > 8 ||
+        d.files.some(
+          (f) =>
+            !record(f) ||
+            typeof f.name !== "string" ||
+            typeof f.version !== "string" ||
+            f.name.length > 240 ||
+            f.version.length > 240,
+        )
+      )
+        delete item.delivery;
+    }
     if (item.operation) {
       const op = readOperation(item.operation);
       if (!op || operationKey(op) !== item.key) throw new Error("Invalid Zbot operation");
@@ -65,6 +86,9 @@ export async function loadState(root: string): Promise<AssistantState> {
       typeof data.pending.requestId !== "string" ||
       typeof data.pending.text !== "string" ||
       typeof data.pending.model !== "string" ||
+      (data.pending.revisionOf !== undefined &&
+        (typeof data.pending.revisionOf !== "string" ||
+          typeof data.pending.revisionPrompt !== "string")) ||
       (data.pending.brainId !== null && !sessionId(data.pending.brainId)))
   )
     throw new Error("Invalid pending Zbot input");

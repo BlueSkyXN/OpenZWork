@@ -130,7 +130,7 @@ export const OFFICIAL_PLUGIN_DEFINITIONS: readonly OfficialPluginDefinition[] = 
   // OpenZWork(OZ-F015)：随包提供，用户启用后才激活助理扩展。
   {
     name: "zbot",
-    version: "0.2.2",
+    version: "0.3.0",
     rootCandidates: [
       "packages/zbot-plugin", "../zbot-plugin", "../../zbot-plugin", "../../../zbot-plugin",
     ],
@@ -145,7 +145,7 @@ export const OFFICIAL_PLUGIN_DEFINITIONS: readonly OfficialPluginDefinition[] = 
         "zh-CN": "交办跨项目工作，跟进结果和待确认事项。",
         "en-US": "Delegate work across projects and track outcomes and decisions.",
       },
-      extensionSummary: { engines: { zcode: "^1.4.0" }, grants: ["sessions.write", "notifications"] },
+      extensionSummary: { engines: { zcode: "^1.5.0" }, grants: ["sessions.write", "sessions.questions", "notifications"] },
     },
   },
   {

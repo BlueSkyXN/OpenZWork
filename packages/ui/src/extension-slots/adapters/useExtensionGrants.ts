@@ -82,6 +82,9 @@ export function useRequestExtensionGrant():
       // 申请了通知时再加一段通知说明（§18.1 H8）。
       const description = [
         ...(sessions ? [intl.formatMessage({ id: "extensions.grants.dialog.body" })] : []),
+        ...(state.declared.includes("sessions.questions")
+          ? [intl.formatMessage({ id: "extensions.grants.tier.sessions.questions" })]
+          : []), // OpenZWork(OZ-F015)
         ...(fullAccess
           ? [intl.formatMessage({ id: "extensions.grants.dialog.fullAccessBody" })]
           : []),

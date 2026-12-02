@@ -214,6 +214,9 @@ export function createCapabilityHandlers(backends: CapabilityBackends) {
     // 插件项目里的会话（§17.12）：交互与权限模式来自同一个镜像；回答与切换走界面同一套 V4 命令。
     "sessions.onDidChangeInteractions": (input, call) =>
       backends.reads.onDidChangeInteractions(call, input),
+    // OpenZWork(OZ-F015)：独立授权的本人问答。宿主逐次解析本机目标并过滤交互。
+    "sessions.readUserQuestions": (input, call) => backends.controls.readUserQuestions(call, input.sessionId),
+    "sessions.answerUserQuestion": (input, call) => backends.controls.answerUserQuestion(call, input),
     "sessions.resolveInteraction": (input, call) =>
       backends.controls.resolveInteraction(call, input),
     "sessions.setPermissionMode": (input, call) => backends.controls.setPermissionMode(call, input),

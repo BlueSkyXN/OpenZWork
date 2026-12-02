@@ -485,13 +485,14 @@ entries:
     kind: feature
     status: active
     title: Zbot 个人工作助理
-    summary: 桌面持有共享助理，CLI、网页与本人飞书私聊接续同一会话。交办可按请求核对，自动汇报只生成文本。
+    summary: 桌面持有共享助理，CLI、网页与本人飞书私聊接续同一会话。委托按操作回传交付并支持定向返工，本人可在助理处理本机可操作会话的普通问题。
     spec: docs/specs/zbot-openzwork.md
     modules: [zbot-plugin, zbot-private-mirror]
     paths:
       - apps/zcode-cli/packages/zbot-plugin/.zcode-plugin/**
       - apps/zcode-cli/packages/zbot-plugin/package.json
       - apps/zcode-cli/packages/zbot-plugin/scripts/**
+      - packages/services/src/extensions/zbot-questions-openzwork.ts
       - apps/zcode-cli/packages/zbot-plugin/templates/**
       - apps/zcode-cli/packages/zbot-plugin/tsconfig.json
       - apps/zcode-cli/packages/adapters/src/plugins/zbot-hooks-openzwork.ts
@@ -501,6 +502,22 @@ entries:
       - packages/desktop/test/e2e/fixtures/upstream/plugin-management/zbot-bundled-openzwork.json
       - packages/desktop/test/e2e/fixtures/cases/plugins/zbot-bundled-openzwork.json
     hooks:
+      - packages/shared/src/extension-host/grants.ts
+      - packages/shared/src/extension-host/interactions.ts
+      - packages/shared/src/extension-host/capabilities.ts
+      - packages/shared/src/extension-host/manifest.ts
+      - packages/plugin-api/package.json
+      - packages/services/src/extensions/sessionReads.ts
+      - packages/services/src/extensions/sessionControls.ts
+      - packages/services/src/extensions/sessionsBackend.ts
+      - packages/services/src/extensions/sessionsAudit.ts
+      - packages/services/src/extensions/capabilityGateway.ts
+      - packages/ui/src/extension-slots/adapters/useExtensionGrants.ts
+      - packages/ui/src/i18n/locales/zh-CN.ts
+      - packages/ui/src/i18n/locales/ja-JP.ts
+      - packages/ui/src/i18n/locales/ko-KR.ts
+      - packages/ui/src/i18n/locales/ru-RU.ts
+      - packages/ui/src/i18n/locales/en-US.ts
       - apps/zcode-cli/packages/bootstrap/src/app/official-plugin-definitions.ts
       - apps/zcode-cli/packages/adapters/src/plugins/index.ts
       - apps/zcode-cli/packages/contracts/src/hooks/index.ts

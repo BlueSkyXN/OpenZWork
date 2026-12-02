@@ -10,6 +10,8 @@
 
 `start` 和显式的 `--wake` 通过已安装桌面注册的协议处理程序启动应用。完整分发包在 `server/entry-zbot.js` 提供私聊接收器，`daemon` 在前台保持运行，接受 SIGINT 与 SIGTERM。它使用用户已配置的飞书 Bot，独立 CLI 或 SEA 安装缺少该入口时提示获取完整发行包。
 
+`chats [标题]` 支持按游标翻页，`questions <session-id>` 读取指定会话的普通提问。`answer <interaction-id> --chat <session-id> --answers JSON` 提交本人回答，JSON 以题目为键、以字符串或选项列表为值。返回的 `accepted` 表示原会话接纳了应答命令；`stale` 表示请求已经结束。`send <正文> --revision-of <委托 key>` 引用原交付向相同会话提出修改，可复用 `--request-id` 核对返工回执。
+
 ## 工作区 Hook
 
 插件发现按项目根识别 Zbot，支持同一目录的软链和物理路径。注册后的内置进程 Hook 从 runtime 取得稳定的工作区根（stdin 的 `workspace_root`），`cwd` 仍表示本次事件的执行目录。资料与联网限制共用一个入口 `dist/workspace-hook.js`。Node 与 Electron 以 argv 启动脚本，Electron 的 Node 模式由宿主设置。SEA 通过 `__zcode-plugin-host` 调用同一入口。

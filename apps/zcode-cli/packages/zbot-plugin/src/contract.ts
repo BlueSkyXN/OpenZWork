@@ -1,5 +1,11 @@
 import type { AppSessionRef } from "@zcode-dev/plugin-api/sessions";
 
+export interface Delivery {
+  text: string;
+  files: { name: string; version: string }[];
+  nextOffset?: number;
+}
+
 export type WorkStatus =
   | "accepted"
   | "queued"
@@ -20,18 +26,24 @@ export interface WorkItem {
   title: string;
   callId: string;
   rowId?: number;
+  afterRowId?: number;
   operation?: Operation;
   status: WorkStatus;
   sequence: number;
   attentionId?: string;
+  delivery?: Delivery;
+  revisionOf?: string;
 }
 export interface SendIntent {
   requestId: string;
   text: string;
   model: string;
   brainId: string | null;
+  revisionOf?: string;
+  revisionPrompt?: string;
 }
 export interface ReportEvent {
+  delivery?: { text: string; files: string[] };
   key: string;
   sessionId: string;
   commandId: string;
@@ -47,6 +59,8 @@ export interface AssistantState {
   items: WorkItem[];
   events: ReportEvent[];
   reporting: {
+    version?: 2;
+    model?: string;
     requestId: string;
     brainId: string;
     events: ReportEvent[];

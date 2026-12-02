@@ -10,6 +10,9 @@ function stringArg(input: unknown, name: string): string {
   if (!record(input) || typeof input[name] !== "string") throw new Error("Invalid " + name);
   return input[name] as string;
 }
+function optionalString(input: unknown, name: string) {
+  return record(input) && input[name] !== undefined ? stringArg(input, name) : undefined;
+}
 function methodsFor(assistant: Assistant): Record<string, Method> {
   return {
     snapshot: { description: "Read the assistant view", run: () => assistant.snapshot() },
@@ -38,9 +41,8 @@ function methodsFor(assistant: Assistant): Record<string, Method> {
         assistant.send(
           stringArg(input, "text"),
           false,
-          record(input) && input.requestId !== undefined
-            ? stringArg(input, "requestId")
-            : undefined,
+          optionalString(input, "requestId"),
+          optionalString(input, "revisionOf"),
         ),
     },
     retry: {
@@ -49,14 +51,50 @@ function methodsFor(assistant: Assistant): Record<string, Method> {
         assistant.send(
           record(input) && input.text !== undefined ? stringArg(input, "text") : "",
           true,
-          record(input) && input.requestId !== undefined
-            ? stringArg(input, "requestId")
-            : undefined,
+          optionalString(input, "requestId"),
+          optionalString(input, "revisionOf"),
         ),
     },
     open: {
       description: "Open the original task",
       run: (input) => assistant.open(stringArg(input, "sessionId")),
+    },
+    chats: {
+      description: "Find local chats you can operate",
+      run: (input) =>
+        assistant.chats(optionalString(input, "query"), optionalString(input, "cursor")),
+    },
+    questions: {
+      description: "Read the selected chat's ordinary questions",
+      run: (input) => assistant.questions(stringArg(input, "sessionId")),
+    },
+    answerQuestion: {
+      description: "Submit your answer to the selected chat",
+      run: (input) => {
+        if (!record(input) || !record(input.answers)) throw new Error("请填写当前问题的回答。");
+        const answers = Object.fromEntries(
+          Object.entries(input.answers).map(([q, value]) => {
+            const values = typeof value === "string" ? [value] : value;
+            if (!Array.isArray(values) || !values.every((v) => typeof v === "string"))
+              throw new Error("回答应为文本或多选文本列表。");
+            return [q, values as string[]];
+          }),
+        );
+        return assistant.answerQuestion(
+          stringArg(input, "sessionId"),
+          stringArg(input, "id"),
+          answers,
+        );
+      },
+    },
+    delivery: {
+      description: "Read the result of a completed assignment",
+      run: (input) => {
+        const offset = record(input) ? input.offset : undefined;
+        if (offset !== undefined && typeof offset !== "number")
+          throw new Error("请重新打开这次交付。");
+        return assistant.delivery(stringArg(input, "key"), offset);
+      },
     },
     preferences: {
       description: "Update model and progress reports",

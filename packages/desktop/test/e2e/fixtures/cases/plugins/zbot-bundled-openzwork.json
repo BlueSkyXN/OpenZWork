@@ -139,6 +139,27 @@
       "source": "synthetic",
       "timingPolicy": "fast-text",
       "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+    },
+    {
+      "id": "zbot-revise-delivery",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+    },
+    {
+      "id": "zbot-manual-question",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+    },
+    {
+      "id": "zbot-manual-answer",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
     }
   ]
 }

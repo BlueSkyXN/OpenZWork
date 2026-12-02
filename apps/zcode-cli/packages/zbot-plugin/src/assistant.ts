@@ -484,7 +484,7 @@ export class Assistant {
       ...(receipt.reason ? { reason: receipt.reason } : {}),
     };
   }
-  send(text: string, retry = false, clientId?: string) {
+  send(text: string, retry = false, clientId?: string, revisionOf?: string) {
     return this.enqueue(async () => {
       if (!this.granted) throw new Error("Grant session access first");
       const prompt = text.trim(),
@@ -505,6 +505,8 @@ export class Assistant {
       });
       const receipt = await readReceipt(this.ctx.extension.dataPath, requestId);
       if (receipt) {
+        if ((!retry || revisionOf !== undefined) && revisionOf !== receipt.revisionOf)
+          return decline("这个请求已用于其他委托。");
         if (prompt && receipt.digest !== inputDigest(prompt))
           return decline("请求 ID 已用于其他正文。");
         return this.finishInput(receipt);
@@ -515,6 +517,8 @@ export class Assistant {
         await this.finishInput(settled);
       }
       const existing = this.state.pending;
+      if (existing && (!retry || revisionOf !== undefined) && existing.revisionOf !== revisionOf)
+        return decline("这个请求已用于其他委托。");
       if (existing && prompt && prompt !== existing.text)
         return decline("请求 ID 已用于其他正文。");
       if (!existing && (!prompt || prompt.length > 16000))
@@ -523,11 +527,17 @@ export class Assistant {
             ? "找不到这次请求的回执，请用原 ID 和正文重试。"
             : "Enter a message of up to 16000 characters",
         );
+      if (!existing && revisionOf !== undefined) {
+        if (!this.tracker?.canRevise(revisionOf)) return decline("请选择已完成的委托。");
+      }
       const intent: SendIntent = existing ?? {
         requestId,
         text: prompt,
         model: this.model,
         brainId: this.state.brainId,
+        ...(revisionOf !== undefined
+          ? { revisionOf, revisionPrompt: this.tracker!.revisionPrompt(revisionOf, prompt) }
+          : {}),
       };
       this.state.pending = intent;
       await this.save();
@@ -537,14 +547,19 @@ export class Assistant {
         outcome = await this.submitIntent(intent);
       } catch (error) {
         const code = sessionError(error);
-        if (code === "forbidden" && intent.brainId)
+        if (code === "forbidden" && intent.brainId && !intent.revisionOf)
           await this.checkMissingBrain(intent.brainId, error);
         this.problem(error);
         if (!["invalid-input", "not-granted", "not-declared", "forbidden"].includes(code ?? ""))
           throw error;
         outcome = { accepted: false, brainId: intent.brainId, reason: errorText(error) };
       }
-      const settled = { requestId, digest: inputDigest(intent.text), ...outcome };
+      const settled = {
+        requestId,
+        digest: inputDigest(intent.text),
+        revisionOf: intent.revisionOf,
+        ...outcome,
+      };
       // 接纳到入口收到回执之间可能断线。先发布可重读的终态，再清理原派单意图。
       await storeReceipt(this.ctx.extension.dataPath, settled);
       if (outcome.accepted) this.error = "";
@@ -552,6 +567,24 @@ export class Assistant {
     });
   }
   private async submitIntent(intent: SendIntent) {
+    if (intent.revisionOf !== undefined) {
+      if (
+        !this.tracker ||
+        !intent.revisionPrompt ||
+        !intent.brainId ||
+        intent.brainId !== this.state.brainId
+      )
+        return { accepted: false, brainId: intent.brainId, reason: "请重新选择原委托。" };
+      return {
+        ...(await this.tracker.revise(
+          intent.revisionOf,
+          intent.text,
+          intent.revisionPrompt,
+          intent.requestId,
+        )),
+        brainId: intent.brainId,
+      };
+    }
     const common = {
       prompt: intent.text,
       requestId: intent.requestId,
@@ -593,6 +626,41 @@ export class Assistant {
   async open(id: string) {
     if (!this.granted || !sessionId(id)) throw new Error("Task is unavailable");
     return this.ctx.sessions.openSession({ sessionId: id });
+  }
+  async chats(query = "", cursor?: string) {
+    if (!this.granted) throw new Error("请先授予 Zbot 会话权限。");
+    const page = await this.ctx.sessions.listSessions({
+      query,
+      cursor,
+      archived: "include",
+      limit: 40,
+    });
+    return {
+      sessions: page.sessions
+        .filter((chat) => chat.availableActions.includes("sendToSession"))
+        .map(({ session, title }) => ({
+          sessionId: session.sessionId,
+          title: title || session.sessionId,
+          workspace: session.workspacePath,
+        })),
+      nextCursor: page.nextCursor,
+    };
+  }
+  async questions(sessionId: string) {
+    if (!this.granted) throw new Error("请先授予 Zbot 会话权限。");
+    return this.ctx.sessions.readUserQuestions({ sessionId });
+  }
+  async answerQuestion(
+    sessionId: string,
+    interactionId: string,
+    answers: Record<string, string[]>,
+  ) {
+    if (!this.granted) throw new Error("请先授予 Zbot 会话权限。");
+    return this.ctx.sessions.answerUserQuestion({ sessionId, interactionId, answers });
+  }
+  async delivery(key: string, offset?: number) {
+    if (!this.granted || !this.tracker) throw new Error("请先授予 Zbot 会话权限。");
+    return { delivery: (await this.tracker.delivery(key, offset)) ?? null };
   }
   async answer(id: string, option: string, answers?: Record<string, string>) {
     if (!this.granted || !this.state.brainId) throw new Error("Assistant unavailable");
@@ -671,6 +739,8 @@ export class Assistant {
             title: i.title,
             status: i.status,
             sessionId: i.operation?.sessionId,
+            delivery: i.delivery,
+            revisionOf: i.revisionOf,
           }))
         : [],
       interactions: this.granted

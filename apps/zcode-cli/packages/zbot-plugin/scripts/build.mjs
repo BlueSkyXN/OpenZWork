@@ -1,5 +1,5 @@
 import { build } from "esbuild";
-import { copyFile, mkdir, rm } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 const root = new URL("../", import.meta.url);
 await mkdir(new URL("dist/", root), { recursive: true });
@@ -14,7 +14,14 @@ await build({
 });
 // 增量构建也会被整目录打包，清理 0.2.1 已退役的入口。
 await rm(new URL("dist/profile-hook.js", root), { force: true });
+const [page, controls] = await Promise.all([
+  readFile(new URL("view/home.html", root), "utf8"),
+  readFile(new URL("view/task-controls.js", root), "utf8"),
+]);
 await Promise.all([
-  copyFile(new URL("view/home.html", root), new URL("dist/view.html", root)),
+  writeFile(
+    new URL("dist/view.html", root),
+    page.replace("/* bundled task controls */", () => controls),
+  ),
   copyFile(new URL("view/web-client.js", root), new URL("dist/web-client.js", root)),
 ]);

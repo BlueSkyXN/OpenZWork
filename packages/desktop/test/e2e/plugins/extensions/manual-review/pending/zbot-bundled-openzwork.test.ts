@@ -18,6 +18,9 @@ import {
 } from "#e2e/helpers/desktop-app";
 import {
   prepareV4ConversationE2E,
+  startNewV4Draft,
+  getV4ConversationState,
+  sendV4PromptAndWaitAccepted,
   waitForV4AssistantMessageContaining,
   approveV4Permission,
 } from "#e2e/helpers/v4-conversation";
@@ -267,6 +270,21 @@ describe("Zbot 随包桌面助理", () => {
     expect(first.sessionId).toBeTruthy();
     expect(first.sessionId).toBe(second.sessionId);
     expect(first.key).not.toBe(second.key);
+    await waitForViewPage(
+      viewId,
+      (p) => p.text.includes("ZBOT_TARGET_FINISHED") && p.text.includes("ZBOT_SECOND_FINISHED"),
+      "两次委托分别交付本轮答复",
+    );
+    await evaluateInViewPage(
+      sandbox,
+      '[...document.querySelectorAll("#tasks button")].find(b=>b.textContent==="阅读完整答复").click();true',
+    );
+    await waitForViewPage(
+      viewId,
+      (p) => p.text.includes("ZBOT_DELIVERY_LAST_LINE"),
+      "完整答复可在 Zbot 阅读",
+    );
+    await evaluateInViewPage(sandbox, 'document.getElementById("closeDelivery").click();true');
     await capturePluginManualReview("ZB-02", "two-operations");
     await send(sandbox, "E2E_ZBOT_QUESTION");
     await waitForViewPage(
@@ -358,6 +376,53 @@ describe("Zbot 随包桌面助理", () => {
       (p) => p.text.includes("ZBOT_SAVED_APPROVAL_RETURNED") && p.text.split("已完成").length === 4,
       "重启后复用本人保存的同项目续办规则",
     );
+    await evaluateInViewPage(
+      sandbox,
+      `[...document.querySelectorAll("#tasks [data-assignment]")].find(e=>e.textContent.includes("ZBOT_TARGET_FINISHED")).querySelector("[data-revise]").click();true`,
+    );
+    await send(sandbox, "E2E_ZBOT_REVISE_FIRST");
+    await waitForViewPage(
+      viewId,
+      (p) => p.text.includes("ZBOT_REVISED_FIRST"),
+      "指定第一份交付返工并核对新回执",
+    );
+    await startNewV4Draft();
+    await sendV4PromptAndWaitAccepted(
+      "E2E_ZBOT_MANUAL_QUESTION",
+      "E2E_ZBOT_MANUAL_QUESTION",
+      "普通会话已接纳手动提问",
+    );
+    const manualId = (await getV4ConversationState()).sessionId;
+    expect(manualId).toBeTruthy();
+    sandbox = await openView();
+    await evaluateInViewPage(sandbox, 'document.getElementById("chatSearch").requestSubmit();true');
+    const selector = '[data-chat="' + manualId + '"]';
+    await browser.waitUntil(
+      async () =>
+        Boolean(
+          await evaluateInViewPage(
+            sandbox,
+            `!!document.querySelector(${JSON.stringify(selector)})`,
+          ),
+        ),
+      { timeout: 30000, timeoutMsg: "可从 Zbot 找到手动创建的会话" },
+    );
+    await evaluateInViewPage(
+      sandbox,
+      `document.querySelector(${JSON.stringify(selector)}).click();true`,
+    );
+    await waitForViewPage(
+      viewId,
+      (p) => p.text.includes("ZBOT_MANUAL_CHOICE"),
+      "Zbot 显示非委托会话的普通问题",
+    );
+    await evaluateInViewPage(
+      sandbox,
+      'document.querySelector("#chatQuestions input[type=radio]").click();document.querySelector("#chatQuestions button[type=submit]").click();true',
+    );
+    await waitForViewPage(viewId, (p) => p.text.includes("回答已提交"), "本人回答取得宿主回执");
+    await evaluateInViewPage(sandbox, 'document.getElementById("openQuestionChat").click();true');
+    await waitForV4AssistantMessageContaining("ZBOT_MANUAL_ANSWER_RECEIVED", 30000);
     await openPluginManagementSettings();
     await openInstalledPluginSettingsDetail(pluginId);
     await clickPluginControl(TID_EXTENSION_PERMISSIONS_REVOKE, { pluginId });
