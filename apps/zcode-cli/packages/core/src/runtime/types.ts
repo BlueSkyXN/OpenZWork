@@ -953,6 +953,8 @@ export interface ProviderContextUsageSnapshot {
 }
 
 export interface RunModelTextRequestOptions {
+  /** OpenZWork(OZ-F015)：本次自动汇报的模型响应只接收文本与推理块。 */
+  textOnly?: boolean;
   toolSearchEnabled?: boolean;
   abortSignal?: AbortSignal;
   assistantMessageId: MessageId;

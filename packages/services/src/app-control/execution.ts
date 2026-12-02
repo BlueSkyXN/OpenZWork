@@ -394,10 +394,12 @@ export function createAppExecutionPorts(
       const modelSelection = input.model
         ? await resolveModelSelection(deps.models, input.model)
         : undefined;
+      if (input.textOnly && (context.caller !== "client" || source.kind !== "extension"))
+        throw new SessionControlError("invalid_input", "Text-only input requires an extension caller");
       const request = envelope(context, input.requestId, task.taskId, "sendText", {
         text: input.prompt,
         requestedDelivery: "queue",
-        source,
+        source: source.kind === "extension" && input.textOnly ? { ...source, textOnly: true } : source,
         ...(modelSelection ? { modelSelection } : {}),
       } satisfies CommandPayloadMap["sendText"]);
       // 不覆盖目标的 mode/plan；不带 model 时也不覆盖 model，CLI admission 在唯一 owner 内固定现有配置与 FIFO。

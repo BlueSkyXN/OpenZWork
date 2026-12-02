@@ -751,6 +751,7 @@ export async function executeTurnCommand(
             outputTokenContinuationCount: 0,
           },
           pluginDiscoveryUi: options?.intent?.[PLUGIN_DISCOVERY_INPUT] === true,
+          textOnly: options?.intent?.source?.kind === "extension" && options.intent.source.textOnly === true,
           toolDisallowlist: options?.toolDisallowlist,
           traceId,
           turnAbortSignal,

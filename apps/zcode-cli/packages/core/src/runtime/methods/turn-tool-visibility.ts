@@ -10,7 +10,7 @@ import {
 
 export function getTurnTools(runtime: AgentRuntimeInternal, state: RegularTurnLoopState) {
   const disallowed = buildTurnDisallowedTools(state);
-  if (state.automationCreateLimitReached) return [];
+  if (state.textOnly || state.automationCreateLimitReached) return [];
   const tools = runtime.getTools(state.model);
   return disallowed ? tools.filter((tool) => !disallowed.has(tool.name)) : tools;
 }

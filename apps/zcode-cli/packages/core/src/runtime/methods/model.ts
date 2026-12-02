@@ -176,7 +176,7 @@ export async function runModelTextRequest(
     const result = await runWithModelInvocationContext(modelInvocationContext, () =>
       model.generateText(modelRequest),
     );
-    const normalizedToolCalls = normalizeModelToolCallsForRuntime(result.toolCalls, {
+    const normalizedToolCalls = options.textOnly ? undefined : normalizeModelToolCallsForRuntime(result.toolCalls, {
       logger: this.logger,
       model: executionModelSelection,
       source: "generateText",
@@ -185,6 +185,7 @@ export async function runModelTextRequest(
     recordRequestContextCompositionUsage(this, contextUsageSnapshot.composition, result.usage);
     return {
       ...result,
+      ...(options.textOnly ? { toolResults: undefined } : {}),
       ...(contextUsageBreakdown.length > 0 ? { contextUsageBreakdown } : {}),
       toolCalls: normalizedToolCalls,
     };
@@ -292,6 +293,8 @@ export async function runModelTextRequest(
   finishAssembly();
   try {
     for await (const event of modelStream) {
+      // OpenZWork(OZ-F015)：在快照、实时卡片和服务端工具分轮之前过滤，保留同一响应的汇报正文。
+      if (options.textOnly && (event.type.startsWith("tool_") || event.type === "provider_tool_result")) continue;
       switch (event.type) {
         case "start": {
           await enqueueStreamingEvent({

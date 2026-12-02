@@ -31,6 +31,7 @@ const extensionInputSourceSchema = z
   .object({
     kind: z.literal("extension"),
     pluginId: z.string().min(1),
+    textOnly: z.literal(true).optional(), // OpenZWork(OZ-F015)：该次输入只允许生成文本。
   })
   .strict();
 export const conversationInputSourceSchema = z.discriminatedUnion("kind", [

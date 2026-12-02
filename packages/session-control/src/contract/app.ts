@@ -82,7 +82,7 @@ export const appForkSessionInputSchema = withSessionTarget(appSessionRefSchema, 
 export const appSendToSessionInputSchema = withSessionTarget(
   appSessionRefSchema,
   { prompt: promptSchema, requestId: requestIdSchema },
-  { model: modelSchema.optional() },
+  { model: modelSchema.optional(), textOnly: z.literal(true).optional() }, // OpenZWork(OZ-F015)：仅供扩展端口，工具 schema 沿用原字段。
 );
 export const appInterruptSessionInputSchema = withSessionTarget(appSessionRefSchema, {
   expectedExecutionId: executionIdSchema,
