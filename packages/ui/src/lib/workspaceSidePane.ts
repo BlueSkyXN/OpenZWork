@@ -1960,7 +1960,8 @@ export function activateExtensionViewSidePane(
 }
 
 function isAppScopedExtensionViewTab(tab: WorkspaceSidePaneTab): tab is ExtensionViewSidePaneTab {
-  return tab.type === "extension-view" && tab.appScoped === true && !tab.input;
+  // OpenZWork(OZ-F015)：通知定位仍属于助理的 App 标签。
+  return tab.type === "extension-view" && tab.appScoped === true && tab.input?.kind !== "file";
 }
 
 /**

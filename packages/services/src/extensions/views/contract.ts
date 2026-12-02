@@ -96,6 +96,7 @@ export interface ExtensionNotificationRequest {
   body: string;
   /** 点击后打开的视图全局 id（已确认属于本插件）。 */
   viewId?: string;
+  anchor?: string; // OpenZWork(OZ-F015)：原通知的视图内定位。
 }
 
 export interface ExtensionNotificationAck {

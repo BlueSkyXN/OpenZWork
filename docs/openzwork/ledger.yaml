@@ -504,6 +504,15 @@ entries:
     hooks:
       - packages/shared/src/extension-host/grants.ts
       - packages/shared/src/extension-host/interactions.ts
+      - packages/shared/src/extension-host/notifications.ts
+      - packages/shared/src/extension-host/views.ts
+      - packages/services/src/extensions/notificationRelay.ts
+      - packages/services/src/extensions/views/contract.ts
+      - packages/desktop/src/main/desktopNotifications.ts
+      - packages/ui/src/extension-slots/contract.ts
+      - packages/ui/src/extension-slots/adapters/ExtensionViewsProvider.tsx
+      - packages/ui/src/extension-slots/components/ExtensionViewPane.tsx
+      - packages/ui/src/lib/workspaceSidePane.ts
       - packages/shared/src/extension-host/capabilities.ts
       - packages/shared/src/extension-host/manifest.ts
       - packages/plugin-api/package.json

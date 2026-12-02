@@ -191,7 +191,7 @@ export function dispatchExtensionNotification(options: {
     );
     return { shown: false, reason: "unsupported" };
   }
-  const { pluginId, title, body, viewId } = parsed.data;
+  const { pluginId, title, body, viewId, anchor } = parsed.data;
   if (!Notification.isSupported()) {
     options.logger.info("[show-extension-notification] skipped", {
       pluginId,
@@ -216,7 +216,8 @@ export function dispatchExtensionNotification(options: {
       return;
     }
     focusTaskNotificationWindow(senderWindow);
-    const click: ExtensionNotificationClick = { pluginId, ...(viewId ? { viewId } : {}) };
+    // OpenZWork(OZ-F015)：回传被点击的那条通知，其他通知不能覆盖它的定位。
+    const click: ExtensionNotificationClick = { pluginId, ...(viewId ? { viewId, anchor } : {}) };
     senderWindow.webContents.send(PlatformChannels.ExtensionNotificationClick, click);
     options.logger.info("[show-extension-notification] click handled", {
       pluginId,

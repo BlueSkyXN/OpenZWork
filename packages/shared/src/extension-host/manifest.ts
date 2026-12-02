@@ -14,7 +14,8 @@ import { extensionGrantSchema, extensionProtocolsSchema } from "#src/extension-h
  *   resolveInteraction、setPermissionMode）；createSession 可带 mode；档位 sessions.fullAccess（完全访问）。
  */
 // OpenZWork(OZ-F015)：1.5 支持本人通过 Zbot 回答本机其他会话的普通提问。
-export const EXTENSION_API_VERSION = "1.5.0";
+// OpenZWork(OZ-F015)：1.6 通知可定位到所属视图内的事项。
+export const EXTENSION_API_VERSION = "1.6.0";
 
 /** 清单里各种 id：小写字母、数字、`.`、`_`、`-`。全局 id 是 `<pluginId>/<id>`。 */
 export const extensionLocalIdSchema = z
