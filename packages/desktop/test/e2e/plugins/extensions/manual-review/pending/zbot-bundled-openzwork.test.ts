@@ -1,0 +1,527 @@
+import { createHash } from "node:crypto";
+import type {
+  ExtensionNotificationPayload,
+  NotificationsShowResult,
+} from "@zcode/shared/extension-host";
+import { execFile } from "node:child_process";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { promisify } from "node:util";
+import { join } from "node:path";
+import {
+  TID_CONFIRM_DIALOG_CONFIRM,
+  TID_EXTENSION_GRANT_DIALOG,
+  TID_EXTENSION_PERMISSIONS_REVOKE,
+  TID_NAV_PRIMARY_ITEM,
+  TID_SETTINGS_BACK_BUTTON,
+} from "@zcode/shared/test-ids";
+import {
+  clearAppData,
+  clickTestIdByDom,
+  DEFAULT_WORKSPACE,
+  getE2EAppDataPaths,
+} from "#e2e/helpers/desktop-app";
+import {
+  prepareV4ConversationE2E,
+  startNewV4Draft,
+  getV4ConversationState,
+  sendV4PromptAndWaitAccepted,
+  waitForV4AssistantMessageContaining,
+  approveV4Permission,
+} from "#e2e/helpers/v4-conversation";
+import { restartIntoWorkspacePreservingProfile } from "#e2e/helpers/model-provider-restart-runtime";
+import {
+  evaluateInViewPage,
+  waitForViewPage,
+  waitForViewPane,
+} from "#e2e/helpers/extension-host-views";
+import {
+  capturePluginManualReview,
+  getPluginList,
+  clickPluginControl,
+  openInstalledPluginSettingsDetail,
+  openPluginManagementSettings,
+  setPluginEnabledThroughUi,
+  setPluginPresentation,
+} from "#e2e/helpers/plugin-management-lifecycle";
+
+const pluginId = "zbot@zcode-plugins-official";
+const viewId = pluginId + "/home";
+
+async function zbotCli(...args: string[]) {
+  const { homeDir, workspace } = getE2EAppDataPaths();
+  const agent = join(
+    process.cwd(),
+    "bundled-agents",
+    process.platform + "-" + process.arch,
+    "glm",
+    "zcode.cjs",
+  );
+  const result = await promisify(execFile)(process.execPath, [agent, "zbot", ...args], {
+    cwd: workspace,
+    env: { ...process.env, ZCODE_DATA_BASE_DIR: homeDir, HOME: homeDir, USERPROFILE: homeDir },
+    timeout: 15000,
+  });
+  return result.stdout.trim();
+}
+async function updateMemoryAndRetryInBrowser() {
+  const link = await zbotCli("web", "--print-link");
+  // WebDriver 只接收空白的本机跳转入口。一次性票据仅在隔离测试浏览器与本机服务间传递。
+  const redirect = createServer((_req, res) => {
+    res.writeHead(302, { location: link });
+    res.end();
+  });
+  redirect.listen(0, "127.0.0.1");
+  await once(redirect, "listening");
+  const address = redirect.address();
+  if (!address || typeof address === "string") throw new Error("missing test origin");
+  let id: number | undefined;
+  try {
+    id = await browser.electron.execute(async (electron, url) => {
+      const win = new electron.BrowserWindow({
+        show: false,
+        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+      });
+      await win.loadURL(url);
+      return win.id;
+    }, "http://127.0.0.1:" + address.port);
+    const evalWeb = (source: string) =>
+      browser.electron.execute(
+        (electron, winId, js) =>
+          electron.BrowserWindow.fromId(winId)?.webContents.executeJavaScript(js),
+        id!,
+        source,
+      );
+    await browser.waitUntil(
+      async () => (await evalWeb('!document.getElementById("main").hidden')) === true,
+      { timeout: 20000 },
+    );
+    await evalWeb('document.getElementById("settings").open=true;true');
+    await browser.waitUntil(
+      async () =>
+        (await evalWeb('document.getElementById("assistantName").value')) === "E2E_ZBOT_NAME",
+      { timeout: 15000 },
+    );
+    await evalWeb(
+      'document.getElementById("memory").value="E2E_ZBOT_REVISED_MEMORY";document.getElementById("profileForm").requestSubmit();true',
+    );
+    await browser.waitUntil(
+      async () => JSON.parse(await zbotCli("profile")).memory === "E2E_ZBOT_REVISED_MEMORY",
+      { timeout: 15000 },
+    );
+    // 收到真实 HTTP 接纳结果后丢弃响应，再刷新该独立网页。重试必须从本标签恢复原请求。
+    await evalWeb(`const fetchResult = window.fetch.bind(window);
+      window.fetch = async (url, options) => {
+        const response = await fetchResult(url, options);
+        if (url === "/action" && JSON.parse(options.body).method === "send") {
+          const receipt = (await response.json()).result;
+          if (!receipt?.accepted) throw Error("Expected accepted input");
+          sessionStorage.setItem("testAcceptedId", receipt.requestId);
+          throw Error("Dropped accepted response");
+        }
+        return response;
+      };
+      document.getElementById("prompt").value="E2E_ZBOT_LOOKUP";
+      document.getElementById("composer").requestSubmit(); true`);
+    await browser.waitUntil(
+      async () =>
+        (await evalWeb(
+          'Boolean(sessionStorage.getItem("testAcceptedId")) && !document.getElementById("retry").hidden && document.getElementById("send").disabled',
+        )) === true,
+    );
+    await evalWeb("setTimeout(() => location.reload(), 0); true");
+    await browser.waitUntil(
+      async () =>
+        (await evalWeb(
+          'performance.getEntriesByType("navigation")[0]?.type === "reload" && !document.getElementById("main")?.hidden && document.getElementById("retry")?.hidden === false',
+        )) === true,
+      { timeout: 15000 },
+    );
+    expect(
+      await evalWeb(
+        'JSON.parse(sessionStorage.getItem("openzwork.zbot.pendingInputs.v2"))[0].requestId === sessionStorage.getItem("testAcceptedId")',
+      ),
+    ).toBe(true);
+    // 原回执留在本标签。另一个输入能经同一入口送达，之后仍按原 ID 核对第一条。
+    await evalWeb(`const draft = document.getElementById("prompt");
+      draft.value="E2E_ZBOT_INDEPENDENT"; draft.dispatchEvent(new Event("input"));
+      document.getElementById("composer").requestSubmit(); true`);
+    await browser.waitUntil(
+      async () =>
+        (await readState()).messages.some(
+          (message) =>
+            message.role === "assistant" && message.text.includes("ZBOT_INDEPENDENT_ACCEPTED"),
+        ),
+      { timeout: 30000 },
+    );
+    expect(
+      await evalWeb(
+        'JSON.parse(sessionStorage.getItem("openzwork.zbot.pendingInputs.v2"))[0].requestId === sessionStorage.getItem("testAcceptedId")',
+      ),
+    ).toBe(true);
+    await evalWeb('document.getElementById("retry").click(); true');
+    await browser.waitUntil(
+      async () =>
+        (await evalWeb(
+          '!sessionStorage.getItem("openzwork.zbot.pendingInputs.v2") && document.getElementById("retry").hidden && !document.getElementById("send").disabled && !document.getElementById("err").textContent',
+        )) === true,
+      { timeout: 15000 },
+    );
+    expect(
+      (await readState()).messages.filter(
+        (message) => message.role === "user" && message.text === "E2E_ZBOT_LOOKUP",
+      ),
+    ).toHaveLength(1);
+  } finally {
+    if (id)
+      await browser.electron.execute(
+        (electron, winId) => electron.BrowserWindow.fromId(winId)?.destroy(),
+        id,
+      );
+    redirect.close();
+  }
+}
+async function openView() {
+  const nav = await $(`[data-testid="${TID_NAV_PRIMARY_ITEM}"][data-extension-item="${viewId}"]`);
+  await nav.waitForDisplayed({ timeout: 60000 });
+  await nav.click();
+  const pane = await waitForViewPane(
+    viewId,
+    (p) => p.phase === "running" && p.displayed && !!p.sandbox,
+    "Zbot 面板运行",
+  );
+  return pane.sandbox!;
+}
+/** 在 Main 截获这一条系统通知并点击，使用真实 preload、视图打开和滚动链路。 */
+async function clickAssignmentNotification(key: string, previousSandbox: string) {
+  const anchor = createHash("sha256").update(key).digest("hex");
+  await browser.electron.execute((electron) => {
+    const scope = globalThis as typeof globalThis & { restoreZbotNotification?: () => void };
+    const focused = electron.BrowserWindow.prototype.isFocused;
+    const show = electron.Notification.prototype.show;
+    electron.BrowserWindow.prototype.isFocused = () => false;
+    electron.Notification.prototype.show = function () {
+      if (this.title === "预算委托通知回放") this.emit("click");
+    };
+    scope.restoreZbotNotification = () => {
+      electron.BrowserWindow.prototype.isFocused = focused;
+      electron.Notification.prototype.show = show;
+      delete scope.restoreZbotNotification;
+    };
+  });
+  try {
+    const result = await browser.execute(
+      (plugin, view, target) =>
+        (
+          window as unknown as {
+            zcode: {
+              showExtensionNotification(
+                input: ExtensionNotificationPayload,
+              ): Promise<NotificationsShowResult>;
+            };
+          }
+        ).zcode.showExtensionNotification({
+          pluginId: plugin,
+          viewId: view,
+          anchor: target,
+          title: "预算委托通知回放",
+          body: "E2E",
+        }),
+      pluginId,
+      viewId,
+      anchor,
+    );
+    expect(result.shown).toBe(true);
+    const pane = await waitForViewPane(
+      viewId,
+      (p) => p.phase === "running" && !!p.sandbox && p.sandbox !== previousSandbox,
+      "通知打开原委托",
+    );
+    await browser.waitUntil(
+      async () =>
+        (await evaluateInViewPage(
+          pane.sandbox!,
+          "document.activeElement?.closest('[data-assignment]')?.dataset.assignment",
+        )) === key,
+      { timeout: 15000, timeoutMsg: "点旧委托的通知应聚焦旧委托" },
+    );
+    return pane.sandbox!;
+  } finally {
+    await browser.electron.execute(() =>
+      (
+        globalThis as typeof globalThis & { restoreZbotNotification?: () => void }
+      ).restoreZbotNotification?.(),
+    );
+  }
+}
+async function send(sandbox: string, prompt: string) {
+  await evaluateInViewPage(
+    sandbox,
+    `document.getElementById("prompt").value=${JSON.stringify(prompt)};document.getElementById("composer").requestSubmit();true`,
+  );
+}
+async function approve(sandbox: string, label = "允许一次") {
+  await waitForViewPage(viewId, (p) => p.text.includes(label), "Zbot 展示派工审批");
+  await evaluateInViewPage(
+    sandbox,
+    `[...document.querySelectorAll("#attention button")].find(b=>b.textContent===${JSON.stringify(label)}).click();true`,
+  );
+}
+function pluginDataPath() {
+  return join(getE2EAppDataPaths().storageRoot, "cli", "plugins", "data", pluginId);
+}
+async function readState() {
+  return JSON.parse(await zbotCli("status")) as {
+    brainId: string;
+    items: { key: string; status: string; sessionId: string }[];
+    messages: { role: string; text: string }[];
+  };
+}
+describe("Zbot 随包桌面助理", () => {
+  after(async () => {
+    await clearAppData();
+  });
+  it("启用授权，交办和续办同一任务，重启后恢复大脑和两个独立操作", async function () {
+    this.timeout(360000);
+    await prepareV4ConversationE2E();
+    await setPluginPresentation({ locale: "zh-CN", theme: "zai-light", width: 1360, height: 900 });
+    expect((await getPluginList()).plugins.find((p) => p.id === pluginId)?.enabled).toBe(false);
+    await openPluginManagementSettings();
+    await setPluginEnabledThroughUi(pluginId, true, "manage");
+    await clickTestIdByDom(TID_SETTINGS_BACK_BUTTON);
+    let sandbox = await openView();
+    await waitForViewPage(viewId, (p) => p.text.includes("授予会话权限"), "待授权");
+    await evaluateInViewPage(sandbox, 'document.getElementById("grant").click();true');
+    const grant = await $(
+      `[data-testid="${TID_EXTENSION_GRANT_DIALOG}"] [data-testid="${TID_CONFIRM_DIALOG_CONFIRM}"]`,
+    );
+    await grant.waitForDisplayed({ timeout: 20000 });
+    await grant.click();
+    await waitForViewPage(viewId, (p) => p.text.includes("交给 Zbot"), "授权完成");
+    const autoControl = 'document.getElementById("automatic")';
+    expect(await evaluateInViewPage(sandbox, autoControl + ".checked")).toBe(false);
+    await evaluateInViewPage(
+      sandbox,
+      'document.getElementById("settings").open=true; ' + autoControl + ".click(); true",
+    );
+    await browser.waitUntil(
+      async () => (await evaluateInViewPage(sandbox, autoControl + ".checked")) === true,
+    );
+    const initial = JSON.parse(
+      await zbotCli(
+        "profile",
+        "--name",
+        "E2E_ZBOT_NAME",
+        "--role",
+        "E2E_ZBOT_ROLE",
+        "--memory",
+        "E2E_ZBOT_PERSONAL_MEMORY",
+      ),
+    );
+    expect(initial.name).toBe("E2E_ZBOT_NAME");
+    expect(JSON.parse(await zbotCli("send", "E2E_ZBOT_DELEGATE")).accepted).toBe(true);
+    await approve(sandbox);
+    await waitForViewPage(
+      viewId,
+      (p) => p.text.includes("ZBOT_ASSIGNED") && p.text.includes("已完成"),
+      "首项委托完成",
+    );
+    await send(sandbox, "E2E_ZBOT_FOLLOW");
+    await approve(sandbox, "始终允许本项目");
+    await waitForViewPage(
+      viewId,
+      (p) => p.text.includes("等你处理"),
+      "目标任务申请写入，助理提示去原任务处理",
+    );
+    await capturePluginManualReview("ZB-03", "needs-attention");
+    await evaluateInViewPage(sandbox, 'document.querySelector("#tasks button").click();true');
+    await approveV4Permission();
+    await waitForV4AssistantMessageContaining("ZBOT_SECOND_FINISHED", 30000);
+    sandbox = await openView();
+    await waitForViewPage(
+      viewId,
+      (p) => p.text.includes("ZBOT_FOLLOWED") && p.text.split("已完成").length === 3,
+      "续办完成",
+    );
+    const original = await readState();
+    const pluginWorkspace = join(pluginDataPath(), "workspace");
+    const installed = (await getPluginList(pluginWorkspace)).plugins.find((p) => p.id === pluginId);
+    expect(installed?.dataPath).toBe(pluginDataPath());
+    expect(installed?.enabled).toBe(true);
+    expect(original.items).toHaveLength(2);
+    const [first, second] = original.items;
+    if (!first || !second) throw new Error("缺少委托回执");
+    expect(first.sessionId).toBeTruthy();
+    expect(first.sessionId).toBe(second.sessionId);
+    expect(first.key).not.toBe(second.key);
+    sandbox = await clickAssignmentNotification(second.key, sandbox);
+    await waitForViewPage(
+      viewId,
+      (p) => p.text.includes("ZBOT_TARGET_FINISHED") && p.text.includes("ZBOT_SECOND_FINISHED"),
+      "两次委托分别交付本轮答复",
+    );
+    await evaluateInViewPage(
+      sandbox,
+      '[...document.querySelectorAll("#tasks button")].find(b=>b.textContent==="阅读完整答复").click();true',
+    );
+    await waitForViewPage(
+      viewId,
+      (p) => p.text.includes("ZBOT_DELIVERY_LAST_LINE"),
+      "完整答复可在 Zbot 阅读",
+    );
+    await evaluateInViewPage(sandbox, 'document.getElementById("closeDelivery").click();true');
+    await capturePluginManualReview("ZB-02", "two-operations");
+    await send(sandbox, "E2E_ZBOT_QUESTION");
+    await waitForViewPage(
+      viewId,
+      (p) => p.text.includes("ZBOT_QUESTION_CHOICE"),
+      "助理面板展示提问",
+    );
+    await evaluateInViewPage(
+      sandbox,
+      'document.querySelector("#attention input[value=ZBOT_CHOICE_B]").click();[...document.querySelectorAll("#attention button")].find(b=>b.textContent.includes("提交回答")).click();true',
+    );
+    await waitForViewPage(
+      viewId,
+      (p) => p.text.includes("ZBOT_ANSWER_RECEIVED"),
+      "用户答案交给大脑",
+    );
+    await updateMemoryAndRetryInBrowser();
+    expect(JSON.parse(await zbotCli("status")).brainId).toBe(original.brainId);
+    await waitForViewPage(
+      viewId,
+      (p) => p.text.includes("ZBOT_HISTORY_SOURCE_VERIFIED"),
+      "从项目原任务找回前一轮的记录",
+    );
+    await evaluateInViewPage(sandbox, 'document.querySelector("#tasks button").click();true');
+    await waitForV4AssistantMessageContaining("ZBOT_SECOND_FINISHED", 30000);
+    sandbox = await openView();
+    await send(sandbox, "E2E_ZBOT_HOOK");
+    await waitForViewPage(
+      viewId,
+      (p) => p.text.includes("ZBOT_WORKSPACE_HOOK_VERIFIED"),
+      "岗位工作区的联网 hook 由 CLI 执行",
+    );
+    const wake = Promise.withResolvers<string>();
+    let coldStatus: Promise<number> | undefined;
+    let output = "",
+      failure = "";
+    await restartIntoWorkspacePreservingProfile(DEFAULT_WORKSPACE, {
+      async afterElectronProcessExit() {
+        // 原 Electron 进程退出后才启动客户端。测试接管系统 URL 打开动作，指向原隔离配置。
+        const { runZbotClient } = await import("@openzwork/zbot-plugin/client");
+        coldStatus = runZbotClient(["status", "--wake"], {
+          dataRoot: async () => getE2EAppDataPaths().storageRoot,
+          open: async (url) => {
+            wake.resolve(url);
+          },
+          stdout: {
+            write: (text) => {
+              output += text;
+            },
+          },
+          stderr: {
+            write: (text) => {
+              failure += text;
+            },
+          },
+        });
+        const url = await Promise.race([wake.promise, coldStatus.then(() => "")]);
+        expect(url).toBe("openzwork://zbot/open");
+      },
+    });
+    expect(await coldStatus).toBe(0);
+    expect(failure).toBe("");
+    expect(JSON.parse(output).brainId).toBe(original.brainId);
+    sandbox = await openView();
+    await waitForViewPage(
+      viewId,
+      (p) => p.text.includes("ZBOT_FOLLOWED") && p.text.includes("已完成"),
+      "重启后原会话与委托仍可见",
+    );
+    expect((await readState()).brainId).toBe(original.brainId);
+    expect((await readState()).items).toEqual(original.items);
+    const report = await waitForViewPage(
+      viewId,
+      (p) => p.text.includes("ZBOT_PROGRESS_REPORTED"),
+      "重启后合并两个操作的回报",
+      95000,
+    );
+    expect(report.text).not.toContain("[Zbot operation update v1]");
+    expect(
+      (await readState()).messages.filter(
+        (message) =>
+          message.role === "assistant" && message.text.includes("ZBOT_PROGRESS_REPORTED"),
+      ),
+    ).toHaveLength(1);
+    await capturePluginManualReview("ZB-03", "progress-report");
+    await send(sandbox, "E2E_ZBOT_SAVED_APPROVAL");
+    await waitForViewPage(
+      viewId,
+      (p) => p.text.includes("ZBOT_SAVED_APPROVAL_RETURNED") && p.text.split("已完成").length === 4,
+      "重启后复用本人保存的同项目续办规则",
+    );
+    await evaluateInViewPage(
+      sandbox,
+      `[...document.querySelectorAll("#tasks [data-assignment]")].find(e=>e.textContent.includes("ZBOT_TARGET_FINISHED")).querySelector("[data-revise]").click();true`,
+    );
+    await send(sandbox, "E2E_ZBOT_REVISE_FIRST");
+    await waitForViewPage(
+      viewId,
+      (p) => p.text.includes("ZBOT_REVISED_FIRST"),
+      "指定第一份交付返工并核对新回执",
+    );
+    await startNewV4Draft();
+    await sendV4PromptAndWaitAccepted(
+      "E2E_ZBOT_MANUAL_QUESTION",
+      "E2E_ZBOT_MANUAL_QUESTION",
+      "普通会话已接纳手动提问",
+    );
+    const manualId = (await getV4ConversationState()).sessionId;
+    expect(manualId).toBeTruthy();
+    sandbox = await openView();
+    await evaluateInViewPage(sandbox, 'document.getElementById("chatSearch").requestSubmit();true');
+    const selector = '[data-chat="' + manualId + '"]';
+    await browser.waitUntil(
+      async () =>
+        Boolean(
+          await evaluateInViewPage(
+            sandbox,
+            `!!document.querySelector(${JSON.stringify(selector)})`,
+          ),
+        ),
+      { timeout: 30000, timeoutMsg: "可从 Zbot 找到手动创建的会话" },
+    );
+    await evaluateInViewPage(
+      sandbox,
+      `document.querySelector(${JSON.stringify(selector)}).click();true`,
+    );
+    await waitForViewPage(
+      viewId,
+      (p) => p.text.includes("ZBOT_MANUAL_CHOICE") && p.text.includes("仅试点一个部门"),
+      "Zbot 显示非委托会话的普通问题",
+    );
+    await evaluateInViewPage(
+      sandbox,
+      'document.querySelector("#chatQuestions details summary").click();true',
+    );
+    await waitForViewPage(viewId, (p) => p.text.includes("试点名单由财务部维护"), "查看选项预览");
+    await evaluateInViewPage(
+      sandbox,
+      'document.querySelector("#chatQuestions input[type=radio]").click();document.querySelector("#chatQuestions button[type=submit]").click();true',
+    );
+    await waitForViewPage(viewId, (p) => p.text.includes("回答已提交"), "本人回答取得宿主回执");
+    await evaluateInViewPage(sandbox, 'document.getElementById("openQuestionChat").click();true');
+    await waitForV4AssistantMessageContaining("ZBOT_MANUAL_ANSWER_RECEIVED", 30000);
+    await openPluginManagementSettings();
+    await openInstalledPluginSettingsDetail(pluginId);
+    await clickPluginControl(TID_EXTENSION_PERMISSIONS_REVOKE, { pluginId });
+    await clickTestIdByDom(TID_SETTINGS_BACK_BUTTON);
+    await openView();
+    await waitForViewPage(
+      viewId,
+      (p) => p.text.includes("授予会话权限") && !p.text.includes("ZBOT_ASSIGNED"),
+      "撤权后隐藏会话和委托",
+    );
+  });
+});

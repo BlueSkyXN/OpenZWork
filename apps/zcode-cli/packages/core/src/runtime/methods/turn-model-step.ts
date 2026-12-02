@@ -278,10 +278,12 @@ async function runModelBackedTurnStepImpl(
       onModelNetworkStatus: recordModelNetworkStatus,
       onStreamReasoningDelta: (text) => streamingToolCoordinator.recordReasoningDelta(text),
       onStreamTextDelta: (text) => streamingToolCoordinator.recordTextDelta(text),
-      onStreamToolCall: (toolCall) => streamingToolCoordinator.accept(toolCall),
+      // OpenZWork(OZ-F015)：供应商可能返回未声明工具。投影和执行都取本轮的同一限制。
+      textOnly: state.textOnly,
+      onStreamToolCall: state.textOnly ? undefined : (toolCall) => streamingToolCoordinator.accept(toolCall),
       streamRecovery: streamRecoveryRequest,
-      tools: options.tools,
-      toolSearchEnabled: options.toolSearch?.mode === "native",
+      tools: state.textOnly ? [] : options.tools,
+      toolSearchEnabled: !state.textOnly && options.toolSearch?.mode === "native",
       traceContext: modelTraceContext,
     });
     throwIfTurnAborted(state.turnAbortSignal);
@@ -511,7 +513,7 @@ async function runModelBackedTurnStepImpl(
   // 服务端内置工具在流中已切成独立的前序轮次（各自带结果提交），不是本 step 的最终调用：
   // 续写、超窗、fileChanges 不计它们；空结果判定仍算作有内容（最后一轮正文可以为空）。
   // web_search 等未切轮的 provider 调用仍按完整 tool call 处理（docs/model-request-output-tokens.md）。
-  const extractedToolCalls = this.extractToolCallsFromResult(result);
+  const extractedToolCalls = state.textOnly ? [] : this.extractToolCallsFromResult(result);
   const providerRoundCallIds = new Set(
     (result.providerToolRounds ?? []).map((round) => round.toolCall.id),
   );
@@ -621,6 +623,12 @@ async function runModelBackedTurnStepImpl(
       finishReason: result.finishReason,
       model: executionModelSelection,
       rawFinishReason,
+    });
+  }
+  if (state.textOnly && outputTokenContinuation === "none" && !state.modelResponse.trim()) {
+    throw createCoreError(CoreErrorType.ModelError, "The model returned no text for the progress report.", {
+      context: { reason: "empty_model_response", source: "provider" },
+      recoverable: true,
     });
   }
   if (

@@ -117,7 +117,7 @@ export function createNotificationRelay(deps: {
         pluginName: plugin?.name ?? pluginId,
         title: input.title,
         body: input.body,
-        ...(viewId ? { viewId } : {}),
+        ...(viewId ? { viewId, anchor: input.target?.anchor } : {}), // OpenZWork(OZ-F015)：限定到已校验的所属视图。
       });
     });
     if (result.shown) shownAt.set(pluginId, [...(shownAt.get(pluginId) ?? []), now()]);

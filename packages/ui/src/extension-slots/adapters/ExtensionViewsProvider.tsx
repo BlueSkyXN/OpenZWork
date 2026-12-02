@@ -69,13 +69,14 @@ export function ExtensionViewsProvider({
   useExtensionGrantRequests();
 
   // 稳定的入口：读最新快照与回调，不因快照变化重建订阅。
-  const openView = useCallback<OpenExtensionView>((viewId) => {
+  const openView = useCallback<OpenExtensionView>((viewId, anchor) => {
     const view = viewsRef.current.find((candidate) => candidate.id === viewId);
     if (!view) return false;
     onOpenTabRef.current({
       id: `extension-view:${view.id}`,
       type: "extension-view",
       viewId: view.id,
+      ...(anchor ? { input: { kind: "notification" as const, anchor } } : {}), // OpenZWork(OZ-F015)
       title: view.title,
       ...(view.icon ? { icon: view.icon } : {}),
       ...(view.scope === "app" ? { appScoped: true as const } : {}),
@@ -191,7 +192,7 @@ export function ExtensionViewsProvider({
         pluginId: request.pluginId,
         title,
         body: request.body,
-        ...(request.viewId ? { viewId: request.viewId } : {}),
+        ...(request.viewId ? { viewId: request.viewId, anchor: request.anchor } : {}),
       }).then(ack, (error: unknown) => {
         logger.lifecycle.warn("[extension-slots] notifications.show failed", {
           pluginId: request.pluginId,
@@ -210,7 +211,7 @@ export function ExtensionViewsProvider({
       const view = click.viewId
         ? viewsRef.current.find((candidate) => candidate.id === click.viewId)
         : undefined;
-      const opened = Boolean(view && view.pluginId === click.pluginId && openView(view.id));
+      const opened = Boolean(view && view.pluginId === click.pluginId && openView(view.id, click.anchor));
       logger.lifecycle.info("[extension-slots] notification click", {
         pluginId: click.pluginId,
         view: Boolean(click.viewId),

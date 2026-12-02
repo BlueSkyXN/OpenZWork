@@ -197,7 +197,14 @@ test("stageOfficialPlugins stages all retained official plugins and node-repl-ho
   }
   await stageOfficialPlugins(packageRoot, cliRoot);
   const stagedPackages = (await readdir(join(packageRoot, "agent/packages"))).sort();
-  assert.equal(stagedPackages.length, 14);
+  assert.equal(stagedPackages.length, 15);
+  assert.ok(stagedPackages.includes("zbot-plugin"));
+  for (const file of ["extension.js", "workspace-hook.js", "web-client.js", "view.html"]) {
+    assert.equal(
+      await readFile(join(packageRoot, "agent/packages/zbot-plugin/dist", file), "utf8"),
+      "asset",
+    );
+  }
   assert.ok(stagedPackages.includes("browser-use-plugin"));
   assert.ok(stagedPackages.includes("node-repl-host"));
   assert.ok(stagedPackages.includes("documents-plugin"));

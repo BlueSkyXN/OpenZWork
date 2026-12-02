@@ -127,6 +127,27 @@ export const OFFICIAL_DESIGN_REQUIRED_SEED_PATHS = [
 ] as const;
 
 export const OFFICIAL_PLUGIN_DEFINITIONS: readonly OfficialPluginDefinition[] = [
+  // OpenZWork(OZ-F015)：随包提供，用户启用后才激活助理扩展。
+  {
+    name: "zbot",
+    version: "0.3.1",
+    rootCandidates: [
+      "packages/zbot-plugin", "../zbot-plugin", "../../zbot-plugin", "../../../zbot-plugin",
+    ],
+    requiredSeedPaths: [
+      "dist/extension.js", "dist/workspace-hook.js", "dist/web-client.js", "dist/view.html", "templates/AGENTS.md", "hooks/hooks.json",
+    ],
+    listing: {
+      displayName: "Zbot",
+      author: { name: "OpenZWork" },
+      category: "productivity",
+      description_i18n: {
+        "zh-CN": "交办跨项目工作，跟进结果和待确认事项。",
+        "en-US": "Delegate work across projects and track outcomes and decisions.",
+      },
+      extensionSummary: { engines: { zcode: "^1.6.0" }, grants: ["sessions.write", "sessions.questions", "notifications"] },
+    },
+  },
   {
     // 无 listing：宿主不进市场、不对用户露出。它必须始终可用，因为 node_repl 的注册门禁
     // 是「Browser Use 启用」，宿主自己不参与那个判断。

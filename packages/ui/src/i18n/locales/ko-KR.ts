@@ -1,5 +1,7 @@
 /** Korean translations（缺失 key 由 IntlProvider 回退到 en-US） */
 const koKR: Record<string, string> = {
+  // OpenZWork(OZ-F015)
+  "extensions.grants.tier.sessions.questions": "Zbot에서 조작할 수 있는 로컬 채팅의 일반 질문을 보고 답변하기",
   "chat.error.copy.heading": "OpenZWork 오류 정보",
   "chat.error.copy.summary": "오류 요약",
   "chat.error.copy.traceId": "추적 ID: {traceId}",

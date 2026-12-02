@@ -1755,6 +1755,7 @@ async function readFeishuAppSecret(
 
 export function createFeishuWebSocketEventHandlers(params: {
   bot: BotConfig;
+  cardReplyMode?: "deferred";
   onPayload: (payload: unknown) => Promise<BotOutboundMessage | undefined>;
 }) {
   const { bot, onPayload } = params;
@@ -1778,13 +1779,13 @@ export function createFeishuWebSocketEventHandlers(params: {
     // 业务不需要处理这个事件，但不注册 handler 时 SDK 会持续打印 warn 干扰排查。
     "im.message.reaction.created_v1": async () => undefined,
     "card.action.trigger": async (payload: unknown) => {
-      const responseState = { deferred: false };
+      // OpenZWork(OZ-F015)：跨进程时不能共享该对象，发起转交前即固定由桌面异步回复。
+      const responseState = { deferred: params.cardReplyMode === "deferred" };
       const callbackPayload = {
         ...(isRecord(payload) ? payload : { payload }),
-        zcodeFeishuCardResponseState: responseState,
+        ...(params.cardReplyMode === "deferred" ? {} : { zcodeFeishuCardResponseState: responseState, zcodeFeishuSynchronousCardAction: true }),
         botId: bot.id,
         zcodeProvider: bot.provider,
-        zcodeFeishuSynchronousCardAction: true,
       };
       // 修复原因：飞书点击后的同步响应才是客户端可靠采用的卡片状态。传输层不能再从
       // zcodeCardText 拼简化卡，也不能返回 undefined 后依赖旁路 PATCH；它必须消费业务层
@@ -1822,6 +1823,7 @@ export function createFeishuWebSocketEventHandlers(params: {
 
 export async function startFeishuBotWebSocket(params: {
   bot: BotConfig;
+  cardReplyMode?: "deferred";
   deps: FeishuProviderDeps;
   onPayload: (payload: unknown) => Promise<BotOutboundMessage | undefined>;
   signal?: AbortSignal;
@@ -1846,7 +1848,7 @@ export async function startFeishuBotWebSocket(params: {
     throw new Error("Feishu WebSocket startup aborted.");
   }
   const eventDispatcher = new Lark.EventDispatcher({});
-  eventDispatcher.register(createFeishuWebSocketEventHandlers({ bot, onPayload }));
+  eventDispatcher.register(createFeishuWebSocketEventHandlers({ bot, onPayload, cardReplyMode: params.cardReplyMode }));
   return new Promise<FeishuWebSocketClient>((resolve, reject) => {
     let startupSettled = false;
     let lifecycleSettled = false;

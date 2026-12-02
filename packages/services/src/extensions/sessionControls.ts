@@ -26,6 +26,8 @@ import type { PluginProjects } from "#src/extensions/pluginProjects.js";
 import type { SessionInteractionsRead, SessionReads } from "#src/extensions/sessionReads.js";
 import type { SessionAuditDetails, SessionsBackend } from "#src/extensions/sessionsBackend.js";
 
+import { createZbotQuestions, type ZbotQuestions } from "./zbot-questions-openzwork.js"; // OpenZWork(OZ-F015)
+
 // 插件回答审批、提问与切换权限模式（docs/plugins/extension-host.md §17.12，P3e）。
 //
 //   resolveInteraction / setPermissionMode ──► 网关（已查 sessions.write 的声明、协议与授权）
@@ -49,7 +51,7 @@ export interface SessionControlsDeps {
   logger: Pick<ServiceLogger, "info" | "warn">;
 }
 
-export interface SessionControls {
+export interface SessionControls extends ZbotQuestions {
   /** 会话是否在调用方插件的项目里；不在时抛 forbidden（订阅与两个调用共用）。 */
   assertScope(pluginId: string, session: AppSessionRef): Promise<void>;
   /** 完全访问的检查（setPermissionMode、resolveInteraction 选 fullAccess、createSession 带 yolo 共用）。 */
@@ -123,7 +125,45 @@ export function createSessionControls(deps: SessionControlsDeps): SessionControl
   const readCurrent = (call: CapabilityCallContext, sessionId: string) =>
     deps.reads.readInteractions(call, sessionId);
 
+  const submit = async (
+    call: CapabilityCallContext,
+    capability: string,
+    target: SessionInteractionsRead["target"],
+    input: SessionResolveInteractionInput,
+  ) => {
+    const ack = await agentOf().sendConversationCommandV4(
+      withTrustedZCodeAgentV4Connection(
+        {
+          workspacePath: target.workspacePath,
+          ...(target.workspaceIdentity
+            ? { workspaceIdentity: target.workspaceIdentity }
+            : {}),
+          envelope: createHostCommandEnvelope({
+            type: "resolveInteraction",
+            payload: { interactionId: input.interactionId, answer: input.answer },
+            sessionId: target.sessionId,
+            // 同一个 requestId 重试是同一个命令（CLI 幂等表按 commandId）。
+            commandId: `extension-${createHash("sha256")
+              .update(JSON.stringify([call.pluginId, input.requestId]))
+              .digest("hex")}`,
+            clientId: `extension:${call.pluginId}`,
+          }),
+        },
+        {
+          connectionId: `extension-host:${call.gen}:${call.pluginId}`,
+          clientMode: "web-remote-replayable",
+        },
+      ),
+    );
+    try {
+      return assertV4CommandAckOk("resolveInteraction", ack, capability).status;
+    } catch {
+      throw rejected(capability, ack);
+    }
+  };
+
   return {
+    ...createZbotQuestions(deps.sessions, deps.reads, submit),
     assertScope,
     assertFullAccess,
     async resolveInteraction(call, input) {
@@ -162,35 +202,7 @@ export function createSessionControls(deps: SessionControlsDeps): SessionControl
             if (optionId === PERMISSION_FULL_ACCESS_OPTION_ID) assertFullAccess(call.pluginId);
           }
           details.choice = choiceOf(interaction, input.answer);
-          const ack = await agentOf().sendConversationCommandV4(
-            withTrustedZCodeAgentV4Connection(
-              {
-                workspacePath: target.workspacePath,
-                ...(target.workspaceIdentity
-                  ? { workspaceIdentity: target.workspaceIdentity }
-                  : {}),
-                envelope: createHostCommandEnvelope({
-                  type: "resolveInteraction",
-                  payload: { interactionId: input.interactionId, answer: input.answer },
-                  sessionId: target.sessionId,
-                  // 同一个 requestId 重试是同一个命令（CLI 幂等表按 commandId）。
-                  commandId: `extension-${createHash("sha256")
-                    .update(JSON.stringify([call.pluginId, input.requestId]))
-                    .digest("hex")}`,
-                  clientId: `extension:${call.pluginId}`,
-                }),
-              },
-              {
-                connectionId: `extension-host:${call.gen}:${call.pluginId}`,
-                clientMode: "web-remote-replayable",
-              },
-            ),
-          );
-          try {
-            assertV4CommandAckOk("resolveInteraction", ack, RESOLVE);
-          } catch {
-            throw rejected(RESOLVE, ack);
-          }
+          await submit(call, RESOLVE, target, input);
           deps.logger.info(
             undefined,
             `${RESOLVE} accepted plugin=${call.pluginId} session=${input.sessionId} kind=${interaction.kind} choice=${details.choice ?? "none"}`,

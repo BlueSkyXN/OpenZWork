@@ -42,7 +42,8 @@ const MODEL_IDENTITY = { providerId: "zai", modelId: "glm-4.6" };
 // 测试模型声明了思考档位，执行入口要求完整选择，缺档位会在 model_creation 失败。
 const MODEL = { ...MODEL_IDENTITY, options: { reasoningLevel: "medium" } };
 const FIRST_SOURCE = { kind: "extension", pluginId: "gitlab@zcode-plugins-example" } as const;
-const QUEUED_SOURCE = { kind: "extension", pluginId: "jira@zcode-plugins-example" } as const;
+// OpenZWork(OZ-F015)：汇报排队后仍需携带本轮限制，包含冷恢复和原请求的再投影。
+const QUEUED_SOURCE = { kind: "extension", pluginId: "zbot@zcode-plugins-official", textOnly: true } as const;
 const FIRST_TEXT = "插件发起的第一条消息";
 const QUEUED_TEXT = "插件排队的第二条消息";
 // 正文长得像来源提示，也不能被推断成来源。

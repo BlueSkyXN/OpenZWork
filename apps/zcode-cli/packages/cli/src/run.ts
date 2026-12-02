@@ -1,7 +1,9 @@
+import { homedir } from "node:os";
 import { ToolSearchModeSchema } from "@zcode/contracts";
 import {
   dataDirectory,
   dataRelocationPlanSchema,
+  resolveDesktopDataRoot,
   STORAGE_RELOCATION_COMMAND,
 } from "@zcode/shared/data-directory";
 import {
@@ -317,6 +319,21 @@ const runZCodeProtocolCommand = async (
 };
 
 export const run = async (ctx: RunContext, deps: RunDependencies = {}): Promise<number> => {
+  // OpenZWork(OZ-F015)：跨入口共享助理；管理命令本身无需加载模型或创建会话。
+  if (ctx.argv[0] === "zbot") {
+    const { runZbotClient } = await import("@openzwork/zbot-plugin/client");
+    const env = deps.env ?? process.env;
+    return runZbotClient(ctx.argv.slice(1), {
+      stdout: ctx.stdout, stderr: ctx.stderr,
+      dataRoot: () => resolveDesktopDataRoot(homedir(), env),
+      enabled: async () => {
+        const { createConfig } = await import("@zcode/adapters/config");
+        const { plugins } = createConfig({ env }).config;
+        const id = "zbot@zcode-plugins-official";
+        return plugins.enabledPlugins[id] === true && !plugins.suppressedBuiltins.includes(id);
+      },
+    });
+  }
   if (ctx.argv[0] === STORAGE_RELOCATION_COMMAND) {
     try {
       if (ctx.argv.length !== 2) throw new Error("storage-relocate requires one relocation plan");

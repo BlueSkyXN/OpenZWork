@@ -1,0 +1,617 @@
+{
+  "version": 1,
+  "caseName": "zbot-bundled-openzwork",
+  "spec": "./test/e2e/plugins/extensions/zbot-bundled-openzwork.test.ts",
+  "fixtures": [
+    {
+      "id": "zbot-title",
+      "description": "测试任务标题",
+      "metadata": {
+        "kind": "common",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "标题不属于委托断言。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["Generate a concise title", "E2E_ZBOT_"]
+      },
+      "response": {
+        "statusCode": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"id\":\"msg_zbot_title\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"deepseek-v4-flash\",\"content\":[{\"type\":\"text\",\"text\":\"{\\\"title\\\":\\\"Zbot example\\\"}\"}],\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":10,\"output_tokens\":7}}"
+      }
+    },
+    {
+      "id": "zbot-project",
+      "description": "Zbot project",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "lastUserMessageIncludes": ["E2E_ZBOT_DELEGATE"],
+        "bodyIncludes": ["E2E_ZBOT_ROLE", "E2E_ZBOT_NAME", "E2E_ZBOT_PERSONAL_MEMORY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "ListProjects",
+          "id": "toolu_sct15_zbot_projects",
+          "input": {
+            "query": "OpenZWorkProject"
+          }
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-create",
+      "description": "Zbot create",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "bodyIncludes": ["E2E_ZBOT_DELEGATE", "toolu_sct15_zbot_projects"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "CreateSession",
+          "id": "toolu_sct15_zbot_create",
+          "input": {
+            "project": "{{appControlResult:toolu_sct15_zbot_projects.projects.0.project}}",
+            "prompt": "E2E_ZBOT_TARGET"
+          }
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-target",
+      "description": "Zbot target",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": [
+          "Generate a concise title",
+          "CRITICAL: Respond with TEXT ONLY",
+          "E2E_ZBOT_ROLE",
+          "E2E_ZBOT_PERSONAL_MEMORY"
+        ],
+        "lastUserMessageIncludes": ["E2E_ZBOT_TARGET"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "ZBOT_TARGET_FINISHED\n预算检查 1。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 2。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 3。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 4。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 5。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 6。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 7。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 8。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 9。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 10。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 11。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 12。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 13。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 14。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 15。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 16。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 17。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 18。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 19。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 20。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 21。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 22。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 23。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 24。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 25。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 26。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 27。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 28。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 29。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 30。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 31。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 32。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 33。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 34。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 35。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 36。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 37。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 38。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 39。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 40。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 41。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 42。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 43。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 44。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 45。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 46。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 47。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 48。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 49。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 50。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 51。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 52。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 53。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 54。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 55。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 56。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 57。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 58。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 59。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 60。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 61。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 62。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 63。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 64。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 65。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 66。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 67。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 68。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 69。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 70。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 71。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 72。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 73。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 74。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 75。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 76。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 77。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 78。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 79。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 80。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 81。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 82。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 83。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 84。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 85。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 86。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 87。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 88。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 89。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 90。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 91。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\n预算检查 92。本项按周一版本核对依据及负责人，测算结果保留在原项目中。\nZBOT_DELIVERY_LAST_LINE"
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-ack",
+      "description": "Zbot ack",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "bodyIncludes": ["E2E_ZBOT_DELEGATE", "toolu_sct15_zbot_create"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "ZBOT_ASSIGNED"
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-follow",
+      "description": "Zbot follow",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "lastUserMessageIncludes": ["E2E_ZBOT_FOLLOW"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "SendToSession",
+          "id": "toolu_sct15_zbot_send",
+          "input": {
+            "sessionId": "{{appControlResult:toolu_sct15_zbot_create.session.sessionId}}",
+            "prompt": "E2E_ZBOT_SECOND_TASK"
+          }
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-second",
+      "description": "Zbot second",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "lastUserMessageIncludes": ["E2E_ZBOT_SECOND_TASK"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "Write",
+          "id": "toolu_zbot_target_approval",
+          "input": {
+            "file_path": "{{e2eRuntimeRoot}}/zbot/target-note.txt",
+            "content": "ZBOT_SECOND_FINISHED\n"
+          }
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-follow-ack",
+      "description": "Zbot follow-ack",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "bodyIncludes": ["E2E_ZBOT_FOLLOW", "toolu_sct15_zbot_send"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "ZBOT_FOLLOWED"
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-report",
+      "description": "合并的操作进展生成一条助理汇报",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["[Zbot operation update v1]"],
+        "bodyExcludes": [
+          "Generate a concise title",
+          "CRITICAL: Respond with TEXT ONLY",
+          "\"tools\":[{"
+        ],
+        "bodyIncludes": ["E2E_ZBOT_REVISED_MEMORY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "ZBOT_PROGRESS_REPORTED"
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-independent",
+      "description": "原提交等待核对期间从浏览器交办另一件事",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "回放独立输入的回复，实际准入和回执由桌面处理。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ZBOT_INDEPENDENT"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": { "statusCode": 200, "text": { "text": "ZBOT_INDEPENDENT_ACCEPTED" } },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-read-history",
+      "description": "Zbot read-history",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "lastUserMessageIncludes": ["E2E_ZBOT_LOOKUP"],
+        "bodyIncludes": ["E2E_ZBOT_REVISED_MEMORY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "ReadSession",
+          "id": "toolu_sct15_zbot_history",
+          "input": {
+            "sessionId": "{{appControlResult:toolu_sct15_zbot_create.session.sessionId}}",
+            "view": "messages"
+          }
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-history-source",
+      "description": "Zbot history-source",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "bodyIncludes": ["E2E_ZBOT_LOOKUP", "toolu_sct15_zbot_history", "ZBOT_SECOND_FINISHED"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "ZBOT_HISTORY_SOURCE_VERIFIED"
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-web-hook",
+      "description": "Zbot web-hook",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "lastUserMessageIncludes": ["E2E_ZBOT_HOOK"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "WebFetch",
+          "id": "toolu_zbot_web",
+          "input": {
+            "url": "http://127.0.0.1:9/",
+            "prompt": "检查本项目的工具范围"
+          }
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-web-denied",
+      "description": "Zbot web-denied",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "bodyIncludes": ["E2E_ZBOT_HOOK", "toolu_zbot_web", "Zbot 在获准的项目会话中交办联网任务"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "ZBOT_WORKSPACE_HOOK_VERIFIED"
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-after-target-approval",
+      "description": "Zbot after-target-approval",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "bodyIncludes": ["E2E_ZBOT_SECOND_TASK", "toolu_zbot_target_approval"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "ZBOT_SECOND_FINISHED"
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-question",
+      "description": "Zbot question",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "lastUserMessageIncludes": ["E2E_ZBOT_QUESTION"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "AskUserQuestion",
+          "id": "toolu_zbot_question",
+          "input": {
+            "questions": [
+              {
+                "question": "ZBOT_QUESTION_CHOICE",
+                "header": "选择",
+                "options": [
+                  {
+                    "label": "ZBOT_CHOICE_A",
+                    "description": "选项 A"
+                  },
+                  {
+                    "label": "ZBOT_CHOICE_B",
+                    "description": "选项 B"
+                  }
+                ],
+                "multiSelect": false
+              }
+            ]
+          }
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-answer",
+      "description": "Zbot answer",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "bodyIncludes": ["E2E_ZBOT_QUESTION", "toolu_zbot_question", "ZBOT_CHOICE_B"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "ZBOT_ANSWER_RECEIVED"
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-saved-approval",
+      "description": "Zbot saved-approval",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "lastUserMessageIncludes": ["E2E_ZBOT_SAVED_APPROVAL"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "SendToSession",
+          "id": "toolu_sct15_zbot_third",
+          "input": {
+            "sessionId": "{{appControlResult:toolu_sct15_zbot_create.session.sessionId}}",
+            "prompt": "E2E_ZBOT_THIRD_TASK"
+          }
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-third-target",
+      "description": "Zbot third-target",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "lastUserMessageIncludes": ["E2E_ZBOT_THIRD_TASK"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "ZBOT_THIRD_FINISHED"
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-saved-done",
+      "description": "Zbot saved-done",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "bodyIncludes": ["E2E_ZBOT_SAVED_APPROVAL", "toolu_sct15_zbot_third"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "ZBOT_SAVED_APPROVAL_RETURNED"
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-revise-delivery",
+      "description": "zbot-revise-delivery",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "lastUserMessageIncludes": ["E2E_ZBOT_REVISE_FIRST", "ZBOT_TARGET_FINISHED"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "ZBOT_REVISED_FIRST"
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-manual-question",
+      "description": "zbot-manual-question",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "lastUserMessageIncludes": ["E2E_ZBOT_MANUAL_QUESTION"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "AskUserQuestion",
+          "id": "toolu_zbot_manual_question",
+          "input": {
+            "questions": [
+              {
+                "question": "ZBOT_MANUAL_CHOICE",
+                "header": "选择",
+                "options": [
+                  {
+                    "label": "ZBOT_CHOICE_A",
+                    "description": "仅试点一个部门",
+                    "preview": "试点名单由财务部维护"
+                  },
+                  {
+                    "label": "ZBOT_CHOICE_B",
+                    "description": "选项 B"
+                  }
+                ],
+                "multiSelect": false
+              }
+            ]
+          }
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-manual-answer",
+      "description": "zbot-manual-answer",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "bodyIncludes": ["E2E_ZBOT_MANUAL_QUESTION", "toolu_zbot_manual_question", "ZBOT_CHOICE_A"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "ZBOT_MANUAL_ANSWER_RECEIVED"
+        }
+      },
+      "maxMatches": 1
+    }
+  ]
+}

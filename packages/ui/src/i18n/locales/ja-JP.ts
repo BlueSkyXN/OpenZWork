@@ -1,5 +1,7 @@
 /** Japanese translations（缺失 key 由 IntlProvider 回退到 en-US） */
 const jaJP: Record<string, string> = {
+  // OpenZWork(OZ-F015)
+  "extensions.grants.tier.sessions.questions": "Zbot で操作可能なローカルチャットの質問を表示し、回答する",
   "chat.error.copy.heading": "OpenZWork エラー情報",
   "chat.error.copy.summary": "エラーの概要",
   "chat.error.copy.traceId": "トレース ID: {traceId}",

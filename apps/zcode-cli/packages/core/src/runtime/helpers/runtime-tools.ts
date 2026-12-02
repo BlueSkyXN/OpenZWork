@@ -121,6 +121,7 @@ function createRuntimeHookRunner(
           },
           executionPort: deps.executionPort,
           getWorkingDirectory: () => runtime.workingDirectory,
+          getWorkspaceRoot: () => runtime.workspaceRoot, // OpenZWork(OZ-F015)
           logger: runtime.logger,
           workspaceHookAdmission: deps.workspaceHookAdmission,
           workspaceHookSnapshot: deps.workspaceHookSnapshot,

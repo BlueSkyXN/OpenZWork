@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
+import zbotPackage from "../../zbot-plugin/package.json" with { type: "json" };
 
 export const seaOfficialPluginAssetPrefix = "zcode-official-plugins/";
 export const seaOfficialPluginManifestAssetKey = `${seaOfficialPluginAssetPrefix}manifest.json`;
@@ -246,6 +247,17 @@ export const officialSeaPlugins = [
     ],
     rootPath: join("packages", "design-plugin"),
     version: "0.8.0",
+  },
+  // OpenZWork(OZ-F015)：SEA 按版本查找入口，资源目录须跟随 Zbot 包一起升级。
+  {
+    marketplace: "zcode-plugins-official",
+    name: "zbot",
+    packageName: "@openzwork/zbot-plugin",
+    version: zbotPackage.version,
+    rootPath: join("packages", "zbot-plugin"),
+    requiresRuntime: true,
+    requiredRuntimePaths: ["dist/extension.js", "dist/workspace-hook.js", "dist/web-client.js", "dist/view.html"],
+    requiredSeedPaths: ["templates/AGENTS.md", "hooks/hooks.json"],
   },
   // OpenZWork(OZ-D005, OZ-D006): zcode-site 与 computer-use 已裁剪，不打入 SEA 资源清单。
   // superpowers 已从内置插件下线，改走 UI 推荐区按需安装；这里不再打入 SEA 资源清单。

@@ -52,6 +52,8 @@ import {
 } from "#src/extension-host/sessions.js";
 import {
   sessionInteractionsEventSchema,
+  sessionUserQuestionsSchema,
+  sessionAnswerUserQuestionSchema,
   sessionResolveInteractionInputSchema,
   sessionResolveInteractionResultSchema,
   sessionSetPermissionModeInputSchema,
@@ -274,6 +276,24 @@ export const EXTENSION_CAPABILITIES = {
     output: sessionResolveInteractionResultSchema,
     backend: "service",
     grant: "sessions.write",
+    protocol: "rows",
+    requestIdentity: true,
+  },
+  // OpenZWork(OZ-F015)：随包助理的本人问答与插件项目既有的审批接口分开授权。
+  "sessions.readUserQuestions": {
+    kind: "call",
+    input: sessionTargetInputSchema,
+    output: sessionUserQuestionsSchema,
+    backend: "service",
+    grant: "sessions.questions",
+    protocol: "rows",
+  },
+  "sessions.answerUserQuestion": {
+    kind: "call",
+    input: sessionAnswerUserQuestionSchema,
+    output: sessionResolveInteractionResultSchema,
+    backend: "service",
+    grant: "sessions.questions",
     protocol: "rows",
     requestIdentity: true,
   },
