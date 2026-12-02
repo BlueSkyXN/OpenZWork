@@ -271,11 +271,12 @@ export class NodePluginAdapter implements PluginPort {
           // 插件 UI 面板入口（A5）：与启用态无关地解析，禁用插件的入口由 listUiSurfaces 过滤。
           parsePluginUiSurfaces({ loaded, declaredMcpServerNames, diagnostics }),
         );
+        // OpenZWork(OZ-F015)：发布发现结果前完成助理项目根核对。
+        const runtimeHooks = await resolveZbotRuntimeHooks(loaded.id, dataPath, request.workingDirectory, component.hooks);
         // 全部解析成功后才合入共享结果，失败的插件不留下部分组件。
         priority += PRIORITY_STEP;
         Object.assign(mcpServers, component.mcpServers);
-        // OpenZWork(OZ-F015)：Zbot 的指令和工具边界只属于助理项目，且绑定当前内置运行时。
-        mergeHookEvents(hooks, resolveZbotRuntimeHooks(loaded.id, dataPath, request.workingDirectory, component.hooks));
+        mergeHookEvents(hooks, runtimeHooks);
         skillRoots.push(...component.skillRoots);
         commandRoots.push(...component.commandRoots);
         plugins.push(workspaceTrust ? { ...metadata, workspaceTrust } : metadata);

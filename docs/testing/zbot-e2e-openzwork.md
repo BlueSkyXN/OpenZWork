@@ -21,7 +21,7 @@ E2E_PROVIDER_REPLAY_FIXTURE_PATH=packages/desktop/test/e2e/fixtures/upstream/plu
 pnpm --filter @zcode/desktop test:e2e:serial --spec ./test/e2e/plugins/extensions/manual-review/pending/zbot-bundled-openzwork.test.ts
 ```
 
-`pnpm --filter @openzwork/zbot-plugin test` 检查历史分页、未知接纳的原请求重试、同目标多次委托、岗位 hook 和飞书接收人。飞书场景使用 BotsService 和本地记录器，检查实际投递的收件人及换绑后的迟到回复。
+`pnpm --filter @openzwork/zbot-plugin test` 检查历史分页、未知接纳的原请求重试、同目标多次委托、岗位 hook 和飞书接收人。其中 Hook 回归覆盖项目根的软链、会话内切换目录、独立子项目、脚本故障、CLI 插件宿主和旧缓存升级。飞书场景使用 BotsService 和本地记录器，检查实际投递的收件人及换绑后的迟到回复。
 
 核心运行时用例 `zbot-text-only-openzwork.test.ts` 覆盖流式及非流式汇报，验证工具处理函数、历史工具行和后续本人输入。`v4-extension-input-source.test.ts` 通过真实队列、SQLite 和冷恢复核对本次限制。桌面回放还要求汇报请求携带已更新的助理记忆，工具列表为空或省略。
 

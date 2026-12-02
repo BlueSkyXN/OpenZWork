@@ -116,8 +116,8 @@ const officialPluginPackages = [
     relativePath: "apps/zcode-cli/packages/zbot-plugin",
     stagedPath: "packages/zbot-plugin",
     requiresRuntime: true,
-    requiredRuntimePaths: ["dist/extension.js", "dist/profile-hook.js", "dist/web-client.js", "dist/view.html"],
-    requiredSeedPaths: ["templates/AGENTS.md", "hooks/hooks.json", "hooks/workspace-web.mjs"],
+    requiredRuntimePaths: ["dist/extension.js", "dist/workspace-hook.js", "dist/web-client.js", "dist/view.html"],
+    requiredSeedPaths: ["templates/AGENTS.md", "hooks/hooks.json"],
     runtimeBuildScript: "scripts/build.mjs",
   },
   {

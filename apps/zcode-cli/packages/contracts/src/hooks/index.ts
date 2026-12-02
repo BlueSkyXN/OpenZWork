@@ -330,6 +330,8 @@ export interface HookCommandConfig {
 }
 
 export interface HookProcessConfig {
+  /** OpenZWork(OZ-F015)：仅由随包 Hook 的发现适配器设置，公开配置 schema 不接受此字段。 */
+  builtinNodeRuntime?: "node" | "electron";
   args?: string[];
   command: string;
   enabled?: boolean;

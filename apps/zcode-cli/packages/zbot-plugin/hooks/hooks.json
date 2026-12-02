@@ -4,8 +4,9 @@
       {
         "hooks": [
           {
-            "type": "command",
-            "command": "node \"${ZCODE_PLUGIN_ROOT}/dist/profile-hook.js\"",
+            "type": "process",
+            "command": "node",
+            "args": ["${ZCODE_PLUGIN_ROOT}/dist/workspace-hook.js"],
             "timeoutMs": 5000,
             "onError": "allow"
           }
@@ -17,8 +18,9 @@
         "matcher": "WebFetch|WebSearch",
         "hooks": [
           {
-            "type": "command",
-            "command": "node \"${ZCODE_PLUGIN_ROOT}/hooks/workspace-web.mjs\"",
+            "type": "process",
+            "command": "node",
+            "args": ["${ZCODE_PLUGIN_ROOT}/dist/workspace-hook.js"],
             "timeoutMs": 5000,
             "onError": "deny"
           }

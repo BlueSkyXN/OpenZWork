@@ -69,8 +69,13 @@ export function createConfiguredHookCallback(
       };
     case "process":
       return async (input, context) => {
-        const stdin = await createCompatibleHookStdin(input);
+        // OpenZWork(OZ-F015)：内置进程直接接收会话根与宿主选择的 Electron Node 模式，保留事件 cwd。
+        const projectRoot = hook.builtinNodeRuntime ? options.getWorkspaceRoot?.() : undefined;
+        if (hook.builtinNodeRuntime && !projectRoot) throw new Error("内置 Hook 缺少会话项目根目录");
+        const stdin = await createCompatibleHookStdin(input, projectRoot);
         try {
+          const env = createPluginEnvOverlay(hook.plugin, input, options.getWorkingDirectory());
+          if (hook.builtinNodeRuntime === "electron") env.set.ELECTRON_RUN_AS_NODE = "1";
           const result = await options.executionPort.run(
             {
               command: {
@@ -86,7 +91,7 @@ export function createConfiguredHookCallback(
                 ),
               },
               cwd: input.cwd || options.getWorkingDirectory(),
-              env: createPluginEnvOverlay(hook.plugin, input, options.getWorkingDirectory()),
+              env,
               stdin: stdin.value,
               timeoutMs: execution.timeoutMs,
               outputLimit: {

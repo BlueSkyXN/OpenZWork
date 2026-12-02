@@ -9,3 +9,9 @@
 读取状态、委托、模型和资料的命令向标准输出写 JSON，`--json` 输出紧凑格式。发送和审批返回本次接纳结果；任务后续状态可用 `tasks` 和 `watch` 查看。命令失败时向标准错误输出原因，退出码为 1。带空字符串的资料字段表示清空该字段。
 
 `start` 和显式的 `--wake` 通过已安装桌面注册的协议处理程序启动应用。完整分发包在 `server/entry-zbot.js` 提供私聊接收器，`daemon` 在前台保持运行，接受 SIGINT 与 SIGTERM。它使用用户已配置的飞书 Bot，独立 CLI 或 SEA 安装缺少该入口时提示获取完整发行包。
+
+## 工作区 Hook
+
+插件发现按项目根识别 Zbot，支持同一目录的软链和物理路径。注册后的内置进程 Hook 从 runtime 取得稳定的工作区根（stdin 的 `workspace_root`），`cwd` 仍表示本次事件的执行目录。资料与联网限制共用一个入口 `dist/workspace-hook.js`。Node 与 Electron 以 argv 启动脚本，Electron 的 Node 模式由宿主设置。SEA 通过 `__zcode-plugin-host` 调用同一入口。
+
+Zbot 0.2.2 的随包缓存要求这个入口存在。读取 0.2.1 旧缓存的用户升级时重新准备插件文件，助理资料与委托仍按原插件 ID 读取。

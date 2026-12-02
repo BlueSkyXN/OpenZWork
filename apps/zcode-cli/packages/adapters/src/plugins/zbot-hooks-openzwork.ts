@@ -1,110 +1,80 @@
-import { join, relative, resolve } from "node:path";
+import { realpath } from "node:fs/promises";
+import { join, relative } from "node:path";
 import {
+  ZCODE_OFFICIAL_PLUGIN_MARKETPLACE,
   ZCODE_PLUGIN_HOST_COMMAND,
   type HookConfig,
   type HookEventName,
   type HookMatcherConfig,
 } from "@zcode/contracts";
+import { isNotFoundError } from "./helpers.js";
 
-export const ZBOT_PLUGIN_ID = "zbot@zcode-plugins-official";
-const ZBOT_NODE_HOOK_PREFIX = 'node "${ZCODE_PLUGIN_ROOT}/';
+export const ZBOT_PLUGIN_ID = `zbot@${ZCODE_OFFICIAL_PLUGIN_MARKETPLACE}`;
+const WORKSPACE_HOOK = "${ZCODE_PLUGIN_ROOT}/dist/workspace-hook.js";
+type HookEvents = Partial<Record<HookEventName, HookMatcherConfig[]>>;
 
-export interface ZbotHookRuntimeEnv {
+interface ZbotHookRuntime {
   electron?: string;
   execPath: string;
   isSea: boolean;
-  platform: NodeJS.Platform;
 }
 
-function isSeaRuntime(): boolean {
-  const getBuiltinModule = process.getBuiltinModule as
-    | ((id: "node:sea") => { isSea(): boolean })
-    | undefined;
-  try {
-    return getBuiltinModule?.("node:sea").isSea() === true;
-  } catch {
-    return false;
-  }
-}
-
-function defaultRuntimeEnv(): ZbotHookRuntimeEnv {
+function currentRuntime(): ZbotHookRuntime {
   return {
     electron: process.versions.electron,
     execPath: process.execPath,
-    isSea: isSeaRuntime(),
-    platform: process.platform,
+    isSea: !process.versions.electron && process.getBuiltinModule("node:sea")?.isSea() === true,
   };
 }
 
-function posixSingleQuote(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`;
+async function isAssistantProject(dataPath: string, projectRoot: string): Promise<boolean> {
+  const expected = join(dataPath, "workspace");
+  if (relative(expected, projectRoot) === "") return true;
+  try {
+    // 插件目录与启动路径可能经过不同软链；只接受同一个项目根，独立打开的子目录有自己的策略。
+    const [assistant, project] = await Promise.all([realpath(expected), realpath(projectRoot)]);
+    return relative(assistant, project) === "";
+  } catch (error) {
+    if (isNotFoundError(error) || (error as NodeJS.ErrnoException).code === "ENOTDIR") return false;
+    throw error;
+  }
 }
 
-function bindZbotHook(hook: HookConfig, runtime: ZbotHookRuntimeEnv): HookConfig {
+function bindHook(hook: HookConfig, runtime: ZbotHookRuntime): HookConfig {
   if (
-    hook.type !== "command" ||
-    !hook.command.startsWith(ZBOT_NODE_HOOK_PREFIX) ||
-    !hook.command.endsWith('"')
-  ) {
+    hook.type !== "process" ||
+    hook.command !== "node" ||
+    hook.args?.length !== 1 ||
+    hook.args[0] !== WORKSPACE_HOOK
+  )
     return hook;
-  }
-  const scriptRelativePath = hook.command.slice(ZBOT_NODE_HOOK_PREFIX.length, -1);
-  if (!scriptRelativePath || scriptRelativePath.includes("..")) {
-    return hook;
-  }
-  const scriptTarget = `\${ZCODE_PLUGIN_ROOT}/${scriptRelativePath}`;
-  if (runtime.isSea || !runtime.electron) {
-    return {
-      type: "process",
-      command: runtime.execPath,
-      args: runtime.isSea ? [ZCODE_PLUGIN_HOST_COMMAND, scriptTarget] : [scriptTarget],
-      ...(hook.enabled !== undefined ? { enabled: hook.enabled } : {}),
-      ...(hook.onError !== undefined ? { onError: hook.onError } : {}),
-      ...(hook.plugin !== undefined ? { plugin: hook.plugin } : {}),
-      ...(hook.source !== undefined ? { source: hook.source } : {}),
-      ...(hook.statusMessage !== undefined ? { statusMessage: hook.statusMessage } : {}),
-      ...(hook.timeoutMs !== undefined ? { timeoutMs: hook.timeoutMs } : {}),
-    };
-  }
-  if (runtime.platform === "win32") {
-    const winScript = `%ZCODE_PLUGIN_ROOT%\\${scriptRelativePath.replaceAll("/", "\\")}`;
-    return {
-      ...hook,
-      command: `set "ELECTRON_RUN_AS_NODE=1" && "${runtime.execPath}" "${winScript}"`,
-    };
-  }
   return {
     ...hook,
-    command: `ELECTRON_RUN_AS_NODE=1 ${posixSingleQuote(runtime.execPath)} "$ZCODE_PLUGIN_ROOT/${scriptRelativePath}"`,
+    command: runtime.execPath,
+    args: runtime.isSea ? [ZCODE_PLUGIN_HOST_COMMAND, WORKSPACE_HOOK] : [WORKSPACE_HOOK],
+    builtinNodeRuntime: runtime.electron && !runtime.isSea ? "electron" : "node",
   };
 }
 
-/**
- * Zbot 的指令与联网限制仅作用于助理自身工作区，且直接复用当前 Agent 的内置运行时，
- * 避免在未安装全局 Node 的桌面打包态或单文件发行包中因找不到 `node` 而失效。
- */
-export function resolveZbotRuntimeHooks(
+export async function resolveZbotRuntimeHooks(
   pluginId: string,
   dataPath: string,
-  workingDirectory: string,
-  hooks: Partial<Record<HookEventName, HookMatcherConfig[]>>,
-  runtime: ZbotHookRuntimeEnv = defaultRuntimeEnv(),
-): Partial<Record<HookEventName, HookMatcherConfig[]>> {
-  if (pluginId !== ZBOT_PLUGIN_ID) {
-    return hooks;
+  projectRoot: string,
+  hooks: HookEvents,
+  runtime?: ZbotHookRuntime,
+): Promise<HookEvents> {
+  if (pluginId !== ZBOT_PLUGIN_ID || Object.keys(hooks).length === 0) return hooks;
+  if (!(await isAssistantProject(dataPath, projectRoot))) return {};
+  const host = runtime ?? currentRuntime();
+  const bound: HookEvents = {};
+  for (const event of Object.keys(hooks) as HookEventName[]) {
+    const matchers = hooks[event];
+    if (matchers?.length) {
+      bound[event] = matchers.map((matcher) => ({
+        ...matcher,
+        hooks: matcher.hooks.map((hook) => bindHook(hook, host)),
+      }));
+    }
   }
-  if (relative(join(dataPath, "workspace"), resolve(workingDirectory)) !== "") {
-    return {};
-  }
-  const resolved: Partial<Record<HookEventName, HookMatcherConfig[]>> = {};
-  for (const [eventName, matchers] of Object.entries(hooks) as Array<
-    [HookEventName, HookMatcherConfig[] | undefined]
-  >) {
-    if (!matchers?.length) continue;
-    resolved[eventName] = matchers.map((matcher) => ({
-      ...matcher,
-      hooks: matcher.hooks.map((hook) => bindZbotHook(hook, runtime)),
-    }));
-  }
-  return resolved;
+  return bound;
 }

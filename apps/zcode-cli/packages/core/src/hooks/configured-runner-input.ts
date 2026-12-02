@@ -11,12 +11,13 @@ import {
   type HookPluginContext,
 } from "@zcode/contracts";
 
-export async function createCompatibleHookStdin(input: HookInput): Promise<{
+export async function createCompatibleHookStdin(input: HookInput, workspaceRoot?: string): Promise<{
   cleanup: () => Promise<void>;
   value: string;
 }> {
   const compatible: Record<string, unknown> = {
     ...input,
+    ...(workspaceRoot === undefined ? {} : { workspace_root: workspaceRoot }), // OpenZWork(OZ-F015)
     agent_type: input.agentName,
     hook_event_name: input.hookEventName,
     permission_mode: input.mode,

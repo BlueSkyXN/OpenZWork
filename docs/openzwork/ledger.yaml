@@ -489,10 +489,13 @@ entries:
     spec: docs/specs/zbot-openzwork.md
     modules: [zbot-plugin, zbot-private-mirror]
     paths:
-      - apps/zcode-cli/packages/zbot-plugin/**
+      - apps/zcode-cli/packages/zbot-plugin/.zcode-plugin/**
+      - apps/zcode-cli/packages/zbot-plugin/package.json
+      - apps/zcode-cli/packages/zbot-plugin/scripts/**
+      - apps/zcode-cli/packages/zbot-plugin/templates/**
+      - apps/zcode-cli/packages/zbot-plugin/tsconfig.json
       - apps/zcode-cli/packages/adapters/src/plugins/zbot-hooks-openzwork.ts
       - apps/zcode-cli/docs/design/v2/zbot-openzwork.md
-      - packages/services/src/bots/zbot-private-mirror/**
       - docs/testing/zbot-e2e-openzwork.md
       - packages/desktop/test/e2e/plugins/extensions/manual-review/pending/zbot-bundled-openzwork.test.ts
       - packages/desktop/test/e2e/fixtures/upstream/plugin-management/zbot-bundled-openzwork.json
@@ -500,6 +503,11 @@ entries:
     hooks:
       - apps/zcode-cli/packages/bootstrap/src/app/official-plugin-definitions.ts
       - apps/zcode-cli/packages/adapters/src/plugins/index.ts
+      - apps/zcode-cli/packages/contracts/src/hooks/index.ts
+      - apps/zcode-cli/packages/core/src/hooks/configured-runner-callback.ts
+      - apps/zcode-cli/packages/core/src/hooks/configured-runner-input.ts
+      - apps/zcode-cli/packages/core/src/hooks/types.ts
+      - apps/zcode-cli/packages/core/src/runtime/helpers/runtime-tools.ts
       - apps/zcode-cli/packages/cli/src/run.ts
       - apps/zcode-cli/packages/cli/src/help.ts
       - apps/zcode-cli/packages/cli/package.json

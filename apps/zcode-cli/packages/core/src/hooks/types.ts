@@ -105,6 +105,7 @@ export interface ConfiguredHookRunnerOptions {
   emitEvent?: (event: SessionEvent) => Promise<void>;
   executionPort: ExecutionPort;
   getWorkingDirectory: () => string;
+  getWorkspaceRoot?: () => string; // OpenZWork(OZ-F015)：会话项目根独立于 Bash cwd。
   logger?: Logger;
   workspaceHookAdmission?: WorkspaceHookRuntimeAdmissionPort;
   workspaceHookSnapshot?: WorkspaceHookBundleSnapshot;

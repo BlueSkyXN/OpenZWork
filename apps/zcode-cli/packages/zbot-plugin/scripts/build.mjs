@@ -1,17 +1,19 @@
 import { build } from "esbuild";
-import { copyFile, mkdir } from "node:fs/promises";
+import { copyFile, mkdir, rm } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 const root = new URL("../", import.meta.url);
 await mkdir(new URL("dist/", root), { recursive: true });
 await build({
   absWorkingDir: fileURLToPath(root),
-  entryPoints: ["src/extension.ts", "src/profile-hook.ts"],
+  entryPoints: ["src/extension.ts", "src/workspace-hook.ts"],
   outdir: "dist",
   bundle: true,
   platform: "node",
-  target: "node24",
+  target: "node22.16",
   format: "esm",
 });
+// 增量构建也会被整目录打包，清理 0.2.1 已退役的入口。
+await rm(new URL("dist/profile-hook.js", root), { force: true });
 await Promise.all([
   copyFile(new URL("view/home.html", root), new URL("dist/view.html", root)),
   copyFile(new URL("view/web-client.js", root), new URL("dist/web-client.js", root)),
