@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
+import zbotPackage from "../../zbot-plugin/package.json" with { type: "json" };
 
 export const seaOfficialPluginAssetPrefix = "zcode-official-plugins/";
 export const seaOfficialPluginManifestAssetKey = `${seaOfficialPluginAssetPrefix}manifest.json`;
@@ -247,12 +248,12 @@ export const officialSeaPlugins = [
     rootPath: join("packages", "design-plugin"),
     version: "0.8.0",
   },
-  // OpenZWork(OZ-F015)：同时交付运行入口、视图和岗位指令。
+  // OpenZWork(OZ-F015)：SEA 按版本查找入口，资源目录须跟随 Zbot 包一起升级。
   {
     marketplace: "zcode-plugins-official",
     name: "zbot",
     packageName: "@openzwork/zbot-plugin",
-    version: "0.2.2",
+    version: zbotPackage.version,
     rootPath: join("packages", "zbot-plugin"),
     requiresRuntime: true,
     requiredRuntimePaths: ["dist/extension.js", "dist/workspace-hook.js", "dist/web-client.js", "dist/view.html"],
