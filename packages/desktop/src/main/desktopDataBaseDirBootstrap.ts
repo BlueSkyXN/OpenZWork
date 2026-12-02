@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { setDataBaseDir } from "@zcode/services/node";
 import { OPENZWORK_DATA_DIR_NAME } from "@zcode/shared";
+import { committedDesktopBase, desktopBootstrapSettingsPath } from "@zcode/shared/data-directory";
 import {
   ZCODE_CREDENTIALS_FILE_ENV,
   createSystemCredentialCipher,
@@ -10,21 +11,11 @@ import {
 } from "@zcode/shared/credential-security";
 
 export function resolveBootstrapSettingsFile(homePath: string = homedir()): string {
-  return join(homePath, OPENZWORK_DATA_DIR_NAME, "v2", "setting.json");
+  return desktopBootstrapSettingsPath(homePath);
 }
 
 export function extractBootstrapDataBaseDir(rawValue: unknown): string | null {
-  if (!rawValue || typeof rawValue !== "object") {
-    return null;
-  }
-
-  const dataBaseDir = (rawValue as { dataBaseDir?: unknown }).dataBaseDir;
-  if (typeof dataBaseDir !== "string") {
-    return null;
-  }
-
-  const trimmed = dataBaseDir.trim();
-  return trimmed.length > 0 ? trimmed : null;
+  return committedDesktopBase(rawValue);
 }
 
 function readBootstrapDataBaseDirFromDisk(

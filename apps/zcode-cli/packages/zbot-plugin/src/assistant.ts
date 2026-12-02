@@ -18,6 +18,13 @@ import { record, sessionId } from "./operations.js";
 import { acceptMirror, readMirrorRequest } from "./private-mirror.js";
 import { saveState } from "./storage.js";
 import { createCheckpointWriter } from "./checkpoint.js";
+import {
+  inputDigest,
+  readReceipt,
+  requestIdentity,
+  storeReceipt,
+  type InputReceipt,
+} from "./requests.js";
 import { OperationTracker } from "./tracker.js";
 
 import { ConversationPreview } from "./preview.js";
@@ -41,9 +48,13 @@ export class Assistant {
   private listSubscription?: Disposable;
   private pairWatcher?: FSWatcher;
   private serial: Promise<unknown> = Promise.resolve();
-  private readonly writer = createCheckpointWriter(() =>
-    saveState(this.ctx.extension.dataPath, this.state),
-  );
+  private indexChanges = 0;
+  private savedIndexChanges = 0;
+  private readonly writer = createCheckpointWriter(async () => {
+    const changes = this.indexChanges;
+    await saveState(this.ctx.extension.dataPath, this.state, changes !== this.savedIndexChanges);
+    this.savedIndexChanges = changes;
+  });
   private rowUpdates: Promise<void> = Promise.resolve();
   private disposed = false;
   private granted = false;
@@ -74,7 +85,10 @@ export class Assistant {
     this.serial = result.catch(() => {});
     return result;
   }
-  private save = () => this.writer.save();
+  private save = (indexChanged = false) => {
+    if (indexChanged) this.indexChanges++;
+    return this.writer.save();
+  };
   private signal?: ReturnType<typeof setImmediate>;
   private changed = () => {
     if (this.disposed || this.signal) return;
@@ -240,8 +254,9 @@ export class Assistant {
     this.rows.clear();
     this.interactions = [];
     Object.assign(this.state, newState());
+    delete this.state.history;
     this.tracker?.rebuildIndex();
-    await this.save();
+    await this.save(true);
     this.changed();
   }
   private async notify(item: WorkItem) {
@@ -278,7 +293,10 @@ export class Assistant {
     this.interactions = [];
   }
   private watchBrain(id: string) {
-    if (this.brainWatched === id) return;
+    if (this.brainWatched === id) {
+      this.scanHistory?.();
+      return;
+    }
     this.stopBrain();
     this.brainWatched = id;
     const generation = this.historyGeneration;
@@ -366,20 +384,39 @@ export class Assistant {
                 break;
               }
               first ??= { logEpoch: page.logEpoch, revision: page.revision };
+              const checkpoint = this.state.history;
+              if (
+                before === undefined &&
+                checkpoint?.brainId === id &&
+                checkpoint.logEpoch === page.logEpoch &&
+                checkpoint.revision === page.revision
+              )
+                break;
               const known = this.automaticTurns([...this.rows.ordered(), ...page.rows]);
               if (this.tracker?.ingest(page.rows, id, known)) {
-                await this.save();
+                await this.save(true);
                 this.changed();
                 this.tracker?.refresh();
               }
               const next = page.rows[0]?.rowId;
-              if (!page.hasMore || next === undefined || (before !== undefined && next >= before))
-                break;
+              if (!page.hasMore) break;
+              if (next === undefined || (before !== undefined && next >= before))
+                throw new Error("会话历史分页未前进，请重新载入助理以核对委托。");
               before = next;
             } while (alive());
             if (changedEpoch) rescan = true;
             else {
               completed = first;
+              if (
+                first &&
+                alive() &&
+                (this.state.history?.logEpoch !== first.logEpoch ||
+                  this.state.history.revision !== first.revision ||
+                  this.state.history.brainId !== id)
+              ) {
+                this.state.history = { brainId: id, ...first };
+                await this.save();
+              }
               if (covers(completed, requested)) rescan = false;
             }
           }
@@ -419,90 +456,139 @@ export class Assistant {
     const added = this.tracker?.ingest(incoming, id, known);
     this.rows.update(incoming);
     if (added) {
-      await this.save();
+      await this.save(true);
       if (alive()) this.tracker?.refresh();
     }
     this.changed();
   }
-  send(text: string, retry = false) {
+  private async finishInput(receipt: InputReceipt) {
+    const pending = this.state.pending;
+    if (pending?.requestId === receipt.requestId) {
+      if (!pending.brainId && receipt.brainId && !this.state.brainId) {
+        this.state.brainId = receipt.brainId;
+        this.watchBrain(receipt.brainId);
+      }
+      this.state.pending = null;
+      try {
+        await this.save();
+      } catch (error) {
+        this.state.pending = pending;
+        throw error;
+      }
+      this.changed();
+    }
+    return {
+      accepted: receipt.accepted,
+      requestId: receipt.requestId,
+      brainId: receipt.brainId,
+      ...(receipt.reason ? { reason: receipt.reason } : {}),
+    };
+  }
+  send(text: string, retry = false, clientId?: string) {
     return this.enqueue(async () => {
       if (!this.granted) throw new Error("Grant session access first");
+      const prompt = text.trim(),
+        pending = this.state.pending;
+      const requestId =
+        clientId === undefined
+          ? retry
+            ? pending?.requestId
+            : randomUUID()
+          : requestIdentity(clientId);
+      if (!requestId) throw new Error("没有待核对的输入。");
+      // 可确定未提交的冲突应释放入口草稿。只有接纳结果未知才保留这次重试。
+      const decline = (reason: string) => ({
+        accepted: false,
+        brainId: this.state.brainId,
+        requestId,
+        reason,
+      });
+      const receipt = await readReceipt(this.ctx.extension.dataPath, requestId);
+      if (receipt) {
+        if (prompt && receipt.digest !== inputDigest(prompt))
+          return decline("请求 ID 已用于其他正文。");
+        return this.finishInput(receipt);
+      }
+      if (pending && pending.requestId !== requestId) {
+        const settled = await readReceipt(this.ctx.extension.dataPath, pending.requestId);
+        if (!settled) return decline("请先核对上一条输入：" + pending.requestId);
+        await this.finishInput(settled);
+      }
       const existing = this.state.pending;
-      if (existing && !retry) throw new Error("Retry the pending input before sending another");
-      const prompt = text.trim();
+      if (existing && prompt && prompt !== existing.text)
+        return decline("请求 ID 已用于其他正文。");
       if (!existing && (!prompt || prompt.length > 16000))
-        throw new Error("Enter a message of up to 16000 characters");
+        throw new Error(
+          retry
+            ? "找不到这次请求的回执，请用原 ID 和正文重试。"
+            : "Enter a message of up to 16000 characters",
+        );
       const intent: SendIntent = existing ?? {
-        requestId: randomUUID(),
+        requestId,
         text: prompt,
         model: this.model,
         brainId: this.state.brainId,
       };
-      if (retry && !existing) throw new Error("No pending input");
       this.state.pending = intent;
       await this.save();
       this.changed();
+      let outcome: { accepted: boolean; brainId: string | null; reason?: string };
       try {
-        const common = {
-          prompt: intent.text,
-          requestId: intent.requestId,
-          ...(intent.model ? { model: intent.model } : {}),
-        };
-        if (!intent.brainId) {
-          const workspace = join(this.ctx.extension.dataPath, "workspace");
-          await mkdir(workspace, { recursive: true });
-          try {
-            await copyFile(
-              join(this.ctx.extension.path, "templates", "AGENTS.md"),
-              join(workspace, "AGENTS.md"),
-              constants.COPYFILE_EXCL,
-            );
-          } catch (error) {
-            if (sessionError(error) !== "EEXIST") throw error;
-          }
-          const result = await this.ctx.sessions.createSession({
-            ...common,
-            mode: "build",
-          });
-          if (result.creation === "unknown" || result.firstInput === "unknown")
-            throw new Error("Submission status is unknown. Retry to reconcile.");
-          if (result.creation === "created" && result.session) {
-            this.state.brainId = result.session.sessionId;
-            this.watchBrain(result.session.sessionId);
-          }
-          if (result.firstInput !== "accepted") {
-            this.state.pending = null;
-            throw new Error(result.reason ?? "Input was rejected");
-          }
-        } else {
-          const result = await this.ctx.sessions.sendToSession({
-            ...common,
-            sessionId: intent.brainId,
-          });
-          if (result.admission === "unknown")
-            throw new Error("Submission status is unknown. Retry to reconcile.");
-          if (result.admission === "rejected") {
-            this.state.pending = null;
-            throw new Error(result.reason ?? "Input was rejected");
-          }
-        }
-        this.state.pending = null;
-        this.error = "";
+        outcome = await this.submitIntent(intent);
       } catch (error) {
         const code = sessionError(error);
-        if (code === "forbidden" && intent.brainId) {
+        if (code === "forbidden" && intent.brainId)
           await this.checkMissingBrain(intent.brainId, error);
-        }
-        if (["invalid-input", "not-granted", "not-declared", "forbidden"].includes(code ?? ""))
-          this.state.pending = null;
         this.problem(error);
-        throw error;
-      } finally {
-        await this.save();
-        this.changed();
+        if (!["invalid-input", "not-granted", "not-declared", "forbidden"].includes(code ?? ""))
+          throw error;
+        outcome = { accepted: false, brainId: intent.brainId, reason: errorText(error) };
       }
-      return { accepted: true };
+      const settled = { requestId, digest: inputDigest(intent.text), ...outcome };
+      // 接纳到入口收到回执之间可能断线。先发布可重读的终态，再清理原派单意图。
+      await storeReceipt(this.ctx.extension.dataPath, settled);
+      if (outcome.accepted) this.error = "";
+      return this.finishInput(settled);
     });
+  }
+  private async submitIntent(intent: SendIntent) {
+    const common = {
+      prompt: intent.text,
+      requestId: intent.requestId,
+      ...(intent.model ? { model: intent.model } : {}),
+    };
+    if (intent.brainId) {
+      const result = await this.ctx.sessions.sendToSession({
+        ...common,
+        sessionId: intent.brainId,
+      });
+      if (result.admission === "unknown")
+        throw new Error("Submission status is unknown. Retry to reconcile.");
+      return {
+        accepted: result.admission === "accepted",
+        brainId: intent.brainId,
+        reason: result.reason,
+      };
+    }
+    const workspace = join(this.ctx.extension.dataPath, "workspace");
+    await mkdir(workspace, { recursive: true });
+    try {
+      await copyFile(
+        join(this.ctx.extension.path, "templates", "AGENTS.md"),
+        join(workspace, "AGENTS.md"),
+        constants.COPYFILE_EXCL,
+      );
+    } catch (error) {
+      if (sessionError(error) !== "EEXIST") throw error;
+    }
+    const result = await this.ctx.sessions.createSession({ ...common, mode: "build" });
+    if (result.creation === "unknown" || result.firstInput === "unknown")
+      throw new Error("Submission status is unknown. Retry to reconcile.");
+    return {
+      accepted: result.creation === "created" && result.firstInput === "accepted",
+      brainId: result.session?.sessionId ?? null,
+      reason: result.reason,
+    };
   }
   async open(id: string) {
     if (!this.granted || !sessionId(id)) throw new Error("Task is unavailable");

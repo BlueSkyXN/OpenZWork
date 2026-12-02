@@ -1,5 +1,9 @@
+import { dirname } from "node:path";
+import { withDataDirectoryUse } from "@zcode/shared/data-directory";
+import { ZCODE_CREDENTIALS_FILE_ENV } from "@zcode/shared/credential-security";
+import { setDataBaseDir } from "../../paths.js";
 import { setTimeout as delay } from "node:timers/promises";
-import { connectOrWake } from "@openzwork/zbot-plugin/transport";
+import { assistantDataPath, connectOrWake } from "@openzwork/zbot-plugin/transport";
 import { isFeishuBotProvider, type BotConfig, type BotRuntimeInfo } from "@zcode/shared";
 import { BotsRepo } from "../repo.js";
 import { createCredentialService } from "../../credential/credentialService.js";
@@ -22,12 +26,37 @@ type GatewayPorts = Pick<
 
 /** 私聊接收器只持有飞书长连接，桌面就绪后原 BotsService 接纳消息和发送回执。 */
 export async function runPrivateGateway(
+  dataRoot: string,
+  selector: string,
+  signal: AbortSignal,
+  onStatus: (message: string) => void,
+  enabled: () => Promise<boolean>,
+  ports?: GatewayPorts,
+) {
+  return withDataDirectoryUse(dataRoot, async () => {
+    if (!ports) {
+      // 与桌面同根，再创建会在构造时固定目录的 Bot 仓库和凭据服务。
+      setDataBaseDir(dirname(dataRoot));
+      delete process.env[ZCODE_CREDENTIALS_FILE_ENV];
+    }
+    await serve(
+      assistantDataPath(dataRoot),
+      selector,
+      signal,
+      onStatus,
+      enabled,
+      ports ?? { repo: new BotsRepo(), credentialService: createCredentialService() },
+    );
+  });
+}
+
+async function serve(
   root: string,
   selector: string,
   signal: AbortSignal,
   onStatus: (message: string) => void,
   enabled: () => Promise<boolean>,
-  ports: GatewayPorts = { repo: new BotsRepo(), credentialService: createCredentialService() },
+  ports: GatewayPorts,
 ) {
   const { repo, credentialService } = ports;
   const { bots } = await repo.readConfig();
@@ -89,6 +118,7 @@ export async function runPrivateGateway(
   let last: BotRuntimeInfo | undefined;
   let forwarding = 0;
   const runtime = createFeishuChannelRuntime({
+    cardReplyMode: "deferred",
     credentialService,
     acquireWebSocketLock: ports.acquireWebSocketLock,
     startWebSocket: ports.startWebSocket,

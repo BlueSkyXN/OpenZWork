@@ -1,9 +1,8 @@
-import { readFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { promisify } from "node:util";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import {
   TID_CONFIRM_DIALOG_CONFIRM,
   TID_EXTENSION_GRANT_DIALOG,
@@ -57,7 +56,7 @@ async function zbotCli(...args: string[]) {
   });
   return result.stdout.trim();
 }
-async function saveMemoryInBrowser() {
+async function updateMemoryAndRetryInBrowser() {
   const link = await zbotCli("web", "--print-link");
   // WebDriver 只接收空白的本机跳转入口。一次性票据仅在隔离测试浏览器与本机服务间传递。
   const redirect = createServer((_req, res) => {
@@ -102,6 +101,52 @@ async function saveMemoryInBrowser() {
       async () => JSON.parse(await zbotCli("profile")).memory === "E2E_ZBOT_REVISED_MEMORY",
       { timeout: 15000 },
     );
+    // 收到真实 HTTP 接纳结果后丢弃响应，再刷新该独立网页。重试必须从本标签恢复原请求。
+    await evalWeb(`const fetchResult = window.fetch.bind(window);
+      window.fetch = async (url, options) => {
+        const response = await fetchResult(url, options);
+        if (url === "/action" && JSON.parse(options.body).method === "send") {
+          const receipt = (await response.json()).result;
+          if (!receipt?.accepted) throw Error("Expected accepted input");
+          sessionStorage.setItem("testAcceptedId", receipt.requestId);
+          throw Error("Dropped accepted response");
+        }
+        return response;
+      };
+      document.getElementById("prompt").value="E2E_ZBOT_LOOKUP";
+      document.getElementById("composer").requestSubmit(); true`);
+    await browser.waitUntil(
+      async () =>
+        (await evalWeb(
+          'Boolean(sessionStorage.getItem("testAcceptedId")) && !document.getElementById("retry").hidden && document.getElementById("send").disabled',
+        )) === true,
+    );
+    await evalWeb("setTimeout(() => location.reload(), 0); true");
+    await browser.waitUntil(
+      async () =>
+        (await evalWeb(
+          'performance.getEntriesByType("navigation")[0]?.type === "reload" && !document.getElementById("main")?.hidden && document.getElementById("retry")?.hidden === false',
+        )) === true,
+      { timeout: 15000 },
+    );
+    expect(
+      await evalWeb(
+        'JSON.parse(sessionStorage.getItem("openzwork.zbot.pendingInput.v1")).requestId === sessionStorage.getItem("testAcceptedId")',
+      ),
+    ).toBe(true);
+    await evalWeb('document.getElementById("retry").click(); true');
+    await browser.waitUntil(
+      async () =>
+        (await evalWeb(
+          '!sessionStorage.getItem("openzwork.zbot.pendingInput.v1") && document.getElementById("retry").hidden && !document.getElementById("send").disabled && !document.getElementById("err").textContent',
+        )) === true,
+      { timeout: 15000 },
+    );
+    expect(
+      (await readState()).messages.filter(
+        (message) => message.role === "user" && message.text === "E2E_ZBOT_LOOKUP",
+      ),
+    ).toHaveLength(1);
   } finally {
     if (id)
       await browser.electron.execute(
@@ -135,13 +180,14 @@ async function approve(sandbox: string, label = "允许一次") {
     `[...document.querySelectorAll("#attention button")].find(b=>b.textContent===${JSON.stringify(label)}).click();true`,
   );
 }
-function stateFile() {
-  return join(getE2EAppDataPaths().storageRoot, "cli", "plugins", "data", pluginId, "state.json");
+function pluginDataPath() {
+  return join(getE2EAppDataPaths().storageRoot, "cli", "plugins", "data", pluginId);
 }
 async function readState() {
-  return JSON.parse(await readFile(stateFile(), "utf8")) as {
+  return JSON.parse(await zbotCli("status")) as {
     brainId: string;
-    items: { status: string; operation: { sessionId: string; commandId: string } }[];
+    items: { key: string; status: string; sessionId: string }[];
+    messages: { role: string; text: string }[];
   };
 }
 describe("Zbot 随包桌面助理", () => {
@@ -211,15 +257,16 @@ describe("Zbot 随包桌面助理", () => {
       "续办完成",
     );
     const original = await readState();
-    const pluginWorkspace = join(dirname(stateFile()), "workspace");
+    const pluginWorkspace = join(pluginDataPath(), "workspace");
     const installed = (await getPluginList(pluginWorkspace)).plugins.find((p) => p.id === pluginId);
-    expect(installed?.dataPath).toBe(dirname(stateFile()));
+    expect(installed?.dataPath).toBe(pluginDataPath());
     expect(installed?.enabled).toBe(true);
     expect(original.items).toHaveLength(2);
     const [first, second] = original.items;
     if (!first || !second) throw new Error("缺少委托回执");
-    expect(first.operation.sessionId).toBe(second.operation.sessionId);
-    expect(first.operation.commandId).not.toBe(second.operation.commandId);
+    expect(first.sessionId).toBeTruthy();
+    expect(first.sessionId).toBe(second.sessionId);
+    expect(first.key).not.toBe(second.key);
     await capturePluginManualReview("ZB-02", "two-operations");
     await send(sandbox, "E2E_ZBOT_QUESTION");
     await waitForViewPage(
@@ -236,9 +283,8 @@ describe("Zbot 随包桌面助理", () => {
       (p) => p.text.includes("ZBOT_ANSWER_RECEIVED"),
       "用户答案交给大脑",
     );
-    await saveMemoryInBrowser();
+    await updateMemoryAndRetryInBrowser();
     expect(JSON.parse(await zbotCli("status")).brainId).toBe(original.brainId);
-    await send(sandbox, "E2E_ZBOT_LOOKUP");
     await waitForViewPage(
       viewId,
       (p) => p.text.includes("ZBOT_HISTORY_SOURCE_VERIFIED"),
@@ -262,7 +308,7 @@ describe("Zbot 随包桌面助理", () => {
         // 原 Electron 进程退出后才启动客户端。测试接管系统 URL 打开动作，指向原隔离配置。
         const { runZbotClient } = await import("@openzwork/zbot-plugin/client");
         coldStatus = runZbotClient(["status", "--wake"], {
-          root: async () => dirname(stateFile()),
+          dataRoot: async () => getE2EAppDataPaths().storageRoot,
           open: async (url) => {
             wake.resolve(url);
           },
@@ -299,9 +345,12 @@ describe("Zbot 随包桌面助理", () => {
       95000,
     );
     expect(report.text).not.toContain("[Zbot operation update v1]");
-    const saved = JSON.parse(await readFile(stateFile(), "utf8"));
-    expect(saved.autoCommands).toHaveLength(1);
-    expect(saved.events).toHaveLength(0);
+    expect(
+      (await readState()).messages.filter(
+        (message) =>
+          message.role === "assistant" && message.text.includes("ZBOT_PROGRESS_REPORTED"),
+      ),
+    ).toHaveLength(1);
     await capturePluginManualReview("ZB-03", "progress-report");
     await send(sandbox, "E2E_ZBOT_SAVED_APPROVAL");
     await waitForViewPage(

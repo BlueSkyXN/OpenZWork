@@ -4,7 +4,7 @@
  */
 export const zbotPrivateMirrorModule = {
   id: "zbot-private-mirror",
-  requires: ["services", "shared", "zbot-plugin"],
+  requires: ["credential-security", "data-directory", "services", "shared", "zbot-plugin"],
   provides: ["zbot-private-mirror"],
   publicEntrypoints: ["index.ts", "contract.ts"],
 } as const;

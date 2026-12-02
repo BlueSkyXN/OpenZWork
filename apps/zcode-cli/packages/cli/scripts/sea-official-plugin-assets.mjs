@@ -252,7 +252,7 @@ export const officialSeaPlugins = [
     marketplace: "zcode-plugins-official",
     name: "zbot",
     packageName: "@openzwork/zbot-plugin",
-    version: "0.2.0",
+    version: "0.2.1",
     rootPath: join("packages", "zbot-plugin"),
     requiresRuntime: true,
     requiredRuntimePaths: ["dist/extension.js", "dist/profile-hook.js", "dist/web-client.js", "dist/view.html"],

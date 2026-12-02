@@ -2177,6 +2177,8 @@ modules:
       - packages/services/src/bots/zbot-private-mirror
     managed: true
     requires:
+      - credential-security
+      - data-directory
       - services
       - shared
       - zbot-plugin

@@ -1,4 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { dataDirectory, resolveDesktopDataRoot } from "@zcode/shared/data-directory";
+import { writeFile } from "node:fs/promises";
 import { botsStateFileSchema } from "@zcode/shared";
 import { runPrivateGateway } from "../../../../../packages/services/src/bots/zbot-private-mirror/gateway-entry.js";
 import { acquireFeishuWebSocketLock } from "../../../../../packages/services/src/bots/channelRuntime.js";
@@ -142,7 +144,8 @@ it("冷启动只为已配对的本人，唤起后再次验证；并发到达只�
 
 it("桌面离线时接手原长连接，投递后让出，再次离线时恢复；停机取消在途唤起并释放锁", async () => {
   const temp = await mkdtemp(join(tmpdir(), "zbot-gateway-"));
-  const root = join(temp, "data", "zbot@zcode-plugins-official"),
+  const dataRoot = join(temp, ".openzwork");
+  const root = join(dataRoot, "cli/plugins/data", "zbot@zcode-plugins-official"),
     workspacePath = join(root, "workspace");
   await mkdir(workspacePath, { recursive: true });
   setDataBaseDir(temp);
@@ -194,7 +197,7 @@ it("桌面离线时接手原长连接，投递后让出，再次离线时恢复�
   try {
     await expect(
       runPrivateGateway(
-        root,
+        dataRoot,
         bot.id,
         controller.signal,
         () => {},
@@ -206,7 +209,7 @@ it("桌面离线时接手原长连接，投递后让出，再次离线时恢复�
     await acceptMirror(root, brain, (await readMirrorRequest(root, brain))!.nonce);
     let enabled = true;
     pending = runPrivateGateway(
-      root,
+      dataRoot,
       bot.name,
       controller.signal,
       () => {},
@@ -215,6 +218,7 @@ it("桌面离线时接手原长连接，投递后让出，再次离线时恢复�
     );
     await vi.waitFor(() => expect(socket).toHaveBeenCalledTimes(1));
     expect(await acquireFeishuWebSocketLock(bot)).toBeNull();
+    await expect(dataDirectory.exclusive(dataRoot, async () => true)).rejects.toThrow();
     const incoming = socket.mock.calls[0]![0].onPayload;
     const stranger = structuredClone(message);
     stranger.event.sender.sender_id.open_id = "ou_other";
@@ -242,6 +246,7 @@ it("桌面离线时接手原长连接，投递后让出，再次离线时恢复�
     controller.abort();
     await Promise.all([pending, cancelled]);
     expect(socketClosed).toHaveBeenCalledTimes(3);
+    expect(await dataDirectory.exclusive(dataRoot, async () => true)).toBe(true);
     const released = await acquireFeishuWebSocketLock(bot);
     expect(released).toBeTruthy();
     await released!.release();
@@ -251,5 +256,25 @@ it("桌面离线时接手原长连接，投递后让出，再次离线时恢复�
     await desktop?.close();
     setDataBaseDir(null);
     await rm(temp, { recursive: true, force: true });
+  }
+});
+
+it("桌面已提交的新数据根优先于旧环境，待迁移目标尚未接管", async () => {
+  const home = await mkdtemp(join(tmpdir(), "zbot-pointer-")),
+    target = join(home, "moved");
+  try {
+    await mkdir(join(home, ".openzwork/v2"), { recursive: true });
+    await writeFile(
+      join(home, ".openzwork/v2/setting.json"),
+      JSON.stringify({
+        dataBaseDir: target,
+        pendingDataBaseDirMigration: { targetBaseDir: "pending" },
+      }),
+    );
+    expect(await resolveDesktopDataRoot(home, { ZCODE_DATA_BASE_DIR: home })).toBe(
+      join(target, ".openzwork"),
+    );
+  } finally {
+    await rm(home, { recursive: true, force: true });
   }
 });

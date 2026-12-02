@@ -318,6 +318,7 @@ function validateBotConfig(config: BotsConfigFile, candidate: BotConfig): void {
 }
 
 interface BotsServiceDeps {
+  onZbotRecoveryReady?: (recover: () => void) => void;
   enableDesktopZbotRelay?: boolean; // OpenZWork(OZ-F015)：只有桌面本机 Host 接受已配对的渠道转交。
   resolveZbotDataDirectory?: ZbotDataDirectory; // OpenZWork(OZ-F015)：核对随包助理的真实数据目录。
   credentialService: ICredentialService;
@@ -1520,7 +1521,8 @@ export function createBotsService(
     };
     const key = taskStreamKey(context, actor);
     await watchTaskStream(bot, actor, context, bot);
-    privateWatches.set(botId, { signature, key });
+    // OpenZWork(OZ-F015)：授权尚未就绪会跳过订阅，只有已安装的订阅才能挡住下一次恢复。
+    if (streamSubscriptions.has(key)) privateWatches.set(botId, { signature, key });
   }
 
   function weixinContextKey(bot: BotConfig, userId: string): string {
@@ -5001,6 +5003,10 @@ export function createBotsService(
     watchStarts.set(key, pending);
     try {
       await pending;
+      if (zbotRelay && isZbotWorkspace(context.workspacePath) && streamSubscriptions.has(key)) {
+        const root = await deps.resolveZbotDataDirectory?.(context.workspacePath);
+        if (root) await zbotRelay.listen(root);
+      }
     } finally {
       if (watchStarts.get(key) === pending) watchStarts.delete(key);
     }
@@ -5020,10 +5026,6 @@ export function createBotsService(
     const privateAssistant = isZbotWorkspace(context.workspacePath);
     if (privateAssistant) {
       if (await checkZbotPrivateMirror(context, bot, actor, deps.resolveZbotDataDirectory) !== "allowed") return;
-      if (zbotRelay) {
-        const root = await deps.resolveZbotDataDirectory?.(context.workspacePath);
-        if (root) await zbotRelay.listen(root);
-      }
     }
     for (const [inputId, input] of Object.entries(context.group?.inputs ?? {})) {
       if (
@@ -10023,7 +10025,7 @@ export function createBotsService(
   };
   if (runStartupBackgroundTasks) {
     // 远端连接没有 Bot 专属事件源；只检查已存在的连接，不建立额外连接或重放历史。
-    privateRecoveryTimer = setInterval(() => {
+    const recoverPrivateSubscriptions = () => {
       if (shutdownPromise || privateRecoveryPending) return;
       privateRecoveryPending = true;
       void repo
@@ -10036,7 +10038,9 @@ export function createBotsService(
         .finally(() => {
           privateRecoveryPending = false;
         });
-    }, 10_000);
+    };
+    deps.onZbotRecoveryReady?.(recoverPrivateSubscriptions);
+    privateRecoveryTimer = setInterval(recoverPrivateSubscriptions, 10_000);
     privateRecoveryTimer.unref();
     void telegramRuntime.refresh();
     void weixinRuntime.refresh();

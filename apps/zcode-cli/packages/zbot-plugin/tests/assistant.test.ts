@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -8,7 +8,7 @@ import type { SessionRow } from "@zcode-dev/plugin-api/sessions";
 import { createCheckpointWriter } from "../src/checkpoint.js";
 import { loadState, saveState } from "../src/storage.js";
 import { acceptMirror, readMirrorRequest } from "../src/private-mirror.js";
-import { writeFile } from "node:fs/promises";
+import { newState } from "../src/contract.js";
 const temporary: string[] = [];
 async function data() {
   const path = await mkdtemp(join(tmpdir(), "zbot-"));
@@ -19,6 +19,40 @@ afterEach(async () => {
   await Promise.all(temporary.splice(0).map((p) => rm(p, { recursive: true, force: true })));
 });
 describe("Zbot 持久状态", () => {
+  it("升级旧状态保留会话和未结委托，普通输入和中断的索引切换仍可恢复", async () => {
+    const path = await data(),
+      control = join(path, "state.json");
+    const old = newState();
+    old.brainId = "sess_brain";
+    old.items = [
+      { key: "call:old", callId: "old", title: "已有委托", status: "unknown", sequence: 1 },
+    ];
+    old.autoCommands = ["report0"];
+    await writeFile(control, JSON.stringify(old));
+    const state = await loadState(path);
+    expect(state).toEqual(old);
+    await saveState(path, state, false);
+    const files = (await readdir(path)).filter((name) => name !== "state.json");
+    expect(files).toHaveLength(1);
+    const index = join(path, files[0]!);
+    const before = await stat(index, { bigint: true });
+    state.pending = { requestId: "pending", text: "本人输入", model: "", brainId: state.brainId };
+    await saveState(path, state, false);
+    expect(await stat(index, { bigint: true })).toMatchObject({
+      ino: before.ino,
+      mtimeNs: before.mtimeNs,
+    });
+    const checkpoint = await readFile(control);
+    expect(JSON.parse(checkpoint.toString())).not.toHaveProperty("items");
+    const saved = await loadState(path);
+    expect(saved).toEqual(state);
+    state.items[0]!.status = "completed";
+    await saveState(path, state, true);
+    expect((await loadState(path)).items[0]!.status).toBe("completed");
+    // 模拟备用槽已经写好，但进程在切换控制文件之前退出。
+    await writeFile(control, checkpoint);
+    expect(await loadState(path)).toEqual(saved);
+  });
   it("恢复相同的会话、委托与等待对账的发送", async () => {
     const path = await data();
     const state = await loadState(path);

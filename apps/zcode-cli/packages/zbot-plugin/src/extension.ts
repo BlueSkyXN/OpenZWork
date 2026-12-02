@@ -34,9 +34,26 @@ function methodsFor(assistant: Assistant): Record<string, Method> {
     },
     send: {
       description: "Submit a user message",
-      run: (input) => assistant.send(stringArg(input, "text")),
+      run: (input) =>
+        assistant.send(
+          stringArg(input, "text"),
+          false,
+          record(input) && input.requestId !== undefined
+            ? stringArg(input, "requestId")
+            : undefined,
+        ),
     },
-    retry: { description: "Reconcile the pending input", run: () => assistant.send("", true) },
+    retry: {
+      description: "Reconcile the pending input",
+      run: (input) =>
+        assistant.send(
+          record(input) && input.text !== undefined ? stringArg(input, "text") : "",
+          true,
+          record(input) && input.requestId !== undefined
+            ? stringArg(input, "requestId")
+            : undefined,
+        ),
+    },
     open: {
       description: "Open the original task",
       run: (input) => assistant.open(stringArg(input, "sessionId")),

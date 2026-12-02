@@ -1,6 +1,6 @@
 {
   "name": "@openzwork/zbot-plugin",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "OpenZWork personal work assistant",
   "license": "GPL-3.0-only",

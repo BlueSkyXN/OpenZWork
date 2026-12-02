@@ -342,6 +342,53 @@
         keyModels = "",
         keyPair = "",
         transient = "";
+      const inputKey = "openzwork.zbot.pendingInput.v1";
+      let clientInput = null;
+      try {
+        const saved = JSON.parse(sessionStorage.getItem(inputKey) || "null");
+        if (saved && typeof saved.requestId === "string" && typeof saved.text === "string")
+          clientInput = saved;
+      } catch {
+        /* 沙箱禁用浏览器存储时，当前视图仍保留这次请求。 */
+      }
+      if (clientInput) $("prompt").value = clientInput.text;
+      function keepInput(value) {
+        clientInput = value;
+        try {
+          if (value) sessionStorage.setItem(inputKey, JSON.stringify(value));
+          else sessionStorage.removeItem(inputKey);
+        } catch {}
+      }
+      async function submitInput(text, retry) {
+        if (!retry && !clientInput) keepInput({ requestId: newRequestId(), text });
+        const input = clientInput;
+        let result;
+        try {
+          result = await call(retry ? "retry" : "send", input ?? {});
+        } catch (e) {
+          throw Error(String(e.message ?? e) + (input ? " (" + input.requestId + ")" : ""));
+        }
+        if (typeof result.accepted !== "boolean" || (input && result.requestId !== input.requestId))
+          throw Error(lang.sendPending);
+        keepInput(null);
+        if (!result.accepted) throw Error(result.reason ?? lang.rejected);
+        if (input && $("prompt").value === input.text) $("prompt").value = "";
+      }
+      // 扩展页使用沙箱来源。部分 Chromium 上下文只开放 getRandomValues。
+      function newRequestId() {
+        if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+        const bytes = crypto.getRandomValues(new Uint8Array(16));
+        bytes[6] = (bytes[6] & 15) | 64;
+        bytes[8] = (bytes[8] & 63) | 128;
+        const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+        return [
+          hex.slice(0, 8),
+          hex.slice(8, 12),
+          hex.slice(12, 16),
+          hex.slice(16, 20),
+          hex.slice(20),
+        ].join("-");
+      }
       function node(tag, txt, klass) {
         const e = document.createElement(tag);
         if (txt !== undefined) e.textContent = txt;
@@ -427,8 +474,8 @@
         $("status").textContent = !s.ready ? lang.loading : s.pending ? lang.sendPending : "";
         $("err").textContent = transient || s.error || "";
         $("prompt").placeholder = lang.draft;
-        $("retry").hidden = !s.pending;
-        $("send").disabled = busy || !!s.pending;
+        $("retry").hidden = !s.pending && !clientInput;
+        $("send").disabled = busy || !!s.pending || !!clientInput;
         const messages = JSON.stringify(s.messages);
         if (messages !== keyMessages) {
           keyMessages = messages;
@@ -558,12 +605,11 @@
       $("composer").onsubmit = async (e) => {
         e.preventDefault();
         const value = $("prompt").value;
-        if (!value.trim() || busy) return;
+        if (!value.trim() || busy || clientInput) return;
         busy = true;
         $("send").disabled = true;
         await action(async () => {
-          await call("send", { text: value });
-          if ($("prompt").value === value) $("prompt").value = "";
+          await submitInput(value, false);
         });
         busy = false;
         await refresh();
@@ -604,7 +650,7 @@
         );
       };
       $("grant").onclick = () => action(() => call("grant"));
-      $("retry").onclick = () => action(() => call("retry"));
+      $("retry").onclick = () => action(() => submitInput("", true));
       $("original").onclick = () => action(() => call("open", { sessionId: snapshot.brainId }));
       $("model").onchange = () => action(() => call("preferences", { model: $("model").value }));
       $("automatic").onchange = () =>

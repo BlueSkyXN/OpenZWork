@@ -11,7 +11,7 @@ import {
 } from "./operations.js";
 
 type TrackerPorts = {
-  save(): Promise<void>;
+  save(indexChanged?: boolean): Promise<void>;
   changed(): void;
   enabled(): boolean;
   autoReport(): boolean;
@@ -194,7 +194,7 @@ export class OperationTracker {
       sequence: item.sequence,
     };
     if (shouldAnnounce(item.status) && this.ports.autoReport()) this.state.events.push(event);
-    await this.ports.save();
+    await this.ports.save(true);
     if (!this.active()) return;
     this.ports.changed();
     if (shouldAnnounce(item.status)) await this.ports.notify(item).catch(this.ports.error);
@@ -241,7 +241,7 @@ export class OperationTracker {
       if (!this.active() || !this.ports.autoReport() || this.state.reporting !== report) return;
       const prompt =
         REPORT_MARKER +
-        "\n请用用户的语言汇报以下委托的进展，附原任务链接。需要核对结论时可读取原任务。\n" +
+        "\n请按下面的操作回执汇报进展，附原任务链接。仅回执明确的事实可以写入汇报。\n" +
         JSON.stringify(
           report.events.map(({ sessionId, commandId, status, sequence }) => ({
             sessionId,
@@ -254,6 +254,7 @@ export class OperationTracker {
         sessionId: brain,
         prompt,
         requestId: report.requestId,
+        textOnly: true,
         ...(this.ports.model() ? { model: this.ports.model() } : {}),
       });
       if (!this.active() || this.state.reporting !== report) return;
@@ -266,7 +267,7 @@ export class OperationTracker {
         }
       } else this.ports.error(new Error("Progress report was rejected"));
       this.state.reporting = null;
-      await this.ports.save();
+      await this.ports.save(result.admission === "accepted");
       this.ports.changed();
     } finally {
       this.sending = false;

@@ -485,7 +485,7 @@ entries:
     kind: feature
     status: active
     title: Zbot 个人工作助理
-    summary: 桌面随包扩展按已接纳操作跟进跨项目委托，用户可在桌面核准接收会话回复的飞书私聊。
+    summary: 桌面持有共享助理，CLI、网页与本人飞书私聊接续同一会话。交办可按请求核对，自动汇报只生成文本。
     spec: docs/specs/zbot-openzwork.md
     modules: [zbot-plugin, zbot-private-mirror]
     paths:
@@ -503,6 +503,18 @@ entries:
       - apps/zcode-cli/packages/cli/src/help.ts
       - apps/zcode-cli/packages/cli/package.json
       - packages/desktop/src/main/desktopOAuthDeepLink.ts
+      - packages/desktop/src/main/desktopDataBaseDirBootstrap.ts
+      - packages/shared/src/data-directory/index.ts
+      - packages/shared/src/zcode-protocol-v4/input-intent.ts
+      - packages/session-control/src/contract/app.ts
+      - packages/services/src/app-control/execution.ts
+      - apps/zcode-cli/packages/contracts/src/interfaces/session.port.ts
+      - apps/zcode-cli/packages/core/src/runtime/types.ts
+      - apps/zcode-cli/packages/core/src/runtime/methods/model.ts
+      - apps/zcode-cli/packages/core/src/runtime/methods/turn.ts
+      - apps/zcode-cli/packages/core/src/runtime/methods/turn-loop-state.ts
+      - apps/zcode-cli/packages/core/src/runtime/methods/turn-tool-visibility.ts
+      - apps/zcode-cli/packages/core/src/runtime/methods/turn-model-step.ts
       - packages/desktop/src/main/index.ts
       - packages/desktop/src/host/index.ts
       - packages/services/src/extensions/windowHostExtensions.ts
@@ -516,6 +528,8 @@ entries:
       - packages/desktop/scripts/prepare-agent-node-bundle.mjs
       - packages/server/src/remote/zcodeAgentOfficialPluginAssets.ts
       - packages/services/src/bots/botsService.ts
+      - packages/services/src/bots/feishuChannelRuntime.ts
+      - packages/services/src/bots/providers/feishuProvider.ts
       - packages/services/src/bots/messages.ts
       - packages/services/src/node.ts
       - scripts/build-desktop-agent-cli.mjs
@@ -528,6 +542,8 @@ entries:
       - apps/zcode-cli/packages/zbot-plugin/tests/hook.test.ts
       - apps/zcode-cli/packages/zbot-plugin/tests/mirror-delivery.test.ts
       - apps/zcode-cli/packages/zbot-plugin/tests/local-channel.test.ts
+      - apps/zcode-cli/packages/core/tests/zbot-text-only-openzwork.test.ts
+      - apps/zcode-cli/packages/bootstrap/tests/v4-extension-input-source.test.ts
       - scripts/test/openzwork-cli-distribution.test.mjs
     source: docs/specs/zbot-openzwork.md
   - id: OZ-C001

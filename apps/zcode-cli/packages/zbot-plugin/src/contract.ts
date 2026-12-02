@@ -40,6 +40,8 @@ export interface ReportEvent {
 }
 export interface AssistantState {
   version: 1;
+  indexRevision?: number;
+  history?: { brainId: string; logEpoch: string; revision: number };
   brainId: string | null;
   pending: SendIntent | null;
   items: WorkItem[];

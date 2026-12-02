@@ -15,7 +15,16 @@ export async function loadState(root: string): Promise<AssistantState> {
     if (missing(error)) return newState();
     throw error;
   }
-  const data: unknown = JSON.parse(raw);
+  let data: unknown = JSON.parse(raw);
+  if (record(data) && data.version === 2) {
+    const revision = data.indexRevision;
+    if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 1)
+      throw new Error("Invalid Zbot index revision");
+    const index: unknown = JSON.parse(await readFile(join(root, indexFile(revision)), "utf8"));
+    if (!record(index) || index.revision !== revision)
+      throw new Error("Zbot assignment index does not match its checkpoint");
+    data = { ...data, version: 1, items: index.items, autoCommands: index.autoCommands };
+  }
   if (
     !record(data) ||
     data.version !== 1 ||
@@ -85,20 +94,50 @@ export async function loadState(root: string): Promise<AssistantState> {
     )
       throw new Error("Invalid Zbot progress event");
   }
+  if (
+    data.history !== undefined &&
+    (!record(data.history) ||
+      data.history.brainId !== data.brainId ||
+      typeof data.history.logEpoch !== "string" ||
+      !Number.isSafeInteger(data.history.revision))
+  )
+    delete data.history;
   return data as unknown as AssistantState;
 }
-export async function saveState(root: string, state: AssistantState): Promise<void> {
-  return savePrivateJson(root, "state.json", state);
+function indexFile(revision: number): string {
+  return "work-index-" + (revision % 2) + ".json";
+}
+export async function saveState(
+  root: string,
+  state: AssistantState,
+  indexChanged = true,
+): Promise<void> {
+  const { items, autoCommands, ...control } = state;
+  const rewrite = indexChanged || state.indexRevision === undefined;
+  const revision = rewrite ? (state.indexRevision ?? 0) + 1 : state.indexRevision!;
+  // 先固定同一时刻的两份数据。写入备用槽，再原子切换指针，中途退出时旧槽仍完整。
+  const metadata = JSON.stringify({ ...control, version: 2, indexRevision: revision });
+  if (rewrite)
+    await writePrivateText(
+      root,
+      indexFile(revision),
+      JSON.stringify({ revision, items, autoCommands }),
+    );
+  await writePrivateText(root, "state.json", metadata);
+  state.indexRevision = revision;
 }
 export async function savePrivateJson(
   root: string,
   name: "state.json" | "profile.json",
   value: unknown,
 ): Promise<void> {
+  return writePrivateText(root, name, JSON.stringify(value));
+}
+async function writePrivateText(root: string, name: string, text: string) {
   const target = join(root, name);
   const tmp = target + "." + randomUUID() + ".tmp";
   try {
-    await writeFile(tmp, JSON.stringify(value), { mode: 0o600, flag: "wx" });
+    await writeFile(tmp, text, { mode: 0o600, flag: "wx" });
     await rename(tmp, target);
   } finally {
     await rm(tmp, { force: true });
