@@ -1,5 +1,5 @@
 import { mkdir } from "node:fs/promises";
-import { join, relative, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import type {
   CustomCommandRoot,
   HookConfig,
@@ -54,6 +54,7 @@ import {
   resolveInstalledPluginRootAsync,
 } from "./marketplace.js";
 import { loadBundledOfficialPluginRoots } from "./official-marketplace.js";
+import { resolveZbotRuntimeHooks } from "./zbot-hooks-openzwork.js"; // OpenZWork(OZ-F015)
 import type {
   LoadedPlugin,
   PluginAbortOptions,
@@ -273,10 +274,8 @@ export class NodePluginAdapter implements PluginPort {
         // 全部解析成功后才合入共享结果，失败的插件不留下部分组件。
         priority += PRIORITY_STEP;
         Object.assign(mcpServers, component.mcpServers);
-        // OpenZWork(OZ-F015)：Zbot 的指令和工具边界只属于助理项目，普通项目不启动它的 hook。
-        if (loaded.id !== "zbot@zcode-plugins-official" || relative(join(dataPath, "workspace"), resolve(request.workingDirectory)) === "") {
-          mergeHookEvents(hooks, component.hooks);
-        }
+        // OpenZWork(OZ-F015)：Zbot 的指令和工具边界只属于助理项目，且绑定当前内置运行时。
+        mergeHookEvents(hooks, resolveZbotRuntimeHooks(loaded.id, dataPath, request.workingDirectory, component.hooks));
         skillRoots.push(...component.skillRoots);
         commandRoots.push(...component.commandRoots);
         plugins.push(workspaceTrust ? { ...metadata, workspaceTrust } : metadata);

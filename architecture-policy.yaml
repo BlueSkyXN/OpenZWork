@@ -2159,14 +2159,17 @@ modules:
       - apps/zcode-cli/packages/zbot-plugin/src
       - apps/zcode-cli/packages/zbot-plugin/hooks
       - apps/zcode-cli/packages/zbot-plugin/view
+      - apps/zcode-cli/packages/adapters/src/plugins/zbot-hooks-openzwork.ts
     managed: true
     requires:
       - plugin-api
+      - zcode-cli
     publicEntrypoints:
       - apps/zcode-cli/packages/zbot-plugin/src/extension.ts
       - apps/zcode-cli/packages/zbot-plugin/src/client.ts
       - apps/zcode-cli/packages/zbot-plugin/src/transport.ts
       - apps/zcode-cli/packages/zbot-plugin/src/contract.ts
+      - apps/zcode-cli/packages/adapters/src/plugins/zbot-hooks-openzwork.ts
     layers:
       adapters: .
     owner: plugin

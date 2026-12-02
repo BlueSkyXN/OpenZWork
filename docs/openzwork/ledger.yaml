@@ -490,6 +490,7 @@ entries:
     modules: [zbot-plugin, zbot-private-mirror]
     paths:
       - apps/zcode-cli/packages/zbot-plugin/**
+      - apps/zcode-cli/packages/adapters/src/plugins/zbot-hooks-openzwork.ts
       - apps/zcode-cli/docs/design/v2/zbot-openzwork.md
       - packages/services/src/bots/zbot-private-mirror/**
       - docs/testing/zbot-e2e-openzwork.md

@@ -20,7 +20,7 @@
             "type": "command",
             "command": "node \"${ZCODE_PLUGIN_ROOT}/hooks/workspace-web.mjs\"",
             "timeoutMs": 5000,
-            "onError": "allow"
+            "onError": "deny"
           }
         ]
       }

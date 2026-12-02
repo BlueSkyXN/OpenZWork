@@ -614,7 +614,7 @@
     "apps/zcode-cli/packages/swift-bridge/package.json": "958674fcd44c789564ee672b0e6c687f1f900f4286174280700ddfb442d23906",
     "apps/zcode-cli/packages/tui/package.json": "303b8c2f0eb3f8ea0476935f452dd0d2c620ac52587ebb08b24a193f3e3658e0",
     "apps/zcode-cli/packages/visualize-plugin/package.json": "32b89b852c2e0dd9d83cde0f56da71252d1e74df942cd83dbbc28f840e4b1b33",
-    "apps/zcode-cli/packages/zbot-plugin/package.json": "227accf722395ac4eb4b53101f28c98e1c63d0964350186ec15d7461fda0bb42",
+    "apps/zcode-cli/packages/zbot-plugin/package.json": "6bbbb11541c28aa203a9afa6a9d764e9d80f861905d27046f816dcf49bcab890",
     "apps/zcode-cli/packages/zcode-guide-plugin/package.json": "b6b6c4a0097496f5bf8848ad4fecea1c2e9f8a94d4a3b962217a74a6253deacf",
     "apps/zcode-cli/tools/prompt-trajectory/package.json": "a8374fef7b1f1814d91dfe5ef5f3d369de8d12f73601dbed6e026f2b12bcca0d",
     "apps/zcode-cli/tools/provider-regression/package.json": "65065e1cba48ffbac435ae7490623b2ccb79f664e813892592de3fca4fce099c",

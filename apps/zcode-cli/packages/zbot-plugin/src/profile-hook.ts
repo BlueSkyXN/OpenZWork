@@ -3,8 +3,9 @@ import { readProfile, profileContext } from "./profile.js";
 import { record } from "./operations.js";
 
 // CLI 只在助理项目注册此 hook；仍按真实 cwd 校验，避免插件复用时混入其他会话。
-const root = process.env.ZCODE_PLUGIN_DATA;
-if (root) {
+export async function main() {
+  const root = process.env.ZCODE_PLUGIN_DATA;
+  if (!root) return;
   let input = "";
   for await (const chunk of process.stdin) input += chunk;
   const event: unknown = JSON.parse(input);
@@ -22,4 +23,8 @@ if (root) {
         }),
       );
   }
+}
+
+if (!process.argv.includes("__zcode-plugin-host")) {
+  await main();
 }
