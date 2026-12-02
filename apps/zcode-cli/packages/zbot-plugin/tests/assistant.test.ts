@@ -28,7 +28,8 @@ describe("Zbot 持久状态", () => {
       { key: "call:old", callId: "old", title: "已有委托", status: "unknown", sequence: 1 },
     ];
     old.autoCommands = ["report0"];
-    await writeFile(control, JSON.stringify(old));
+    const { pendingInputs: _pendingInputs, reports: _reports, ...legacy } = old;
+    await writeFile(control, JSON.stringify({ ...legacy, pending: null, reporting: null }));
     const state = await loadState(path);
     expect(state).toEqual(old);
     await saveState(path, state, false);
@@ -36,7 +37,9 @@ describe("Zbot 持久状态", () => {
     expect(files).toHaveLength(1);
     const index = join(path, files[0]!);
     const before = await stat(index, { bigint: true });
-    state.pending = { requestId: "pending", text: "本人输入", model: "", brainId: state.brainId };
+    state.pendingInputs = [
+      { requestId: "pending", text: "本人输入", model: "", brainId: state.brainId },
+    ];
     await saveState(path, state, false);
     expect(await stat(index, { bigint: true })).toMatchObject({
       ino: before.ino,
@@ -57,12 +60,14 @@ describe("Zbot 持久状态", () => {
     const path = await data();
     const state = await loadState(path);
     state.brainId = "sess_brain";
-    state.pending = {
-      requestId: "one",
-      text: "review",
-      model: "",
-      brainId: "sess_brain",
-    };
+    state.pendingInputs = [
+      {
+        requestId: "one",
+        text: "review",
+        model: "",
+        brainId: "sess_brain",
+      },
+    ];
     await saveState(path, state);
     expect(await loadState(path)).toEqual(state);
     await writeFile(join(path, "state.json"), "invalid");
@@ -172,4 +177,46 @@ it("流式大行只保留有限的聊天预览，工具正文不进入面板内�
   expect(rows.every((row) => row.kind === "assistantText" && row.text.endsWith("…"))).toBe(true);
   preview.clear();
   expect(preview.ordered()).toEqual([]);
+});
+
+it("从 0.3.0 升级后仅写控制记录，也能恢复旧输入、旧汇报和待补取交付", async () => {
+  const root = await data(),
+    state = newState();
+  const session = {
+    kind: "app" as const,
+    sourceServerId: "local",
+    workspacePath: "/project",
+    sessionId: "sess_project",
+  };
+  const operation = { session, sessionId: session.sessionId, commandId: "one" };
+  const { operationKey } = await import("../src/operations.js");
+  const key = operationKey(operation);
+  state.brainId = "sess_brain";
+  state.items.push({
+    key,
+    operation,
+    status: "completed",
+    callId: "first",
+    title: "旧交付",
+    sequence: 1,
+  });
+  await saveState(root, state);
+  const path = join(root, "state.json");
+  const meta = JSON.parse(await readFile(path, "utf8"));
+  const { pendingInputs: _inputs, reports: _reports, ...rest } = meta;
+  await writeFile(
+    path,
+    JSON.stringify({
+      ...rest,
+      version: 2,
+      pending: { brainId: state.brainId, model: "", requestId: "old", text: "旧输入" },
+      reporting: { brainId: state.brainId, requestId: "report", events: [] },
+    }),
+  );
+  const migrated = await loadState(root);
+  await saveState(root, migrated, false);
+  const disk = await loadState(root);
+  expect(disk.pendingInputs[0]?.requestId).toBe("old");
+  expect(disk.reports[0]?.requestId).toBe("report");
+  expect(disk.items[0]?.deliveryPending).toBe(true);
 });

@@ -31,6 +31,8 @@ export interface WorkItem {
   status: WorkStatus;
   sequence: number;
   attentionId?: string;
+  observationUnavailable?: true;
+  deliveryPending?: true;
   delivery?: Delivery;
   revisionOf?: string;
 }
@@ -43,6 +45,7 @@ export interface SendIntent {
   revisionPrompt?: string;
 }
 export interface ReportEvent {
+  deliveryRecovered?: true;
   delivery?: { text: string; files: string[] };
   key: string;
   sessionId: string;
@@ -50,31 +53,34 @@ export interface ReportEvent {
   status: WorkStatus;
   sequence: number;
 }
+export interface ReportBatch {
+  version?: 2;
+  attempt?: "not-sent" | "unconfirmed";
+  rejected?: true;
+  model?: string;
+  requestId: string;
+  brainId: string;
+  events: ReportEvent[];
+}
 export interface AssistantState {
   version: 1;
   indexRevision?: number;
   history?: { brainId: string; logEpoch: string; revision: number };
   brainId: string | null;
-  pending: SendIntent | null;
+  pendingInputs: SendIntent[];
   items: WorkItem[];
   events: ReportEvent[];
-  reporting: {
-    version?: 2;
-    model?: string;
-    requestId: string;
-    brainId: string;
-    events: ReportEvent[];
-  } | null;
+  reports: ReportBatch[];
   autoCommands: string[];
 }
 export function newState(): AssistantState {
   return {
     version: 1,
     brainId: null,
-    pending: null,
+    pendingInputs: [],
     items: [],
     events: [],
-    reporting: null,
+    reports: [],
     autoCommands: [],
   };
 }

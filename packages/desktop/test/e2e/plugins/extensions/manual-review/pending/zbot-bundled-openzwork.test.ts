@@ -1,3 +1,8 @@
+import { createHash } from "node:crypto";
+import type {
+  ExtensionNotificationPayload,
+  NotificationsShowResult,
+} from "@zcode/shared/extension-host";
 import { execFile } from "node:child_process";
 import { createServer } from "node:http";
 import { once } from "node:events";
@@ -134,14 +139,31 @@ async function updateMemoryAndRetryInBrowser() {
     );
     expect(
       await evalWeb(
-        'JSON.parse(sessionStorage.getItem("openzwork.zbot.pendingInput.v1")).requestId === sessionStorage.getItem("testAcceptedId")',
+        'JSON.parse(sessionStorage.getItem("openzwork.zbot.pendingInputs.v2"))[0].requestId === sessionStorage.getItem("testAcceptedId")',
+      ),
+    ).toBe(true);
+    // 原回执留在本标签。另一个输入能经同一入口送达，之后仍按原 ID 核对第一条。
+    await evalWeb(`const draft = document.getElementById("prompt");
+      draft.value="E2E_ZBOT_INDEPENDENT"; draft.dispatchEvent(new Event("input"));
+      document.getElementById("composer").requestSubmit(); true`);
+    await browser.waitUntil(
+      async () =>
+        (await readState()).messages.some(
+          (message) =>
+            message.role === "assistant" && message.text.includes("ZBOT_INDEPENDENT_ACCEPTED"),
+        ),
+      { timeout: 30000 },
+    );
+    expect(
+      await evalWeb(
+        'JSON.parse(sessionStorage.getItem("openzwork.zbot.pendingInputs.v2"))[0].requestId === sessionStorage.getItem("testAcceptedId")',
       ),
     ).toBe(true);
     await evalWeb('document.getElementById("retry").click(); true');
     await browser.waitUntil(
       async () =>
         (await evalWeb(
-          '!sessionStorage.getItem("openzwork.zbot.pendingInput.v1") && document.getElementById("retry").hidden && !document.getElementById("send").disabled && !document.getElementById("err").textContent',
+          '!sessionStorage.getItem("openzwork.zbot.pendingInputs.v2") && document.getElementById("retry").hidden && !document.getElementById("send").disabled && !document.getElementById("err").textContent',
         )) === true,
       { timeout: 15000 },
     );
@@ -169,6 +191,68 @@ async function openView() {
     "Zbot 面板运行",
   );
   return pane.sandbox!;
+}
+/** 在 Main 截获这一条系统通知并点击，使用真实 preload、视图打开和滚动链路。 */
+async function clickAssignmentNotification(key: string, previousSandbox: string) {
+  const anchor = createHash("sha256").update(key).digest("hex");
+  await browser.electron.execute((electron) => {
+    const scope = globalThis as typeof globalThis & { restoreZbotNotification?: () => void };
+    const focused = electron.BrowserWindow.prototype.isFocused;
+    const show = electron.Notification.prototype.show;
+    electron.BrowserWindow.prototype.isFocused = () => false;
+    electron.Notification.prototype.show = function () {
+      if (this.title === "预算委托通知回放") this.emit("click");
+    };
+    scope.restoreZbotNotification = () => {
+      electron.BrowserWindow.prototype.isFocused = focused;
+      electron.Notification.prototype.show = show;
+      delete scope.restoreZbotNotification;
+    };
+  });
+  try {
+    const result = await browser.execute(
+      (plugin, view, target) =>
+        (
+          window as unknown as {
+            zcode: {
+              showExtensionNotification(
+                input: ExtensionNotificationPayload,
+              ): Promise<NotificationsShowResult>;
+            };
+          }
+        ).zcode.showExtensionNotification({
+          pluginId: plugin,
+          viewId: view,
+          anchor: target,
+          title: "预算委托通知回放",
+          body: "E2E",
+        }),
+      pluginId,
+      viewId,
+      anchor,
+    );
+    expect(result.shown).toBe(true);
+    const pane = await waitForViewPane(
+      viewId,
+      (p) => p.phase === "running" && !!p.sandbox && p.sandbox !== previousSandbox,
+      "通知打开原委托",
+    );
+    await browser.waitUntil(
+      async () =>
+        (await evaluateInViewPage(
+          pane.sandbox!,
+          "document.activeElement?.closest('[data-assignment]')?.dataset.assignment",
+        )) === key,
+      { timeout: 15000, timeoutMsg: "点旧委托的通知应聚焦旧委托" },
+    );
+    return pane.sandbox!;
+  } finally {
+    await browser.electron.execute(() =>
+      (
+        globalThis as typeof globalThis & { restoreZbotNotification?: () => void }
+      ).restoreZbotNotification?.(),
+    );
+  }
 }
 async function send(sandbox: string, prompt: string) {
   await evaluateInViewPage(
@@ -270,6 +354,7 @@ describe("Zbot 随包桌面助理", () => {
     expect(first.sessionId).toBeTruthy();
     expect(first.sessionId).toBe(second.sessionId);
     expect(first.key).not.toBe(second.key);
+    sandbox = await clickAssignmentNotification(second.key, sandbox);
     await waitForViewPage(
       viewId,
       (p) => p.text.includes("ZBOT_TARGET_FINISHED") && p.text.includes("ZBOT_SECOND_FINISHED"),
@@ -413,9 +498,14 @@ describe("Zbot 随包桌面助理", () => {
     );
     await waitForViewPage(
       viewId,
-      (p) => p.text.includes("ZBOT_MANUAL_CHOICE"),
+      (p) => p.text.includes("ZBOT_MANUAL_CHOICE") && p.text.includes("仅试点一个部门"),
       "Zbot 显示非委托会话的普通问题",
     );
+    await evaluateInViewPage(
+      sandbox,
+      'document.querySelector("#chatQuestions details summary").click();true',
+    );
+    await waitForViewPage(viewId, (p) => p.text.includes("试点名单由财务部维护"), "查看选项预览");
     await evaluateInViewPage(
       sandbox,
       'document.querySelector("#chatQuestions input[type=radio]").click();document.querySelector("#chatQuestions button[type=submit]").click();true',

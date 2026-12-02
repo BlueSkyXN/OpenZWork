@@ -59,7 +59,13 @@ async function fixture() {
   let streamError: (e: Error) => void = () => {};
   const sessions = {
     listProjects: vi.fn().mockResolvedValue({ projects: [] }),
-    listSessions: vi.fn().mockResolvedValue({ sessions: [] }),
+    listSessions: vi.fn().mockResolvedValue({
+      sessions: [],
+      searchScope: {
+        scopes: [{ scope: "host", sourceServerId: "local", kind: "app" }],
+        unavailableSources: [],
+      },
+    }),
     readSession: vi.fn().mockResolvedValue({ view: "summary" }),
     onDidChangeList: vi.fn((_change: unknown, error: (e: Error) => void) => {
       streamError = error;
@@ -125,18 +131,18 @@ it("首次接纳未知后原请求可核对，两条并发交办共享同一个�
   });
   await expect(assistant.send("第一件")).rejects.toThrow();
   const before = await loadState(f.root);
-  expect(before.pending?.text).toBe("第一件");
+  expect(before.pendingInputs[0]?.text).toBe("第一件");
   await writeFile(join(f.root, "workspace", "AGENTS.md"), "用户改过的说明");
   await Promise.all([assistant.send("", true), assistant.send("第二件")]);
   expect(f.sessions.createSession.mock.calls.map(([input]) => input.requestId)).toEqual([
-    before.pending?.requestId,
-    before.pending?.requestId,
+    before.pendingInputs[0]?.requestId,
+    before.pendingInputs[0]?.requestId,
   ]);
   expect(f.sessions.sendToSession).toHaveBeenCalledWith(
     expect.objectContaining({ sessionId: brain, prompt: "第二件" }),
   );
   expect(await readFile(join(f.root, "workspace", "AGENTS.md"), "utf8")).toBe("用户改过的说明");
-  expect((await loadState(f.root)).pending).toBeNull();
+  expect((await loadState(f.root)).pendingInputs).toHaveLength(0);
 });
 
 it("首次创建和后续输入接纳后丢回执，重启能按原 ID 核对，不能挪用 ID 改正文", async () => {
@@ -314,17 +320,58 @@ it("原大脑暂时拒绝读取时保留委托，目录确认已删除后才在�
   const f = await fixture(),
     state = newState();
   state.brainId = brain;
+  state.items.push({
+    key: "call:old",
+    callId: "old",
+    title: "跟进中",
+    status: "unknown",
+    sequence: 0,
+  });
+  state.pendingInputs.push({
+    brainId: brain,
+    requestId: randomUUID(),
+    text: "等待回执",
+    model: "",
+  });
+  const { saveState } = await import("../src/storage.js");
+  await saveState(f.root, state);
   f.sessions.readSession.mockRejectedValue(
     Object.assign(new Error("forbidden"), { code: "forbidden" }),
   );
   f.sessions.listSessions
-    .mockResolvedValueOnce({ sessions: [], nextCursor: "page-two" })
+    .mockResolvedValueOnce({
+      sessions: [],
+      nextCursor: "page-two",
+      searchScope: {
+        scopes: [{ kind: "app", scope: "host", sourceServerId: "local" }],
+        unavailableSources: [],
+      },
+    })
     .mockResolvedValueOnce({ sessions: [{ session: { sessionId: brain } }] });
   const assistant = new Assistant(f.ctx, state);
   cleanup.push(() => assistant.dispose());
   await assistant.start();
   expect(state.brainId).toBe(brain);
   expect(f.sessions.createSession).not.toHaveBeenCalled();
+  f.sessions.listSessions.mockResolvedValueOnce({
+    sessions: [],
+    searchScope: {
+      scopes: [],
+      unavailableSources: [{ sourceServerId: "local", reason: "source_unavailable" }],
+    },
+  });
+  await assistant.authorize(false);
+  expect(state.brainId).toBe(brain);
+  const retained = await loadState(f.root);
+  expect(retained.items[0]?.callId).toBe("old");
+  expect(retained.pendingInputs[0]?.text).toBe("等待回执");
+  f.sessions.listSessions.mockResolvedValueOnce({
+    sessions: [],
+    searchScope: {
+      scopes: [{ kind: "app", scope: "host", sourceServerId: "local" }],
+      unavailableSources: [{ sourceServerId: "remote", reason: "source_unavailable" }],
+    },
+  });
   await assistant.authorize(false);
   expect(state.brainId).toBeNull();
   await assistant.send("新委托");
@@ -355,7 +402,7 @@ it("同目标的两个操作独立，重启和未知的汇报接纳沿用同批�
   expect(state.events).toHaveLength(2);
   f.sessions.sendToSession.mockResolvedValueOnce({ admission: "unknown" });
   await first.flushReport();
-  const id = state.reporting?.requestId;
+  const id = state.reports[0]?.requestId;
   expect(id).toBeTruthy();
   first.dispose();
   // 恢复时用户可能已换模型，也可能刚刚手动取回原先不可读的交付。
@@ -374,7 +421,7 @@ it("同目标的两个操作独立，重启和未知的汇报接纳沿用同批�
   expect(f.sessions.sendToSession.mock.calls[0]![0].prompt).toEqual(
     f.sessions.sendToSession.mock.calls[1]![0].prompt,
   );
-  expect(state.reporting).toBeNull();
+  expect(state.reports).toHaveLength(0);
   expect(state.autoCommands).toEqual(["input"]);
   expect(ports.notify).toHaveBeenCalledTimes(2);
 });
@@ -395,7 +442,13 @@ it("旧委托乱序回读与状态更新保持最近一百条，完整操作仍�
     for (let id = 700; id > 0; id--)
       tracker.ingest([{ ...dispatch(String(id)), rowId: id }], brain, new Set());
     expect(state.items).toHaveLength(700);
-    const expected = Array.from({ length: 100 }, (_, i) => 700 - i);
+    for (const item of state.items)
+      item.status = item.rowId === 1 ? "needs_attention" : "completed";
+    tracker.rebuildIndex();
+    const expected = [1, ...Array.from({ length: 100 }, (_, i) => 700 - i)];
+    const { inputDigest } = await import("../src/requests.js");
+    const older = state.items.find((item) => item.callId === "2")!;
+    expect(tracker.recentItems(inputDigest(older.key)).at(-1)?.callId).toBe("2");
     expect(tracker.recentItems().map((item) => item.rowId)).toEqual(expected);
     tracker.rebuildIndex();
     expect(tracker.recentItems().map((item) => item.rowId)).toEqual(expected);
@@ -480,7 +533,7 @@ it("对旧交付的返工经原会话接纳，丢回执后重试不会派到另�
     operation: operation("rev1"),
   });
   await expect(assistant.send("修改第三节", false, requestId, parent.key)).rejects.toThrow();
-  expect((await loadState(f.root)).pending?.revisionOf).toBe(parent.key);
+  expect((await loadState(f.root)).pendingInputs[0]?.revisionOf).toBe(parent.key);
   await expect(assistant.send("", true, requestId)).resolves.toMatchObject({ accepted: true });
   await expect(assistant.send("修改第三节", false, requestId, parent.key)).resolves.toMatchObject({
     accepted: true,
@@ -604,7 +657,7 @@ it("升级时已待核对的旧汇报按原正文和原请求重放", async () =
       sequence: 1,
     };
   state.brainId = brain;
-  state.reporting = { brainId: brain, requestId: "legacy-id", events: [event] };
+  state.reports = [{ brainId: brain, requestId: "legacy-id", events: [event] }];
   const tracker = new OperationTracker(f.ctx, state, {
     save: async () => {},
     changed: () => {},
@@ -625,4 +678,292 @@ it("升级时已待核对的旧汇报按原正文和原请求重放", async () =
       "[Zbot operation update v1]\n请按下面的操作回执汇报进展，附原任务链接。仅回执明确的事实可以写入汇报。\n" +
       JSON.stringify([facts]),
   });
+});
+
+function trackerFor(f: Awaited<ReturnType<typeof fixture>>, state = newState(), model = () => "") {
+  const notices = vi.fn(async () => {});
+  const tracker = new OperationTracker(f.ctx, state, {
+    save: async () => {},
+    changed: () => {},
+    enabled: () => true,
+    autoReport: () => true,
+    model,
+    notify: notices,
+    error: vi.fn(),
+  });
+  cleanup.push(async () => tracker.dispose());
+  return { tracker, state, notices };
+}
+it("派工回执未知时保留操作，换工具调用重试或倒序回读都只有一笔", async () => {
+  const f = await fixture();
+  const initial = dispatch("original");
+  const op = operation("original");
+  const first = {
+    ...initial,
+    output: {
+      text: JSON.stringify({
+        session,
+        operation: op,
+        requestId: "original",
+        admission: "unknown",
+        delivery: "unknown",
+      }),
+    },
+  } as SessionRow;
+  const retry = {
+    ...initial,
+    rowId: 9,
+    toolCallId: "retry",
+    input: { retryOf: "original", prompt: "重试" },
+    output: {
+      text: JSON.stringify({
+        session,
+        operation: op,
+        requestId: "original",
+        admission: "accepted",
+        delivery: "queued",
+      }),
+    },
+  } as SessionRow;
+  for (const rows of [
+    [first, retry],
+    [retry, first],
+  ]) {
+    const { tracker, state } = trackerFor(f);
+    tracker.ingest([rows[0]!], brain, new Set());
+    expect(state.items[0]?.operation).toEqual(op);
+    tracker.ingest([rows[1]!], brain, new Set());
+    expect(state.items).toHaveLength(1);
+    tracker.refresh();
+    await vi.waitFor(() => expect(state.items[0]?.status).toBe("completed"));
+  }
+});
+it("返工回执待核对时接纳独立交办，再按原 ID 核对返工", async () => {
+  const f = await fixture(),
+    state = newState();
+  state.brainId = brain;
+  const { readDispatch } = await import("../src/operations.js");
+  const parent = readDispatch(dispatch("parent"), brain)!;
+  parent.status = "completed";
+  state.items.push(parent);
+  const assistant = new Assistant(f.ctx, state);
+  cleanup.push(() => assistant.dispose());
+  await assistant.start();
+  const a = randomUUID(),
+    b = randomUUID();
+  f.sessions.sendToSession.mockResolvedValueOnce({ admission: "unknown" }).mockResolvedValue({
+    admission: "accepted",
+    delivery: "queued",
+    operation: operation("revision"),
+  });
+  await expect(assistant.send("A 返工", false, a, parent.key)).rejects.toThrow();
+  expect((await assistant.send("交给 B", false, b)).accepted).toBe(true);
+  expect((await assistant.send("", true, a)).accepted).toBe(true);
+  expect(f.sessions.sendToSession.mock.calls.map(([v]) => v.requestId)).toEqual([a, b, a]);
+});
+it("同一审批中途查询失败，保留状态和提醒身份", async () => {
+  const f = await fixture(),
+    { tracker, state, notices } = trackerFor(f);
+  const op = operation("one");
+  f.sessions.waitSessions.mockResolvedValue({
+    operations: [{ operation: op, status: "needs_attention" }],
+  });
+  tracker.ingest([dispatch("one")], brain, new Set());
+  tracker.refresh();
+  await vi.waitFor(() => expect(notices).toHaveBeenCalledOnce());
+  f.sessions.waitSessions.mockRejectedValueOnce(new Error("offline"));
+  tracker.refresh();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(state.items[0]?.status).toBe("needs_attention");
+  tracker.refresh();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(notices).toHaveBeenCalledOnce();
+  expect(state.events).toHaveLength(1);
+});
+it("执行先完成、交付随后可读时重启补报一次，手动重取与后台共享结果", async () => {
+  const f = await fixture(),
+    { tracker, state, notices } = trackerFor(f);
+  state.brainId = brain;
+  tracker.ingest([dispatch("one")], brain, new Set());
+  f.sessions.readRows.mockRejectedValueOnce(new Error("offline"));
+  tracker.refresh();
+  await vi.waitFor(() => expect(notices).toHaveBeenCalledOnce());
+  await tracker.flushReport();
+  tracker.dispose();
+  const { saveState } = await import("../src/storage.js");
+  await saveState(f.root, state);
+  const saved = await loadState(f.root);
+  const { tracker: resumed } = trackerFor(f, saved);
+  f.sessions.readRows.mockResolvedValue({
+    logEpoch: "1",
+    hasMore: false,
+    rows: [
+      {
+        kind: "turnHeader",
+        rowId: 1,
+        sourceCommandId: "one",
+        turnId: "t",
+        state: "completedSuccess",
+      },
+      { kind: "assistantText", rowId: 2, turnId: "t", text: "迟到的交付", state: "complete" },
+    ],
+  });
+  resumed.refresh();
+  await vi.waitFor(() => expect(saved.items[0]!.delivery?.text).toBe("迟到的交付"));
+  await resumed.delivery(saved.items[0]!.key);
+  await resumed.flushReport();
+  await resumed.flushReport();
+  expect(f.sessions.sendToSession).toHaveBeenCalledTimes(2);
+  expect(f.sessions.sendToSession.mock.calls[1]![0].prompt).toContain("迟到的交付");
+});
+it("首次发送前模型已失效，换可用模型后新旧汇报均可接纳", async () => {
+  const f = await fixture(),
+    state = newState();
+  let model = "p/old";
+  const { tracker } = trackerFor(f, state, () => model);
+  state.brainId = brain;
+  const event = {
+    key: "one",
+    commandId: "one",
+    sessionId: session.sessionId,
+    status: "completed" as const,
+    sequence: 1,
+  };
+  state.events.push(event);
+  f.sessions.sendToSession.mockImplementation(async ({ model: sentModel }) => {
+    if (sentModel === "p/old")
+      throw Object.assign(new Error("模型已移除"), { code: "invalid-input" });
+    return { admission: "accepted", operation: operation("report") };
+  });
+  await tracker.flushReport().catch(() => {});
+  model = "p/new";
+  state.events.push({ ...event, key: "two", commandId: "two" });
+  await tracker.flushReport();
+  await tracker.flushReport();
+  expect(state.events).toHaveLength(0);
+  expect(state.reports).toHaveLength(0);
+  const reports = f.sessions.sendToSession.mock.calls
+    .map(([r]) => r)
+    .filter((r) => r.model === "p/new");
+  expect(reports.map((r) => r.prompt).join(" ")).toContain('"commandId":"one"');
+  expect(reports.map((r) => r.prompt).join(" ")).toContain('"commandId":"two"');
+});
+
+it("旧批回执未知时独立项目先汇报，同一委托的新进展保持顺序", async () => {
+  const f = await fixture(),
+    state = newState();
+  state.brainId = brain;
+  let model = "p/old";
+  const { tracker } = trackerFor(f, state, () => model);
+  const event = {
+    key: "A",
+    commandId: "A",
+    sessionId: session.sessionId,
+    status: "needs_attention" as const,
+    sequence: 1,
+  };
+  state.events.push(event);
+  f.sessions.sendToSession.mockResolvedValueOnce({ admission: "unknown" });
+  await tracker.flushReport();
+  const original = f.sessions.sendToSession.mock.calls[0]![0];
+  model = "p/new";
+  state.events.push(
+    { ...event, commandId: "B", key: "B" },
+    { ...event, status: "completed", sequence: 2 },
+  );
+  f.sessions.sendToSession.mockImplementation(async (input) => {
+    if (input.requestId === original.requestId)
+      throw Object.assign(new Error("旧模型不可用"), { code: "invalid-input" });
+    return { admission: "accepted", operation: operation("report-B") };
+  });
+  await tracker.flushReport();
+  const calls = f.sessions.sendToSession.mock.calls.map(([input]) => input);
+  expect(calls[1]).toMatchObject({
+    model: "p/new",
+    prompt: expect.stringContaining('"commandId":"B"'),
+  });
+  expect(calls[2]).toEqual(original);
+  expect(state.events.map((e) => [e.key, e.sequence])).toEqual([["A", 2]]);
+  expect(state.reports.map((r) => r.requestId)).toEqual([original.requestId]);
+});
+it("旧版占位与成功重试在历史回读后合并，两个目标的真实操作保持独立", async () => {
+  const f = await fixture(),
+    state = newState();
+  const { readDispatch } = await import("../src/operations.js");
+  const original = dispatch("first"),
+    accepted = readDispatch(original, brain)!;
+  state.items.push(
+    { ...accepted, key: "call:first", callId: "first", operation: undefined, status: "unknown" },
+    { ...accepted, callId: "retry" },
+  );
+  const { tracker } = trackerFor(f, state);
+  tracker.ingest([original], brain, new Set());
+  expect(state.items).toHaveLength(1);
+  const different = { ...session, sessionId: "sess_other" };
+  tracker.ingest(
+    [
+      {
+        ...original,
+        toolCallId: "another",
+        input: { prompt: "另一项目", retryOf: "first" },
+        output: {
+          text: JSON.stringify({
+            requestId: "first",
+            session: different,
+            operation: { session: different, sessionId: different.sessionId, commandId: "first" },
+            admission: "accepted",
+            delivery: "queued",
+          }),
+        },
+      } as SessionRow,
+    ],
+    brain,
+    new Set(),
+  );
+  expect(state.items.map((i) => i.operation?.sessionId)).toEqual([session.sessionId, "sess_other"]);
+});
+
+it("委托通知经宿主保留原标记，点击已不在历史窗口的委托仍能定位", async () => {
+  const f = await fixture(),
+    state = newState();
+  const { createNotificationRelay } =
+    await import("../../../../../packages/services/src/extensions/notificationRelay.js");
+  const { notificationsShowInputSchema } = await import("@zcode/shared/extension-host");
+  const { readDispatch } = await import("../src/operations.js");
+  const pluginId = f.ctx.extension.id,
+    viewId = pluginId + "/home",
+    item = readDispatch(dispatch("old"), brain)!;
+  state.brainId = brain;
+  state.items.push(item);
+  for (let i = 0; i < 100; i++) {
+    const done = readDispatch({ ...dispatch("history-" + i), rowId: 10 + i }, brain)!;
+    state.items.push({ ...done, status: "completed" });
+  }
+  const relay = createNotificationRelay({
+    staticTable: () =>
+      ({
+        plugins: [{ pluginId, extension: { state: "ok", views: [{ pluginId, id: viewId }] } }],
+      }) as ReturnType<Parameters<typeof createNotificationRelay>[0]["staticTable"]>,
+    grantState: () => undefined,
+    logger: { info: vi.fn() },
+  });
+  let clicked: string | undefined;
+  const registration = relay.onRequests((req) => {
+    expect(req.viewId).toBe(viewId);
+    clicked = req.anchor;
+    relay.ack({ requestId: req.requestId, result: { shown: true } });
+  });
+  vi.mocked(f.ctx.notifications.show).mockImplementation((input) =>
+    relay.show(pluginId, notificationsShowInputSchema.parse(input)),
+  );
+  const assistant = new Assistant(f.ctx, state);
+  cleanup.push(async () => {
+    await assistant.dispose();
+    registration.dispose();
+    relay.dispose();
+  });
+  await assistant.start();
+  await vi.waitFor(() => expect(clicked).toBeTruthy());
+  expect((await assistant.snapshot()).items.some((i) => i.key === item.key)).toBe(false);
+  expect((await assistant.snapshot(clicked)).items.find((i) => i.focused)?.key).toBe(item.key);
 });

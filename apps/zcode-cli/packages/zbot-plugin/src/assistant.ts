@@ -1,7 +1,6 @@
 import { watch, type FSWatcher } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { copyFile, constants, mkdir } from "node:fs/promises";
-import { join } from "node:path";
+import { assistantPresence, submitAssistantInput } from "./assistant-session.js";
 import type {
   Disposable,
   ExtensionContext,
@@ -67,6 +66,7 @@ export class Assistant {
   private interactions: SessionInteractionsEvent["interactions"] = [];
   private tracker?: OperationTracker;
   private brainWatched: string | null = null;
+  private unconfirmedBrain: string | null = null;
   private scanHistory?: (event?: RowsRevision) => void;
   private historyGeneration = 0;
   readonly uri: string;
@@ -126,9 +126,16 @@ export class Assistant {
   }
   private setPreferences(values: Record<string, unknown>) {
     const previous = this.automatic;
+    const previousModel = this.model;
     this.automatic = values.auto_report === true;
     this.model = typeof values.chat_model === "string" ? values.chat_model : "";
     if (previous !== this.automatic) this.tracker?.settingsChanged();
+    if (
+      previousModel !== this.model &&
+      this.automatic &&
+      this.state.reports.some((batch) => batch.rejected)
+    )
+      void this.tracker?.flushReport().catch(this.problem);
     this.changed();
   }
   async profile() {
@@ -157,6 +164,7 @@ export class Assistant {
   preferences(model?: string, automatic?: boolean) {
     return this.enqueue(async () => {
       if (!this.granted) throw new Error("Grant session access first");
+      if (model) this.models = await this.ctx.models.list();
       if (model && !this.models.some((m) => m.providerId + "/" + m.modelId === model))
         throw new Error("Model unavailable");
       await this.ctx.settings.update({
@@ -196,10 +204,15 @@ export class Assistant {
           const brain = this.state.brainId;
           if (
             brain &&
-            event.kind === "delta" &&
-            event.removed.some((ref) => ref.sessionId === brain)
+            (this.unconfirmedBrain === brain ||
+              (event.kind === "delta" &&
+                event.removed.some(
+                  (ref) => ref.sessionId === brain && (ref.sourceServerId ?? "local") === "local",
+                )))
           ) {
             void this.enqueue(() => this.checkMissingBrain(brain)).catch(this.problem);
+          } else if (brain && !this.brainWatched && event.kind === "delta") {
+            void this.authorize(false).catch(this.problem);
           }
         }, this.problem);
         this.pairWatcher = watch(
@@ -230,24 +243,19 @@ export class Assistant {
     });
   }
   private async checkMissingBrain(brain: string, cause?: unknown) {
-    // Host 可能在切换连接时暂时拒绝读取。只有含归档的本机目录也找不到原会话才重建。
-    let cursor: string | undefined;
-    do {
-      const page = await this.ctx.sessions.listSessions({
-        archived: "include",
-        limit: 200,
-        ...(cursor ? { cursor } : {}),
-      });
-      if (!this.granted || this.disposed || this.state.brainId !== brain) return;
-      if (page.sessions.some((item) => item.session.sessionId === brain)) {
-        if (cause) this.problem(cause);
-        return;
-      }
-      if (page.nextCursor && page.nextCursor === cursor)
-        throw new Error("Cannot reconcile the assistant session list");
-      cursor = page.nextCursor;
-    } while (cursor);
-    await this.forgetBrain();
+    const active = () => this.granted && !this.disposed && this.state.brainId === brain;
+    const presence = await assistantPresence(this.ctx.sessions, brain, active);
+    if (!active()) return;
+    const message = "本机会话目录暂不可用，恢复后可重新核对。";
+    this.unconfirmedBrain = presence === "unavailable" ? brain : null;
+    if (this.error === message && presence !== "unavailable") this.error = "";
+    if (presence === "missing") await this.forgetBrain();
+    else if (presence === "unavailable") this.problem(new Error(message));
+    else if (cause) this.problem(cause);
+    else {
+      if (!this.brainWatched) this.watchBrain(brain);
+      this.changed();
+    }
   }
   private async forgetBrain() {
     this.stopBrain();
@@ -267,7 +275,7 @@ export class Assistant {
     await this.ctx.notifications.show({
       title: label ?? item.status,
       body: item.title.slice(0, 220) || "Zbot",
-      target: { view: "home" },
+      target: { view: "home", anchor: inputDigest(item.key) },
     });
   }
   opened(view: ViewInstance) {
@@ -462,17 +470,18 @@ export class Assistant {
     this.changed();
   }
   private async finishInput(receipt: InputReceipt) {
-    const pending = this.state.pending;
-    if (pending?.requestId === receipt.requestId) {
+    const inputs = this.state.pendingInputs;
+    const pending = inputs.find((input) => input.requestId === receipt.requestId);
+    if (pending) {
       if (!pending.brainId && receipt.brainId && !this.state.brainId) {
         this.state.brainId = receipt.brainId;
         this.watchBrain(receipt.brainId);
       }
-      this.state.pending = null;
+      this.state.pendingInputs = inputs.filter((input) => input !== pending);
       try {
         await this.save();
       } catch (error) {
-        this.state.pending = pending;
+        this.state.pendingInputs = inputs;
         throw error;
       }
       this.changed();
@@ -488,11 +497,15 @@ export class Assistant {
     return this.enqueue(async () => {
       if (!this.granted) throw new Error("Grant session access first");
       const prompt = text.trim(),
-        pending = this.state.pending;
+        inputs = this.state.pendingInputs;
+      if (retry && clientId === undefined && inputs.length > 1)
+        throw new Error(
+          "请指定要核对的请求 ID：" + inputs.map((input) => input.requestId).join(", "),
+        );
       const requestId =
         clientId === undefined
           ? retry
-            ? pending?.requestId
+            ? inputs[0]?.requestId
             : randomUUID()
           : requestIdentity(clientId);
       if (!requestId) throw new Error("没有待核对的输入。");
@@ -511,12 +524,14 @@ export class Assistant {
           return decline("请求 ID 已用于其他正文。");
         return this.finishInput(receipt);
       }
+      // 首发确定助理身份。此后每条输入独立持久化，其他项目的返工不占住入口。
+      const pending = !this.state.brainId ? inputs[0] : undefined;
       if (pending && pending.requestId !== requestId) {
         const settled = await readReceipt(this.ctx.extension.dataPath, pending.requestId);
         if (!settled) return decline("请先核对上一条输入：" + pending.requestId);
         await this.finishInput(settled);
       }
-      const existing = this.state.pending;
+      const existing = this.state.pendingInputs.find((input) => input.requestId === requestId);
       if (existing && (!retry || revisionOf !== undefined) && existing.revisionOf !== revisionOf)
         return decline("这个请求已用于其他委托。");
       if (existing && prompt && prompt !== existing.text)
@@ -528,6 +543,10 @@ export class Assistant {
             : "Enter a message of up to 16000 characters",
         );
       if (!existing && revisionOf !== undefined) {
+        const priorRevision = this.state.pendingInputs.find(
+          (input) => input.revisionOf === revisionOf,
+        );
+        if (priorRevision) return decline("请先核对这次交付的返工请求：" + priorRevision.requestId);
         if (!this.tracker?.canRevise(revisionOf)) return decline("请选择已完成的委托。");
       }
       const intent: SendIntent = existing ?? {
@@ -539,7 +558,7 @@ export class Assistant {
           ? { revisionOf, revisionPrompt: this.tracker!.revisionPrompt(revisionOf, prompt) }
           : {}),
       };
-      this.state.pending = intent;
+      if (!existing) this.state.pendingInputs.push(intent);
       await this.save();
       this.changed();
       let outcome: { accepted: boolean; brainId: string | null; reason?: string };
@@ -585,43 +604,7 @@ export class Assistant {
         brainId: intent.brainId,
       };
     }
-    const common = {
-      prompt: intent.text,
-      requestId: intent.requestId,
-      ...(intent.model ? { model: intent.model } : {}),
-    };
-    if (intent.brainId) {
-      const result = await this.ctx.sessions.sendToSession({
-        ...common,
-        sessionId: intent.brainId,
-      });
-      if (result.admission === "unknown")
-        throw new Error("Submission status is unknown. Retry to reconcile.");
-      return {
-        accepted: result.admission === "accepted",
-        brainId: intent.brainId,
-        reason: result.reason,
-      };
-    }
-    const workspace = join(this.ctx.extension.dataPath, "workspace");
-    await mkdir(workspace, { recursive: true });
-    try {
-      await copyFile(
-        join(this.ctx.extension.path, "templates", "AGENTS.md"),
-        join(workspace, "AGENTS.md"),
-        constants.COPYFILE_EXCL,
-      );
-    } catch (error) {
-      if (sessionError(error) !== "EEXIST") throw error;
-    }
-    const result = await this.ctx.sessions.createSession({ ...common, mode: "build" });
-    if (result.creation === "unknown" || result.firstInput === "unknown")
-      throw new Error("Submission status is unknown. Retry to reconcile.");
-    return {
-      accepted: result.creation === "created" && result.firstInput === "accepted",
-      brainId: result.session?.sessionId ?? null,
-      reason: result.reason,
-    };
+    return submitAssistantInput(this.ctx, intent);
   }
   async open(id: string) {
     if (!this.granted || !sessionId(id)) throw new Error("Task is unavailable");
@@ -696,8 +679,9 @@ export class Assistant {
     }
     throw new Error("Open the original request to answer");
   }
-  async snapshot() {
+  async snapshot(anchor?: string) {
     const brain = this.state.brainId;
+    const focus = this.tracker?.focusedItem(anchor);
     const rows = this.rows.ordered();
     const automaticTurns = this.automaticTurns(rows);
     const pair =
@@ -708,8 +692,18 @@ export class Assistant {
       error: this.error,
       locale: this.locale,
       brainId: this.granted ? brain : null,
-      pending: this.granted ? this.state.pending?.text : null,
+      pending: this.granted ? (this.state.pendingInputs[0]?.text ?? null) : null,
+      pendingRequests: this.granted
+        ? this.state.pendingInputs.map(({ requestId, text, revisionOf }) => ({
+            requestId,
+            text,
+            revisionOf,
+          }))
+        : [],
       autoReport: this.automatic,
+      reportBlocked:
+        this.granted &&
+        this.state.reports.some((batch) => batch.rejected && batch.model === this.model),
       model: this.model,
       models: this.granted ? this.models : [],
       pair: pair ? { nonce: pair.nonce, label: pair.label } : null,
@@ -734,13 +728,16 @@ export class Assistant {
           )
         : [],
       items: this.granted
-        ? (this.tracker?.recentItems() ?? []).map((i) => ({
+        ? (this.tracker?.recentItems(anchor) ?? []).map((i) => ({
             key: i.key,
             title: i.title,
             status: i.status,
             sessionId: i.operation?.sessionId,
             delivery: i.delivery,
             revisionOf: i.revisionOf,
+            observationUnavailable: i.observationUnavailable,
+            deliveryPending: i.deliveryPending,
+            focused: focus === i || undefined,
           }))
         : [],
       interactions: this.granted

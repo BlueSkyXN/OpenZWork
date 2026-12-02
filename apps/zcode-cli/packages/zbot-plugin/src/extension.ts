@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import type { ExtensionContext, ViewTool } from "@zcode-dev/plugin-api";
+import type { ExtensionContext, ViewInstance, ViewTool } from "@zcode-dev/plugin-api";
 import { Assistant } from "./assistant.js";
 import { startLocalChannel } from "./local-channel.js";
 import { record } from "./operations.js";
@@ -152,13 +152,17 @@ export async function activate(ctx: ExtensionContext) {
       { ...method, inputSchema: { type: "object", additionalProperties: true } },
     ]),
   );
+  // 定位来自被点击的通知，每个视图单独读取，其他入口的当前位置不受影响。
+  const viewSnapshot = (view: ViewInstance) =>
+    assistant.snapshot(view.input?.kind === "notification" ? view.input.anchor : undefined);
+  tools.snapshot = { ...tools.snapshot!, run: (_input, { view }) => viewSnapshot(view) };
   ctx.views.register("home", {
     entry: "./dist/view.html",
     onDidOpen: (view) => assistant.opened(view),
     resources: {
       [assistant.uri]: {
         mimeType: "application/json",
-        read: async () => JSON.stringify(await assistant.snapshot()),
+        read: async ({ view }) => JSON.stringify(await viewSnapshot(view)),
       },
     },
     tools,

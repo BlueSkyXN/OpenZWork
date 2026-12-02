@@ -1,11 +1,11 @@
 {
   "name": "zbot",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "跟进跨项目委托，查看进展并回到原任务。",
   "extension": {
     "main": "./dist/extension.js",
     "engines": {
-      "zcode": "^1.5.0"
+      "zcode": "^1.6.0"
     },
     "activationEvents": ["onAvailable"],
     "grants": ["sessions.write", "sessions.questions", "notifications"],

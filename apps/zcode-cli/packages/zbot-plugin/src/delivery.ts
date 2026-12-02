@@ -27,7 +27,9 @@ export async function readDelivery(
       const row = page.rows[i]!;
       if (row.kind === "turnHeader") {
         if (row.sourceCommandId === op.commandId)
-          return row.state === "completedSuccess" ? turns.get(row.turnId) : undefined;
+          return row.state === "completedSuccess"
+            ? (turns.get(row.turnId) ?? { text: "", files: [] })
+            : undefined;
         turns.delete(row.turnId);
         seenText.delete(row.turnId);
       } else if (

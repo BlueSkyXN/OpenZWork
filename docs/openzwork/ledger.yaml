@@ -485,7 +485,7 @@ entries:
     kind: feature
     status: active
     title: Zbot 个人工作助理
-    summary: 桌面持有共享助理，CLI、网页与本人飞书私聊接续同一会话。委托按操作回传交付并支持定向返工，本人可在助理处理本机可操作会话的普通问题。
+    summary: 桌面持有共享助理，CLI、网页与本人飞书私聊接续同一会话。委托按操作回传及补取交付，待办独立于历史上限并支持通知定位、定向返工，本人可在助理处理本机可操作会话的普通问题。
     spec: docs/specs/zbot-openzwork.md
     modules: [zbot-plugin, zbot-private-mirror]
     paths:

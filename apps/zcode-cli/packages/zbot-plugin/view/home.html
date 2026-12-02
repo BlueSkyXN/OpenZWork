@@ -184,6 +184,10 @@
       .standalone #pairbox {
         display: none;
       }
+      .option-preview {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
     </style>
   </head>
   <body>
@@ -205,6 +209,7 @@
         </div>
         <label for="prompt" id="askLabel"></label
         ><textarea id="prompt" maxlength="16000"></textarea>
+        <div id="pendingList" class="stack"></div>
         <footer>
           <button type="button" id="retry" hidden></button
           ><button class="primary" id="send" type="submit"></button>
@@ -216,6 +221,7 @@
         <section id="deliveryReader" class="card stack" hidden aria-labelledby="deliveryHeading">
           <strong id="deliveryHeading"></strong>
           <p id="deliveryText" class="delivery"></p>
+          <ul id="deliveryFiles" hidden></ul>
           <div class="actions">
             <button type="button" id="readMore"></button
             ><button type="button" id="closeDelivery"></button>
@@ -273,6 +279,10 @@
       const host = window.zcode;
       const $ = (id) => document.getElementById(id);
       const zh = {
+        optionPreview: "查看预览",
+        unavailableStatus: "暂时无法刷新进度",
+        pendingDelivery: "正在等待交付内容",
+        reportBlocked: "自动汇报未被接纳，请检查助理的模型设置。",
         fullReply: "阅读完整答复",
         readMore: "继续阅读",
         closeDelivery: "收起全文",
@@ -304,7 +314,7 @@
         reloadProfile: "重新载入",
         askLabel: "交给 Zbot",
         send: "发送",
-        retry: "核对并重试上一条",
+        retry: "核对并重试",
         workTitle: "我的委托",
         settingsTitle: "助理设置",
         modelLabel: "聊天模型",
@@ -326,7 +336,7 @@
         interrupted: "已中断",
         unknown: "待核对",
         rejected: "未接纳",
-        sendPending: "上一条输入尚待核对。",
+        sendPending: "有输入尚待核对。",
         allowOnce: "允许一次",
         allowAlways: "始终允许本项目",
         allowSession: "本会话始终允许",
@@ -337,6 +347,10 @@
         draft: "问进展，或交代一件事…",
       };
       const en = {
+        optionPreview: "View preview",
+        unavailableStatus: "Progress temporarily unavailable",
+        pendingDelivery: "Waiting for delivery details",
+        reportBlocked: "A progress report was not accepted. Check the assistant model.",
         fullReply: "Read full reply",
         readMore: "Read more",
         closeDelivery: "Close full reply",
@@ -414,48 +428,11 @@
         keyModels = "",
         keyPair = "",
         transient = "";
-      const inputKey = "openzwork.zbot.pendingInput.v1";
-      let clientInput = null;
-      try {
-        const saved = JSON.parse(sessionStorage.getItem(inputKey) || "null");
-        if (saved && typeof saved.requestId === "string" && typeof saved.text === "string")
-          clientInput = saved;
-      } catch {
-        /* 沙箱禁用浏览器存储时，当前视图仍保留这次请求。 */
-      }
-      if (clientInput) $("prompt").value = clientInput.text;
-      let revision = null,
-        selectedChat = null,
+      /* bundled input controls */
+      let selectedChat = null,
         questionRequest = 0,
-        searchRequest = 0;
-      function keepInput(value) {
-        clientInput = value;
-        try {
-          if (value) sessionStorage.setItem(inputKey, JSON.stringify(value));
-          else sessionStorage.removeItem(inputKey);
-        } catch {}
-      }
-      async function submitInput(text, retry) {
-        if (!retry && !clientInput)
-          keepInput({
-            requestId: newRequestId(),
-            text,
-            ...(revision ? { revisionOf: revision.key } : {}),
-          });
-        const input = clientInput;
-        let result;
-        try {
-          result = await call(retry ? "retry" : "send", input ?? {});
-        } catch (e) {
-          throw Error(String(e.message ?? e) + (input ? " (" + input.requestId + ")" : ""));
-        }
-        if (typeof result.accepted !== "boolean" || (input && result.requestId !== input.requestId))
-          throw Error(lang.sendPending);
-        keepInput(null);
-        if (!result.accepted) throw Error(result.reason ?? lang.rejected);
-        revision = null;
-        if (input && $("prompt").value === input.text) $("prompt").value = "";
-      }
+        searchRequest = 0,
+        focusedAssignment = null;
       // 扩展页使用沙箱来源。部分 Chromium 上下文只开放 getRandomValues。
       function newRequestId() {
         if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
@@ -574,11 +551,27 @@
             ? "请在 OpenZWork 桌面的 Zbot 面板中授予会话权限。"
             : "Grant session access in the Zbot panel in OpenZWork Desktop.";
         }
-        $("status").textContent = !s.ready ? lang.loading : s.pending ? lang.sendPending : "";
+        $("status").textContent = !s.ready
+          ? lang.loading
+          : s.pending
+            ? lang.sendPending
+            : s.reportBlocked
+              ? lang.reportBlocked
+              : "";
         $("err").textContent = transient || s.error || "";
         $("prompt").placeholder = lang.draft;
-        $("retry").hidden = !s.pending && !clientInput;
-        $("send").disabled = busy || !!s.pending || !!clientInput;
+        const outstanding = s.granted ? pendingInputs() : [];
+        $("retry").hidden = outstanding.length !== 1;
+        $("pendingList").replaceChildren(
+          ...(outstanding.length > 1
+            ? outstanding.map((input) =>
+                button(lang.retry + " · " + input.text.slice(0, 80), () =>
+                  submitInput("", true, input),
+                ),
+              )
+            : []),
+        );
+        updateSend();
         const messages = JSON.stringify(s.messages);
         if (messages !== keyMessages) {
           keyMessages = messages;
@@ -598,6 +591,13 @@
           $("tasks").replaceChildren(
             ...(s.items.length ? s.items.map(taskCard) : [node("span", lang.empty, "secondary")]),
           );
+        }
+        const target = $("tasks").querySelector("[data-focused]");
+        if (target && focusedAssignment !== target.dataset.assignment) {
+          focusedAssignment = target.dataset.assignment;
+          $("board").open = true;
+          target.focus();
+          target.scrollIntoView({ block: "nearest" });
         }
         const questions = JSON.stringify(s.interactions);
         if (questions !== keyQuestions) {
@@ -625,8 +625,7 @@
                     input.type = q.multiSelect ? "checkbox" : "radio";
                     input.name = i.id + "-" + n;
                     input.value = o.label;
-                    label.append(input, document.createTextNode(o.label));
-                    group.append(label);
+                    appendOption(group, label, input, o);
                   }
                   const other = node("input");
                   other.type = "text";
@@ -699,7 +698,7 @@
       $("composer").onsubmit = async (e) => {
         e.preventDefault();
         const value = $("prompt").value;
-        if (!value.trim() || busy || clientInput) return;
+        if (!value.trim() || $("send").disabled) return;
         busy = true;
         $("send").disabled = true;
         await action(async () => {
@@ -744,7 +743,11 @@
         );
       };
       $("grant").onclick = () => action(() => call("grant"));
-      $("retry").onclick = () => action(() => submitInput("", true));
+      $("prompt").oninput = updateSend;
+      $("retry").onclick = () => {
+        const inputs = pendingInputs();
+        if (inputs.length === 1) return action(() => submitInput("", true, inputs[0]));
+      };
       $("original").onclick = () => action(() => call("open", { sessionId: snapshot.brainId }));
       $("model").onchange = () => action(() => call("preferences", { model: $("model").value }));
       $("automatic").onchange = () =>

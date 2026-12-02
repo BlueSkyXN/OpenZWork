@@ -1,12 +1,12 @@
 function showRevision() {
-  const key = clientInput?.revisionOf ?? revision?.key;
+  const key = revision?.key;
   $("revisionBox").hidden = !key;
+  updateSend();
   if (key)
     $("revisionTitle").textContent =
       lang.revisionTitle +
       " · " +
       (snapshot?.items.find((item) => item.key === key)?.title ?? revision?.title ?? "");
-  $("cancelRevision").disabled = !!clientInput;
 }
 $("cancelRevision").onclick = () => {
   revision = null;
@@ -19,12 +19,19 @@ function closeReader() {
   $("deliveryReader").hidden = true;
   $("deliveryText").textContent = "";
 }
-async function readPage(view) {
+async function readPage(view, preview = false) {
   $("readMore").disabled = true;
   try {
-    const { delivery } = await call("delivery", { key: view.key, offset: view.offset });
+    const { delivery } = await call("delivery", {
+      key: view.key,
+      ...(preview ? {} : { offset: view.offset }),
+    });
     if (reader !== view) return;
     if (!delivery) throw Error(lang.noDelivery);
+    if (view.offset === 0) {
+      $("deliveryFiles").replaceChildren(...delivery.files.map((file) => node("li", file.name)));
+      $("deliveryFiles").hidden = !delivery.files.length;
+    }
     $("deliveryText").append(document.createTextNode(delivery.text));
     view.offset = delivery.nextOffset;
     $("readMore").hidden = view.offset === undefined;
@@ -32,14 +39,15 @@ async function readPage(view) {
     if (reader === view) $("readMore").disabled = false;
   }
 }
-function openReader(item) {
+function openReader(item, preview = false) {
   reader = { key: item.key, offset: 0 };
   $("deliveryText").textContent = "";
+  $("deliveryFiles").hidden = true;
   $("deliveryHeading").textContent = item.title;
   $("deliveryReader").hidden = false;
   $("readMore").hidden = false;
   $("deliveryReader").scrollIntoView({ block: "nearest" });
-  return readPage(reader);
+  return readPage(reader, preview);
 }
 $("closeDelivery").onclick = closeReader;
 $("readMore").onclick = () =>
@@ -47,12 +55,18 @@ $("readMore").onclick = () =>
 function taskCard(item) {
   const card = node("div", undefined, "stack");
   card.dataset.assignment = item.key;
+  if (item.focused) {
+    card.dataset.focused = "";
+    card.tabIndex = -1;
+  }
   const line = node("div", undefined, "row");
   line.append(
     item.sessionId ? sessionButton(item.sessionId, item.title) : node("span", item.title),
     node("span", lang[item.status] ?? item.status, "secondary state"),
   );
   card.append(line);
+  if (item.observationUnavailable) card.append(node("span", lang.unavailableStatus, "secondary"));
+  if (item.deliveryPending) card.append(node("span", lang.pendingDelivery, "secondary"));
   if (item.status === "needs_attention" && item.sessionId)
     card.append(
       button(lang.viewQuestions, () =>
@@ -69,15 +83,9 @@ function taskCard(item) {
   const actions = node("div", undefined, "actions");
   if (item.delivery?.nextOffset !== undefined)
     actions.append(button(lang.fullReply, () => openReader(item)));
-  if (!item.delivery)
-    actions.append(
-      button(lang.loadDelivery, async () => {
-        const result = await call("delivery", { key: item.key });
-        if (!result.delivery) throw Error(lang.noDelivery);
-      }),
-    );
+  if (!item.delivery) actions.append(button(lang.loadDelivery, () => openReader(item, true)));
   const revise = button(lang.revise, () => {
-    if (clientInput) throw Error(lang.sendPending);
+    if (busy) return;
     revision = { key: item.key, title: item.title };
     showRevision();
     $("prompt").focus();
@@ -86,6 +94,24 @@ function taskCard(item) {
   actions.append(revise);
   card.append(actions);
   return card;
+}
+function appendOption(group, label, input, option) {
+  label.append(input, document.createTextNode(option.label));
+  group.append(label);
+  if (option.description) {
+    const description = node("p", option.description, "secondary");
+    description.id = newRequestId();
+    input.setAttribute("aria-describedby", description.id);
+    group.append(description);
+  }
+  if (option.preview) {
+    const details = node("details");
+    details.append(
+      node("summary", lang.optionPreview + " · " + option.label),
+      node("pre", option.preview, "option-preview"),
+    );
+    group.append(details);
+  }
 }
 async function findChats(query, cursor) {
   const request = ++searchRequest;
@@ -124,8 +150,7 @@ function questionForm(chat, item) {
       input.type = q.multiSelect ? "checkbox" : "radio";
       input.name = "option-" + index;
       input.value = option.value;
-      label.append(input, document.createTextNode(option.label));
-      group.append(label);
+      appendOption(group, label, input, option);
     }
     const other = node("input"),
       label = node("label", lang.other);

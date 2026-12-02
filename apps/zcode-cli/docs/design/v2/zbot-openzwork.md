@@ -17,3 +17,5 @@
 插件发现按项目根识别 Zbot，支持同一目录的软链和物理路径。注册后的内置进程 Hook 从 runtime 取得稳定的工作区根（stdin 的 `workspace_root`），`cwd` 仍表示本次事件的执行目录。资料与联网限制共用一个入口 `dist/workspace-hook.js`。Node 与 Electron 以 argv 启动脚本，Electron 的 Node 模式由宿主设置。SEA 通过 `__zcode-plugin-host` 调用同一入口。
 
 Zbot 0.2.2 的随包缓存要求这个入口存在。读取 0.2.1 旧缓存的用户升级时重新准备插件文件，助理资料与委托仍按原插件 ID 读取。
+
+已绑定助理按每条请求保存待核对输入。多个入口可以继续交办其他任务，命令行使用 `retry --request-id` 核对指定输入。待处理委托优先于完成历史，交付稍后可读时按原操作补取。

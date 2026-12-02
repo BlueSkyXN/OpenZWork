@@ -71,6 +71,13 @@
       "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
     },
     {
+      "id": "zbot-independent",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "回放独立输入的回复，实际准入和回执由桌面处理。"
+    },
+    {
       "id": "zbot-read-history",
       "kind": "main",
       "source": "synthetic",

@@ -240,6 +240,24 @@
       "maxMatches": 1
     },
     {
+      "id": "zbot-independent",
+      "description": "原提交等待核对期间从浏览器交办另一件事",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "回放独立输入的回复，实际准入和回执由桌面处理。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ZBOT_INDEPENDENT"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": { "statusCode": 200, "text": { "text": "ZBOT_INDEPENDENT_ACCEPTED" } },
+      "maxMatches": 1
+    },
+    {
       "id": "zbot-read-history",
       "description": "Zbot read-history",
       "metadata": {
@@ -556,7 +574,8 @@
                 "options": [
                   {
                     "label": "ZBOT_CHOICE_A",
-                    "description": "选项 A"
+                    "description": "仅试点一个部门",
+                    "preview": "试点名单由财务部维护"
                   },
                   {
                     "label": "ZBOT_CHOICE_B",

@@ -103,11 +103,20 @@ export function readDispatch(row: SessionRow, brain: string): WorkItem | undefin
     return item;
   }
   if (!record(decoded)) return item;
+  // 合法重试沿用宿主回执的请求 ID，新工具行仍属于原委托。
+  if (
+    record(row.input) &&
+    typeof row.input.retryOf === "string" &&
+    row.input.retryOf === decoded.requestId
+  ) {
+    item.callId = row.input.retryOf;
+    item.key = "call:" + item.callId;
+  }
   const admission = row.toolName === "CreateSession" ? decoded.firstInput : decoded.admission;
   if (admission === "rejected" || decoded.creation === "rejected")
     return { ...item, status: "rejected" };
   if (
-    admission !== "accepted" ||
+    (admission !== "accepted" && !(row.toolName === "SendToSession" && admission === "unknown")) ||
     (row.toolName === "CreateSession" && decoded.creation !== "created")
   )
     return item;
@@ -124,13 +133,15 @@ export function readDispatch(row: SessionRow, brain: string): WorkItem | undefin
     ...item,
     key: operationKey(op),
     operation: op,
-    status: decoded.delivery === "queued" ? "queued" : "accepted",
+    status:
+      admission === "unknown" ? "unknown" : decoded.delivery === "queued" ? "queued" : "accepted",
   };
 }
 export function updateOperation(item: WorkItem, status: string, attentionId?: string): boolean {
   if (
     isClosed(item.status) ||
     status === "idle" ||
+    status === "unknown" ||
     ![
       "unknown",
       "accepted",

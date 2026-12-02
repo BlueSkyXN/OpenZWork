@@ -32,7 +32,7 @@ const row = (value: unknown, extras = {}) =>
     ...extras,
   }) as unknown as SessionRow;
 describe("Zbot 委托回执", () => {
-  it("只登记运行时已接纳的独立操作", () => {
+  it("分别校验派工的接纳、创建与目标操作", () => {
     const first = readDispatch(row(receipt), "sess_brain");
     const second = readDispatch(
       row({ ...receipt, operation: { ...operation, commandId: "cmd_next" } }),
@@ -75,7 +75,7 @@ describe("Zbot 委托回执", () => {
     updateOperation(item, "needs_attention");
     expect(item.sequence).toBeGreaterThan(visit);
     updateOperation(item, "unknown");
-    expect(item.status).toBe("unknown");
+    expect(item.status).toBe("needs_attention");
     updateOperation(item, "completed");
     expect(updateOperation(item, "running")).toBe(false);
   });
