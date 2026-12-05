@@ -576,6 +576,7 @@ entries:
       - apps/zcode-cli/packages/zbot-plugin/tests/mirror-route.test.ts
       - apps/zcode-cli/packages/zbot-plugin/tests/runtime.test.ts
       - apps/zcode-cli/packages/zbot-plugin/tests/report-recovery.test.ts
+      - apps/zcode-cli/packages/zbot-plugin/tests/workspace-capabilities.test.ts
       - apps/zcode-cli/packages/zbot-plugin/tests/hook.test.ts
       - apps/zcode-cli/packages/zbot-plugin/tests/mirror-delivery.test.ts
       - apps/zcode-cli/packages/zbot-plugin/tests/local-channel.test.ts
