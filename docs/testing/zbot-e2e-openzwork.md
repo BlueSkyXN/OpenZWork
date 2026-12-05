@@ -28,4 +28,10 @@ pnpm --filter @zcode/desktop test:e2e:serial --spec ./test/e2e/plugins/extension
 
 ZB-13 由核心运行时用例 `zbot-text-only-openzwork.test.ts` 在流式和非流式响应期间送入 guide，核对下一轮的工具执行。ZB-14 的 `report-recovery.test.ts` 覆盖原命令的接纳、拒绝和未知，以及重发、放弃和写盘失败。插件 `runtime.test.ts` 从已保存的批次启动扩展，通过真实 CLI 处理并回读检查点。`v4-extension-input-source.test.ts` 通过真实队列、SQLite 和冷恢复核对本次限制。桌面回放还要求汇报请求携带已更新的助理记忆，工具列表为空或省略。
 
+### 定时与记忆的宿主回归
+
+`workspace-capabilities.test.ts` 在独立 SQLite 数据库保存会话定时计划和跳过的运行记录，重新打开后核对原会话、暂停状态和历史。定时轮的派工使用真实工具执行器，测试在审批期间核对目标端口调用数，批准后检查回执中的目标命令。目标会话端口使用夹具。
+
+记忆回归通过 CLI 的 Write、Read 和 Edit 在临时项目里保存、更正和忘记约定。重新创建 runtime 后核对发给回放模型的上下文，同时检查另一个工作区和用户手填的资料。
+
 发行包验收从解压后的程序运行 `zcode zbot --help` 和 `zcode zbot daemon "测试 Bot"`。空配置应提示如何启用和配对，已绑定的隔离配置用于长连接回放。系统协议关联和真实飞书租户需要在安装了对应桌面版本、已完成本人配对的机器上验收。
