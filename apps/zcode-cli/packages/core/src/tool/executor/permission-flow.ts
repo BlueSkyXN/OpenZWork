@@ -40,6 +40,8 @@ import { buildDefaultPermissionUpdates } from "./permission-suggestions.js";
 import type { ToolExecutorDeps } from "./types.js";
 import { summarizeInput } from "./utils.js";
 
+import {companionToolAccess} from "../session-control/index.js"; // OpenZWork(OZ-F015)
+
 const READ_TOOL_NAME = "Read";
 
 type PermissionFlowContext = ToolRuntimePermissionCapabilityContext & {
@@ -194,6 +196,12 @@ export async function resolveToolPermission(
       workingDirectory: context.workingDirectory,
       workspaceRoot: context.workspaceRoot,
     });
+    const bot = await deps.resolveZbotScope?.(); // OpenZWork(OZ-F015)：在 Hook 修改入参后核验本次工具的实际目标。
+    if (bot?.kind === "companion" && decision.decision !== "deny") {
+      const access=await companionToolAccess(bot,toolCall.name,executionInput,context.workingDirectory,context.workspaceRoot,deps.getMemoryRoot?.());
+      if(access!=="normal") decision={...decision,allowed:false,decision:access,approvalMode:"user-once",alwaysAsk:true,escalated:access==="ask",
+        ruleId:"zbot.directory",reason:access==="ask"?"小 bot 绑定了只读目录，本次执行需本人确认。":"小 bot 无权执行此操作。"};
+    }
     // 修复原因：统一审批流程曾丢失原日志合同；恢复关联字段，输入仍只记录结构摘要。
     deps.logger?.debug("Tool permission evaluated", {
       ...traceContextToLogContext(traceContext),

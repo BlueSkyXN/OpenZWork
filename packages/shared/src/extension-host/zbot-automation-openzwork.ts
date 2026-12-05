@@ -11,6 +11,30 @@ export const zbotUsageSchema = zbotRunLimitsSchema.extend({
   skipped: z.array(z.strictObject({ kind: z.string(), label: z.string(), at: z.number() })).max(30),
 });
 export type ZbotUsage = z.infer<typeof zbotUsageSchema>;
+export const zbotCompanionActivitySchema = z.strictObject({
+  bots: z
+    .array(
+      z.strictObject({
+        id: z.string(),
+        name: z.string(),
+        session: z.string(),
+        waiting: z.boolean(),
+      }),
+    )
+    .max(10),
+  runs: z
+    .array(
+      z.strictObject({
+        id: z.string(),
+        name: z.string(),
+        session: z.string(),
+        status: z.enum(["completed", "interrupted", "failed"]),
+        at: z.number(),
+      }),
+    )
+    .max(100),
+});
+export type ZbotCompanionActivity = z.infer<typeof zbotCompanionActivitySchema>;
 export const zbotOverviewSchema = z.strictObject({
   usage: zbotUsageSchema,
   tokens: z.number().nonnegative().nullable(),

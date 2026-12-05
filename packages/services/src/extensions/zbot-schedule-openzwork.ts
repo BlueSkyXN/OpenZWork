@@ -61,11 +61,13 @@ export async function authorizeZbotSchedule(
   defaults: { dataPath: string; grantFile: string },
   inventory: () => Promise<Pick<ZCodePluginsListResult, "plugins">>,
   automatic?: { runId: string; planId: string; title: () => Promise<string> },
+  companion?: { active: boolean }, // 归属由当前 Host 按已解析的目标会话验证。
 ): Promise<boolean> {
   if (!target.targetTaskId) return false;
   const candidate = (path: string) =>
     basename(path) === "workspace" && basename(dirname(path)) === ZBOT_PLUGIN_ID;
   if (
+    !companion &&
     !candidate(target.workspacePath) &&
     !candidate(await canonical(target.workspacePath)) &&
     relative(
@@ -75,23 +77,24 @@ export async function authorizeZbotSchedule(
   )
     return false;
   const plugin = (await inventory()).plugins.find((item) => item.id === ZBOT_PLUGIN_ID);
-  const enrolled = await checkZbotScheduleAccess(
-    target,
-    plugin?.dataPath ?? defaults.dataPath,
-    async () => {
-      if (
-        !plugin?.enabled ||
-        plugin.enabledSource === "workspace" ||
-        plugin.packageStatus === "missing"
-      )
-        return false;
-      const { entry } = resolvePluginManifest(
-        { pluginId: plugin.id, name: plugin.name, rootPath: plugin.rootPath },
-        await readPluginManifest(plugin.rootPath),
-      );
-      return coversPersistedGrant(defaults.grantFile, entry, "sessions.write");
-    },
-  );
+  const hasGrant = async () => {
+    if (
+      !plugin?.enabled ||
+      plugin.enabledSource === "workspace" ||
+      plugin.packageStatus === "missing"
+    )
+      return false;
+    const { entry } = resolvePluginManifest(
+      { pluginId: plugin.id, name: plugin.name, rootPath: plugin.rootPath },
+      await readPluginManifest(plugin.rootPath),
+    );
+    return coversPersistedGrant(defaults.grantFile, entry, "sessions.write");
+  };
+  if (companion && (!companion.active || !(await hasGrant())))
+    throw new ZbotScheduleSkipped("小 bot 已暂停、未归属或会话授权已撤销。");
+  const enrolled =
+    !!companion ||
+    (await checkZbotScheduleAccess(target, plugin?.dataPath ?? defaults.dataPath, hasGrant));
   if (automatic && enrolled) {
     const budget = new ZbotRunBudget(join(dirname(defaults.grantFile), "zbot-automatic.sqlite"));
     const status = await budget.reserve(

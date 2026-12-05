@@ -10,6 +10,8 @@ export const extensionsServiceModule = {
     "rpc",
     "extension-host-protocol",
     "credential-security",
+    "data-directory",
+    "session",
     "mcp-apps-protocol",
     "plugin-ui-bridge",
     "plugin-host-queries",

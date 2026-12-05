@@ -767,6 +767,7 @@ export interface IZCodeAgentService {
    * 代扩展发消息前必须确认；false 时调用方报 unavailable，不去掉来源后发送
    * （apps/zcode-cli/docs/design/v2/conversation-input-source.md §7）。
    */
+  supportsZbotCompanionScope?(target: ZCodeAgentWorkspaceTarget): Promise<boolean>; // OpenZWork(OZ-F015)
   supportsExtensionInputSource?(target: ZCodeAgentWorkspaceTarget): Promise<boolean>;
   /**
    * 该 workspace 的 CLI 是否在 runtime/capabilities 中声明 conversationQuoteComment。

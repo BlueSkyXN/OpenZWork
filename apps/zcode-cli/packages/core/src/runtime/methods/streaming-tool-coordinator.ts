@@ -329,6 +329,7 @@ async function executeDuringStream(
     pluginDiscoveryUi: state.pluginDiscoveryUi,
     automationTurn: isAutomationMutationRestrictedTurn(state),
     automationId: state.automationId,
+      automationRunId:state.automationId ? state.inputId : undefined, // OpenZWork(OZ-F015)
 
     signal: options.abortSignal,
     traceContext: options.traceContext,

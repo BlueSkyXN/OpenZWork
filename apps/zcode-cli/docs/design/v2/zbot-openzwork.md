@@ -16,6 +16,10 @@
 
 核心会话的 CreateSession 与 SendToSession 在普通 build 确认前向本机 Host 查询预授权。本人在桌面选择核心会话、目标与工作范围。Host 从活跃 CLI 连接核对来源，在执行前复核本次派工许可。目标会话按原模式处理接纳后的工作。显式拒绝、单次强制确认与其他会话的审批沿用原流程。
 
+## 小 bot 会话
+
+桌面 Host 将小 bot 的固定会话 ID 和项目根交给 CLI。每次启动或恢复，CLI 按会话身份限制会话写工具并加载对应岗位。原生管理操作先持久化身份，再创建空会话。来自用户的普通消息和定时输入均检查本机启用状态，目标会话拥有执行、输入队列和审批。
+
 ## 工作区 Hook
 
 插件发现按项目根识别 Zbot，支持同一目录的软链和物理路径。资料 Hook 从 runtime 取得稳定的工作区根（stdin 的 `workspace_root`），`cwd` 表示本次事件的执行目录。Node 与 Electron 以 argv 启动 `dist/workspace-hook.js`，Electron 的 Node 模式由宿主设置。SEA 通过 `__zcode-plugin-host` 调用同一入口。用户交办时可以直接使用当前会话的联网工具。

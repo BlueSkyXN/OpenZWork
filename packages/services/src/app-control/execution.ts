@@ -406,6 +406,8 @@ export function createAppExecutionPorts(
       } satisfies CommandPayloadMap["sendText"]);
       // 不覆盖目标的 mode/plan；不带 model 时也不覆盖 model，CLI admission 在唯一 owner 内固定现有配置与 FIFO。
       const session = ref(task);
+      const origin=getAppControlBinding(context); // OpenZWork(OZ-F015)：按数据库里的实际定时 run 判断核心转交的第二轮。
+      const handoff="callerSessionId" in origin && origin.automationRunId ? await deps.reserveHandoff?.(origin,session,request.commandId) : undefined;
       const refund = input.textOnly && source.kind === "extension" && source.pluginId === "zbot@zcode-plugins-official"
         ? await deps.reserveReport?.(session, request.commandId) : undefined; // OpenZWork(OZ-F015)
       try {
@@ -413,7 +415,7 @@ export function createAppExecutionPorts(
         const accepted = ack.result?.type === "inputAccepted" ? ack.result : undefined;
         const rejected =
           ack.status === "failed" || ack.status === "rejected" || ack.status === "stale";
-        if (rejected && !accepted) await refund?.();
+        if (rejected && !accepted) {await refund?.();await handoff?.();}
         return {
           requestId: input.requestId,
           session,

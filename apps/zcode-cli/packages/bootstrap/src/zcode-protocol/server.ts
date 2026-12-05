@@ -945,6 +945,7 @@ export class ZCodeProtocolAgentServer {
           // 认识 {kind:"extension"} 输入来源（sendText / createSession.firstInput）。旧 CLI 会拒绝或
           // 静默剥掉它，Host 据此决定能否代扩展发消息（docs/design/v2/conversation-input-source.md §7）。
           extensionInputSource: true,
+          zbotCompanionScope:true, // OpenZWork(OZ-F015)
           // 对话引用的 comment / agent 字段会进入模型输入（选区批注）；旧 CLI 会静默剥掉。
           conversationQuoteComment: true,
           // plugins/overview 认识 includeExtensionSummary，并按它在商店信息里带扩展摘要

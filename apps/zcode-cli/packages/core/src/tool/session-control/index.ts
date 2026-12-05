@@ -1,4 +1,5 @@
 import { z } from "zod";
+export {companionToolAccess,COMPANION_SESSION_WRITES} from "./companion-policy-openzwork.js"; // OpenZWork(OZ-F015)
 import * as schemas from "@zcode/session-control/contracts";
 import type { ToolEntry, ToolExecutionContext } from "../types.js";
 export type { SessionControlBinding } from "./contract.js";
@@ -188,6 +189,7 @@ function requireBinding(context: ToolExecutionContext, kind: "cli" | "app") {
       traceId: context.traceId,
       turnId: context.traceContext?.turnId ?? context.turnId,
       toolCallId: context.toolCallId,
+      ...(context.automationRunId ? {automationRunId:context.automationRunId} : {}), // OpenZWork(OZ-F015)
       ...(context.dispatchPermit ? { dispatchPermit: context.dispatchPermit } : {}), // OpenZWork(OZ-F015)
     },
   };

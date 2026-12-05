@@ -79,6 +79,7 @@ export type ShouldEnqueueBackgroundTaskNotification = (
 ) => boolean;
 
 export interface ToolExecutorOptions {
+  resolveZbotScope?: () => Promise<import("@zcode/shared").ZbotRuntimeScope | undefined>; // OpenZWork(OZ-F015)
   registry: ToolRegistry;
   permissionService: PermissionService;
   permissionBroker?: PermissionBrokerPort;
@@ -219,6 +220,7 @@ export interface ToolExecuteOptions {
   responseId?: string;
   automationTurn?: boolean;
   automationId?: string;
+  automationRunId?: string; // OpenZWork(OZ-F015)
 
   signal?: AbortSignal;
   traceContext?: TraceContext;
@@ -231,6 +233,7 @@ export interface ToolBatchExecuteOptions extends ToolExecuteOptions {
 }
 
 export interface ToolExecutorDeps {
+  resolveZbotScope?: ToolExecutorOptions["resolveZbotScope"]; // OpenZWork(OZ-F015)
   registry: ToolRegistry;
   permissionService: PermissionService;
   permissionBroker: PermissionBrokerPort;

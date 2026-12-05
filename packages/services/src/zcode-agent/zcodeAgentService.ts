@@ -1063,6 +1063,7 @@ interface CreateZCodeAgentServiceBaseOptions extends Omit<
 > {
   /** 仅供 MCP 状态探测进程使用，不能把空闲回收传给 chat。 */
   mcpStatusIdleTimeoutMs?: number;
+  readZbotScope?: (target: {workspacePath:string;sessionId:string}) => Promise<import("@zcode/shared").ZbotRuntimeScope | undefined>; // OpenZWork(OZ-F015)
   adjustZbotSchedule?: import("#src/extensions/node.js").AdjustZbotSchedule; // OpenZWork(OZ-F015)
   /**
    * OW-P024：已保存工作流两项读取是否共用固定查询载体。仅 Host 装配层可设置
@@ -1484,6 +1485,7 @@ const pluginUiToolResultEmitter = new Emitter<
    * 在 runtime/capabilities 中声明 extensionInputSource 的 CLI 连接
    * （apps/zcode-cli/docs/design/v2/conversation-input-source.md §7）。
    */
+  const zbotScopeClients = new WeakSet<ZCodeProtocolClient>(); // OpenZWork(OZ-F015)
   const extensionInputSourceClients = new WeakSet<ZCodeProtocolClient>();
   /** 在 runtime/capabilities 中声明 conversationQuoteComment 的 CLI 连接（选区批注）。 */
   const conversationQuoteCommentClients = new WeakSet<ZCodeProtocolClient>();
@@ -2580,6 +2582,8 @@ const pluginUiToolResultEmitter = new Emitter<
                   options?.readSubagentRuntimeConfig,
                 );
                 preferences.appControlEnabled = Boolean(options?.resolveAppControlService?.());
+                const botWorkspace=parsed.data.workspace ?? workspace;
+                if(!isRemoteWorkspaceIdentity(botWorkspace.workspaceIdentity ?? "")) preferences.zbotScope = await options?.readZbotScope?.({workspacePath:botWorkspace.workspacePath,sessionId:parsed.data.sessionId}); // OpenZWork(OZ-F015)
               } catch (error) {
                 await client.respondError(request.id, {
                   code: -32603,
@@ -3277,6 +3281,7 @@ const pluginUiToolResultEmitter = new Emitter<
         if (capabilities.worktreeCwd === true) worktreeCwdClients.add(client);
         // 扩展来源只发给声明该能力的 CLI：旧 CLI 对 sendText 整条拒绝，对 createSession.firstInput
         // 静默剥掉来源，消息会被当成用户亲自输入。
+        if (capabilities.zbotCompanionScope) zbotScopeClients.add(client); // OpenZWork(OZ-F015)
         if (capabilities.extensionInputSource === true) extensionInputSourceClients.add(client);
         // 旧 CLI 会静默剥掉引用上的 comment / agent：用户看到批注而模型收不到，入口只对声明者开放。
         if (capabilities.conversationQuoteComment === true) {
@@ -3715,6 +3720,10 @@ const pluginUiToolResultEmitter = new Emitter<
         },
       };
     }
+    if (!params.remoteSessionId && !isRemoteWorkspaceIdentity(params.workspaceIdentity ?? "") && envelope.sessionId && ["sendText","editUserQuery","sendQueuedNow","retryTurn"].some(type => type === envelope.type)) {
+      const scope = await options?.readZbotScope?.({workspacePath:params.workspacePath,sessionId:envelope.sessionId});
+      if (scope?.kind === "companion" && !scope.active) throw new Error("小 bot 已暂停，请在桌面恢复后发送。");
+    } // OpenZWork(OZ-F015)
     if (envelope.type !== "sendText") return envelope;
 
     const payload = commandPayloadSchemas.sendText.parse(envelope.payload);
@@ -7062,6 +7071,7 @@ const pluginUiToolResultEmitter = new Emitter<
       return worktreeCwdClients.has(client);
     },
 
+    async supportsZbotCompanionScope(target){return zbotScopeClients.has(await getClient(target));}, // OpenZWork(OZ-F015)
     async supportsExtensionInputSource(target) {
       // 与 supportsWorktreeCwd 同一启动屏障；CLI 换代后 getClient 返回新连接，结果随之重算。
       const client = await getClient(target);

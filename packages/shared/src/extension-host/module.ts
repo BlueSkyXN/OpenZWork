@@ -4,7 +4,7 @@
  */
 export const extensionHostProtocolModule = {
   id: "extension-host-protocol",
-  requires: ["context-composition", "plugin-host-queries", "session-control", "shared"],
+  requires: ["context-composition", "plugin-host-queries", "session-control", "shared", "app-control-protocol"],
   provides: ["extension-host-protocol"],
   publicEntrypoints: ["index.ts", "contract.ts"],
 } as const;

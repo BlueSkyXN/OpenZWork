@@ -65,7 +65,7 @@ modules:
   - id: cli-session-control-tools
     roots: [apps/zcode-cli/packages/core/src/tool/session-control]
     managed: true
-    requires: [session-control, zcode-cli]
+    requires: [session-control, zcode-cli, shared]
     publicEntrypoints:
       - apps/zcode-cli/packages/core/src/tool/session-control/contract.ts
       - apps/zcode-cli/packages/core/src/tool/session-control/index.ts
@@ -282,6 +282,7 @@ modules:
       - packages/services/src/session/tasksDatabase/prepared.ts
       - packages/services/src/project-storage/index.ts
       - packages/services/src/project-storage/contract.ts
+      - packages/services/src/project-storage/zbot-roster-openzwork.ts
       - packages/services/src/project-storage/startup.ts
       - packages/services/src/project-storage/startup-entry.ts
     layers:
@@ -1809,7 +1810,7 @@ modules:
     # 能力表引用 context 组成的线格式与模型选择 schema（docs/plugins/extension-host.md §7.2、§9）；
     # composer.mention 的候选项与 CLI plugins/mentionItems 共用一份 schema（§16.6）；
     # 会话能力的入参与返回直接用 session-control 的端口 schema（§17.3）。
-    requires: [context-composition, plugin-host-queries, session-control, shared]
+    requires: [context-composition, plugin-host-queries, session-control, shared, app-control-protocol]
     publicEntrypoints:
       - packages/shared/src/extension-host/index.ts
       - packages/shared/src/extension-host/contract.ts
@@ -1823,6 +1824,8 @@ modules:
     managed: true
     requires:
       - credential-security
+      - data-directory
+      - session
       - extension-host-protocol
       # 扩展视图复用 MCP App 的沙箱句柄与 HTML 挑选（§8）。
       - mcp-apps-protocol

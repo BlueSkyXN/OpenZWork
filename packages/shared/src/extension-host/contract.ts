@@ -18,6 +18,7 @@ export * from "#src/extension-host/settings.js";
 export * from "#src/extension-host/sessions.js";
 export * from "#src/extension-host/sessionActions.js";
 export * from "./zbot-dispatch-openzwork.js";
+export * from "./zbot-companions-openzwork.js";
 export * from "./zbot-automation-openzwork.js"; // OpenZWork(OZ-F015)
 export * from "#src/extension-host/interactions.js";
 export * from "#src/extension-host/capabilities.js";

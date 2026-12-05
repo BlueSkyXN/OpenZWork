@@ -42,6 +42,7 @@ export async function executeToolBatch(
           pluginDiscoveryUi: options?.pluginDiscoveryUi,
           automationTurn: options?.automationTurn,
           automationId: options?.automationId,
+          automationRunId:options?.automationRunId, // OpenZWork(OZ-F015)
 
           signal: options?.signal,
           traceContext: options?.traceContext,
@@ -85,6 +86,7 @@ export async function* executeToolSchedule(
       pluginDiscoveryUi: options?.pluginDiscoveryUi,
       automationTurn: options?.automationTurn,
       automationId: options?.automationId,
+      automationRunId:options?.automationRunId, // OpenZWork(OZ-F015)
       signal: options?.signal,
       traceContext: options?.traceContext,
       subagentModelOverride: options?.subagentModelOverride,
