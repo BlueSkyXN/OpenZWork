@@ -452,7 +452,7 @@
       let selectedChat = null,
         questionRequest = 0,
         searchRequest = 0,
-        focusedAssignment = null;
+        focusedAssignment = null, focusedCompanion = null, companionContent = "";
       // 扩展页使用沙箱来源。部分 Chromium 上下文只开放 getRandomValues。
       function newRequestId() {
         if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
@@ -626,10 +626,36 @@
         $("companionTitle").textContent=lang===zh?"小 bot":"Companion bots";
         const openBot=(id)=>call("open",{sessionId:id});
         if(selectedCompanion && !peers.bots.some(b=>b.id===selectedCompanion)){selectedCompanion=null;$("companionForm").hidden=true;$("companionMessages").replaceChildren();}
-        $("companionList").replaceChildren(...peers.bots.map(b=>button(b.name,()=>document.body.classList.contains("standalone")?openCompanion(b.id):openBot(b.session))),
-          ...peers.runs.map(r=>button(r.name+" · "+(lang[r.status]??r.status)+" · "+new Date(r.at).toLocaleString(),()=>openBot(r.session))));
-        $("companionAttention").replaceChildren(...peers.bots.filter(b=>b.waiting && !s.items.some(i=>i.sessionId===b.session && i.status==="needs_attention")).map(b=>button(lang.needs_attention+" · "+b.name,()=>openBot(b.session))));
-        $("companionAttention").hidden=!$("companionAttention").childElementCount;
+        const peerContent = JSON.stringify([peers.bots, peers.runs, s.items.filter(i=>i.status==="needs_attention").map(i=>i.sessionId), document.documentElement.lang]);
+        if (peerContent !== companionContent) {
+          companionContent = peerContent;
+          const openPeer = b => document.body.classList.contains("standalone") ? openCompanion(b.id) : openBot(b.session);
+          const targetButton = (label, key, open) => {
+            const el = button(label, open);
+            el.dataset.companionKey = key;
+            return el;
+          };
+          $("companionList").replaceChildren(...peers.bots.map(b=>button(b.name,()=>openPeer(b))),
+            ...peers.runs.map(r=>{
+              const card = node("div", undefined, "card stack");
+              card.append(targetButton(r.name+" · "+(lang[r.status]??r.status)+" · "+new Date(r.at).toLocaleString(), "run/"+r.id, ()=>openBot(r.session)));
+              if (r.delivery?.text) card.append(node("p", r.delivery.text));
+              for (const file of r.delivery?.files ?? []) card.append(node("span", file, "secondary"));
+              return card;
+            }));
+          $("companionAttention").replaceChildren(...peers.bots.filter(b=>b.waiting && !s.items.some(i=>i.sessionId===b.session && i.status==="needs_attention"))
+            .map(b=>targetButton(lang.needs_attention+" · "+b.name, "waiting/"+b.session, ()=>openBot(b.session))));
+          $("companionAttention").hidden=!$("companionAttention").childElementCount;
+        }
+        if (peers.focus && peers.focus !== focusedCompanion) {
+          const target = [...document.querySelectorAll("[data-companion-key]")].find(el => el.dataset.companionKey === peers.focus);
+          if (target) {
+            focusedCompanion = peers.focus;
+            if ($("companions").contains(target)) $("companions").open = true;
+            target.focus();
+            target.scrollIntoView({block:"nearest"});
+          }
+        }
         const questions = JSON.stringify(s.interactions);
         if (questions !== keyQuestions) {
           keyQuestions = questions;

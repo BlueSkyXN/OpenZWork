@@ -804,6 +804,29 @@
         }
       },
       "maxMatches": 1
+    },
+    {
+      "id": "zbot-companion-scheduled-result",
+      "description": "Companion scheduled reply",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型返回定时整理结果，真实调度器、会话与核心面板负责执行和回读。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ZBOT_PEER_SCHEDULE"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "ZBOT_PEER_SCHEDULE_RESULT 本期材料已经整理。"
+        }
+      },
+      "maxMatches": 1
     }
   ]
 }

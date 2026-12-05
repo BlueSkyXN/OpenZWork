@@ -747,7 +747,7 @@ export class Assistant {
               : [],
           )
         : [],
-      companions:this.granted?this.companions?.snapshot():undefined,
+      companions:this.granted?this.companions?.snapshot(anchor):undefined,
       items: this.granted
         ? (this.tracker?.recentItems(anchor) ?? []).map((i) => ({
             key: i.key,
