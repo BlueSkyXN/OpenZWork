@@ -18,6 +18,10 @@ import { AutomationRepo } from "../../../../../packages/services/src/session/aut
 import { AutomationService } from "../../../../../packages/services/src/session/automationService.js";
 import { readProfile, saveProfile } from "../src/profile.js";
 
+import { completeNewModelSelection } from "@zcode/provider";
+import { createAppExecutionPorts } from "../../../../../packages/services/src/app-control/execution.js";
+import { appControlBindingKey } from "../../../../../packages/services/src/app-control/context.js";
+import { createBotModelSelectionView } from "../../../../../packages/desktop/test/e2e/bots/helpers/bots-service-harness.js";
 import type { AppSessionControl } from "@zcode/session-control/contracts";
 import {
   createToolExecutor,
@@ -31,15 +35,8 @@ import { readDispatch } from "../src/operations.js";
 const roots: string[] = [];
 
 it("派工新建采用当前首选模型，续办不改目标的模型配置", async () => {
-  const { createAppExecutionPorts } =
-    await import("../../../../../packages/services/src/app-control/execution.js");
-  const { appControlBindingKey } =
-    await import("../../../../../packages/services/src/app-control/context.js");
-  const { createBotModelSelectionView } =
-    await import("../../../../../packages/desktop/test/e2e/bots/helpers/bots-service-harness.js");
   const { workspace } = await directories();
   const modelView = createBotModelSelectionView();
-  const { completeNewModelSelection } = await import("@zcode/provider");
   modelView.preferredSelection = completeNewModelSelection(
     modelView,
     modelView.preferredSelection!,

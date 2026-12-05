@@ -119,7 +119,8 @@ async function zbotCli(...args: string[]) {
   const result = await promisify(execFile)(process.execPath, [agent, "zbot", ...args], {
     cwd: workspace,
     env: { ...process.env, ZCODE_DATA_BASE_DIR: homeDir, HOME: homeDir, USERPROFILE: homeDir },
-    timeout: 15000,
+    // profile 先读后写，两次本机请求各有 30 秒期限。外层还需容纳进程冷启动和身份核验。
+    timeout: 75_000,
   });
   return result.stdout.trim();
 }
