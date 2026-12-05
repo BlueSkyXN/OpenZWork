@@ -3,6 +3,8 @@ import {join} from "node:path";
 import {tmpdir} from "node:os";
 import {randomUUID} from "node:crypto";
 import {afterEach,expect,it,vi} from "vitest";
+import { TaskIndexRepo } from "../../../../../packages/services/src/session/taskIndexRepo.js";
+import { createProjectService } from "../../../../../packages/services/src/project/index.js";
 import {AutomationRepo} from "../../../../../packages/services/src/session/automationRepo.js";
 import {createZbotCompanionManager} from "../../../../../packages/services/src/extensions/zbot-companion-manager-openzwork.js";
 import {ZbotRunBudget} from "../../../../../packages/services/src/extensions/zbot-budget-openzwork.js";
@@ -21,14 +23,25 @@ async function fixture(){
   const budgetFile=join(tmp,"budget.sqlite");
   const database=join(tmp,"tasks-index.sqlite");
   const repo=new AutomationRepo(database);
-  cleanups.push(async()=>{repo.close();await rm(tmp,{recursive:true,force:true});});
-  const projects=[{id:"project",name:"演示项目",hostId:"local",deleted:false,path:project}];
+  const projectIndex = new TaskIndexRepo(undefined, "local", database);
+  cleanups.push(async () => { projectIndex.close(); repo.close(); await rm(tmp, {recursive:true,force:true}); });
+  const projects = createProjectService({ repository: () => projectIndex.getProjectRepository(),
+    workspaceDirectory: tmp, ownerHostId: "local" });
+  const localProject = await projects.saveProject({ name:"演示项目", roots:[project], primaryRoot:project });
   const sessions:string[]=[];
   const owner={
-    async sendConversationCommandV4({envelope}:{envelope:{payload:{sessionId:string;firstInput?:unknown}}}){
+    async sendConversationCommandV4({workspacePath, projectId, envelope}: {
+      workspacePath: string; projectId: string;
+      envelope: { clientId:string; commandId:string; payload:{sessionId:string;firstInput?:unknown;additionalDirectories?:string[]} }
+    }){
       expect(envelope.payload.firstInput).toBeUndefined();
-      sessions.push(envelope.payload.sessionId);
-      return {result:{type:"createSession",sessionId:envelope.payload.sessionId}};
+      const placement = (await projectIndex.getProjectRepository()).reserveCreatedTask({
+        task: {workspacePath, taskId: envelope.payload.sessionId}, projectId,
+        creationCommand: {clientId:envelope.clientId, commandId:envelope.commandId},
+        additionalDirectories: envelope.payload.additionalDirectories,
+      });
+      sessions.push(placement.taskId);
+      return {result:{type:"createSession",sessionId:placement.taskId}};
     },
     supportsZbotCompanionScope:async()=>true,
     listSessions:async()=>[{sessionId:brain,model:{modelId:"base",providerId:"local"}}],
@@ -36,11 +49,11 @@ async function fixture(){
   const tasks={renameTask:vi.fn(async()=>({})),archiveTask:vi.fn(async()=>({})),resumeTask:async()=>({traceId:"trace"}),setAutomationSessionConfig:vi.fn(async()=>[])};
   let granted=true;
   const args={repo,models:{getView:async()=>({providers:[],preferredSelection:{providerId:"local",modelId:"base"}})},
-    projects:{readProjects:async()=>projects,saveProject:async({name,primaryRoot}:{name:string;primaryRoot:string})=>{const p={id:randomUUID(),name,hostId:"local",deleted:false,path:primaryRoot};projects.push(p);return p;},prepareSession:async({projectId}:{projectId:string})=>({workspacePath:projects.find(p=>p.id===projectId)!.path})},
+    projects,
     agent:owner,tasks,cipher:{encrypt:(v:string)=>"sealed/"+v,decrypt:(v:string)=>v.slice(7)},dataDirectory:async()=>base,granted:()=>granted,appControl:()=>({sourceServerId:"local"}),budgetFile,cliStorageRoot:tmp};
   const manager=createZbotCompanionManager(args as never);
   const create=(name:string,projectId:string|null=null,bindings:ZbotCompanionForm["bindings"]=[])=>manager.manage({kind:"create",id:randomUUID(),form:{name,projectId,bindings,model:"",mode:"build",role:"负责"+name}});
-  return {tmp,base,project,brain,budgetFile,repo,manager,create,sessions,tasks,revoke:()=>{granted=false;}};
+  return {tmp,base,project,projectId:localProject.id,projects,brain,budgetFile,repo,manager,create,sessions,tasks,revoke:()=>{granted=false;}};
 }
 it("本人创建两个独立助理，岗位、工具与记忆按会话归属",async()=>{
   const f=await fixture();
@@ -48,6 +61,7 @@ it("本人创建两个独立助理，岗位、工具与记忆按会话归属",as
   await expect(f.create("默认关闭")).rejects.toThrow("先启用");
   await f.manager.manage({kind:"experiment",enabled:true});
   const [independent]=(await f.create("写作")).bots;
+  expect((await f.projects.readProjects()).find((p) => p.name === "写作")?.roots[0]?.rootPath).toBe(independent!.workspace);
   const projectAssistant=(await f.create("项目资料")).bots[1]!;
   expect(f.sessions).toHaveLength(2);
   expect((await f.manager.scope({sessionId:projectAssistant.session,workspacePath:projectAssistant.workspace}))?.instruction).toContain("负责项目资料");

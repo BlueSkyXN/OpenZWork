@@ -252,15 +252,12 @@ export function createZbotCompanionManager(deps: {
         const body = join(base, "bots", cmd.id, "workspace");
         if (form.projectId !== null) throw new Error("请选择独立本体区。");
         await mkdir(body, { recursive: true, mode: 0o700 });
-        const project = await deps.projects.saveProject({
-          name: form.name,
-          roots: [body],
-          primaryRoot: body,
-          reuseExistingRoot: true,
-        });
+        // 按目录复用只接收 roots。取得真实项目 ID 后再命名，中途重试仍使用同一本体区。
+        const project = await deps.projects.saveProject({ roots: [body], reuseExistingRoot: true });
+        if (project.name !== form.name)
+          await deps.projects.saveProject({ id: project.id, name: form.name });
         const workspace = (await deps.projects.prepareSession({ projectId: project.id }))
           .workspacePath;
-        await mkdir(body, { recursive: true, mode: 0o700 });
         await selection(form, brain, base);
         const item: Stored = {
           kind: "zbot-companion-v1",
