@@ -648,9 +648,13 @@ describe("Zbot 随包桌面助理", () => {
     await openInstalledPluginSettingsDetail(pluginId);
     const experimental = await $('input[name="zbotCompanionsEnabled"]');
     await experimental.waitForDisplayed({ timeout: 20000 });
+    // 名册尚在加载时，桌面已显示禁用的开关。此时 WebDriver 点击会返回成功，却没有变更。
+    await experimental.waitForEnabled({ timeout: 20000 });
     expect(await experimental.isSelected()).toBe(false);
     await experimental.click();
-    await $('input[name="zbotCompanionName"]').setValue("资料助手");
+    const companionName = $('input[name="zbotCompanionName"]');
+    await companionName.waitForDisplayed({ timeout: 20000 });
+    await companionName.setValue("资料助手");
     await $('textarea[name="zbotCompanionRole"]').setValue("整理会议资料。");
     await $('button[name="createZbotCompanion"]').click();
     await waitForCreatedCompanion("资料助手");
