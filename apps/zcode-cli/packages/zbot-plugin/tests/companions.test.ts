@@ -22,7 +22,9 @@ async function fixture(){
   const database=join(tmp,"tasks-index.sqlite");
   const repo=new AutomationRepo(database);
   cleanups.push(async()=>{repo.close();await rm(tmp,{recursive:true,force:true});});
-  const projects=[{id:"project",name:"演示项目",hostId:"local",deleted:false,path:project}];
+  const localProject = {id:"project", name:"演示项目", hostId:"local", deleted:false, path:project,
+    roots:[{rootPath:project,position:0,isPrimary:true}]};
+  const projects=[localProject,{...localProject,id:"remote",hostId:"remote"},{...localProject,id:"deleted",deleted:true},{...localProject,id:"empty",roots:[]}];
   const sessions:string[]=[];
   const owner={
     async sendConversationCommandV4({envelope}:{envelope:{payload:{sessionId:string;firstInput?:unknown}}}){
@@ -36,7 +38,7 @@ async function fixture(){
   const tasks={renameTask:vi.fn(async()=>({})),archiveTask:vi.fn(async()=>({})),resumeTask:async()=>({traceId:"trace"}),setAutomationSessionConfig:vi.fn(async()=>[])};
   let granted=true;
   const args={repo,models:{getView:async()=>({providers:[],preferredSelection:{providerId:"local",modelId:"base"}})},
-    projects:{readProjects:async()=>projects,saveProject:async({name,primaryRoot}:{name:string;primaryRoot:string})=>{const p={id:randomUUID(),name,hostId:"local",deleted:false,path:primaryRoot};projects.push(p);return p;},prepareSession:async({projectId}:{projectId:string})=>({workspacePath:projects.find(p=>p.id===projectId)!.path})},
+    projects:{readProjects:async()=>projects,saveProject:async({name,primaryRoot}:{name:string;primaryRoot:string})=>{const p={...localProject,id:randomUUID(),name,path:primaryRoot,roots:[{rootPath:primaryRoot,isPrimary:true,position:0}]};projects.push(p);return p;},prepareSession:async({projectId}:{projectId:string})=>({workspacePath:projects.find(p=>p.id===projectId)!.path})},
     agent:owner,tasks,cipher:{encrypt:(v:string)=>"sealed/"+v,decrypt:(v:string)=>v.slice(7)},dataDirectory:async()=>base,granted:()=>granted,appControl:()=>({sourceServerId:"local"}),budgetFile,cliStorageRoot:tmp};
   const manager=createZbotCompanionManager(args as never);
   const create=(name:string,projectId:string|null=null,bindings:ZbotCompanionForm["bindings"]=[])=>manager.manage({kind:"create",id:randomUUID(),form:{name,projectId,bindings,model:"",mode:"build",role:"负责"+name}});
@@ -115,6 +117,38 @@ it("只读绑定对子路径和别名生效，可写目录沿用模式，有只�
   expect(await check("Edit",{file_path:join(write,"notes")})).toBe("normal");
   expect(await check("Bash",{command:"pwd"})).toBe("ask");
   expect(await check("SendToSession",{sessionId:"sess_any",prompt:"其他项目"})).toBe("deny");
+});
+
+it("同项目助理共享项目记忆，岗位和资料故障只作用于指定会话", async () => {
+  const f = await fixture();
+  await f.manager.manage({ kind: "experiment", enabled: true });
+  const independent = (await f.create("写作")).bots[0]!;
+  const available = (await f.manager.manage()).projects;
+  expect(available.map((p) => p.id)).toEqual(["project"]);
+  for (const id of ["remote", "deleted", "empty", "missing"]) {
+    await expect(f.create("无效项目", id)).rejects.toThrow("本机项目");
+  }
+  const a = (await f.create("资料", "project")).bots.at(-1)!;
+  const b = (await f.create("校对", "project")).bots.at(-1)!;
+  expect(a.session).not.toBe(b.session);
+  expect(a.workspace).toBe(f.project);
+  expect(b.workspace).toBe(f.project);
+  const scope = (sessionId: string) => f.manager.scope({ sessionId, workspacePath: f.project });
+  expect((await scope(a.session))?.instruction).toContain("负责资料");
+  expect((await scope(b.session))?.instruction).toContain("负责校对");
+  expect(await scope("sess_ordinary")).toBeUndefined();
+  const memory = resolveProjectMemoryRoot({ workspacePath: a.workspace, cliStorageRoot: f.tmp });
+  expect(memory).not.toBe(resolveProjectMemoryRoot({ workspacePath: independent.workspace, cliStorageRoot: f.tmp }));
+  await mkdir(memory, { recursive: true });
+  await writeFile(join(memory, "MEMORY.md"), "项目共用的约定");
+  await f.manager.manage({ kind: "remove", id: a.id, revision: a.revision, eraseName: a.name });
+  expect(await readFile(join(memory, "MEMORY.md"), "utf8")).toBe("项目共用的约定");
+  await expect(readFile(join(f.base, "bots", a.id, "workspace", "profile.json"))).rejects.toMatchObject({code:"ENOENT"});
+  expect(await readFile(join(f.base, "bots", b.id, "workspace", "profile.json"), "utf8")).toContain("负责校对");
+  const roster = await f.repo.zbotRoster();
+  roster.edit(b.id, b.revision, b.name, "unreadable");
+  await expect(scope(b.session)).rejects.toThrow();
+  expect(await scope("sess_ordinary")).toBeUndefined();
 });
 
 it("浏览器与 CLI 向本人选定的小 bot 发送，重复提交只接纳一次",async()=>{
