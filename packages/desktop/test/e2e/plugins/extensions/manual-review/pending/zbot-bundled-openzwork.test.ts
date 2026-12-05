@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { AutomationRepo } from "@zcode/services/node";
 import type {
   ExtensionNotificationPayload,
   NotificationsShowResult,
@@ -524,5 +525,34 @@ describe("Zbot 随包桌面助理", () => {
       (p) => p.text.includes("授予会话权限") && !p.text.includes("ZBOT_ASSIGNED"),
       "撤权后隐藏会话和委托",
     );
+    // ZB-18：在隔离数据库准备一个当前到期的计划，派发和跳过仍走真实 scheduler、Main 与 Host。
+    const repo = new AutomationRepo(
+      join(getE2EAppDataPaths().storageRoot, "v2", "tasks-index.sqlite"),
+    );
+    try {
+      const schedule = await repo.create(
+        {
+          workspacePath: join(pluginDataPath(), "workspace"),
+          targetTaskId: original.brainId,
+          title: "撤权后的跟进",
+          prompt: "E2E_ZBOT_REVOKED_SCHEDULE",
+          recurring: false,
+          cronExpr: "* * * * *",
+        },
+        { nextRunAt: Date.now() },
+      );
+      await browser.waitUntil(
+        async () =>
+          (await repo.listRuns(schedule.automationId)).some(
+            (run) => run.dispatchStatus === "skipped" && run.error?.includes("授权"),
+          ),
+        { timeout: 60000, timeoutMsg: "撤权后的定时没有留下跳过记录" },
+      );
+      const [run] = await repo.listRuns(schedule.automationId);
+      expect(run?.sessionId).toBeUndefined();
+      expect((await repo.get(schedule.automationId))?.runCount).toBe(0);
+    } finally {
+      repo.close();
+    }
   });
 });
