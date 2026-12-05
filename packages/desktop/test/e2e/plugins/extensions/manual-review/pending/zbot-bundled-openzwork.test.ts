@@ -49,6 +49,20 @@ import {
 } from "#e2e/helpers/plugin-management-lifecycle";
 
 const pluginId = "zbot@zcode-plugins-official";
+async function waitForCreatedCompanion(name: string) {
+  let message = "";
+  await browser.waitUntil(
+    async () => {
+      const panel = await $("[data-zbot-companions]");
+      const alert = await panel.$('[role="alert"]');
+      message = (await alert.isExisting()) ? await alert.getText() : "";
+      const names = await panel.$$("strong").map((label) => label.getText());
+      return Boolean(message) || names.includes(name);
+    },
+    { timeout: 30000, timeoutMsg: "等待桌面名册显示 " + name },
+  );
+  if (message) throw new Error("创建 " + name + " 时 Host 返回 " + message);
+}
 const viewId = pluginId + "/home";
 
 async function zbotCli(...args: string[]) {
@@ -580,18 +594,14 @@ describe("Zbot 随包桌面助理", () => {
     await $('input[name="zbotCompanionName"]').setValue("资料助手");
     await $('textarea[name="zbotCompanionRole"]').setValue("整理会议资料。");
     await $('button[name="createZbotCompanion"]').click();
-    await browser.waitUntil(async () =>
-      (await $("[data-zbot-companions]").getText()).includes("资料助手"),
-    );
+    await waitForCreatedCompanion("资料助手");
     const projectChoice = await $('select[name="zbotCompanionProject"]');
     await projectChoice.selectByAttribute("value", projectId);
     expect(await $("[data-zbot-companions]").getText()).toContain("共用项目记忆");
     await $('input[name="zbotCompanionName"]').setValue("项目搭档");
     await $('textarea[name="zbotCompanionRole"]').setValue("整理本项目的约定。");
     await $('button[name="createZbotCompanion"]').click();
-    await browser.waitUntil(async () =>
-      (await $("[data-zbot-companions]").getText()).includes("项目搭档"),
-    );
+    await waitForCreatedCompanion("项目搭档");
     const companionRepo = new AutomationRepo(
       join(getE2EAppDataPaths().storageRoot, "v2", "tasks-index.sqlite"),
     );
