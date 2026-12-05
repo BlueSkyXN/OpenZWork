@@ -514,6 +514,7 @@ entries:
       - packages/desktop/test/e2e/fixtures/upstream/plugin-management/zbot-bundled-openzwork.json
       - packages/desktop/test/e2e/fixtures/cases/plugins/zbot-bundled-openzwork.json
     hooks:
+      - packages/desktop/test/e2e/helpers/upstream-replay-server.ts
       - apps/zcode-cli/packages/bootstrap/src/zcode-protocol/server-operations.ts
       - apps/zcode-cli/packages/bootstrap/src/zcode-protocol/server.ts
       - apps/zcode-cli/packages/core/src/runtime/methods/streaming-tool-coordinator.ts
@@ -632,6 +633,7 @@ entries:
       - scripts/build-desktop-agent-cli.mjs
       - scripts/verify-desktop-package.mjs
     tests:
+      - packages/desktop/test/upstreamReplayServer.test.ts
       - apps/zcode-cli/packages/zbot-plugin/tests/operations.test.ts
       - apps/zcode-cli/packages/zbot-plugin/tests/assistant.test.ts
       - apps/zcode-cli/packages/zbot-plugin/tests/mirror-route.test.ts

@@ -41,6 +41,7 @@ describe("Upstream replay server", () => {
                 input: {
                   session: "{{appControlResult:toolu_sct04_create.session}}",
                   sessionId: "{{appControlResult:toolu_sct04_create.session.sessionId}}",
+                  listedSessionId: "{{appControlResult:toolu_sct15_zbot_companions.sessions.0.session.sessionId}}",
                   operation: "{{appControlResult:toolu_sct04_create.operation}}",
                   commandId: "{{appControlResult:toolu_sct04_create.operation.commandId}}",
                   atMessage: "{{appControlResult:toolu_sct04_page.messages.firstAssistant.id}}",
@@ -66,6 +67,11 @@ describe("Upstream replay server", () => {
     };
     const operation = { session, commandId: "real-command" };
     const blocks = [
+      {
+        type: "tool_result",
+        tool_use_id: "toolu_sct15_zbot_companions",
+        content: JSON.stringify({ sessions: [{ session: { ...session, sessionId: "companion" } }] }),
+      },
       {
         type: "tool_result",
         tool_use_id: "toolu_sct04_create",
@@ -109,6 +115,7 @@ describe("Upstream replay server", () => {
     expect(JSON.parse(JSON.parse(inputEvent!.slice("data: ".length)).delta.partial_json)).toEqual({
       session,
       sessionId: "created",
+      listedSessionId: "companion",
       operation,
       commandId: "real-command",
       atMessage: "assistant",
