@@ -53,8 +53,8 @@ async function waitForCreatedCompanion(name: string) {
   await browser.waitUntil(
     async () => {
       const panel = await $("[data-zbot-companions]");
-      const alert = await panel.$('[role="alert"]');
-      message = (await alert.isExisting()) ? await alert.getText() : "";
+      const status = await panel.$('[role="status"]');
+      message = (await status.isExisting()) ? await status.getText() : "";
       const names = await panel.$$("strong").map((label) => label.getText());
       return Boolean(message) || names.includes(name);
     },

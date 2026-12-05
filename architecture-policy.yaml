@@ -282,6 +282,7 @@ modules:
       - packages/services/src/session/tasksDatabase/prepared.ts
       - packages/services/src/project-storage/index.ts
       - packages/services/src/project-storage/contract.ts
+      - packages/services/src/project-storage/zbot-roster-openzwork.ts
       - packages/services/src/project-storage/startup.ts
       - packages/services/src/project-storage/startup-entry.ts
     layers:
