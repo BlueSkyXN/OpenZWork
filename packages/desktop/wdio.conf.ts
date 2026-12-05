@@ -3086,6 +3086,11 @@ function resolveMochaTimeout(specs: string[]): number {
       120000,
       ...[
         {
+          // OpenZWork(OZ-F015)：桌面回放含冷启动和 60 秒汇报窗口，WDIO 须在进入 Mocha 用例前取得预算。
+          matched: specs.some((spec) => spec.endsWith("zbot-bundled-openzwork.test.ts")),
+          ms: 8 * 60_000,
+        },
+        {
           // 独立 SSH 用例要等真实首装；WDIO 外层不能先于用例声明的预算截断。
           matched: specs.some((spec) => spec.endsWith("settings-ui-polish-ssh.test.ts")),
           ms: 10 * 60_000,

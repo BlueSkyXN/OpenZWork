@@ -34,7 +34,7 @@ export type MainToSchedulerMessage =
       taskId?: string;
       sessionId?: string;
       error?: string;
-      failureKind?: "transient" | "permanent";
+      failureKind?: "transient" | "permanent" | "skipped";
     }
   | {
       // main 在退出前通知 scheduler 优雅收尾（释放认领、关库）。

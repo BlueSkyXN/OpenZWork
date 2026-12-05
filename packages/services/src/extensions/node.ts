@@ -1,4 +1,5 @@
 // Window Host 侧实现入口，由 @zcode/services/node 转出。
+export { authorizeZbotSchedule, ZbotScheduleSkipped } from "./zbot-schedule-openzwork.js"; // OpenZWork(OZ-F015)
 export {
   createWindowHostExtensions,
   type WindowHostExtensions,
