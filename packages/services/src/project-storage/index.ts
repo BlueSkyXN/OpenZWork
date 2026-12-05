@@ -1,6 +1,4 @@
 import type { DatabaseSync } from "node:sqlite";
-// OpenZWork(OZ-F015)：名册依赖 Node，只从 Host 入口导出。移动端也会加载项目契约。
-export { zbotRosterRecords } from "./zbot-roster-openzwork.js";
 import { ProjectRepository } from "#src/project-storage/project-repository.js";
 import { sqliteMigrations } from "@zcode/shared/sqlite-migrations";
 import type { ProjectStorageContract } from "#src/project-storage/contract.js";

@@ -263,12 +263,13 @@ export function createZbotCompanionManager(deps: {
           ));
         } else {
           await mkdir(body, { recursive: true, mode: 0o700 });
+          // 先按目录复用，再按项目 ID 命名；重试将返回同一本体区项目。
           const project = await deps.projects.saveProject({
-            name: form.name,
             roots: [body],
-            primaryRoot: body,
             reuseExistingRoot: true,
           });
+          if (project.name !== form.name)
+            await deps.projects.saveProject({ id: project.id, name: form.name });
           projectId = project.id;
           ({ workspacePath: workspace } = await deps.projects.prepareSession({ projectId }));
         }
