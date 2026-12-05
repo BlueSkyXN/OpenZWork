@@ -1,5 +1,5 @@
 import { z } from "zod";
-import {zbotRosterRecords} from "#src/project-storage/contract.js"; // OpenZWork(OZ-F015)
+import {zbotRosterRecords} from "#src/project-storage/index.js"; // OpenZWork(OZ-F015)
 import {
   isTasksStorageMigrated,
   isTasksStoragePrepared,
