@@ -84,6 +84,7 @@ export async function executeTools(
     pluginDiscoveryUi: options?.pluginDiscoveryUi,
     automationTurn: options?.automationTurn,
     automationId: options?.automationId,
+    automationRunId:options?.automationRunId, // OpenZWork(OZ-F015)
 
     signal: options?.signal,
     traceContext,

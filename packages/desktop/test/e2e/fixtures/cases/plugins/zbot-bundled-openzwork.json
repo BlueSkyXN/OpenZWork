@@ -188,6 +188,34 @@
       "source": "synthetic",
       "timingPolicy": "fast-text",
       "syntheticReason": "回放模型选择定时工具，实际创建、到期、审批与额度结算由桌面执行。"
+    },
+    {
+      "id": "zbot-companion-list",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "模型选择会话工具和答复，归属、工作要求、审批与回执由真实桌面和 CLI 处理。"
+    },
+    {
+      "id": "zbot-companion-send",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "模型选择会话工具和答复，归属、工作要求、审批与回执由真实桌面和 CLI 处理。"
+    },
+    {
+      "id": "zbot-companion-delivery",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "模型选择会话工具和答复，归属、工作要求、审批与回执由真实桌面和 CLI 处理。"
+    },
+    {
+      "id": "zbot-companion-receipt",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "模型选择会话工具和答复，归属、工作要求、审批与回执由真实桌面和 CLI 处理。"
     }
   ]
 }

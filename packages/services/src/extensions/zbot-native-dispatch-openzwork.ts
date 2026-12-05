@@ -23,6 +23,7 @@ export function createNativeZbotDispatch(deps: {
   dataDirectory(): Promise<string | undefined>;
   granted(): boolean;
   sourceServerId(): string | undefined;
+  handoff?(source: string, target: string): Promise<string | null>;
 }) {
   const file = zbotDispatchPolicyFile(deps.file, deps.cipher);
   const authority = createZbotDispatchAuthority();
@@ -110,7 +111,21 @@ export function createNativeZbotDispatch(deps: {
     if (JSON.parse(state).brainId !== binding.callerSessionId) return null;
     binding.assertCurrent();
     if (!deps.granted()) return null;
-    authority.load(policy);
+    const handoff =
+      job.action === "sendToSession"
+        ? await deps.handoff?.(binding.callerSessionId, job.target)
+        : null;
+    binding.assertCurrent();
+    if (!deps.granted()) return null;
+    authority.load(
+      handoff
+        ? {
+            source: { sessionId: binding.callerSessionId, workspacePath: binding.workspacePath },
+            revision: handoff,
+            jobs: [{ action: job.action, target: job.target }],
+          }
+        : policy,
+    );
     return authority.issue(
       {
         sessionId: binding.callerSessionId,

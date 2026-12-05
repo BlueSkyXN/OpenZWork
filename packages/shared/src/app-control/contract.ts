@@ -24,6 +24,7 @@ import {
   sessionControlErrorCodeSchema,
 } from "@zcode/session-control/contracts";
 
+export * from "./zbot-companion-openzwork.js";
 export * from "./zbot-dispatch-openzwork.js"; // OpenZWork(OZ-F015)
 import { zbotDispatchPermitSchema } from "./zbot-dispatch-openzwork.js";
 
@@ -47,6 +48,7 @@ function method<K extends string, I extends z.ZodType, O extends z.ZodType>(
       ...bindingFields,
       turnId: z.string().trim().min(1).max(4096).optional(),
       input,
+      ...(name === "sendToSession" && {automationRunId:z.string().min(1).max(4096).optional()}), // OpenZWork(OZ-F015)
       ...((name === "createSession" || name === "sendToSession") && { dispatchPermit: zbotDispatchPermitSchema.optional() }), // OpenZWork(OZ-F015)
     }),
     result: z.discriminatedUnion("ok", [z.strictObject({ ok: z.literal(true), result }), failure]),

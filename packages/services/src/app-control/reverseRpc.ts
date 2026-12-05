@@ -178,6 +178,7 @@ export function createAppControlReverseRpc(options: {
           binding.assertCurrent();
           if (controller.signal.aborted)
             throw new SessionControlError("cancelled", "App control call cancelled");
+          binding.automationRunId=typeof parsed.data.automationRunId === "string" ? parsed.data.automationRunId : undefined; // OpenZWork(OZ-F015)
           if (parsed.data.dispatchPermit) { // OpenZWork(OZ-F015)：只有携带原生许可的调用需要再次按同一正文、目标和连接验权。
             const raw = parsed.data.input as Record<string, unknown>;
             const { requestId: _requestId, ...toolInput } = raw;

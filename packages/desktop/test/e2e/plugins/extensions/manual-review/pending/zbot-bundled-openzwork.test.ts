@@ -554,6 +554,16 @@ describe("Zbot 随包桌面助理", () => {
     expect(Number.isFinite(used)).toBe(true);
     await openPluginManagementSettings();
     await openInstalledPluginSettingsDetail(pluginId);
+    const experimental = await $('input[name="zbotCompanionsEnabled"]');
+    await experimental.waitForDisplayed({ timeout: 20000 });
+    expect(await experimental.isSelected()).toBe(false);
+    await experimental.click();
+    await $('input[name="zbotCompanionName"]').setValue("资料助手");
+    await $('textarea[name="zbotCompanionRole"]').setValue("整理会议资料。");
+    await $('button[name="createZbotCompanion"]').click();
+    await browser.waitUntil(async () =>
+      (await $("[data-zbot-companions]").getText()).includes("资料助手"),
+    );
     const daily = await $('input[name="daily"]');
     await daily.waitForDisplayed({ timeout: 20000 });
     await daily.setValue(String(used + 1));
@@ -615,6 +625,13 @@ describe("Zbot 随包桌面助理", () => {
       scheduledRepo.close();
     }
 
+    // 已达自动额度时，本人转交名册内的会话仍走真实 CLI 工具，目标结果进入委托。
+    await send(sandbox, "E2E_ZBOT_USE_COMPANION");
+    await waitForViewPage(
+      viewId,
+      (p) => p.text.includes("E2E_COMPANION_RETURNED") && p.text.includes("E2E_COMPANION_DELIVERY"),
+      "核心转交小 bot 并带回交付",
+    );
     await openPluginManagementSettings();
     await openInstalledPluginSettingsDetail(pluginId);
     await clickPluginControl(TID_EXTENSION_PERMISSIONS_REVOKE, { pluginId });

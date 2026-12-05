@@ -3,6 +3,7 @@ import type {
   ProjectTaskRef,
 } from "#src/project-storage/repository-contract.js";
 export * from "#src/project-storage/repository-contract.js";
+export {zbotRosterRecords,type CompanionRow} from "./zbot-roster-openzwork.js"; // OpenZWork(OZ-F015)
 import type { DatabaseSync } from "node:sqlite";
 import type { AppSettings } from "@zcode/shared";
 import type { MigrationResult } from "@zcode/shared/sqlite-migrations";

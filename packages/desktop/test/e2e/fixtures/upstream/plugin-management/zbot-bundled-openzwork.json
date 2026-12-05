@@ -254,7 +254,12 @@
         "lastUserMessageIncludes": ["E2E_ZBOT_INDEPENDENT"],
         "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
       },
-      "response": { "statusCode": 200, "text": { "text": "ZBOT_INDEPENDENT_ACCEPTED" } },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "ZBOT_INDEPENDENT_ACCEPTED"
+        }
+      },
       "maxMatches": 1
     },
     {
@@ -689,6 +694,113 @@
         "statusCode": 200,
         "text": {
           "text": "ZBOT_TIMED_SUMMARY 已核对原会话中的委托。"
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-companion-list",
+      "description": "companion-list",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型选择会话工具和答复，归属、工作要求、审批与回执由真实桌面和 CLI 处理。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "lastUserMessageIncludes": ["E2E_ZBOT_USE_COMPANION"],
+        "bodyIncludes": ["资料助手", "整理会议资料。"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "ListSessions",
+          "id": "toolu_zbot_companions",
+          "input": {
+            "query": "资料助手"
+          }
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-companion-send",
+      "description": "companion-send",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型选择会话工具和答复，归属、工作要求、审批与回执由真实桌面和 CLI 处理。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "bodyIncludes": ["E2E_ZBOT_USE_COMPANION", "toolu_zbot_companions"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "SendToSession",
+          "id": "toolu_zbot_handoff",
+          "input": {
+            "sessionId": "{{appControlResult:toolu_zbot_companions.sessions.0.session.sessionId}}",
+            "prompt": "E2E_COMPANION_JOB"
+          }
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-companion-delivery",
+      "description": "companion-delivery",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型选择会话工具和答复，归属、工作要求、审批与回执由真实桌面和 CLI 处理。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": [
+          "Generate a concise title",
+          "CRITICAL: Respond with TEXT ONLY",
+          "E2E_ZBOT_PERSONAL_MEMORY"
+        ],
+        "lastUserMessageIncludes": ["E2E_COMPANION_JOB"],
+        "bodyIncludes": ["整理会议资料。"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "E2E_COMPANION_DELIVERY 资料已整理。"
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-companion-receipt",
+      "description": "companion-receipt",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "模型选择会话工具和答复，归属、工作要求、审批与回执由真实桌面和 CLI 处理。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "bodyIncludes": ["E2E_ZBOT_USE_COMPANION", "toolu_zbot_handoff"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "E2E_COMPANION_RETURNED 已取得转交回执。"
         }
       },
       "maxMatches": 1

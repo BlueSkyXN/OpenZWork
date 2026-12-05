@@ -2,6 +2,7 @@ import { conversationMetricsSchema } from "../conversation-metrics/contract.js";
 import { systemPromptSettingsSchema } from "../system-prompt/contract.js";
 import { zcodeProtocolTraceSchema } from "./trace.js";
 export * from "../app-control/contract.js";
+import { zbotRuntimeScopeSchema } from "../app-control/contract.js"; // OpenZWork(OZ-F015)
 import { appControlProtocol, appControlCancelMethod } from "../app-control/contract.js";
 // Bot 反向回复的名字解析/待澄清结果与 App、CLI 使用同一严格 schema。
 export { channelReplyRequestSchema, channelReplyResultSchema } from "../channel-mention.js";
@@ -161,6 +162,7 @@ export const zcodeRuntimeCapabilitiesSchema = z.object({
    * （apps/zcode-cli/docs/design/v2/conversation-input-source.md §7）。
    */
   extensionInputSource: z.boolean().optional(),
+  zbotCompanionScope:z.boolean().optional(), // OpenZWork(OZ-F015)
   /**
    * CLI 认识对话引用上的 comment / agent 字段（选区批注）。旧 CLI 的 quote schema 非 strict，
    * 会静默剥掉这两个字段：用户看到批注而模型收不到，所以 App 据此决定是否提供“批注”入口。
@@ -2171,6 +2173,7 @@ export const zcodeSessionRuntimePreferencesResultSchema = z
     subagentRuntimeConfigEnabled: z.boolean().optional(),
     // 旧 Host 缺席即不注册 App 控制工具；只由 Host 装配能力声明。
     appControlEnabled: z.boolean().optional(),
+    zbotScope: zbotRuntimeScopeSchema.optional(), // OpenZWork(OZ-F015)
     memoryEnabled: z.boolean().default(false),
     systemPromptSettings: systemPromptSettingsSchema.optional(),
     askUserQuestionAutoResolutionEnabled: z.boolean().default(true),

@@ -95,6 +95,7 @@ import type { IProjectService } from "#src/project/contract.js";
 // - 能力网关：extension-window 频道的唯一服务端；后端是 Renderer 报告、两个数据泵与视图中转。
 
 export interface WindowHostExtensionsDeps {
+  zbotProjection?: import("./zbot-automation-manager-openzwork.js").ZbotProjection; // OpenZWork(OZ-F015)
   /** 读插件清单（静态表、settings.*）；settings.update 经 configurePlugin 写 user 层（§18.1 H1）。 */
   pluginManagement: Pick<IPluginManagementService, "listPlugins" | "configurePlugin">;
   /**

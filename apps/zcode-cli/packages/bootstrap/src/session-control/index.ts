@@ -59,6 +59,7 @@ export function createAppSessionControlBinding(
       callId: trusted.toolCallId,
       ...(trusted.turnId ? { turnId: trusted.turnId } : {}),
       input,
+      ...(action === "sendToSession" && trusted.automationRunId ? {automationRunId:trusted.automationRunId} : {}), // OpenZWork(OZ-F015)
       ...(trusted.dispatchPermit ? { dispatchPermit: trusted.dispatchPermit } : {}), // OpenZWork(OZ-F015)
     });
     const trace: ZCodeProtocolTrace | undefined = trusted.traceId

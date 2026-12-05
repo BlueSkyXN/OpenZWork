@@ -207,6 +207,8 @@
     <main id="main" hidden class="stack">
       <section id="chat" aria-label="Conversation"></section>
       <section id="attention" aria-live="polite"></section>
+      <div id="companionAttention" class="stack" hidden></div>
+      <details id="companions" hidden><summary id="companionTitle"></summary><div id="companionList" class="stack"></div><form id="companionForm" class="stack" hidden><strong id="companionName"></strong><div id="companionMessages" class="stack"></div><label for="companionText" id="companionLabel"></label><textarea id="companionText" maxlength="16000" required></textarea><button id="companionSubmit" type="submit"></button></form></details>
       <section id="reportDecisions" class="stack" hidden></section>
       <form id="composer" aria-labelledby="askLabel">
         <div class="actions" id="revisionBox" hidden>
@@ -619,6 +621,15 @@
           target.focus();
           target.scrollIntoView({ block: "nearest" });
         }
+        const peers=s.companions??{bots:[],runs:[]};
+        $("companions").hidden=!s.granted || (!peers.bots.length && !peers.runs.length);
+        $("companionTitle").textContent=lang===zh?"小 bot":"Companion bots";
+        const openBot=(id)=>call("open",{sessionId:id});
+        if(selectedCompanion && !peers.bots.some(b=>b.id===selectedCompanion)){selectedCompanion=null;$("companionForm").hidden=true;$("companionMessages").replaceChildren();}
+        $("companionList").replaceChildren(...peers.bots.map(b=>button(b.name,()=>document.body.classList.contains("standalone")?openCompanion(b.id):openBot(b.session))),
+          ...peers.runs.map(r=>button(r.name+" · "+(lang[r.status]??r.status)+" · "+new Date(r.at).toLocaleString(),()=>openBot(r.session))));
+        $("companionAttention").replaceChildren(...peers.bots.filter(b=>b.waiting && !s.items.some(i=>i.sessionId===b.session && i.status==="needs_attention")).map(b=>button(lang.needs_attention+" · "+b.name,()=>openBot(b.session))));
+        $("companionAttention").hidden=!$("companionAttention").childElementCount;
         const questions = JSON.stringify(s.interactions);
         if (questions !== keyQuestions) {
           keyQuestions = questions;
@@ -762,6 +773,40 @@
           ),
         );
       };
+      let selectedCompanion=null, companionSeq=0;
+      async function openCompanion(id) {
+        if(selectedCompanion!==id){if(selectedCompanion)sessionStorage.setItem("zbot.draft."+selectedCompanion,$("companionText").value);$("companionText").value=sessionStorage.getItem("zbot.draft."+id)??"";}
+        selectedCompanion=id;
+        const seq=++companionSeq;
+        const result=await call("companionChat",{bot:id});
+        if(seq!==companionSeq || selectedCompanion!==id || !snapshot?.granted)return;
+        $("companionForm").hidden=false;
+        $("companionName").textContent=result.bot.name;
+        $("companionLabel").textContent=lang===zh?"发给 "+result.bot.name:"Message "+result.bot.name;
+        $("companionSubmit").textContent=lang.send;
+        $("companionMessages").replaceChildren(...result.messages.map(m=>node("p",m.text,m.role==="user"?"message mine":"message")));
+        const pending=sessionStorage.getItem("zbot.companion."+id);
+        if(pending && !$("companionText").value)$("companionText").value=JSON.parse(pending).text;
+      }
+      $("companionForm").onsubmit=(event)=>{
+        event.preventDefault();
+        const bot=selectedCompanion,text=$("companionText").value.trim();
+        if(!bot || !text || $("companionSubmit").disabled)return;
+        const key="zbot.companion."+bot,raw=sessionStorage.getItem(key), prior=raw?JSON.parse(raw):null;
+        if(prior && prior.text!==text){$("err").textContent=lang.sendPending;return;}
+        const input=prior??{bot,text,requestId:newRequestId()};
+        sessionStorage.setItem(key,JSON.stringify(input));$("companionSubmit").disabled=true;
+        void action(async()=>{try{
+          const receipt=await call("companionSend",input);
+          if(receipt.requestId!==input.requestId || typeof receipt.accepted!=="boolean")throw Error(lang.sendPending);
+          sessionStorage.removeItem(key);
+          if(receipt.accepted)sessionStorage.removeItem("zbot.draft."+bot);
+          if(!receipt.accepted)throw Error(receipt.reason??lang.rejected);
+          if(selectedCompanion===bot){$("companionText").value="";await openCompanion(bot);}
+        }finally{$("companionSubmit").disabled=false;}});
+      };
+      const companionPoll=setInterval(()=>{if(selectedCompanion && !document.hidden && $("companions").open)void openCompanion(selectedCompanion).catch(e=>{$("err").textContent=e.message;});},4000);
+      window.addEventListener("pagehide",()=>clearInterval(companionPoll),{once:true});
       let overviewRequest = 0;
       async function readScheduleOverview() {
         if (!$("scheduled").open || !snapshot?.granted) return;

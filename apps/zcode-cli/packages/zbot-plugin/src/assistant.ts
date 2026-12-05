@@ -1,3 +1,4 @@
+import {followCompanions} from "./companion-activity.js";
 import { watch, type FSWatcher } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { assistantPresence, submitAssistantInput } from "./assistant-session.js";
@@ -65,6 +66,7 @@ export class Assistant {
   private models: ExtensionModel[] = [];
   private interactions: SessionInteractionsEvent["interactions"] = [];
   private tracker?: OperationTracker;
+  private companions?: ReturnType<typeof followCompanions>;
   private brainWatched: string | null = null;
   private unconfirmedBrain: string | null = null;
   private scanHistory?: (event?: RowsRevision) => void;
@@ -203,7 +205,9 @@ export class Assistant {
           notify: (item) => this.notify(item),
           error: this.problem,
         });
+        this.companions=followCompanions(this.ctx,this.state,{changed:this.changed,save:()=>this.save(),automatic:()=>this.automatic,report:()=>this.tracker?.scheduleReport(),locale:()=>this.locale,error:this.problem});
         this.listSubscription = this.ctx.sessions.onDidChangeList((event) => {
+          this.companions?.changed();
           this.tracker?.refresh();
           const brain = this.state.brainId;
           if (
@@ -294,6 +298,8 @@ export class Assistant {
     for (const sub of this.brainSubscriptions.splice(0)) sub.dispose();
   }
   private detach() {
+    this.companions?.dispose();
+    this.companions=undefined;
     this.listSubscription?.dispose();
     this.listSubscription = undefined;
     this.pairWatcher?.close();
@@ -741,6 +747,7 @@ export class Assistant {
               : [],
           )
         : [],
+      companions:this.granted?this.companions?.snapshot():undefined,
       items: this.granted
         ? (this.tracker?.recentItems(anchor) ?? []).map((i) => ({
             key: i.key,

@@ -271,7 +271,7 @@ export { createDeviceSyncStateService, createUserConfigSyncService } from "./dat
 export { createHostProviderProvisioningStatus } from "./provider-provisioning-status/node.js";
 import { ExtensionError } from "@zcode/shared/extension-host";
 import { authorizeZbotSchedule, normalizeZbotSchedule, ZbotRunBudget } from "./extensions/node.js";
-export { createWindowHostExtensions, createNativeZbotDispatch, type WindowHostExtensions, authorizeZbotSchedule, ZbotScheduleSkipped } from "./extensions/node.js"; // OpenZWork(OZ-F015)
+export { createWindowHostExtensions, createNativeZbotDispatch, createZbotCompanionManager, type WindowHostExtensions, authorizeZbotSchedule, ZbotScheduleSkipped } from "./extensions/node.js"; // OpenZWork(OZ-F015)
 export { createMcpSyncService } from "./mcp-sync/mcpSyncService.js";
 export { createPluginSyncService } from "./plugin-sync/pluginSyncService.js";
 export { createPluginsService } from "./plugins/pluginsService.js";
@@ -637,6 +637,8 @@ export function createLocalServices(options: {
   /** Desktop Host 私有通知；只在 Source 成功持久化后请求 Main 调度远端镜像。 */
   onProviderProvisioningSourceChanged?: (trigger: ProviderProvisioningSourceTrigger) => void;
   serviceAuthorityMode?: ServiceAuthorityMode;
+  readZbotScope?: NonNullable<Parameters<typeof createZCodeAgentService>[0]>["readZbotScope"]; // OpenZWork(OZ-F015)
+  reserveZbotHandoff?: import("#src/app-control/contract.js").AppControlServiceDependencies["reserveHandoff"];
   nativeDispatchPermit?: import("#src/app-control/contract.js").NativeDispatchPermit;
   hasZbotSessionGrant?: () => boolean; // OpenZWork(OZ-F015)
   onZbotRecoveryReady?: (recover: () => void) => void;
@@ -994,7 +996,8 @@ export function createLocalServices(options: {
   const zcodeAgentService = createZCodeAgentService({
     ...(options?.serviceAuthorityMode === "desktop-local" ? {adjustZbotSchedule: async (target, input) => {
       const defaults = zbotRunPaths();
-      const owned = await authorizeZbotSchedule(target, defaults, () => zcodeAgentService.listPlugins({workspacePath:target.workspacePath,configScope:"user"}));
+      const scope = target.targetTaskId ? await options?.readZbotScope?.({workspacePath:target.workspacePath,sessionId:target.targetTaskId}) : undefined;
+      const owned = await authorizeZbotSchedule(target, defaults, () => zcodeAgentService.listPlugins({workspacePath:target.workspacePath,configScope:"user"}),undefined,scope?.kind==="companion"?scope:undefined);
       if (!owned) return input;
       const budget = new ZbotRunBudget(defaults.budget);
       return normalizeZbotSchedule(input, (await budget.snapshot()).minutes);
@@ -1024,6 +1027,7 @@ export function createLocalServices(options: {
         },
         operation,
       ),
+    readZbotScope:options?.readZbotScope, // OpenZWork(OZ-F015)
     resolveAppControlService: () => appControlService,
     appControlSourceServerId: options?.projectStorageHostId ?? "local",
     useSharedTaskRuntime: async (target) => {
@@ -1316,6 +1320,7 @@ export function createLocalServices(options: {
     settingService,
   });
   appControlService = createAppControlService({
+    reserveHandoff:options?.reserveZbotHandoff,
     nativeDispatchPermit: options?.nativeDispatchPermit, // OpenZWork(OZ-F015)
     ...(options?.serviceAuthorityMode === "desktop-local" ? {reserveReport: async (session, commandId) => {
       const owned = await authorizeZbotSchedule({workspacePath:session.workspacePath,targetTaskId:session.sessionId}, zbotRunPaths(), () => zcodeAgentService.listPlugins({workspacePath:session.workspacePath,configScope:"user"}));

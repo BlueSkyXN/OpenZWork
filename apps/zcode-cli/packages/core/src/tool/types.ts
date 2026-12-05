@@ -189,6 +189,7 @@ export interface ToolExecutionContext {
   automationTurn?: boolean;
   /** Host 准入注入的本轮 automationId；CronPauseSelf 唯一的暂停目标，不来自模型输入。 */
   automationId?: string;
+  automationRunId?: string; // OpenZWork(OZ-F015)
 
   traceContext?: TraceContext;
   traceId: TraceId;

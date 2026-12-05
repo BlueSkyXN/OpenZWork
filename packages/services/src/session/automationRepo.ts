@@ -1,4 +1,5 @@
 import { z } from "zod";
+import {zbotRosterRecords} from "#src/project-storage/contract.js"; // OpenZWork(OZ-F015)
 import {
   isTasksStorageMigrated,
   isTasksStoragePrepared,
@@ -319,6 +320,8 @@ export class AutomationRepo {
     if (!isTasksStorageMigrated(path, this.db))
       this.migrationBackupSkipped = (await runTasksDatabaseMigrations(this.db, path)).backupSkipped;
   }
+
+  async zbotRoster() { await this.ensureReady(); return zbotRosterRecords(this.getDatabase()); } // OpenZWork(OZ-F015)
 
   private getDatabase(): DatabaseSyncInstance {
     if (!this.db) {

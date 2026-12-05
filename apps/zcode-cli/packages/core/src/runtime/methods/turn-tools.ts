@@ -170,6 +170,7 @@ export async function executeToolCallsForModelStep(
       pluginDiscoveryUi: state.pluginDiscoveryUi,
       automationTurn: isAutomationMutationRestrictedTurn(state),
       automationId: state.automationId,
+      automationRunId:state.automationId ? state.inputId : undefined, // OpenZWork(OZ-F015)
 
       signal: state.turnAbortSignal,
       traceContext: options.modelTraceContext,

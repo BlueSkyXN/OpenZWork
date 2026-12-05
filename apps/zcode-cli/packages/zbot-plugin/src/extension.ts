@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import type { ExtensionContext, ViewInstance, ViewTool } from "@zcode-dev/plugin-api";
+import { companionChats } from "./companion-chat.js";
 import { Assistant } from "./assistant.js";
 import { startLocalChannel } from "./local-channel.js";
 import { record } from "./operations.js";
@@ -13,8 +14,12 @@ function stringArg(input: unknown, name: string): string {
 function optionalString(input: unknown, name: string) {
   return record(input) && input[name] !== undefined ? stringArg(input, name) : undefined;
 }
-function methodsFor(assistant: Assistant): Record<string, Method> {
+function methodsFor(assistant: Assistant, ctx:ExtensionContext): Record<string, Method> {
+  const peers=companionChats(ctx);
   return {
+    bots:{description:"List active companions",run:peers.list},
+    companionChat:{description:"Read a companion conversation",run:input=>peers.read(stringArg(input,"bot"))},
+    companionSend:{description:"Send a user message to a companion",run:input=>peers.send(stringArg(input,"bot"),stringArg(input,"text"),stringArg(input,"requestId"))},
     automationOverview: {description:"Read schedules and today’s automatic turn count",run:()=>assistant.automationOverview()},
     snapshot: { description: "Read the assistant view", run: () => assistant.snapshot() },
     resolveReport: {
@@ -154,7 +159,7 @@ export async function activate(ctx: ExtensionContext) {
     { assistant: new Assistant(ctx, state, () => runtime.channel?.changed()) };
   current = runtime;
   const { assistant } = runtime,
-    methods = methodsFor(assistant);
+    methods = methodsFor(assistant,ctx);
   const tools: Record<string, ViewTool> = Object.fromEntries(
     Object.entries(methods).map(([name, method]) => [
       name,
