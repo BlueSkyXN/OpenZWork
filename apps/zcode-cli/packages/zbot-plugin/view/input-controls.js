@@ -30,6 +30,7 @@ function pendingInputs() {
   ];
 }
 function updateSend() {
+  $("draftMemoryQuery").disabled = busy || Boolean($("prompt").value) || Boolean(revision);
   const saved = [...localInputs.values()].some(
     (i) => i.text === $("prompt").value && i.revisionOf === revision?.key,
   );

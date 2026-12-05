@@ -8,20 +8,43 @@ import { Button } from "@/components/ui/button.js";
 import { useOptionalBaseWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
 import { useExtensionGrantState } from "@/extension-slots/adapters/useExtensionGrants.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
+import { setPendingSettingsSection } from "@/lib/settingsNavigation.js";
+import { useTabStore } from "@/store/TabStoreProvider.js";
 
 export function ZbotPanelControls() {
   const { locale } = useZCodeIntl();
   const grant = useExtensionGrantState("zbot@zcode-plugins-official");
   const [open, setOpen] = useState(false);
+  const openSettingsTab = useTabStore((state) => state.openSettingsTab);
+  const zh = locale.startsWith("zh");
   if (grant?.status !== "granted") return null;
   return (
-    <details
-      className="max-h-[65%] overflow-y-auto px-3 py-1"
-      onToggle={(e) => setOpen(e.currentTarget.open)}
-    >
-      <summary>{locale.startsWith("zh") ? "管理小 bot" : "Manage companion bots"}</summary>
+    <div className="max-h-[65%] overflow-y-auto px-3 py-1">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          size="sm"
+          type="button"
+          variant="ghost"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          {zh ? "管理小 bot" : "Manage companion bots"}
+        </Button>
+        <Button
+          size="sm"
+          type="button"
+          variant="ghost"
+          name="zbotWorkspaceMemory"
+          onClick={() => {
+            setPendingSettingsSection("memory");
+            openSettingsTab();
+          }}
+        >
+          {zh ? "查看工作区记忆" : "View workspace memory"}
+        </Button>
+      </div>
       {open && <ZbotCompanionSettings />}
-    </details>
+    </div>
   );
 }
 const empty: ZbotCompanionForm = {
