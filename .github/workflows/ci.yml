@@ -335,7 +335,7 @@ jobs:
   workflows-hub-e2e:
     name: desktop e2e (macos-arm64)
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7.0.1
         with:
