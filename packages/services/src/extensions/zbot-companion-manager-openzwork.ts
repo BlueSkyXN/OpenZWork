@@ -461,8 +461,7 @@ export function createZbotCompanionManager(deps: {
           t.liveStatus === "waiting",
       ),
     }));
-    const runs = records
-      .recentRuns()
+    const runs = (records.enabled() ? records.recentRuns() : [])
       .filter(
         (r) =>
           r.bot !== "core" &&

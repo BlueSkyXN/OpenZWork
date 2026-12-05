@@ -122,6 +122,43 @@ it("只读绑定对子路径和别名生效，可写目录沿用模式，有只�
   expect(await check("SendToSession",{sessionId:"sess_any",prompt:"其他项目"})).toBe("deny");
 });
 
+it("定时结果按原回合补取，晚到的普通答复不进入核心面板或自动汇报", async () => {
+  const { followCompanions } = await import("../src/companion-activity.js");
+  const { newState } = await import("../src/contract.js");
+  const { inputDigest } = await import("../src/requests.js");
+  const state = newState();
+  const run = {id:"run-original",session:"sess_peer",name:"资料",at:1,status:"completed"};
+  const bot = {id:"peer",name:"资料",session:"sess_peer",waiting:true};
+  let readable = false;
+  const readRows = vi.fn(async () => {
+    if (!readable) throw new Error("会话暂不可读");
+    return {hasMore:false,logEpoch:"log",rows:[
+      {rowId:1,kind:"turnHeader",turnId:"turn-a",state:"completedSuccess",sourceCommandId:run.id},
+      {rowId:2,kind:"assistantText",turnId:"turn-a",state:"complete",text:"本次定时结果"},
+      {rowId:3,kind:"artifact",turnId:"turn-a",displayName:"核对单",artifactVersionId:"v1"},
+      {rowId:4,kind:"turnHeader",turnId:"turn-b",state:"completedSuccess",sourceCommandId:"manual"},
+      {rowId:5,kind:"assistantText",turnId:"turn-b",state:"complete",text:"后来手动交办的回答"},
+    ]};
+  });
+  const show = vi.fn(async () => {});
+  const follow = followCompanions({sessions:{zbotCompanionActivity:async()=>({bots:[bot],runs:[run]}),readSession:async()=>({}),readRows},notifications:{show}} as never,
+    state,{changed(){},save:async()=>{},automatic:()=>true,report(){},locale:()=>"zh",error(){}});
+  try {
+    await vi.waitFor(() => expect(follow.snapshot().runs).toHaveLength(1));
+    expect(state.events).toHaveLength(0);
+    readable = true;
+    await follow.changed();
+    const delivery = {text:"本次定时结果",files:["核对单"]};
+    expect(follow.snapshot().runs[0]?.delivery).toEqual(delivery);
+    expect(state.events).toMatchObject([{commandId:run.id,sessionId:bot.session,delivery}]);
+    expect(follow.snapshot(inputDigest("run/"+run.id)).focus).toBe("run/"+run.id);
+    expect(follow.snapshot(inputDigest("waiting/"+bot.session)).focus).toBe("waiting/"+bot.session);
+    await follow.changed();
+    expect(state.events).toHaveLength(1);
+    expect(show).toHaveBeenCalledTimes(2);
+  } finally { follow.dispose(); }
+});
+
 it("同项目助理共享项目记忆，岗位和资料故障只作用于指定会话", async () => {
   const f = await fixture();
   await f.manager.manage({ kind: "experiment", enabled: true });

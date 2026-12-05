@@ -362,47 +362,8 @@ jobs:
       # wdio 的报告器在启动时导入 @zcode/e2e-report 的 dist-node（本机由
       # typecheck:e2e/pretest 钩子顺带构建；CI 显式构建，产物缺省会 ERR_MODULE_NOT_FOUND）。
       - name: Build e2e report runtime
+        id: e2e_ready
         run: pnpm --filter @zcode/e2e-report build:node
-
-      - name: Run workflows hub E2E
-        id: hub_e2e
-        env:
-          ZCODE_E2E_RENDERER_BRIDGE_PREFLIGHT_TIMEOUT_MS: "60000"
-          # OW-P024 R4：grep 必须覆盖本任务的每个目标 describe。此前只有
-          # 「已保存工作流中枢 E2E」，新增的三个场景从未被收集，job 却仍显示成功。
-          ZCODE_E2E_HUB_GREP: "已保存工作流中枢 E2E|OW-P024 R4"
-        run: >
-          pnpm --filter @zcode/desktop exec wdio run wdio.conf.ts
-          --spec ./test/e2e/automations/workflows/automations-workflows-hub.test.ts
-          --mochaOpts.grep "$ZCODE_E2E_HUB_GREP"
-
-      # OW-P024 R4：只看进程退出码会漏掉「grep 漏选」——漏选的用例不产生报告，
-      # 也就不会让 wdio 失败。这里按本轮真实报告核对每个目标用例都在且通过：
-      # 缺失、跳过、失败都让 job 失败；清单外的用例（含既有欠账）不参与判定，
-      # 因此后续新增用例不会被误判。
-      - name: Require the target E2E cases to actually pass
-        if: always() && steps.hub_e2e.outcome != 'skipped'
-        run: node scripts/check-e2e-required-cases.mjs packages/desktop/.e2e-artifacts
-
-      - name: Verify project undo and plugin state across restarts
-        id: restart_e2e
-        env:
-          E2E_PROVIDER_HTTP_MODE: replay
-          ZCODE_E2E_HOME_DIR: ${{ runner.temp }}/.e2e-home-desktop-restart
-          ZCODE_E2E_ARTIFACT_DIR: ${{ github.workspace }}/packages/desktop/.e2e-artifacts/desktop-e2e-restarts
-        run: >
-          pnpm --filter @zcode/desktop exec wdio run wdio.conf.ts
-          --spec ./test/e2e/conversation-session/projects/conversation-session-project-management.test.ts
-          --spec ./test/e2e/plugins/installation/plugin-management-persistence-source.test.ts
-          --spec ./test/e2e/plugins/installation/plugin-management-builtin-inline.test.ts
-          --spec ./test/e2e/plugins/marketplace/plugin-management-installed-menu-layout.test.ts
-
-      - name: Verify all restart scenarios completed
-        if: always() && steps.restart_e2e.outcome != 'skipped'
-        run: >
-          node scripts/verify-e2e-summary.mjs
-          --summary packages/desktop/.e2e-artifacts/desktop-e2e-restarts/summary.json
-          --require-file tests/ci/desktop-restart-cases.json
 
       - name: Detect changes to the bundled Zbot
         if: github.event_name == 'pull_request'
@@ -427,6 +388,49 @@ jobs:
         run: |
           pnpm --filter @zcode/desktop test:e2e:serial --spec ./test/e2e/plugins/extensions/manual-review/pending/zbot-bundled-openzwork.test.ts
           node scripts/verify-e2e-summary.mjs --summary packages/desktop/.e2e-artifacts/desktop-e2e-zbot/summary.json --require './test/e2e/plugins/extensions/manual-review/pending/zbot-bundled-openzwork.test.ts=启用授权，交办和续办同一任务，重启后恢复大脑和两个独立操作'
+
+      - name: Run workflows hub E2E
+        id: hub_e2e
+        if: "!cancelled() && steps.e2e_ready.outcome == 'success'"
+        env:
+          ZCODE_E2E_RENDERER_BRIDGE_PREFLIGHT_TIMEOUT_MS: "60000"
+          # OW-P024 R4：grep 必须覆盖本任务的每个目标 describe。此前只有
+          # 「已保存工作流中枢 E2E」，新增的三个场景从未被收集，job 却仍显示成功。
+          ZCODE_E2E_HUB_GREP: "已保存工作流中枢 E2E|OW-P024 R4"
+        run: >
+          pnpm --filter @zcode/desktop exec wdio run wdio.conf.ts
+          --spec ./test/e2e/automations/workflows/automations-workflows-hub.test.ts
+          --mochaOpts.grep "$ZCODE_E2E_HUB_GREP"
+
+      # OW-P024 R4：只看进程退出码会漏掉「grep 漏选」——漏选的用例不产生报告，
+      # 也就不会让 wdio 失败。这里按本轮真实报告核对每个目标用例都在且通过：
+      # 缺失、跳过、失败都让 job 失败；清单外的用例（含既有欠账）不参与判定，
+      # 因此后续新增用例不会被误判。
+      - name: Require the target E2E cases to actually pass
+        id: hub_cases
+        if: always() && steps.hub_e2e.outcome != 'skipped'
+        run: node scripts/check-e2e-required-cases.mjs packages/desktop/.e2e-artifacts
+
+      - name: Verify project undo and plugin state across restarts
+        id: restart_e2e
+        if: "!cancelled() && steps.hub_e2e.outcome == 'success' && steps.hub_cases.outcome == 'success'"
+        env:
+          E2E_PROVIDER_HTTP_MODE: replay
+          ZCODE_E2E_HOME_DIR: ${{ runner.temp }}/.e2e-home-desktop-restart
+          ZCODE_E2E_ARTIFACT_DIR: ${{ github.workspace }}/packages/desktop/.e2e-artifacts/desktop-e2e-restarts
+        run: >
+          pnpm --filter @zcode/desktop exec wdio run wdio.conf.ts
+          --spec ./test/e2e/conversation-session/projects/conversation-session-project-management.test.ts
+          --spec ./test/e2e/plugins/installation/plugin-management-persistence-source.test.ts
+          --spec ./test/e2e/plugins/installation/plugin-management-builtin-inline.test.ts
+          --spec ./test/e2e/plugins/marketplace/plugin-management-installed-menu-layout.test.ts
+
+      - name: Verify all restart scenarios completed
+        if: always() && steps.restart_e2e.outcome != 'skipped'
+        run: >
+          node scripts/verify-e2e-summary.mjs
+          --summary packages/desktop/.e2e-artifacts/desktop-e2e-restarts/summary.json
+          --require-file tests/ci/desktop-restart-cases.json
 
       - name: Upload E2E artifacts
         if: always() && steps.hub_e2e.outcome != 'skipped'
