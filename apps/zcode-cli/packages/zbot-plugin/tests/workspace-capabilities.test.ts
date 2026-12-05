@@ -18,6 +18,10 @@ import { AutomationRepo } from "../../../../../packages/services/src/session/aut
 import { AutomationService } from "../../../../../packages/services/src/session/automationService.js";
 import { readProfile, saveProfile } from "../src/profile.js";
 
+import { completeNewModelSelection } from "@zcode/provider";
+import { createAppExecutionPorts } from "../../../../../packages/services/src/app-control/execution.js";
+import { appControlBindingKey } from "../../../../../packages/services/src/app-control/context.js";
+import { createBotModelSelectionView } from "../../../../../packages/desktop/test/e2e/bots/helpers/bots-service-harness.js";
 import type { AppSessionControl } from "@zcode/session-control/contracts";
 import {
   createToolExecutor,
@@ -29,6 +33,73 @@ import { stringifyToolResultOutput } from "../../core/src/runtime/helpers/tool-r
 import { readDispatch } from "../src/operations.js";
 
 const roots: string[] = [];
+
+it("派工新建采用当前首选模型，续办不改目标的模型配置", async () => {
+  const { workspace } = await directories();
+  const modelView = createBotModelSelectionView();
+  modelView.preferredSelection = completeNewModelSelection(
+    modelView,
+    modelView.preferredSelection!,
+  );
+  const models = { getView: vi.fn(async () => modelView) };
+  const project = { kind: "app", sourceServerId: "local", projectId: "project" } as const;
+  const target = {
+    kind: "app",
+    sourceServerId: "local",
+    workspacePath: workspace,
+    project,
+    sessionId: "sess_target",
+  } as const;
+  const grant = { fence: "conn" } as never;
+  const context = {
+    caller: "session",
+    callerId: "core",
+    rootSession: { ...target, sessionId: "sess_core" },
+    [appControlBindingKey]: {
+      connectionId: "conn",
+      signal: new AbortController().signal,
+      assertCurrent() {},
+    },
+  } as never;
+  const dispatch = vi.fn(async ({ envelope }: { envelope: { type: string; payload: object } }) => ({
+    status: "accepted",
+    result:
+      envelope.type === "createSession"
+        ? { type: "createSession", sessionId: target.sessionId }
+        : { type: "inputAccepted", delivery: "queue" },
+  }));
+  const port = createAppExecutionPorts(
+    {
+      sourceServerId: "local",
+      models,
+      agent: { sendConversationCommandV4: dispatch },
+      prepareCreation: async () => ({
+        projectId: project.projectId,
+        workspacePath: workspace,
+        additionalDirectories: [],
+      }),
+    } as never,
+    async (_context, session) => ({ taskId: session.sessionId, workspacePath: workspace }) as never,
+    () => target,
+  );
+  await port.createSession(context, { project, prompt: "整理资料", requestId: "create" }, grant);
+  const preferred = modelView.preferredSelection;
+  expect(dispatch.mock.calls[0]?.[0].envelope.payload).toMatchObject({
+    config: { modelSelection: preferred },
+    firstInput: { modelSelection: preferred },
+  });
+  await port.sendToSession(
+    context,
+    { session: target, prompt: "继续整理", requestId: "follow" },
+    grant,
+  );
+  expect(models.getView).toHaveBeenCalledTimes(1);
+  expect(dispatch.mock.calls[1]?.[0].envelope).toMatchObject({
+    type: "sendText",
+    payload: { text: "继续整理" },
+  });
+  expect(dispatch.mock.calls[1]?.[0].envelope.payload).not.toHaveProperty("modelSelection");
+});
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });

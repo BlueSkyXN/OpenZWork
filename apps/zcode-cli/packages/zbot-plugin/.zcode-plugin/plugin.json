@@ -1,6 +1,6 @@
 {
   "name": "zbot",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "跟进跨项目委托，查看进展并回到原任务。",
   "extension": {
     "main": "./dist/extension.js",

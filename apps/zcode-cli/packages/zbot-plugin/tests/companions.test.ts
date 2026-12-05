@@ -72,6 +72,9 @@ it("本人创建两个独立助理，岗位、工具与记忆按会话归属",as
   expect(f.sessions).toHaveLength(2);
   expect((await f.manager.scope({sessionId:projectAssistant.session,workspacePath:projectAssistant.workspace}))?.instruction).toContain("负责项目资料");
   expect(await f.manager.scope({sessionId:"sess_ordinary",workspacePath:f.project})).toBeUndefined();
+  for (const target of [{sessionId:f.brain, workspacePath:join(f.base,"workspace")}, {sessionId:independent!.session, workspacePath:independent!.workspace}]) {
+    expect((await f.manager.scope(target))?.instruction).toContain("回读实际文件");
+  }
   expect(await f.manager.scope({sessionId:independent!.session,workspacePath:independent!.workspace})).toMatchObject({kind:"companion",active:true});
   const memory=(workspacePath:string)=>resolveProjectMemoryRoot({workspacePath,cliStorageRoot:f.tmp});
   expect(memory(projectAssistant.workspace)).not.toBe(memory(independent!.workspace));
