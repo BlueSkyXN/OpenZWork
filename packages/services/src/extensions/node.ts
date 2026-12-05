@@ -1,4 +1,5 @@
 // Window Host 侧实现入口，由 @zcode/services/node 转出。
+export { createNativeZbotDispatch } from "./zbot-native-dispatch-openzwork.js";
 export { normalizeZbotSchedule, type AdjustZbotSchedule } from "./zbot-cadence-openzwork.js";
 export { ZbotRunBudget } from "./zbot-budget-openzwork.js";
 export { authorizeZbotSchedule, ZbotScheduleSkipped } from "./zbot-schedule-openzwork.js"; // OpenZWork(OZ-F015)

@@ -531,6 +531,7 @@ async function executeToolCallImpl(
         webSearchBudget: deps.webSearchBudget,
         artifactStore: deps.artifactStore,
         sessionControl: deps.sessionControl,
+        dispatchPermit: permissionResult.dispatchPermit, // OpenZWork(OZ-F015)
         automationPort: deps.automationPort,
               pluginDiscoveryPort: options?.pluginDiscoveryUi ? deps.pluginDiscoveryPort : undefined,
         topicResourcePort: deps.topicResourcePort,

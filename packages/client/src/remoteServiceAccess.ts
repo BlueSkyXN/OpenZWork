@@ -32,7 +32,7 @@ import {
   IProviderProvisioningStatusService,
   IExtensionsService,
   IExtensionViewsService,
-  IExtensionGrantsService,
+  IExtensionGrantsService, IZbotDesktopService, // OpenZWork(OZ-F015)
   ISkillsService,
   ISkillSyncService,
   IUserConfigSyncService,
@@ -99,6 +99,7 @@ export class RemoteServiceAccess implements IServiceAccessor {
   /** 仅 desktop base attachment 注册：扩展（docs/plugins/extension-host.md）。 */
   readonly extensionsService?: IExtensionsService;
   readonly extensionViewsService?: IExtensionViewsService;
+  readonly zbotDesktopService?: IZbotDesktopService; // OpenZWork(OZ-F015)
   readonly extensionGrantsService?: IExtensionGrantsService;
   readonly skillsService: ISkillsService;
   readonly skillSyncService: ISkillSyncService;
@@ -256,6 +257,7 @@ export class RemoteServiceAccess implements IServiceAccessor {
         )
       : undefined;
     // 扩展授权门面与扩展门面同一开关（§17.7）：只在桌面 base 连接打开，不进手机白名单。
+    this.zbotDesktopService = options.extensionsService ? ProxyChannel.toService<IZbotDesktopService>(channelClient.getChannel(IZbotDesktopService.channelName)) : undefined; // OpenZWork(OZ-F015)
     this.extensionGrantsService = options.extensionsService
       ? ProxyChannel.toService<IExtensionGrantsService>(
           channelClient.getChannel(IExtensionGrantsService.channelName),

@@ -173,6 +173,8 @@ export function createAppExecutionPorts(
     projectId?: string | null,
   ) {
     const binding = getAppControlBinding(context);
+    if ("assertDispatchPermit" in binding) await binding.assertDispatchPermit?.(); // OpenZWork(OZ-F015)
+    binding.assertCurrent();
     return deps.agent.sendConversationCommandV4(
       withTrustedZCodeAgentV4Connection(
         { ...target, ...(projectId !== undefined ? { projectId } : {}), envelope },
