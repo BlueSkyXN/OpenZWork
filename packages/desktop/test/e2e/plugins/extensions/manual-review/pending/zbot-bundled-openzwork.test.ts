@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import { mkdir, realpath } from "node:fs/promises";
 import { AutomationRepo } from "@zcode/services/node";
 import type {
   ExtensionNotificationPayload,
@@ -618,6 +619,24 @@ describe("Zbot 随包桌面助理", () => {
     );
     const used = Number(/(\d+)\s*\//.exec(tally)?.[1]);
     expect(Number.isFinite(used)).toBe(true);
+    const projectRoot = join(getE2EAppDataPaths().workspace, "zbot-project-assistant");
+    await mkdir(projectRoot, { recursive: true });
+    const projectId = await browser.execute(async (root: string) => {
+      const service = (
+        window as Window & {
+          __e2eProjectService?: {
+            saveProject(input: {
+              name: string;
+              roots: string[];
+              primaryRoot: string;
+            }): Promise<{ id: string }>;
+          };
+        }
+      ).__e2eProjectService;
+      if (!service) throw new Error("项目服务尚未就绪");
+      return (await service.saveProject({ name: "项目助理验收", roots: [root], primaryRoot: root }))
+        .id;
+    }, projectRoot);
     await openPluginManagementSettings();
     await openInstalledPluginSettingsDetail(pluginId);
     const experimental = await $('input[name="zbotCompanionsEnabled"]');
@@ -632,6 +651,25 @@ describe("Zbot 随包桌面助理", () => {
     await $('textarea[name="zbotCompanionRole"]').setValue("整理会议资料。");
     await $('button[name="createZbotCompanion"]').click();
     await waitForCreatedCompanion("资料助手");
+    const projectChoice = await $('select[name="zbotCompanionProject"]');
+    await projectChoice.selectByAttribute("value", projectId);
+    expect(await $("[data-zbot-companions]").getText()).toContain("共用项目记忆");
+    await $('input[name="zbotCompanionName"]').setValue("项目搭档");
+    await $('textarea[name="zbotCompanionRole"]').setValue("整理本项目的约定。");
+    await $('button[name="createZbotCompanion"]').click();
+    await waitForCreatedCompanion("项目搭档");
+    const companionRepo = new AutomationRepo(
+      join(getE2EAppDataPaths().storageRoot, "v2", "tasks-index.sqlite"),
+    );
+    try {
+      const bots = (await companionRepo.zbotRoster()).list();
+      const assistant = bots.find((bot) => bot.name === "项目搭档");
+      expect(assistant).toBeDefined();
+      expect(await realpath(assistant!.workspace)).toBe(await realpath(projectRoot));
+      expect(assistant!.session).not.toBe(bots.find((bot) => bot.name === "资料助手")?.session);
+    } finally {
+      companionRepo.close();
+    }
     const daily = await $('input[name="daily"]');
     await daily.waitForDisplayed({ timeout: 20000 });
     await daily.setValue(String(used + 2));

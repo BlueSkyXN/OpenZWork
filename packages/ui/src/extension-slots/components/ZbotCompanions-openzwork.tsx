@@ -252,9 +252,30 @@ export function ZbotCompanionSettings() {
                 onChange={(e) => setDraft({ ...draft, role: e.currentTarget.value })}
               />
             </label>
-            <p className="text-ui-sm">
-              {zh ? "主工作区：独立本体区" : "Primary workspace · independent"}
-            </p>
+            <label>
+              {zh ? "主工作区" : "Primary workspace"}
+              <select
+                name="zbotCompanionProject"
+                className={field}
+                value={draft.projectId ?? ""}
+                disabled={!!selected}
+                onChange={(e) => setDraft({ ...draft, projectId: e.currentTarget.value || null })}
+              >
+                <option value="">{zh ? "独立本体区" : "Independent workspace"}</option>
+                {value.projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {draft.projectId && (
+              <p className="text-ui-sm">
+                {zh
+                  ? "此助理和项目里的其他会话共用项目记忆。"
+                  : "This assistant shares memory with other sessions in the project."}
+              </p>
+            )}
             <label>
               {zh ? "模型" : "Model"}
               <select

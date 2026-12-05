@@ -1,4 +1,5 @@
 import { ZbotRunBudget } from "./zbot-budget-openzwork.js";
+import { companionProjects, prepareCompanionProject } from "./zbot-companion-projects-openzwork.js";
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, realpath, rm, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
@@ -151,11 +152,11 @@ export function createZbotCompanionManager(deps: {
     });
     (await deps.repo.zbotRoster()).finish(item.id);
   }
-  async function snapshot(): Promise<ZbotCompanions> {
+  async function snapshot(base: string): Promise<ZbotCompanions> {
     const records = await deps.repo.zbotRoster();
     const enabled = records.enabled();
     const [projects, view, bots] = await Promise.all([
-      deps.projects.readProjects(),
+      enabled ? companionProjects(deps.projects, deps.appControl()?.sourceServerId, base) : [],
       deps.models.getView(),
       enabled
         ? Promise.all(
@@ -173,9 +174,7 @@ export function createZbotCompanionManager(deps: {
     return {
       enabled,
       bots,
-      projects: projects
-        .filter((p) => !p.deleted && p.hostId === deps.appControl()?.sourceServerId)
-        .map((p) => ({ id: p.id, name: p.name })),
+      projects: projects.map(({ id, name }) => ({ id, name })),
       models: view.providers
         .filter((p) => p.config.visibility !== "hidden")
         .flatMap((p) => p.models.map((m) => p.providerId + "/" + m.modelId)),
@@ -210,12 +209,12 @@ export function createZbotCompanionManager(deps: {
   }
   async function mutate(raw?: ZbotCompanionCommand): Promise<ZbotCompanions> {
     const base = await data();
-    if (!raw) return snapshot();
+    if (!raw) return snapshot(base);
     const cmd = zbotCompanionCommandSchema.parse(raw);
     const records = await deps.repo.zbotRoster();
     if (cmd.kind === "experiment") {
       records.setEnabled(cmd.enabled);
-      return snapshot();
+      return snapshot(base);
     }
     if (cmd.kind === "reassign") {
       const brain = await core(base);
@@ -234,13 +233,13 @@ export function createZbotCompanionManager(deps: {
         const item = await decode(row);
         records.reassign(cmd.plan, { ...item, bindings: item.form.bindings.map((b) => b.path) });
       }
-      return snapshot();
+      return snapshot(base);
     }
     if (cmd.kind === "plan") {
       const plan = records.plans().find((p) => p.id === cmd.plan);
       if (!plan?.ownerId) throw new Error("请先为计划选择承接者。");
       await deps.repo.setEnabled(cmd.plan, cmd.enabled);
-      return snapshot();
+      return snapshot(base);
     }
     if (!records.enabled()) throw new Error("请先启用小 bot。");
     if (cmd.kind === "create") {
@@ -250,22 +249,36 @@ export function createZbotCompanionManager(deps: {
         if (!brain) throw new Error("请先向核心 Zbot 发送一条消息。");
         const form = await normalized(cmd.form);
         const body = join(base, "bots", cmd.id, "workspace");
-        if (form.projectId !== null) throw new Error("请选择独立本体区。");
-        await mkdir(body, { recursive: true, mode: 0o700 });
-        // 按目录复用只接收 roots。取得真实项目 ID 后再命名，中途重试仍使用同一本体区。
-        const project = await deps.projects.saveProject({ roots: [body], reuseExistingRoot: true });
-        if (project.name !== form.name)
-          await deps.projects.saveProject({ id: project.id, name: form.name });
-        const workspace = (await deps.projects.prepareSession({ projectId: project.id }))
-          .workspacePath;
         await selection(form, brain, base);
+        let projectId = form.projectId;
+        let workspace: string;
+        if (projectId) {
+          ({ workspacePath: workspace } = await prepareCompanionProject(
+            deps.projects,
+            deps.appControl()?.sourceServerId,
+            base,
+            projectId,
+          ));
+        } else {
+          await mkdir(body, { recursive: true, mode: 0o700 });
+          // 先按目录复用，再按项目 ID 命名；重试将返回同一本体区项目。
+          const project = await deps.projects.saveProject({
+            roots: [body],
+            reuseExistingRoot: true,
+          });
+          if (project.name !== form.name)
+            await deps.projects.saveProject({ id: project.id, name: form.name });
+          projectId = project.id;
+          ({ workspacePath: workspace } = await deps.projects.prepareSession({ projectId }));
+        }
+        await mkdir(body, { recursive: true, mode: 0o700 });
         const item: Stored = {
           kind: "zbot-companion-v1",
           id: cmd.id,
           session: "sess_" + randomUUID(),
           workspace,
           core: brain,
-          project: project.id,
+          project: projectId,
           form,
         };
         const config = await deps.cipher.encrypt(JSON.stringify(item));
@@ -281,7 +294,7 @@ export function createZbotCompanionManager(deps: {
       if (JSON.stringify(bound.form) !== JSON.stringify(await normalized(cmd.form)))
         throw new Error("创建请求已用于另一份小 bot 资料。");
       if (row.state === "creating") await createSession(bound, base);
-      return snapshot();
+      return snapshot(base);
     }
     const row = records.row(cmd.id);
     if (!row || row.state === "removed") throw new Error("请选择名册中的小 bot。");
@@ -344,7 +357,7 @@ export function createZbotCompanionManager(deps: {
       if (cmd.eraseName !== undefined) await eraseBody(base, item);
       records.archived(item.id);
     } else records.lifecycle(item.id, cmd.revision, cmd.kind);
-    return snapshot();
+    return snapshot(base);
   }
   async function manage(command?: ZbotCompanionCommand) {
     if (!command) return mutate();
