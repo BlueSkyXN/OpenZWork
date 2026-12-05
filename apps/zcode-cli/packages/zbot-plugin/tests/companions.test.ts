@@ -168,6 +168,41 @@ it("定时结果按原回合补取，晚到的普通答复不进入核心面板�
   } finally { follow.dispose(); }
 });
 
+it("同项目助理共享项目记忆，岗位和资料故障只作用于指定会话", async () => {
+  const f = await fixture();
+  await f.manager.manage({ kind: "experiment", enabled: true });
+  const independent = (await f.create("写作")).bots[0]!;
+  const empty = await f.projects.saveProject({name:"空项目",roots:[]});
+  const removed = await f.projects.saveProject({name:"已删除项目",roots:[f.project],primaryRoot:f.project});
+  await f.projects.deleteProject(removed.id);
+  const available = (await f.manager.manage()).projects;
+  expect(available.map((p) => p.id)).toEqual([f.projectId]);
+  for (const id of ["remote", removed.id, empty.id, "missing"]) {
+    await expect(f.create("无效项目", id)).rejects.toThrow("本机项目");
+  }
+  const a = (await f.create("资料", f.projectId)).bots.at(-1)!;
+  const b = (await f.create("校对", f.projectId)).bots.at(-1)!;
+  expect(a.session).not.toBe(b.session);
+  expect(a.workspace).toBe(f.project);
+  expect(b.workspace).toBe(f.project);
+  const scope = (sessionId: string) => f.manager.scope({ sessionId, workspacePath: f.project });
+  expect((await scope(a.session))?.instruction).toContain("负责资料");
+  expect((await scope(b.session))?.instruction).toContain("负责校对");
+  expect(await scope("sess_ordinary")).toBeUndefined();
+  const memory = resolveProjectMemoryRoot({ workspacePath: a.workspace, cliStorageRoot: f.tmp });
+  expect(memory).not.toBe(resolveProjectMemoryRoot({ workspacePath: independent.workspace, cliStorageRoot: f.tmp }));
+  await mkdir(memory, { recursive: true });
+  await writeFile(join(memory, "MEMORY.md"), "项目共用的约定");
+  await f.manager.manage({ kind: "remove", id: a.id, revision: a.revision, eraseName: a.name });
+  expect(await readFile(join(memory, "MEMORY.md"), "utf8")).toBe("项目共用的约定");
+  await expect(readFile(join(f.base, "bots", a.id, "workspace", "profile.json"))).rejects.toMatchObject({code:"ENOENT"});
+  expect(await readFile(join(f.base, "bots", b.id, "workspace", "profile.json"), "utf8")).toContain("负责校对");
+  const roster = await f.repo.zbotRoster();
+  roster.edit(b.id, b.revision, b.name, "unreadable");
+  await expect(scope(b.session)).rejects.toThrow();
+  expect(await scope("sess_ordinary")).toBeUndefined();
+});
+
 it("浏览器与 CLI 向本人选定的小 bot 发送，重复提交只接纳一次",async()=>{
   const {companionChats}=await import("../src/companion-chat.js");
   const f=await fixture();
