@@ -261,7 +261,7 @@ async function send(sandbox: string, prompt: string) {
   );
 }
 async function approve(sandbox: string, label = "允许一次") {
-  await waitForViewPage(viewId, (p) => p.text.includes(label), "Zbot 展示派工审批");
+  await waitForViewPage(viewId, (p) => p.text.includes(label), "Zbot 展示工具审批");
   await evaluateInViewPage(
     sandbox,
     `[...document.querySelectorAll("#attention button")].find(b=>b.textContent===${JSON.stringify(label)}).click();true`,
@@ -397,10 +397,11 @@ describe("Zbot 随包桌面助理", () => {
     await waitForV4AssistantMessageContaining("ZBOT_SECOND_FINISHED", 30000);
     sandbox = await openView();
     await send(sandbox, "E2E_ZBOT_HOOK");
+    await approve(sandbox);
     await waitForViewPage(
       viewId,
-      (p) => p.text.includes("ZBOT_WORKSPACE_HOOK_VERIFIED"),
-      "岗位工作区的联网 hook 由 CLI 执行",
+      (p) => p.text.includes("ZBOT_WEB_TOOL_VERIFIED"),
+      "助理调用 WebFetch，由工具自己的地址策略处理本机地址",
     );
     const wake = Promise.withResolvers<string>();
     let coldStatus: Promise<number> | undefined;

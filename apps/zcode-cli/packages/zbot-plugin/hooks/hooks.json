@@ -12,20 +12,6 @@
           }
         ]
       }
-    ],
-    "PreToolUse": [
-      {
-        "matcher": "WebFetch|WebSearch",
-        "hooks": [
-          {
-            "type": "process",
-            "command": "node",
-            "args": ["${ZCODE_PLUGIN_ROOT}/dist/workspace-hook.js"],
-            "timeoutMs": 5000,
-            "onError": "deny"
-          }
-        ]
-      }
     ]
   }
 }

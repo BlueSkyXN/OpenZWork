@@ -209,3 +209,32 @@ async function chooseChat(chat, notice = "") {
   $("chatQuestions").replaceChildren(...data.questions.map((q) => questionForm(chat, q)));
   if (!data.questions.length && !notice) $("questionStatus").textContent = lang.noQuestions;
 }
+let reportDecisionKey;
+function renderReportDecisions(reports) {
+  const key = JSON.stringify([lang.resendReport, reports]);
+  if (reportDecisionKey === key) return;
+  reportDecisionKey = key;
+  const section = $("reportDecisions");
+  section.hidden = !reports.length;
+  section.replaceChildren(
+    ...reports.map(({ requestId, model, assignments }) => {
+      const card = node("div", undefined, "card stack");
+      card.setAttribute("role", "group");
+      card.setAttribute("aria-label", assignments.join(" · "));
+      const controls = node("div", undefined, "actions");
+      controls.append(
+        button(lang.resendReport, () => call("resolveReport", { requestId, action: "resend" })),
+        button(lang.discardReport, () => call("resolveReport", { requestId, action: "discard" })),
+      );
+      card.append(
+        node("strong", assignments.join(" · ")),
+        node(
+          "p",
+          lang.reportUnconfirmed.replace("{model}", () => model || lang.follow),
+        ),
+        controls,
+      );
+      return card;
+    }),
+  );
+}

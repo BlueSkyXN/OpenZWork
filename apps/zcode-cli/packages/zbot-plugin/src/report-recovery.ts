@@ -1,0 +1,55 @@
+import type { ExtensionContext } from "@zcode-dev/plugin-api";
+import type { ReportBatch } from "./contract.js";
+import { inputDigest } from "./requests.js";
+
+export const needsReportDecision = (report: ReportBatch) =>
+  report.attempt !== "not-sent" && report.rejected === true;
+
+// V4 输入在进入队列或启动回合前返回的拒绝码。未知码保留给本人处理。
+const admissionRejections = new Set([
+  "modelUnavailable",
+  "restoreWarning",
+  "activePrompt",
+  "proto.invalidPayload",
+  "proto.payloadTooLarge",
+  "fault.command.inputRejected",
+  "guard.actionUnavailable",
+]);
+
+/** 已落盘的批次只有 requestId。AppControl 的本机扩展身份跨 Host 代际稳定。 */
+export async function inspectReport(ctx: ExtensionContext, report: ReportBatch) {
+  const callerId = "local:client:extension:" + ctx.extension.id;
+  const commandId = "app-control-" + inputDigest(JSON.stringify([callerId, report.requestId]));
+  const result = await ctx.sessions.waitSessions({
+    operations: [{ sessionId: report.brainId, commandId }],
+    mode: "all",
+    timeoutMs: 0,
+  });
+  const observation = result.operations.find(
+    ({ operation }) =>
+      operation.commandId === commandId &&
+      operation.sessionId === report.brainId &&
+      operation.session?.kind === "app" &&
+      (operation.session.sourceServerId ?? "local") === "local",
+  );
+  if (observation) {
+    switch (observation.status) {
+      case "accepted":
+      case "queued":
+      case "running":
+      case "needs_attention":
+      case "completed":
+      case "interrupted":
+        return { admission: "accepted" as const, commandId };
+      case "failed":
+        // 只有进入执行前的明确拒绝才能自动补发。模型执行失败、查询失败均不能当作未接纳。
+        if (observation.reason && admissionRejections.has(observation.reason))
+          return { admission: "rejected" as const, commandId };
+        // failed 也可能来自已执行的回合。只有该命令的回合记录才能证明汇报确实送达。
+        const page = await ctx.sessions.readRows({ sessionId: report.brainId, limit: 200 });
+        if (page.rows.some((row) => row.kind === "turnHeader" && row.sourceCommandId === commandId))
+          return { admission: "accepted" as const, commandId };
+    }
+  }
+  return { admission: "unknown" as const, commandId };
+}

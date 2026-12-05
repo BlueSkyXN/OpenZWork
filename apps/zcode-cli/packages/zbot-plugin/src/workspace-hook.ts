@@ -38,19 +38,6 @@ export async function main() {
         JSON.stringify({ hookSpecificOutput: { hookEventName, additionalContext } }),
       );
     }
-  } else if (
-    hookEventName === "PreToolUse" &&
-    (event.tool_name === "WebFetch" || event.tool_name === "WebSearch")
-  ) {
-    process.stdout.write(
-      JSON.stringify({
-        hookSpecificOutput: {
-          hookEventName,
-          permissionDecision: "deny",
-          permissionDecisionReason: "Zbot 在获准的项目会话中交办联网任务。",
-        },
-      }),
-    );
   }
 }
 

@@ -19,6 +19,8 @@ const HELP = `zcode zbot <command> [--wake] [--json]
   profile [--name N] [--role TEXT] [--memory TEXT]  查看或更新人设与补充记忆
   model <provider/model|default>         选择模型
   reports <on|off>                       设置自动汇报
+  reports pending                        列出需要处理的汇报批次
+  reports <resend|discard> <批次 ID>     用当前模型重发或放弃指定批次
   web [--print-link]                     打开本机浏览器面板
   watch                                 在终端持续接收状态变更
 --wake 在助理离线时通过本机 OpenZWork 应用唤起。首次使用请启用 Zbot 并在桌面授权。
@@ -113,13 +115,16 @@ export async function runZbotClient(argv: string[], options: ClientOptions): Pro
     ];
     if (!supported.includes(command))
       throw new Error("未知 Zbot 命令。运行 zcode zbot --help 查看用法。");
-    const expected = ["send", "model", "reports", "daemon", "questions"].includes(command)
-      ? 1
-      : command === "answer"
-        ? values.answers !== undefined
-          ? 1
-          : 2
-        : 0;
+    const reportAction = command === "reports" && (args[0] === "resend" || args[0] === "discard");
+    const expected = reportAction
+      ? 2
+      : ["send", "model", "reports", "daemon", "questions"].includes(command)
+        ? 1
+        : command === "answer"
+          ? values.answers !== undefined
+            ? 1
+            : 2
+          : 0;
     if (command === "chats" ? args.length > 1 : args.length !== expected)
       throw new Error("命令参数不正确。运行 zcode zbot --help 查看用法。");
     if (
@@ -132,8 +137,8 @@ export async function runZbotClient(argv: string[], options: ClientOptions): Pro
       (command !== "web" && values["print-link"])
     )
       throw new Error("选项与命令不匹配。");
-    if (command === "reports" && !["on", "off"].includes(args[0]!))
-      throw new Error("使用 reports on 或 reports off。");
+    if (command === "reports" && !reportAction && !["on", "off", "pending"].includes(args[0]!))
+      throw new Error("使用 reports pending 查看待处理批次，或用 reports on/off 设置自动汇报。");
     if (values["request-id"] !== undefined && !["send", "retry"].includes(command))
       throw new Error("--request-id 用于 send 或 retry。");
     const dataRoot = await options.dataRoot(),
@@ -215,6 +220,10 @@ export async function runZbotClient(argv: string[], options: ClientOptions): Pro
       write(
         Object.keys(patch).length ? await client.action("saveProfile", { ...old, ...patch }) : old,
       );
+    } else if (reportAction) {
+      write(await client.action("resolveReport", { action: args[0], requestId: args[1] }));
+    } else if (command === "reports" && args[0] === "pending") {
+      write((await snapshot()).pendingReports ?? []);
     } else if (command === "model" || command === "reports") {
       write(
         await client.action(

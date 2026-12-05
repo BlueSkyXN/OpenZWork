@@ -99,7 +99,7 @@
       "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
     },
     {
-      "id": "zbot-web-denied",
+      "id": "zbot-web-tool-result",
       "kind": "main",
       "source": "synthetic",
       "timingPolicy": "fast-text",

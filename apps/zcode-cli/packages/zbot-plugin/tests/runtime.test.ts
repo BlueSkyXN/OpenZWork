@@ -816,6 +816,62 @@ it("执行先完成、交付随后可读时重启补报一次，手动重取与�
   expect(f.sessions.sendToSession).toHaveBeenCalledTimes(2);
   expect(f.sessions.sendToSession.mock.calls[1]![0].prompt).toContain("迟到的交付");
 });
+it("重启后 CLI 从扩展列出、重发和放弃指定的未确认批次", async () => {
+  const f = await fixture();
+  const { saveState } = await import("../src/storage.js");
+  const { activate, deactivate } = await import("../src/extension.js");
+  const state = newState();
+  state.brainId = brain;
+  const ids = [randomUUID(), randomUUID()];
+  state.reports = ids.map((requestId) => ({
+    requestId,
+    brainId: brain,
+    model: "p/removed",
+    attempt: "unconfirmed",
+    rejected: true,
+    events: [
+      {
+        key: requestId,
+        sessionId: session.sessionId,
+        commandId: "old",
+        status: "completed",
+        sequence: 1,
+      },
+    ],
+  }));
+  await saveState(f.root, state);
+  const ctx = {
+    ...f.ctx,
+    views: { register: vi.fn() },
+    settings: {
+      ...f.ctx.settings,
+      get: async () => ({ values: { auto_report: true } }),
+    },
+  } as unknown as ExtensionContext;
+  let output = "";
+  const cli = (...args: string[]) =>
+    runZbotClient(["reports", ...args], {
+      dataRoot: async () => f.dataRoot,
+      stdout: { write: (s) => (output = s) },
+      stderr: { write: (s) => (output = s) },
+    });
+  await activate(ctx);
+  try {
+    expect(await cli("pending")).toBe(0);
+    expect(JSON.parse(output).map((item: { requestId: string }) => item.requestId)).toEqual(ids);
+    expect(await cli("discard", ids[0]!)).toBe(0);
+    expect(await cli("resend", ids[1]!)).toBe(0);
+    expect(await cli("resend", ids[1]!)).toBe(1);
+    expect(f.sessions.sendToSession).toHaveBeenCalledTimes(1);
+    expect(f.sessions.sendToSession.mock.calls[0]?.[0].requestId).not.toBe(ids[1]);
+    expect(await cli("pending")).toBe(0);
+    expect(JSON.parse(output)).toEqual([]);
+  } finally {
+    await deactivate();
+  }
+  expect((await loadState(f.root)).reports).toEqual([]);
+});
+
 it("首次发送前模型已失效，换可用模型后新旧汇报均可接纳", async () => {
   const f = await fixture(),
     state = newState();

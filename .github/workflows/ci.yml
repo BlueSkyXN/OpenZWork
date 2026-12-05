@@ -217,7 +217,7 @@ jobs:
         run: |
           pnpm --filter @openzwork/zbot-plugin build
           pnpm --filter @openzwork/zbot-plugin typecheck
-          pnpm --filter @openzwork/zbot-plugin exec vitest run --config scripts/vitest.config.ts tests/operations.test.ts tests/assistant.test.ts tests/runtime.test.ts tests/hook.test.ts tests/mirror-route.test.ts tests/mirror-delivery.test.ts tests/local-channel.test.ts
+          pnpm --filter @openzwork/zbot-plugin exec vitest run --config scripts/vitest.config.ts tests/operations.test.ts tests/assistant.test.ts tests/runtime.test.ts tests/report-recovery.test.ts tests/hook.test.ts tests/mirror-route.test.ts tests/mirror-delivery.test.ts tests/local-channel.test.ts
           pnpm --filter @zcode/core exec vitest run tests/zbot-text-only-openzwork.test.ts
           pnpm --filter @zcode/bootstrap exec vitest run tests/v4-extension-input-source.test.ts
 

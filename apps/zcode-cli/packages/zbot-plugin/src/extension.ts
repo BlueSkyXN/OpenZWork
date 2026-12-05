@@ -16,6 +16,14 @@ function optionalString(input: unknown, name: string) {
 function methodsFor(assistant: Assistant): Record<string, Method> {
   return {
     snapshot: { description: "Read the assistant view", run: () => assistant.snapshot() },
+    resolveReport: {
+      description: "Resend or discard an unconfirmed progress report",
+      run: (input) => {
+        const action = stringArg(input, "action");
+        if (action !== "resend" && action !== "discard") throw new Error("请选择重发或放弃。");
+        return assistant.resolveReport(stringArg(input, "requestId"), action);
+      },
+    },
     profile: { description: "Read your saved assistant profile", run: () => assistant.profile() },
     saveProfile: {
       description: "Save your assistant profile",

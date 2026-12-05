@@ -164,6 +164,10 @@
         white-space: pre-wrap;
         overflow-wrap: anywhere;
       }
+      #reportDecisions {
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
       [hidden] {
         display: none !important;
       }
@@ -203,6 +207,7 @@
     <main id="main" hidden class="stack">
       <section id="chat" aria-label="Conversation"></section>
       <section id="attention" aria-live="polite"></section>
+      <section id="reportDecisions" class="stack" hidden></section>
       <form id="composer" aria-labelledby="askLabel">
         <div class="actions" id="revisionBox" hidden>
           <span id="revisionTitle"></span><button type="button" id="cancelRevision"></button>
@@ -283,6 +288,9 @@
         unavailableStatus: "暂时无法刷新进度",
         pendingDelivery: "正在等待交付内容",
         reportBlocked: "自动汇报未被接纳，请检查助理的模型设置。",
+        reportUnconfirmed: "原模型 {model} 已不可用，这批汇报可能已送达。",
+        resendReport: "用当前模型重发",
+        discardReport: "放弃这批",
         fullReply: "阅读完整答复",
         readMore: "继续阅读",
         closeDelivery: "收起全文",
@@ -351,6 +359,9 @@
         unavailableStatus: "Progress temporarily unavailable",
         pendingDelivery: "Waiting for delivery details",
         reportBlocked: "A progress report was not accepted. Check the assistant model.",
+        reportUnconfirmed: "The original model ({model}) is unavailable. This report may already have been delivered.",
+        resendReport: "Resend with current model",
+        discardReport: "Discard batch",
         fullReply: "Read full reply",
         readMore: "Read more",
         closeDelivery: "Close full reply",
@@ -559,6 +570,7 @@
               ? lang.reportBlocked
               : "";
         $("err").textContent = transient || s.error || "";
+        renderReportDecisions(s.granted ? s.pendingReports ?? [] : []);
         $("prompt").placeholder = lang.draft;
         const outstanding = s.granted ? pendingInputs() : [];
         $("retry").hidden = outstanding.length !== 1;
