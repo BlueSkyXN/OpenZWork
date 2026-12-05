@@ -183,6 +183,27 @@
       "syntheticReason": "回放模型选择定时工具，实际创建、到期、审批与额度结算由桌面执行。"
     },
     {
+      "id": "zbot-timed-list",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "回放选择工具与答复，真实调度器和 Host 按运行回执结算核心与小 bot 的轮次。"
+    },
+    {
+      "id": "zbot-timed-send",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "回放选择工具与答复，真实调度器和 Host 按运行回执结算核心与小 bot 的轮次。"
+    },
+    {
+      "id": "zbot-timed-delivery",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "回放选择工具与答复，真实调度器和 Host 按运行回执结算核心与小 bot 的轮次。"
+    },
+    {
       "id": "zbot-scheduled-summary",
       "kind": "main",
       "source": "synthetic",
