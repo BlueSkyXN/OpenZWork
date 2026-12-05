@@ -362,7 +362,6 @@ jobs:
       # wdio 的报告器在启动时导入 @zcode/e2e-report 的 dist-node（本机由
       # typecheck:e2e/pretest 钩子顺带构建；CI 显式构建，产物缺省会 ERR_MODULE_NOT_FOUND）。
       - name: Build e2e report runtime
-        id: e2e_ready
         run: pnpm --filter @zcode/e2e-report build:node
 
       - name: Detect changes to the bundled Zbot
@@ -391,7 +390,6 @@ jobs:
 
       - name: Run workflows hub E2E
         id: hub_e2e
-        if: "!cancelled() && steps.e2e_ready.outcome == 'success'"
         env:
           ZCODE_E2E_RENDERER_BRIDGE_PREFLIGHT_TIMEOUT_MS: "60000"
           # OW-P024 R4：grep 必须覆盖本任务的每个目标 describe。此前只有
@@ -407,13 +405,11 @@ jobs:
       # 缺失、跳过、失败都让 job 失败；清单外的用例（含既有欠账）不参与判定，
       # 因此后续新增用例不会被误判。
       - name: Require the target E2E cases to actually pass
-        id: hub_cases
         if: always() && steps.hub_e2e.outcome != 'skipped'
         run: node scripts/check-e2e-required-cases.mjs packages/desktop/.e2e-artifacts
 
       - name: Verify project undo and plugin state across restarts
         id: restart_e2e
-        if: "!cancelled() && steps.hub_e2e.outcome == 'success' && steps.hub_cases.outcome == 'success'"
         env:
           E2E_PROVIDER_HTTP_MODE: replay
           ZCODE_E2E_HOME_DIR: ${{ runner.temp }}/.e2e-home-desktop-restart
