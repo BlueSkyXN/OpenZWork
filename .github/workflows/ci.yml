@@ -419,7 +419,7 @@ jobs:
       - name: Replay Zbot scheduling and permissions on macOS
         if: steps.zbot_scope.outputs.changed == 'true'
         env:
-          ZCODE_E2E_MANUAL_REVIEW: '1'
+          ZCODE_E2E_MANUAL_REVIEW: "1"
           E2E_PROVIDER_HTTP_MODE: replay
           E2E_PROVIDER_REPLAY_FIXTURE_PATH: packages/desktop/test/e2e/fixtures/upstream/plugin-management/zbot-bundled-openzwork.json
           ZCODE_E2E_HOME_DIR: ${{ runner.temp }}/.e2e-home-zbot
