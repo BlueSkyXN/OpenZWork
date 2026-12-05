@@ -640,12 +640,12 @@ async function dispatchCronRun(request: CronRunDispatchRequest): Promise<{
   sessionId: string;
 }> {
   const targetServices = resolveAutomationTargetServices(request);
-  const checkZbot = async () => {
+  const checkZbot = async (automatic?: {runId:string; planId:string; title:()=>Promise<string>}) => {
     if (targetServices !== activeServices || !request.targetTaskId) return;
     await authorizeZbotSchedule(request, {
       dataPath: join(getZCodeDataRootDir(), "cli", "plugins", "data", "zbot@zcode-plugins-official"),
       grantFile: join(getAppConfigDir(), "extensions", "grants.json"),
-    }, () => targetServices.get(IPluginManagementService).listPlugins({workspacePath: request.workspacePath, configScope: "user"}));
+    }, () => targetServices.get(IPluginManagementService).listPlugins({workspacePath: request.workspacePath, configScope: "user"}), automatic);
   };
   await checkZbot(); // OpenZWork(OZ-F015)：撤权时在恢复会话、配置模型前返回跳过。
   const zcodeTaskService = targetServices.getOptional(IZCodeTaskService);
@@ -737,7 +737,8 @@ async function dispatchCronRun(request: CronRunDispatchRequest): Promise<{
         );
       }
     }
-    await checkZbot(); // 恢复会话期间也可能撤权，提交输入前再核对。
+    await checkZbot(trigger === "schedule" ? {runId:request.runId,planId:request.automationId,
+      title:async () => (await cronAutomationRepo.get(request.automationId, workspaceKey))?.title ?? request.automationId} : undefined); // 提交前核对授权，自动触发按原 runId 预占。
     trackedKey = cronRunSubscriptionKey(task.taskId, promptTraceId);
     trackCronRunOutcome({
       zcodeTaskService,

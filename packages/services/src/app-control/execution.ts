@@ -404,11 +404,14 @@ export function createAppExecutionPorts(
       } satisfies CommandPayloadMap["sendText"]);
       // 不覆盖目标的 mode/plan；不带 model 时也不覆盖 model，CLI admission 在唯一 owner 内固定现有配置与 FIFO。
       const session = ref(task);
+      const refund = input.textOnly && source.kind === "extension" && source.pluginId === "zbot@zcode-plugins-official"
+        ? await deps.reserveReport?.(session, request.commandId) : undefined; // OpenZWork(OZ-F015)
       try {
         const ack = await command(context, task, request);
         const accepted = ack.result?.type === "inputAccepted" ? ack.result : undefined;
         const rejected =
           ack.status === "failed" || ack.status === "rejected" || ack.status === "stale";
+        if (rejected && !accepted) await refund?.();
         return {
           requestId: input.requestId,
           session,

@@ -60,6 +60,7 @@ export type CapabilityHandlerMap = { [K in CapabilityId]: CapabilityHandler<K> }
  * ③ 请 Renderer（workbench、env、views、drafts、grants.request、notifications.show）。
  */
 export interface CapabilityBackends {
+  zbot: ReturnType<typeof import("./zbot-automation-manager-openzwork.js").createZbotAutomationManager>; // OpenZWork(OZ-F015)
   workbench: WorkbenchState;
   env: EnvState;
   context: ContextPump;
@@ -81,6 +82,7 @@ export interface CapabilityBackends {
 
 export function createCapabilityHandlers(backends: CapabilityBackends) {
   return {
+    "sessions.zbotOverview": (_input, call) => backends.zbot.extensionOverview(call), // OpenZWork(OZ-F015)
     "context.get": (input) => backends.context.get(input.sessionId),
     "context.onDidChange": () => backends.context.onDidChange,
     "models.onDidGenerate": () => backends.generation.onDidGenerate,

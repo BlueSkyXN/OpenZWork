@@ -34,6 +34,9 @@ export interface ExtensionGrantRequestAck {
 }
 
 export interface IExtensionGrantsService {
+  setZbotPlanEnabled(input:{id:string;enabled:boolean}):Promise<void>;
+  readZbotOverview(): Promise<import("@zcode/shared/extension-host").ZbotOverview>;
+  setZbotRunLimits(input: import("@zcode/shared/extension-host").ZbotRunLimits): Promise<void>; // OpenZWork(OZ-F015)：只由本机原生窗口调用。
   /** 订阅整份授权状态：先收当前一份（授权记录还没读完时 rev 为 0、没有插件），之后每次变化收新的一份。 */
   onDynamicGrants(input?: undefined): Event<ExtensionGrantsSnapshot>;
   /** 用户在授权对话框里确认。grants 必须等于清单当前声明的档位，否则拒绝（请求已过期）。写一行审计。 */

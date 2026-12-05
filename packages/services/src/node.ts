@@ -269,6 +269,8 @@ export { attachConfigPackage } from "./config-package/node.js";
 export { createSkillSyncService } from "./skill-sync/skillSyncService.js";
 export { createDeviceSyncStateService, createUserConfigSyncService } from "./data-sync/node.js";
 export { createHostProviderProvisioningStatus } from "./provider-provisioning-status/node.js";
+import { ExtensionError } from "@zcode/shared/extension-host";
+import { authorizeZbotSchedule, normalizeZbotSchedule, ZbotRunBudget } from "./extensions/node.js";
 export { createWindowHostExtensions, type WindowHostExtensions, authorizeZbotSchedule, ZbotScheduleSkipped } from "./extensions/node.js"; // OpenZWork(OZ-F015)
 export { createMcpSyncService } from "./mcp-sync/mcpSyncService.js";
 export { createPluginSyncService } from "./plugin-sync/pluginSyncService.js";
@@ -986,7 +988,16 @@ export function createLocalServices(options: {
   // primaryWindowCoordinator 创建并复用已有窗口，renderer 刷新复用原 Host。以后支持多个主窗口时，
   // 删除需要改由 main 跨 Host 协调（docs/git/worktree.md §8.3）。
   const worktreeRemovalGate = createWorktreeRemovalGate();
+  const zbotRunPaths = () => ({dataPath: join(resolveAppConfigDir(),"..","cli","plugins","data","zbot@zcode-plugins-official"),
+    grantFile: join(resolveAppConfigDir(),"extensions","grants.json"), budget:join(resolveAppConfigDir(),"extensions","zbot-automatic.sqlite")});
   const zcodeAgentService = createZCodeAgentService({
+    ...(options?.serviceAuthorityMode === "desktop-local" ? {adjustZbotSchedule: async (target, input) => {
+      const defaults = zbotRunPaths();
+      const owned = await authorizeZbotSchedule(target, defaults, () => zcodeAgentService.listPlugins({workspacePath:target.workspacePath,configScope:"user"}));
+      if (!owned) return input;
+      const budget = new ZbotRunBudget(defaults.budget);
+      return normalizeZbotSchedule(input, (await budget.snapshot()).minutes);
+    }} satisfies Pick<NonNullable<Parameters<typeof createZCodeAgentService>[0]>, "adjustZbotSchedule"> : {}), // OpenZWork(OZ-F015)
     // OpenZWork：readAppUsageReport（我方 usage 只读入口）与上游 useSharedTaskRuntime（共享
     // runtime 路由）都保留，二者互不冲突。
     readAppUsageReport: async (params) => {
@@ -1304,6 +1315,14 @@ export function createLocalServices(options: {
     settingService,
   });
   appControlService = createAppControlService({
+    ...(options?.serviceAuthorityMode === "desktop-local" ? {reserveReport: async (session, commandId) => {
+      const owned = await authorizeZbotSchedule({workspacePath:session.workspacePath,targetTaskId:session.sessionId}, zbotRunPaths(), () => zcodeAgentService.listPlugins({workspacePath:session.workspacePath,configScope:"user"}));
+      if (!owned) throw new ExtensionError("forbidden","汇报必须发回原助理会话。");
+      const budget = new ZbotRunBudget(zbotRunPaths().budget);
+      const key = "report/" + commandId;
+      if (await budget.reserve(key,"report","委托进展") !== "reserved") throw new ExtensionError("zbot-daily-limit","今日自动运行已达上限。");
+      return () => budget.release(key);
+    }} : {}), // OpenZWork(OZ-F015)
     sourceServerId: options?.projectStorageHostId ?? "local",
     projects: projectService,
     discovery: createAppControlDiscoveryDirectory({

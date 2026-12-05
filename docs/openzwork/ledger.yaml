@@ -485,7 +485,7 @@ entries:
     kind: feature
     status: active
     title: Zbot 个人工作助理
-    summary: 核心定时由本机 Host 核对启用和授权，跳过的运行保留历史。桌面持有共享助理，CLI、网页与本人飞书私聊接续同一会话。助理可联网查资料，委托按操作回传及补取交付，支持通知定位、定向返工和普通问答。汇报期间的插话排入下一轮，原模型失效的汇报可按批核对和处理。
+    summary: 核心定时与自动汇报共用每日额度，Host 核对启用和授权，跳过的运行保留历史。桌面持有共享助理，CLI、网页与本人飞书私聊接续同一会话。助理可联网查资料，委托按操作回传及补取交付，支持通知定位、定向返工和普通问答。汇报期间的插话排入下一轮，原模型失效的汇报可按批核对和处理。
     spec: docs/specs/zbot-openzwork.md
     modules: [zbot-plugin, zbot-private-mirror]
     paths:
@@ -493,7 +493,9 @@ entries:
       - apps/zcode-cli/packages/zbot-plugin/package.json
       - apps/zcode-cli/packages/zbot-plugin/scripts/**
       - packages/services/src/extensions/zbot-questions-openzwork.ts
-      - packages/services/src/extensions/zbot-schedule-openzwork.ts
+      - packages/services/src/extensions/zbot-*-openzwork.ts
+      - packages/shared/src/extension-host/zbot-automation-openzwork.ts
+      - packages/ui/src/extension-slots/components/ZbotRunSettings-openzwork.tsx
       - apps/zcode-cli/packages/zbot-plugin/templates/**
       - apps/zcode-cli/packages/zbot-plugin/tsconfig.json
       - apps/zcode-cli/packages/adapters/src/plugins/zbot-hooks-openzwork.ts
@@ -556,6 +558,14 @@ entries:
       - packages/desktop/src/host/index.ts
       - packages/services/src/extensions/windowHostExtensions.ts
       - packages/services/src/extensions/grantsStore.ts
+      - packages/services/src/extensions/pluginProjects.ts
+      - packages/services/src/extensions/grants/contract.ts
+      - packages/services/src/app-control/contract.ts
+      - packages/services/src/session/automationService.ts
+      - packages/services/src/zcode-agent/zcodeAgentService.ts
+      - packages/shared/src/extension-host/errors.ts
+      - packages/shared/src/extension-host/contract.ts
+      - packages/ui/src/extension-slots/components/ExtensionPermissionsSection.tsx
       - packages/services/src/extensions/node.ts
       - packages/services/src/session/automationRepo.ts
       - packages/desktop/wdio.conf.ts
@@ -590,6 +600,7 @@ entries:
       - apps/zcode-cli/packages/zbot-plugin/tests/report-recovery.test.ts
       - apps/zcode-cli/packages/zbot-plugin/tests/workspace-capabilities.test.ts
       - apps/zcode-cli/packages/zbot-plugin/tests/scheduled-access.test.ts
+      - apps/zcode-cli/packages/zbot-plugin/tests/automatic-limits.test.ts
       - apps/zcode-cli/packages/zbot-plugin/tests/hook.test.ts
       - apps/zcode-cli/packages/zbot-plugin/tests/mirror-delivery.test.ts
       - apps/zcode-cli/packages/zbot-plugin/tests/local-channel.test.ts

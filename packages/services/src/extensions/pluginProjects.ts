@@ -25,6 +25,13 @@ export interface PluginProjectSource {
   dataPath?: string;
 }
 
+export function extensionPluginProjectSource(pluginId: string, table: {plugins: readonly {pluginId:string; name:string}[]}, declarations: {plugins: readonly {pluginId:string; dataPath?:string}[]}|null): PluginProjectSource|null {
+  const entry = table.plugins.find((plugin) => plugin.pluginId === pluginId);
+  if (!entry) return null;
+  const dataPath = declarations?.plugins.find((plugin) => plugin.pluginId === pluginId)?.dataPath;
+  return {name: entry.name, ...(dataPath ? {dataPath} : {})};
+}
+
 export interface PluginProjectsDeps {
   projects: Pick<IProjectService, "readProjects" | "saveProject">;
   /** 插件当前的名字与数据目录（同一份静态表与扩展声明）；插件不在里面时返回 null。 */

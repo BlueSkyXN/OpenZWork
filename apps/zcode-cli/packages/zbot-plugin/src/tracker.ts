@@ -624,6 +624,12 @@ export class OperationTracker {
   ) {
     // 参数校验在接纳之前；已有不确定尝试的批次即使本次校验失败，仍保留原身份。
     if (!this.active() || !this.state.reports.includes(report)) return;
+    if (error && typeof error === "object" && "code" in error && error.code === "zbot-daily-limit") {
+      this.state.reports = this.state.reports.filter((other) => other !== report);
+      await this.ports.save();
+      this.ports.changed();
+      return;
+    }
     if (
       !model ||
       !error ||

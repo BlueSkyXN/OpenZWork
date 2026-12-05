@@ -1063,6 +1063,7 @@ interface CreateZCodeAgentServiceBaseOptions extends Omit<
 > {
   /** 仅供 MCP 状态探测进程使用，不能把空闲回收传给 chat。 */
   mcpStatusIdleTimeoutMs?: number;
+  adjustZbotSchedule?: import("#src/extensions/node.js").AdjustZbotSchedule; // OpenZWork(OZ-F015)
   /**
    * OW-P024：已保存工作流两项读取是否共用固定查询载体。仅 Host 装配层可设置
    * （Desktop 本地 + 默认命令链 + Main 固定绝对 DB 时为 true）；UI/RPC 调用方无法自行开启。
@@ -1197,7 +1198,7 @@ export function createZCodeAgentService(
   const processManager = new ZCodeAgentProcessManager(options);
   // AutomationRepo 也持有 tasks-index.sqlite 连接，disposeAll 需一并收口（见下方 disposeAll 注释）
   const automationRepo = new AutomationRepo();
-  const automationService = new AutomationService(automationRepo, options?.prepareProjectExecution);
+  const automationService = new AutomationService(automationRepo, options?.prepareProjectExecution, options?.adjustZbotSchedule);
   const automationTaskIndexRepo = new TaskIndexRepo();
   const pluginProcessManager = new ZCodeAgentProcessManager({
     commandResolver: options?.commandResolver,
