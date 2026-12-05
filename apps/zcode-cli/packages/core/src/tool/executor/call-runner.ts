@@ -496,6 +496,7 @@ async function executeToolCallImpl(
         logger: deps.logger,
         automationTurn: options?.automationTurn,
         automationId: options?.automationId,
+        automationRunId:options?.automationRunId, // OpenZWork(OZ-F015)
 
         traceContext,
         traceId,

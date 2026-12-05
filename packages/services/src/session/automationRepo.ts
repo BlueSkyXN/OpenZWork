@@ -1,4 +1,6 @@
 import { z } from "zod";
+// OpenZWork(OZ-F015)：只加载名册适配器。项目聚合入口自身依赖自动化仓储，移动端也会加载项目契约。
+import {zbotRosterRecords} from "#src/project-storage/zbot-roster-openzwork.js";
 import {
   isTasksStorageMigrated,
   isTasksStoragePrepared,
@@ -319,6 +321,8 @@ export class AutomationRepo {
     if (!isTasksStorageMigrated(path, this.db))
       this.migrationBackupSkipped = (await runTasksDatabaseMigrations(this.db, path)).backupSkipped;
   }
+
+  async zbotRoster() { await this.ensureReady(); return zbotRosterRecords(this.getDatabase()); } // OpenZWork(OZ-F015)
 
   private getDatabase(): DatabaseSyncInstance {
     if (!this.db) {

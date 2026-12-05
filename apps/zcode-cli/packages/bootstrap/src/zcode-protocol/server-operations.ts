@@ -1,7 +1,7 @@
 import {appUsageSessionsParamsSchema, appUsageSessionsResultSchema, subagentRuntimeConfigSchema, DEFAULT_ZCODE_MODEL_CONTEXT_BUDGET_STRATEGY, ZCODE_SESSION_RUNTIME_PREFERENCES_REQUEST_TIMEOUT_MS, zcodeProtocolErrorCodes, zcodeProtocolMethods, zcodeSessionCancelBackgroundTaskParamsSchema, zcodeSessionCompactParamsSchema, zcodeSessionCloseParamsSchema, zcodeSessionReleaseUnderDirectoryParamsSchema, zcodeSessionCreateParamsSchema, zcodeSessionEventsParamsSchema, zcodeSessionForkParamsSchema, zcodeSessionGoalParamsSchema, zcodeSessionListParamsSchema, zcodeSessionMessagesParamsSchema, zcodeSessionReadParamsSchema, elideSessionSnapshotForIndex, zcodeSessionRuntimePreferencesResultSchema, zcodeSessionResumeParamsSchema, zcodeSessionSendParamsSchema, zcodeSessionSetModeParamsSchema, zcodeSessionSetModelParamsSchema, zcodeSessionSetThoughtLevelParamsSchema, zcodeSessionStopParamsSchema, zcodeSessionSubscribeParamsSchema, zcodeSessionSubagentsParamsSchema, zcodeTaskTokenUsageParamsSchema, zcodeUsageStatsParamsSchema, zcodeWorkspaceGenerateTextParamsSchema, getConversationMessageProjectionPolicy, isRemoteWorkspaceIdentity, parseRemoteWorkspaceIdentity, type AppToolSearchMode, type ZCodeAutomationBotDeliveryTarget, type ZCodeSessionCreateParams, type ZCodeDeliveryKind, type IntegratedTerminalShellSelection, type ZCodeSessionRuntimePreferencesScope, type ZCodeSessionRuntimePreferencesResult, type ZCodeModelContextBudgetStrategy, type ZCodeProtocolTrace, type ZCodeSessionEvent, type ZCodeSessionHistoryTarget, type ZCodeSessionResumeParams, type ZCodeSessionPersistence, type ZCodeWorkspaceRef, type ZCodeStateUpdatedNotification} from "@zcode/shared";
 import { createProtocolUsageQueryPort } from "./usage-query/contract.js";
 import { mergeMetrics, type ConversationMetrics } from "@zcode/shared/conversation-metrics";
-import { isAbsolute, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
 import { isAuxiliarySessionKind, isReadonlyAgentSessionKind } from "@zcode/shared";
 import {classifyLocalSessionDirectory, createConfig, resolvePath} from "@zcode/adapters/config";
 import { resolveModelSelectionAtAdmission } from "../zcode-protocol-v4/commands/input-admission.js";
@@ -141,6 +141,7 @@ type ZCodeSessionRecordParams = (
 ) & { taskType?: SessionTaskType };
 
 interface SessionStartupPreferences {
+  zbotScope?: import("@zcode/shared").ZbotRuntimeScope; // OpenZWork(OZ-F015)
   systemPromptSettings?: SystemPromptSettings;  /** 只接受当前 Host 的能力响应；旧 Host 和独立 app-server 缺省关闭。 */
   appControlEnabled?: boolean;
   additionalDirectories?: readonly string[];
@@ -3641,6 +3642,7 @@ async function resolveSessionStartupPreferences(
   );
   return {
     appControlEnabled: runtimePreferences.appControlEnabled === true,
+    zbotScope:runtimePreferences.zbotScope, // OpenZWork(OZ-F015)
     additionalDirectories: runtimePreferences.additionalDirectories,
     subagentRuntimeConfigEnabled: runtimePreferences.subagentRuntimeConfigEnabled,
     memoryEnabled: runtimePreferences.memoryEnabled,
@@ -3749,7 +3751,7 @@ async function createRecord(
     env: context.deps.env,
     eventStore,
     resume,
-    additionalDirectories: params.additionalDirectories ?? startupPreferences.additionalDirectories,
+    additionalDirectories: startupPreferences.zbotScope?.kind === "companion" ? startupPreferences.zbotScope.bindings.map(b=>b.path) : params.additionalDirectories ?? startupPreferences.additionalDirectories, // OpenZWork(OZ-F015)
     runtimeConfig: {
       mode: "mode" in params ? params.mode : undefined,
       modelSelection: "model" in params ? toRuntimeModelSelection(initialModel) : undefined,
@@ -3771,7 +3773,12 @@ async function createRecord(
       // 修复原因：协议侧的工具允许/拒绝列表是 session 级安全边界，必须进入 runtimeConfig，
       // 不能只依赖 prompt 文本约束，否则内置工具和动态 MCP 工具仍可能越过调用面。
       toolAllowlist: "toolAllowlist" in params ? params.toolAllowlist : undefined,
-      toolDisallowlist: resolveSessionToolDenylist(params, workspace),
+      toolDisallowlist: startupPreferences.zbotScope?.kind === "companion" ? [...(resolveSessionToolDenylist(params, workspace) ?? []),"CreateSession","SendToSession","ForkSession","InterruptSession","RenameSession","OpenSession","SetSessionArchived","SetSessionPinned"] : resolveSessionToolDenylist(params, workspace), // OpenZWork(OZ-F015)
+      ...(startupPreferences.zbotScope || (basename(workspace.workspacePath)==="workspace" && basename(dirname(workspace.workspacePath))==="zbot@zcode-plugins-official") ? {resolveZbotScope:async () => {
+        const fresh=(await requestSessionRuntimePreferences(context,sessionId,"user-execution",undefined,undefined,workspace)).zbotScope;
+        if(startupPreferences.zbotScope?.kind==="companion" && fresh?.kind!=="companion") throw new Error("无法核对小 bot 的归属，请在桌面恢复连接。");
+        return fresh;
+      }} : {}),
       nativeSearchEnhancementsEnabled: startupPreferences.nativeSearchEnhancementsEnabled,
       toolSearch: { mode: startupPreferences.toolSearchMode },
       totalTokensReminder: { enabled: startupPreferences.totalTokensReminderEnabled },

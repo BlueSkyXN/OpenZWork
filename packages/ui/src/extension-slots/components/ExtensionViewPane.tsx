@@ -17,6 +17,7 @@ import {
   type ExtensionViewPage,
   type ExtensionViewPageSnapshot,
 } from "@/extension-slots/adapters/extensionViewPage.js";
+import { ZbotPanelControls } from "./ZbotCompanions-openzwork.js"; // OpenZWork(OZ-F015)
 import type { ExtensionViewPaneProps } from "@/extension-slots/contract.js";
 
 const IDLE_SNAPSHOT: ExtensionViewPageSnapshot = {
@@ -134,7 +135,7 @@ export function ExtensionViewPane({
                 ? intl.formatMessage({ id: "extensions.view.loading" })
                 : null;
 
-  return (
+  const content = (
     <div
       ref={anchorRef}
       data-testid={TID_EXTENSION_VIEW}
@@ -154,4 +155,5 @@ export function ExtensionViewPane({
       ) : null}
     </div>
   );
+  return tab.viewId === "zbot@zcode-plugins-official/home" ? <div className="flex h-full min-h-0 flex-col"><ZbotPanelControls/><div className="min-h-0 flex-1">{content}</div></div> : content; // OpenZWork(OZ-F015)
 }

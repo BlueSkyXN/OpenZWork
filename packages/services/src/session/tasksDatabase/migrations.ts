@@ -1,3 +1,4 @@
+import { ZBOT_COMPANIONS_SCHEMA } from "./zbot-companions-v8-openzwork.js"; // OpenZWork(OZ-F015)
 import { TASK_GROUP_ADMISSIONS_SQL } from "#src/task-groups/migration-v6.js";
 import { basename, dirname, join } from "node:path";
 import { createHash } from "node:crypto";
@@ -137,6 +138,8 @@ const definitions = [
       BEGIN SELECT RAISE(ABORT, 'task.permanently-deleted'); END;
     `),
   },
+  { id:"0008_zbot_companions", touchedTables:["zbot_experiment","zbot_companions","zbot_plan_owners","zbot_run_owners"],
+    checksumInput:[ZBOT_COMPANIONS_SCHEMA], apply:(db:DatabaseSync)=>db.exec(ZBOT_COMPANIONS_SCHEMA) }, // OpenZWork(OZ-F015)
 ] as const;
 
 export type TasksDatabaseMigrationScope = "base" | "controller-remote" | "source-server";

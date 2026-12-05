@@ -11,11 +11,17 @@ import type { IZCodeAgentService } from "#src/zcode-agent/zcodeAgent.js";
 import type { GrantsStore } from "./grantsStore.js";
 import type { CapabilityCallContext } from "./capabilityTypes.js";
 
+export type ZbotProjection = () => Promise<{
+  activity: import("@zcode/shared/extension-host").ZbotCompanionActivity;
+  plans: ZbotOverview["plans"];
+}>;
+
 const PLUGIN = "zbot@zcode-plugins-official";
 
 export function createZbotAutomationManager(
   deps: {
     dataDir: string;
+    zbotProjection?: ZbotProjection;
     agent: Pick<
       IZCodeAgentService,
       "listAutomations" | "getAppUsageStats" | "setAutomationEnabled"
@@ -45,13 +51,19 @@ export function createZbotAutomationManager(
   async function overview(): Promise<ZbotOverview> {
     const data = authorize();
     const [brain, usage] = await Promise.all([brainId(data), budget.snapshot()]);
+    const projection = await deps.zbotProjection?.();
     const [all, tokens] = brain
       ? await Promise.all([
           deps.agent.listAutomations({ workspacePath: join(data, "workspace") }),
-          deps.agent.getAppUsageStats({ range: "all", sessionIds: [brain] }).then(
-            (s) => s.summary.totalTokens,
-            () => null,
-          ),
+          deps.agent
+            .getAppUsageStats({
+              range: "all",
+              sessionIds: [brain, ...(projection?.activity.bots.map((b) => b.session) ?? [])],
+            })
+            .then(
+              (s) => s.summary.totalTokens,
+              () => null,
+            ),
         ])
       : ([[], 0] as const);
     const plans = all
@@ -69,7 +81,14 @@ export function createZbotAutomationManager(
             : plan.cronExpr,
       }));
     authorize();
-    return { usage, plans, tokens };
+    return {
+      usage,
+      plans: [
+        ...plans.filter((p) => !projection?.plans.some((b) => b.id === p.id)),
+        ...(projection?.plans ?? []),
+      ],
+      tokens,
+    };
   }
   return {
     overview,
@@ -94,6 +113,13 @@ export function createZbotAutomationManager(
     async setLimits(input: ZbotRunLimits) {
       authorize();
       await budget.update(zbotRunLimitsSchema.parse(input));
+    },
+    async activity(call: CapabilityCallContext) {
+      if (call.pluginId !== PLUGIN) throw new ExtensionError("forbidden", "请选择本机 Zbot。");
+      authorize();
+      const value = await deps.zbotProjection?.();
+      authorize();
+      return value?.activity ?? { bots: [], runs: [] };
     },
     async extensionOverview(call: CapabilityCallContext) {
       if (call.pluginId !== PLUGIN)

@@ -245,6 +245,7 @@ export interface AgentRuntimeConfig {
   dynamicWorkflowToolsOnDemand?: boolean;
 
   // Context Builder config
+  resolveZbotScope?: () => Promise<import("@zcode/shared").ZbotRuntimeScope | undefined>; // OpenZWork(OZ-F015)
   systemPrompt?: string;
   systemPromptSettings?: SystemPromptSettings;
   /**
@@ -864,6 +865,7 @@ export interface ExecuteToolsOptions {
   responseId?: string;
   automationTurn?: boolean;
   automationId?: string;
+  automationRunId?: string; // OpenZWork(OZ-F015)
 
   signal?: AbortSignal;
   traceContext?: TraceContext;

@@ -72,6 +72,8 @@ export interface AssistantState {
   events: ReportEvent[];
   reports: ReportBatch[];
   autoCommands: string[];
+  companionRunIds?: string[];
+  companionWaiting?: string[];
 }
 export function newState(): AssistantState {
   return {

@@ -62,6 +62,7 @@ export class ToolExecutorImpl implements ToolExecutor {
       webSearchBudget: options.webSearchBudget,
       artifactStore: options.artifactStore,
       sessionControl: options.sessionControl,
+      resolveZbotScope:options.resolveZbotScope, // OpenZWork(OZ-F015)
       automationPort: options.automationPort,
       topicResourcePort: options.topicResourcePort,
     usageQueryPort: options.usageQueryPort,

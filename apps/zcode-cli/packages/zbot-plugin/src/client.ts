@@ -9,7 +9,8 @@ export { assistantDataPath, connectAssistant, connectOrWake } from "./connection
 const HELP = `zcode zbot <command> [--wake] [--json]
   start                                 启动或连接当前用户的 OpenZWork 助理
   daemon <bot-name-or-id>               守候已配对的飞书/Lark 私聊，按需唤起桌面
-  status | tasks | models                查看会话、委托或模型
+  status | tasks | models | bots         查看会话、委托、模型或小 bot 名册
+  send <message> --bot UUID              发给指定小 bot；接纳未知时用 retry --bot UUID 核对
   send <message> | retry [--request-id UUID]                 提交一条消息，或核对上次未确定的提交
   answer <interaction-id> <option-id>    回答助理审批
   chats [title] [--cursor CURSOR]        查找本人可操作的本机会话
@@ -87,6 +88,7 @@ export async function runZbotClient(argv: string[], options: ClientOptions): Pro
         memory: { type: "string" },
         answers: { type: "string" },
         chat: { type: "string" },
+        bot: { type:"string" },
         cursor: { type: "string" },
         "revision-of": { type: "string" },
       },
@@ -101,6 +103,7 @@ export async function runZbotClient(argv: string[], options: ClientOptions): Pro
       "daemon",
       "status",
       "tasks",
+      "bots",
       "models",
       "chats",
       "questions",
@@ -132,6 +135,7 @@ export async function runZbotClient(argv: string[], options: ClientOptions): Pro
         [values.name, values.role, values.memory].some((v) => v !== undefined)) ||
       (command !== "answer" && values.answers !== undefined) ||
       (values.chat !== undefined && (command !== "answer" || !values.answers)) ||
+      (values.bot !== undefined && (!["send","retry"].includes(command) || values["revision-of"]!==undefined)) ||
       (values.cursor !== undefined && command !== "chats") ||
       (values["revision-of"] !== undefined && command !== "send") ||
       (command !== "web" && values["print-link"])
@@ -166,6 +170,7 @@ export async function runZbotClient(argv: string[], options: ClientOptions): Pro
       options.stdout.write(JSON.stringify(v, null, values.json ? undefined : 2) + "\n");
     const snapshot = () => client.action("snapshot");
     if (command === "start" || command === "status") write(await snapshot());
+    else if (command === "bots") write(await client.action("bots"));
     else if (command === "chats")
       write(await client.action("chats", { query: args[0], cursor: values.cursor }));
     else if (command === "questions")
@@ -176,8 +181,10 @@ export async function runZbotClient(argv: string[], options: ClientOptions): Pro
     } else if (command === "send" || command === "retry") {
       const explicit =
         values["request-id"] === undefined ? undefined : requestIdentity(values["request-id"]);
+      const bot=values.bot === undefined ? undefined : requestIdentity(values.bot);
+      const pendingRoot=bot?resolve(root,"bots",bot,"client"):root;
       const entry = await prepareClientInput(
-        root,
+        pendingRoot,
         command === "send" ? args[0] : undefined,
         explicit,
         values["revision-of"],
@@ -185,7 +192,9 @@ export async function runZbotClient(argv: string[], options: ClientOptions): Pro
       const id = entry?.requestId ?? explicit;
       let result;
       try {
-        result = await client.action(command, {
+        if(bot && !entry)throw new Error("请使用原消息和请求 ID 再次发送给这个小 bot。");
+        result = await client.action(bot?"companionSend":command, {
+          ...(bot?{bot}:{}),
           ...(id ? { requestId: id } : {}),
           ...(entry ? { text: entry.text, revisionOf: entry.revisionOf } : {}),
         });
@@ -198,7 +207,7 @@ export async function runZbotClient(argv: string[], options: ClientOptions): Pro
       }
       if (typeof result?.accepted !== "boolean" || (id && result.requestId !== id))
         throw new Error("助理回执未确认，请使用相同请求 ID 核对。");
-      if (entry) await clearClientInput(root, entry.requestId);
+      if (entry) await clearClientInput(pendingRoot, entry.requestId);
       if (!result.accepted) throw new Error(result.reason ?? "助理拒绝了这次提交。");
       write(result);
     } else if (command === "answer")

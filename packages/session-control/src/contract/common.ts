@@ -189,6 +189,7 @@ export interface SessionCallerContext<
   caller?: "session";
   /** OpenZWork(OZ-F015)：本次调用从本机 Host 取得的许可，由执行器携带。 */
   dispatchPermit?: string;
+  automationRunId?: string; // OpenZWork(OZ-F015)：本轮 CLI 接纳的输入身份。
   rootSession: R;
 }
 /**

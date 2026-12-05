@@ -176,6 +176,7 @@ function createRuntimeToolExecutor(
   return createToolExecutor({
     registry: runtime.registry,
     permissionService: runtime.permissionService,
+    resolveZbotScope:runtime.config.resolveZbotScope, // OpenZWork(OZ-F015)
     permissionBroker: runtime.permissionBroker,
     emitEvent: async (event) => {
       await runtime.appendEvent(event, getCurrentTraceContext() ?? runtime.rootTraceContext);

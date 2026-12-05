@@ -82,6 +82,7 @@ export interface CapabilityBackends {
 
 export function createCapabilityHandlers(backends: CapabilityBackends) {
   return {
+    "sessions.zbotCompanionActivity": (_input,call)=>backends.zbot.activity(call), // OpenZWork(OZ-F015)
     "sessions.zbotOverview": (_input, call) => backends.zbot.extensionOverview(call), // OpenZWork(OZ-F015)
     "context.get": (input) => backends.context.get(input.sessionId),
     "context.onDidChange": () => backends.context.onDidChange,

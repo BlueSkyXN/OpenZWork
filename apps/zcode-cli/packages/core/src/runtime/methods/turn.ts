@@ -465,7 +465,7 @@ export async function executeTurnCommand(
 
       try {
         phaseStartedAt = startTurnPhase("user_prompt_hooks");
-        const userPromptHookResult: HookRunResult = options?.skipUserPromptSubmitHooks
+        const originalHooks: HookRunResult = options?.skipUserPromptSubmitHooks
           ? { additionalContexts: [] }
           : await this.runUserPromptSubmitHooks(
               input,
@@ -473,6 +473,11 @@ export async function executeTurnCommand(
               turnTraceContext,
               turnAbortSignal,
             );
+        const userPromptHookResult = {...originalHooks};
+        const botScope=await this.config.resolveZbotScope?.(); // OpenZWork(OZ-F015)：资料与限制归当前会话，在每轮使用最新归属。
+        if(botScope?.kind==="companion") this.config.additionalDirectories=botScope.bindings.map(b=>b.path);
+        if(botScope?.instruction) userPromptHookResult.additionalContexts = [...userPromptHookResult.additionalContexts,botScope.instruction];
+        if(botScope?.kind==="companion" && !botScope.active){userPromptHookResult.preventContinuation=true;userPromptHookResult.stopReason="小 bot 已暂停。";}
         completeTurnPhase("user_prompt_hooks", phaseStartedAt);
         if (userPromptHookResult.preventContinuation) {
           const response =
