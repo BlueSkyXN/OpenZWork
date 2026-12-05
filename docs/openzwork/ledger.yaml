@@ -523,6 +523,7 @@ entries:
       - apps/zcode-cli/packages/core/src/tool/executor/impl.ts
       - apps/zcode-cli/packages/core/src/tool/executor/types.ts
       - packages/services/src/project-storage/contract.ts
+      - packages/services/src/project-storage/index.ts
       - packages/services/src/project-storage/schema.baseline.sql
       - packages/services/src/session/tasksDatabase/migrations.ts
       - packages/services/src/zcode-agent/zcodeAgent.ts
