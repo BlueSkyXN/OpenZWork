@@ -127,6 +127,7 @@ describe("desktop E2E environment-gated formal spec admission", () => {
 
   it("keeps the remote draft wrapper budget after promotion and preserves larger shard budgets", async () => {
     const { readBudget } = await loadMochaTimeoutConfig();
+    expect(readBudget(["plugins/extensions/manual-review/pending/zbot-bundled-openzwork.test.ts"])).toBe(8 * 60_000); // OpenZWork(OZ-F015)
     const formal =
       "./test/e2e/conversation-session/remote/connection/conversation-session-remote-draft-prewarm.test.ts";
     expect(readBudget([formal])).toBe(20 * 60_000);

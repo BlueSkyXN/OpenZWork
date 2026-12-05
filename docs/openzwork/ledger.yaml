@@ -558,6 +558,8 @@ entries:
       - packages/services/src/extensions/grantsStore.ts
       - packages/services/src/extensions/node.ts
       - packages/services/src/session/automationRepo.ts
+      - packages/desktop/wdio.conf.ts
+      - packages/desktop/test/e2eSpecAdmission.test.ts
       - packages/desktop/src/main/desktopCronScheduler.ts
       - packages/desktop/src/main/desktopHostProcess.ts
       - packages/desktop/src/scheduler/index.ts
