@@ -130,7 +130,7 @@ export const OFFICIAL_PLUGIN_DEFINITIONS: readonly OfficialPluginDefinition[] = 
   // OpenZWork(OZ-F015)：随包提供，用户启用后才激活助理扩展。
   {
     name: "zbot",
-    version: "0.5.0",
+    version: "0.5.1",
     rootCandidates: [
       "packages/zbot-plugin", "../zbot-plugin", "../../zbot-plugin", "../../../zbot-plugin",
     ],

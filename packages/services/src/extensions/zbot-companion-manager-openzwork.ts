@@ -32,6 +32,8 @@ const storedSchema = z.strictObject({
   form: zbotCompanionFormSchema,
 });
 type Stored = z.infer<typeof storedSchema>;
+const memoryInstructions =
+  "用户要求记住、更正、忘记或列出约定时，使用当前会话系统提示给出的项目记忆目录。按 CLI 记忆规则维护条目和索引，修改后回读实际文件，在答复中列出变更和文件路径。列出约定时只读取。若当前没有记忆目录，提示在桌面「设置 → 记忆」中开启。由用户填写的岗位和资料只通过设置修改。";
 type Row =
   Awaited<ReturnType<AutomationRepo["zbotRoster"]>> extends { list(): (infer T)[] } ? T : never;
 
@@ -389,10 +391,12 @@ export function createZbotCompanionManager(deps: {
         kind: "core",
         active: true,
         bindings: [],
-        instruction: items
-          .filter((b) => b.core === target.sessionId)
-          .map((b) => b.form.name + " · " + b.form.role + " · " + b.session)
-          .join("\n"),
+        instruction: [
+          memoryInstructions,
+          ...items
+            .filter((b) => b.core === target.sessionId)
+            .map((b) => b.form.name + " · " + b.form.role + " · " + b.session),
+        ].join("\n"),
       };
     }
     if (relative(target.workspacePath, row.workspace))
@@ -408,7 +412,7 @@ export function createZbotCompanionManager(deps: {
         item.form.name,
         item.form.role,
         "需要其他项目执行时请告知用户或核心 Zbot。",
-        "资料与记忆按当前工作区保存。",
+        memoryInstructions,
         ...item.form.bindings.map((b) => b.path + (b.access === "read" ? "（只读）" : "（可写）")),
       ].join("\n"),
     };

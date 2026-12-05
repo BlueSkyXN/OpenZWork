@@ -17,6 +17,7 @@ import {
   TID_EXTENSION_PERMISSIONS_REVOKE,
   TID_NAV_PRIMARY_ITEM,
   TID_SETTINGS_BACK_BUTTON,
+  TID_SETTINGS_MEMORY_SWITCH,
 } from "@zcode/shared/test-ids";
 import {
   clearAppData,
@@ -114,6 +115,12 @@ async function updateMemoryAndRetryInBrowser() {
       { timeout: 20000 },
     );
     await evalWeb('document.getElementById("settings").open=true;true');
+    await evalWeb('document.getElementById("draftMemoryQuery").click();true');
+    expect(await evalWeb('document.getElementById("prompt").value')).toContain("列出");
+    await evalWeb(
+      'const query = document.getElementById("prompt"); query.value="我已有的草稿"; query.dispatchEvent(new Event("input")); document.getElementById("draftMemoryQuery").click(); true',
+    );
+    expect(await evalWeb('document.getElementById("prompt").value')).toBe("我已有的草稿");
     await browser.waitUntil(
       async () =>
         (await evalWeb('document.getElementById("assistantName").value')) === "E2E_ZBOT_NAME",
@@ -682,6 +689,9 @@ describe("Zbot 随包桌面助理", () => {
       (p) => p.text.includes("E2E_COMPANION_RETURNED") && p.text.includes("E2E_COMPANION_DELIVERY"),
       "核心转交小 bot 并带回交付",
     );
+    await $('button[name="zbotWorkspaceMemory"]').click();
+    await $(`[data-testid="${TID_SETTINGS_MEMORY_SWITCH}"]`).waitForDisplayed({ timeout: 20000 });
+    await clickTestIdByDom(TID_SETTINGS_BACK_BUTTON);
     await openPluginManagementSettings();
     await openInstalledPluginSettingsDetail(pluginId);
     await $('input[name="daily"]').setValue(String(used + 2));
