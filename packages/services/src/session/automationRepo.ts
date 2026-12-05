@@ -1,5 +1,6 @@
 import { z } from "zod";
-import {zbotRosterRecords} from "#src/project-storage/index.js"; // OpenZWork(OZ-F015)
+// OpenZWork(OZ-F015)：只加载名册适配器。项目聚合入口自身依赖自动化仓储，移动端也会加载项目契约。
+import {zbotRosterRecords} from "#src/project-storage/zbot-roster-openzwork.js";
 import {
   isTasksStorageMigrated,
   isTasksStoragePrepared,
