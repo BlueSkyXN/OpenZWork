@@ -634,6 +634,40 @@ describe("Zbot 随包桌面助理", () => {
     );
     await openPluginManagementSettings();
     await openInstalledPluginSettingsDetail(pluginId);
+    await $('input[name="daily"]').setValue(String(used + 2));
+    await $('form:has(input[name="daily"]) button[type="submit"]').click();
+    await browser.waitUntil(async () =>
+      (await $('form:has(input[name="daily"]) [role="status"]').getText()).includes("已保存"),
+    );
+    await clickTestIdByDom(TID_SETTINGS_BACK_BUTTON);
+    sandbox = await openView();
+    const peerPlans = new AutomationRepo(scheduledDatabase);
+    try {
+      const bot = (await peerPlans.zbotRoster()).list().find((item) => item.name === "资料助手");
+      if (!bot) throw new Error("缺少资料助手的原会话");
+      await peerPlans.create(
+        {
+          workspacePath: bot.workspace,
+          targetTaskId: bot.session,
+          title: "资料助手的定时",
+          prompt: "E2E_ZBOT_PEER_SCHEDULE",
+          cronExpr: "* * * * *",
+          recurring: false,
+        },
+        { nextRunAt: Date.now() - 1000 },
+      );
+      await evaluateInViewPage(sandbox, 'document.getElementById("companions").open=true;true');
+      await waitForViewPage(
+        viewId,
+        (p) => p.text.includes("ZBOT_PEER_SCHEDULE_RESULT"),
+        "核心面板展示小 bot 本次定时答复",
+        90000,
+      );
+    } finally {
+      peerPlans.close();
+    }
+    await openPluginManagementSettings();
+    await openInstalledPluginSettingsDetail(pluginId);
     await clickPluginControl(TID_EXTENSION_PERMISSIONS_REVOKE, { pluginId });
     await clickTestIdByDom(TID_SETTINGS_BACK_BUTTON);
     await openView();

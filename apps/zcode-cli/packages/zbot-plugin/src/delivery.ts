@@ -8,13 +8,13 @@ function excerpt(value: string, offset: number, limit: number) {
 
 export async function readDelivery(
   sessions: ExtensionContext["sessions"],
-  op: Operation,
+  op: Pick<Operation, "sessionId" | "commandId"> & Partial<Pick<Operation, "session">>,
   active: () => boolean,
   offset = 0,
   limit = 3000,
 ): Promise<Delivery | undefined> {
   // 用完整引用复核原来源。随后只认同一日志代际里带原 commandId 的已完成回合。
-  await sessions.readSession({ session: op.session, view: "summary" });
+  await sessions.readSession(op.session ? { session: op.session, view: "summary" } : { sessionId: op.sessionId, view: "summary" });
   const turns = new Map<string, Delivery>();
   const seenText = new Set<string>();
   let beforeRowId: number | undefined;

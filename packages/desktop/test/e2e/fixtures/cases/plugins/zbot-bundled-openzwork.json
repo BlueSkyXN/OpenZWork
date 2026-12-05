@@ -216,6 +216,13 @@
       "source": "synthetic",
       "timingPolicy": "fast-text",
       "syntheticReason": "模型选择会话工具和答复，归属、工作要求、审批与回执由真实桌面和 CLI 处理。"
+    },
+    {
+      "id": "zbot-companion-scheduled-result",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "模型返回定时整理结果，真实调度器、会话与核心面板负责执行和回读。"
     }
   ]
 }
