@@ -718,7 +718,7 @@
         "statusCode": 200,
         "toolUse": {
           "name": "ListSessions",
-          "id": "toolu_zbot_companions",
+          "id": "toolu_sct15_zbot_companions",
           "input": {
             "query": "资料助手"
           }
@@ -739,7 +739,7 @@
         "method": "POST",
         "pathIncludes": "/messages",
         "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
-        "bodyIncludes": ["E2E_ZBOT_USE_COMPANION", "toolu_zbot_companions"]
+        "bodyIncludes": ["E2E_ZBOT_USE_COMPANION", "toolu_sct15_zbot_companions"]
       },
       "response": {
         "statusCode": 200,
@@ -747,7 +747,7 @@
           "name": "SendToSession",
           "id": "toolu_zbot_handoff",
           "input": {
-            "sessionId": "{{appControlResult:toolu_zbot_companions.sessions.0.session.sessionId}}",
+            "sessionId": "{{appControlResult:toolu_sct15_zbot_companions.sessions.0.session.sessionId}}",
             "prompt": "E2E_COMPANION_JOB"
           }
         }

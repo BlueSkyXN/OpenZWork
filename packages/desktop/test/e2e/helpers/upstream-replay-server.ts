@@ -840,9 +840,9 @@ function resolveReplayText(
 function applyReplayVariables(value: unknown, variables: ReplayVariables): unknown {
   if (typeof value === "string") {
     // 只在既有工具参数替换点读取 SCT 回执的白名单字段，保留对象类型和完整身份。
-    // session.sessionId 用于验证工具的会话 ID 写法：ID 仍取自真实结果，不由夹具拼装。
+    // OpenZWork(OZ-F015)：转交也从 ListSessions 的成功回执取目标 ID，沿用同一字段白名单。
     const result = value.match(
-      /^\{\{appControlResult:(toolu_sct\d+_[A-Za-z0-9_]+)\.(session(?:\.sessionId)?|operation(?:\.commandId)?|projects\.\d+\.project|messages\.(?:\d+|firstAssistant)\.id|nextCursor|summary\.executionId)\}\}$/u,
+      /^\{\{appControlResult:(toolu_sct\d+_[A-Za-z0-9_]+)\.(session(?:\.sessionId)?|operation(?:\.commandId)?|projects\.\d+\.project|sessions\.\d+\.session\.sessionId|messages\.(?:\d+|firstAssistant)\.id|nextCursor|summary\.executionId)\}\}$/u,
     );
     if (result) {
       let selected = variables.appControlResults?.[result[1]!];

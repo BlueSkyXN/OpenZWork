@@ -3,6 +3,12 @@ import {join} from "node:path";
 import {tmpdir} from "node:os";
 import {randomUUID} from "node:crypto";
 import {afterEach,expect,it,vi} from "vitest";
+import { createConfig } from "@zcode/adapters/config";
+import { resolveAppRuntimeConfig } from "../../bootstrap/src/app/runtime-config.js";
+import { createTestAgentRuntime } from "../../core/tests/test-agent-runtime.js";
+import { createTestSessionEventStore } from "../../core/tests/test-event-store.js";
+import { createTestModelFactory } from "../../core/tests/test-runtime-model.js";
+import { createSessionId } from "@zcode/contracts";
 import { TaskIndexRepo } from "../../../../../packages/services/src/session/taskIndexRepo.js";
 import { createProjectService } from "../../../../../packages/services/src/project/index.js";
 import {AutomationRepo} from "../../../../../packages/services/src/session/automationRepo.js";
@@ -166,6 +172,52 @@ it("定时结果按原回合补取，晚到的普通答复不进入核心面板�
     expect(state.events).toHaveLength(1);
     expect(show).toHaveBeenCalledTimes(2);
   } finally { follow.dispose(); }
+});
+
+it("CLI 组装后的核心读取新名册，小 bot 每轮核对岗位与暂停状态", async () => {
+  const f = await fixture();
+  const requests: string[] = [];
+  function start(sessionId: string, workspacePath: string) {
+    const { runtimeConfig } = resolveAppRuntimeConfig({
+      workingDirectory: workspacePath,
+      cliStorageRoot: f.tmp,
+      subagentOutputRootDir: f.tmp,
+      configResult: createConfig({ env: {}, skipUserConfig: true, workingDirectory: workspacePath }),
+      mcpConfiguration: {},
+      options: {
+        runtimeConfig: {
+          modelSelection: { providerId: "test", modelId: "fixture" },
+          modelStreaming: "off",
+          titleGeneration: { enabled: false },
+          resolveZbotScope: () => f.manager.scope({ sessionId, workspacePath }),
+        },
+      },
+    });
+    return createTestAgentRuntime(createSessionId(sessionId), runtimeConfig, {
+      eventStore: createTestSessionEventStore(),
+      modelFactory: createTestModelFactory({
+        async generateText(request) {
+          requests.push(JSON.stringify(request.messages));
+          return { text: "已核对", finishReason: "stop", usage: {} };
+        },
+      }),
+    });
+  }
+  const core = start(f.brain, join(f.base, "workspace"));
+  await core.executeTurn("查看当前名册");
+  expect(requests.at(-1)).not.toContain("负责调研");
+  await f.manager.manage({ kind: "experiment", enabled: true });
+  const peer = (await f.create("调研")).bots[0]!;
+  await core.executeTurn("再次查看名册");
+  expect(requests.at(-1)).toContain("负责调研");
+  expect(requests.at(-1)).toContain(peer.session);
+  const runtime = start(peer.session, peer.workspace);
+  await runtime.executeTurn("核对我的岗位");
+  expect(requests.at(-1)).toContain("负责调研");
+  await f.manager.manage({ kind: "pause", id: peer.id, revision: peer.revision });
+  const count = requests.length;
+  await runtime.executeTurn("再次核对岗位");
+  expect(requests.length).toBe(count);
 });
 
 it("浏览器与 CLI 向本人选定的小 bot 发送，重复提交只接纳一次",async()=>{

@@ -31,6 +31,7 @@ import {
   waitForV4AssistantMessageContaining,
   approveV4Permission,
 } from "#e2e/helpers/v4-conversation";
+import { getUpstreamRequestEvidence } from "#e2e/helpers/conversation-session-network";
 import { restartIntoWorkspacePreservingProfile } from "#e2e/helpers/model-provider-restart-runtime";
 import {
   evaluateInViewPage,
@@ -294,6 +295,17 @@ async function readState() {
   };
 }
 describe("Zbot 随包桌面助理", () => {
+  afterEach(async function () {
+    if (this.currentTest?.state !== "failed" || !process.env.E2E_PROVIDER_CAPTURE_PATH) return;
+    const requests = await getUpstreamRequestEvidence({});
+    console.info(
+      "[zbot-replay]",
+      requests.slice(-8).map(({ fixtureId, statusCode, requestJson }) => {
+        const content = JSON.stringify(requestJson) ?? "";
+        return { fixtureId, statusCode, rosterIncluded: content.includes("整理会议资料。") };
+      }),
+    );
+  });
   after(async () => {
     await clearAppData();
   });
