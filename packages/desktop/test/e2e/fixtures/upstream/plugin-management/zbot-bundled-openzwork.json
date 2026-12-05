@@ -338,8 +338,8 @@
       "maxMatches": 1
     },
     {
-      "id": "zbot-web-denied",
-      "description": "Zbot web-denied",
+      "id": "zbot-web-tool-result",
+      "description": "Zbot WebFetch result",
       "metadata": {
         "kind": "main",
         "source": "synthetic",
@@ -350,12 +350,16 @@
         "method": "POST",
         "pathIncludes": "/messages",
         "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
-        "bodyIncludes": ["E2E_ZBOT_HOOK", "toolu_zbot_web", "Zbot 在获准的项目会话中交办联网任务"]
+        "bodyIncludes": [
+          "E2E_ZBOT_HOOK",
+          "toolu_zbot_web",
+          "WebFetch cannot access private or local"
+        ]
       },
       "response": {
         "statusCode": 200,
         "text": {
-          "text": "ZBOT_WORKSPACE_HOOK_VERIFIED"
+          "text": "ZBOT_WEB_TOOL_VERIFIED"
         }
       },
       "maxMatches": 1

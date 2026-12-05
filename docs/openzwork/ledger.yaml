@@ -485,7 +485,7 @@ entries:
     kind: feature
     status: active
     title: Zbot 个人工作助理
-    summary: 桌面持有共享助理，CLI、网页与本人飞书私聊接续同一会话。委托按操作回传及补取交付，待办独立于历史上限并支持通知定位、定向返工，本人可在助理处理本机可操作会话的普通问题。
+    summary: 桌面持有共享助理，CLI、网页与本人飞书私聊接续同一会话。助理可联网查资料，委托按操作回传及补取交付，支持通知定位、定向返工和普通问答。汇报期间的插话排入下一轮，原模型失效的汇报可按批核对和处理。
     spec: docs/specs/zbot-openzwork.md
     modules: [zbot-plugin, zbot-private-mirror]
     paths:
@@ -547,6 +547,7 @@ entries:
       - apps/zcode-cli/packages/core/src/runtime/types.ts
       - apps/zcode-cli/packages/core/src/runtime/methods/model.ts
       - apps/zcode-cli/packages/core/src/runtime/methods/turn.ts
+      - apps/zcode-cli/packages/core/src/runtime/methods/turn-stop.ts
       - apps/zcode-cli/packages/core/src/runtime/methods/turn-loop-state.ts
       - apps/zcode-cli/packages/core/src/runtime/methods/turn-tool-visibility.ts
       - apps/zcode-cli/packages/core/src/runtime/methods/turn-model-step.ts
@@ -574,6 +575,7 @@ entries:
       - apps/zcode-cli/packages/zbot-plugin/tests/assistant.test.ts
       - apps/zcode-cli/packages/zbot-plugin/tests/mirror-route.test.ts
       - apps/zcode-cli/packages/zbot-plugin/tests/runtime.test.ts
+      - apps/zcode-cli/packages/zbot-plugin/tests/report-recovery.test.ts
       - apps/zcode-cli/packages/zbot-plugin/tests/hook.test.ts
       - apps/zcode-cli/packages/zbot-plugin/tests/mirror-delivery.test.ts
       - apps/zcode-cli/packages/zbot-plugin/tests/local-channel.test.ts

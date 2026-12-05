@@ -133,7 +133,7 @@ export class Assistant {
     if (
       previousModel !== this.model &&
       this.automatic &&
-      this.state.reports.some((batch) => batch.rejected)
+      this.state.reports.some((batch) => batch.rejected && batch.attempt === "not-sent")
     )
       void this.tracker?.flushReport().catch(this.problem);
     this.changed();
@@ -645,6 +645,13 @@ export class Assistant {
     if (!this.granted || !this.tracker) throw new Error("请先授予 Zbot 会话权限。");
     return { delivery: (await this.tracker.delivery(key, offset)) ?? null };
   }
+  resolveReport(requestId: string, action: "resend" | "discard") {
+    return this.enqueue(async () => {
+      if (!this.granted || !this.tracker) throw new Error("请先授予 Zbot 会话权限。");
+      await this.tracker.resolveReport(requestId, action);
+      return { ok: true };
+    });
+  }
   async answer(id: string, option: string, answers?: Record<string, string>) {
     if (!this.granted || !this.state.brainId) throw new Error("Assistant unavailable");
     const interaction = this.interactions.find((i) => i.interactionId === id);
@@ -703,7 +710,10 @@ export class Assistant {
       autoReport: this.automatic,
       reportBlocked:
         this.granted &&
-        this.state.reports.some((batch) => batch.rejected && batch.model === this.model),
+        this.state.reports.some(
+          (batch) => batch.attempt === "not-sent" && batch.rejected && batch.model === this.model,
+        ),
+      pendingReports: this.granted ? (this.tracker?.pendingReports() ?? []) : [],
       model: this.model,
       models: this.granted ? this.models : [],
       pair: pair ? { nonce: pair.nonce, label: pair.label } : null,
