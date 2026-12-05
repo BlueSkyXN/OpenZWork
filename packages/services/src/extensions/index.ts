@@ -3,6 +3,7 @@ export {
   IExtensionsService,
   type ExtensionsContributionsMessage,
 } from "#src/extensions/contract.js";
+export { IZbotDesktopService } from "./zbot-desktop-contract-openzwork.js";
 export { IExtensionGrantsService } from "#src/extensions/grants/contract.js";
 export {
   IExtensionViewsService,

@@ -4145,6 +4145,7 @@ export type SessionLifecycleFailure = z.infer<typeof sessionLifecycleFailureSche
 export type SessionLifecycleSnapshot = z.infer<typeof sessionLifecycleSnapshotSchema>;
 
 export const zcodeProtocolMethods = {
+  appControlCheckZbotDispatch: "appControl/checkZbotDispatch", // OpenZWork(OZ-F015)
   appControlListProjects: appControlProtocol.listProjects.method,
   appControlListSessions: appControlProtocol.listSessions.method,
   appControlReadSession: appControlProtocol.readSession.method,

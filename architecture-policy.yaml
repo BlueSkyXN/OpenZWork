@@ -1822,6 +1822,7 @@ modules:
       - packages/services/src/extensions
     managed: true
     requires:
+      - credential-security
       - extension-host-protocol
       # 扩展视图复用 MCP App 的沙箱句柄与 HTML 挑选（§8）。
       - mcp-apps-protocol

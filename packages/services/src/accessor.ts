@@ -98,6 +98,7 @@ export interface IServiceAccessor {
   /** 仅桌面本机 Host 注册：扩展视图（与 extensionsService 同一开关）。Web / 手机 / 远端不提供。 */
   readonly extensionViewsService?: IExtensionViewsService;
   /** 仅桌面本机 Host 注册：扩展授权（与 extensionsService 同一开关，§17.7）。Web / 手机 / 远端不提供。 */
+  readonly zbotDesktopService?: import("./extensions/index.js").IZbotDesktopService; // OpenZWork(OZ-F015)
   readonly extensionGrantsService?: IExtensionGrantsService;
   readonly skillsService: ISkillsService;
   readonly skillSyncService: ISkillSyncService;

@@ -188,6 +188,7 @@ function requireBinding(context: ToolExecutionContext, kind: "cli" | "app") {
       traceId: context.traceId,
       turnId: context.traceContext?.turnId ?? context.turnId,
       toolCallId: context.toolCallId,
+      ...(context.dispatchPermit ? { dispatchPermit: context.dispatchPermit } : {}), // OpenZWork(OZ-F015)
     },
   };
 }

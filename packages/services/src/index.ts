@@ -220,7 +220,7 @@ export { IConfigPackageService } from "./config-package/index.js";
 export type { IDataSyncCategoryService } from "./data-sync/index.js";
 export { IProviderProvisioningStatusService } from "./provider-provisioning-status/index.js";
 export {
-  IExtensionGrantsService,
+  IExtensionGrantsService, IZbotDesktopService, // OpenZWork(OZ-F015)
   IExtensionsService,
   IExtensionViewsService,
   type ExtensionsContributionsMessage,
