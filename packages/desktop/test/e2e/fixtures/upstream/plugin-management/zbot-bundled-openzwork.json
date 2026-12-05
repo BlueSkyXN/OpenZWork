@@ -676,6 +676,90 @@
       "maxMatches": 1
     },
     {
+      "id": "zbot-timed-list",
+      "description": "定时轮查找资料助手",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "回放选择工具与答复，真实调度器和 Host 按运行回执结算核心与小 bot 的轮次。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "lastUserMessageIncludes": ["E2E_ZBOT_TIMED_STATUS"],
+        "bodyIncludes": ["资料助手", "整理会议资料。"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "ListSessions",
+          "id": "toolu_sct15_zbot_timed_bots",
+          "input": {
+            "query": "资料助手"
+          }
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-timed-send",
+      "description": "定时轮向上一步查到的原会话派工",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "回放选择工具与答复，真实调度器和 Host 按运行回执结算核心与小 bot 的轮次。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "bodyIncludes": ["E2E_ZBOT_TIMED_STATUS", "toolu_sct15_zbot_timed_bots"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "SendToSession",
+          "id": "toolu_zbot_timed_handoff",
+          "input": {
+            "sessionId": "{{appControlResult:toolu_sct15_zbot_timed_bots.sessions.0.session.sessionId}}",
+            "prompt": "E2E_TIMED_COMPANION_JOB"
+          }
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-timed-delivery",
+      "description": "小 bot 完成定时转交的工作",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "回放选择工具与答复，真实调度器和 Host 按运行回执结算核心与小 bot 的轮次。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": [
+          "Generate a concise title",
+          "CRITICAL: Respond with TEXT ONLY",
+          "E2E_ZBOT_PERSONAL_MEMORY"
+        ],
+        "lastUserMessageIncludes": ["E2E_TIMED_COMPANION_JOB"],
+        "bodyIncludes": ["整理会议资料。"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "ZBOT_TIMED_COMPANION_DELIVERY 本次定时交办的资料已整理。"
+        }
+      },
+      "maxMatches": 1
+    },
+    {
       "id": "zbot-scheduled-summary",
       "description": "zbot-scheduled-summary",
       "metadata": {
@@ -688,12 +772,12 @@
         "method": "POST",
         "pathIncludes": "/messages",
         "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
-        "lastUserMessageIncludes": ["E2E_ZBOT_TIMED_STATUS"]
+        "bodyIncludes": ["E2E_ZBOT_TIMED_STATUS", "toolu_zbot_timed_handoff"]
       },
       "response": {
         "statusCode": 200,
         "text": {
-          "text": "ZBOT_TIMED_SUMMARY 已核对原会话中的委托。"
+          "text": "ZBOT_TIMED_SUMMARY 已转交给资料助手。"
         }
       },
       "maxMatches": 1

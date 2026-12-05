@@ -63,6 +63,46 @@ async function waitForCreatedCompanion(name: string) {
   );
   if (message) throw new Error("创建 " + name + " 时 Host 返回 " + message);
 }
+async function verifyCompanionPlanReassignment(
+  repo: AutomationRepo,
+  planId: string,
+  bot: { id: string; name: string; session: string },
+  coreSession: string,
+) {
+  const records = await repo.zbotRoster();
+  const original = records
+    .recentRuns()
+    .find((run) => run.plan === planId && run.outcome === "succeeded");
+  expect(original).toMatchObject({ bot: bot.id, session: bot.session });
+
+  await openPluginManagementSettings();
+  await openInstalledPluginSettingsDetail(pluginId);
+  const panel = await $("[data-zbot-companions]");
+  const botRow = await panel.$("strong=" + bot.name).parentElement();
+  await botRow.$("button=删除").click();
+  await panel.$("button=确认删除").click();
+
+  const planRow = await panel.$("strong=资料助手的定时").parentElement();
+  const owner = planRow.$('select[name="to"]');
+  await owner.waitForDisplayed({ timeout: 20000 });
+  expect(await planRow.getText()).toContain("未归属");
+  expect(await planRow.getText()).toContain(bot.session);
+  expect(await repo.get(planId)).toMatchObject({ enabled: false, targetTaskId: bot.session });
+  await owner.selectByAttribute("value", "core");
+  await planRow.$('button[type="submit"]').click();
+
+  const enabled = planRow.$('input[type="checkbox"]');
+  await enabled.waitForDisplayed({ timeout: 20000 });
+  expect(await enabled.isSelected()).toBe(false);
+  expect(await repo.get(planId)).toMatchObject({ enabled: false, targetTaskId: coreSession });
+  await enabled.click();
+  await browser.waitUntil(async () => (await repo.get(planId))?.enabled === true);
+  expect(records.recentRuns().find((run) => run.id === original!.id)).toMatchObject({
+    bot: bot.id,
+    session: bot.session,
+    plan: planId,
+  });
+}
 const viewId = pluginId + "/home";
 
 async function zbotCli(...args: string[]) {
@@ -590,7 +630,7 @@ describe("Zbot 随包桌面助理", () => {
     await waitForCreatedCompanion("资料助手");
     const daily = await $('input[name="daily"]');
     await daily.waitForDisplayed({ timeout: 20000 });
-    await daily.setValue(String(used + 1));
+    await daily.setValue(String(used + 2));
     await $('form:has(input[name="daily"]) button[type="submit"]').click();
     await browser.waitUntil(async () =>
       (await $('form:has(input[name="daily"]) [role="status"]').getText()).includes("已保存"),
@@ -618,8 +658,9 @@ describe("Zbot 随包桌面助理", () => {
       dueNow();
       await waitForViewPage(
         viewId,
-        (p) => p.text.includes("ZBOT_TIMED_SUMMARY"),
-        "定时轮回到原会话",
+        (p) =>
+          p.text.includes("ZBOT_TIMED_SUMMARY") && p.text.includes("ZBOT_TIMED_COMPANION_DELIVERY"),
+        "核心定时转交并带回资料助手的交付",
       );
       await browser.waitUntil(
         async () =>
@@ -642,8 +683,9 @@ describe("Zbot 随包桌面助理", () => {
       );
       await waitForViewPage(
         viewId,
-        (p) => p.text.includes("今日自动运行已达上限"),
-        "面板显示额度和跳过记录",
+        (p) =>
+          p.text.includes("今日自动运行已达上限") && p.text.includes(`${used + 2} / ${used + 2}`),
+        "核心定时与小 bot 转交各计一轮",
       );
     } finally {
       scheduledRepo.close();
@@ -658,7 +700,7 @@ describe("Zbot 随包桌面助理", () => {
     );
     await openPluginManagementSettings();
     await openInstalledPluginSettingsDetail(pluginId);
-    await $('input[name="daily"]').setValue(String(used + 2));
+    await $('input[name="daily"]').setValue(String(used + 3));
     await $('form:has(input[name="daily"]) button[type="submit"]').click();
     await browser.waitUntil(async () =>
       (await $('form:has(input[name="daily"]) [role="status"]').getText()).includes("已保存"),
@@ -669,16 +711,18 @@ describe("Zbot 随包桌面助理", () => {
     try {
       const bot = (await peerPlans.zbotRoster()).list().find((item) => item.name === "资料助手");
       if (!bot) throw new Error("缺少资料助手的原会话");
-      await peerPlans.create(
+      const dueAt = Date.now() - 1000;
+      const peerPlan = await peerPlans.create(
         {
           workspacePath: bot.workspace,
           targetTaskId: bot.session,
           title: "资料助手的定时",
           prompt: "E2E_ZBOT_PEER_SCHEDULE",
-          cronExpr: "* * * * *",
-          recurring: false,
+          cronExpr: "0 */12 * * *",
+          scheduleRule: { interval: 12, unit: "hourly", hour: 0, minute: 0, anchorAt: dueAt },
+          recurring: true,
         },
-        { nextRunAt: Date.now() - 1000 },
+        { nextRunAt: dueAt },
       );
       await evaluateInViewPage(sandbox, 'document.getElementById("companions").open=true;true');
       await waitForViewPage(
@@ -687,11 +731,15 @@ describe("Zbot 随包桌面助理", () => {
         "核心面板展示小 bot 本次定时答复",
         90000,
       );
+      await verifyCompanionPlanReassignment(
+        peerPlans,
+        peerPlan.automationId,
+        bot,
+        original.brainId,
+      );
     } finally {
       peerPlans.close();
     }
-    await openPluginManagementSettings();
-    await openInstalledPluginSettingsDetail(pluginId);
     await clickPluginControl(TID_EXTENSION_PERMISSIONS_REVOKE, { pluginId });
     await clickTestIdByDom(TID_SETTINGS_BACK_BUTTON);
     await openView();
