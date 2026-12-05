@@ -15,6 +15,7 @@ function optionalString(input: unknown, name: string) {
 }
 function methodsFor(assistant: Assistant): Record<string, Method> {
   return {
+    automationOverview: {description:"Read schedules and today’s automatic turn count",run:()=>assistant.automationOverview()},
     snapshot: { description: "Read the assistant view", run: () => assistant.snapshot() },
     resolveReport: {
       description: "Resend or discard an unconfirmed progress report",

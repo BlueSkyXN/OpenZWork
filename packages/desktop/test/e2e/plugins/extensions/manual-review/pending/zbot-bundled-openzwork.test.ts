@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import { AutomationRepo } from "@zcode/services/node";
 import type {
   ExtensionNotificationPayload,
@@ -283,7 +284,7 @@ describe("Zbot 随包桌面助理", () => {
     await clearAppData();
   });
   it("启用授权，交办和续办同一任务，重启后恢复大脑和两个独立操作", async function () {
-    this.timeout(360000);
+    this.timeout(480000);
     await prepareV4ConversationE2E();
     await setPluginPresentation({ locale: "zh-CN", theme: "zai-light", width: 1360, height: 900 });
     expect((await getPluginList()).plugins.find((p) => p.id === pluginId)?.enabled).toBe(false);
@@ -515,6 +516,92 @@ describe("Zbot 随包桌面助理", () => {
     await waitForViewPage(viewId, (p) => p.text.includes("回答已提交"), "本人回答取得宿主回执");
     await evaluateInViewPage(sandbox, 'document.getElementById("openQuestionChat").click();true');
     await waitForV4AssistantMessageContaining("ZBOT_MANUAL_ANSWER_RECEIVED", 30000);
+    sandbox = await openView();
+    await zbotCli("reports", "off");
+    await send(sandbox, "E2E_ZBOT_CREATE_SCHEDULE");
+    await approve(sandbox);
+    await waitForViewPage(
+      viewId,
+      (p) => p.text.includes("ZBOT_SCHEDULE_CREATED"),
+      "本人批准创建定时",
+    );
+    await evaluateInViewPage(sandbox, 'document.getElementById("scheduled").open=true;true');
+    await waitForViewPage(
+      viewId,
+      (p) => p.text.includes("Zbot 定时核对") && p.text.includes("15 min"),
+      "定时概览显示实际频率",
+    );
+    const tally = String(
+      await evaluateInViewPage(
+        sandbox,
+        'document.querySelector("#scheduleOverview strong").textContent',
+      ),
+    );
+    const used = Number(/(\d+)\s*\//.exec(tally)?.[1]);
+    expect(Number.isFinite(used)).toBe(true);
+    await openPluginManagementSettings();
+    await openInstalledPluginSettingsDetail(pluginId);
+    const daily = await $('input[name="daily"]');
+    await daily.waitForDisplayed({ timeout: 20000 });
+    await daily.setValue(String(used + 1));
+    await $('form:has(input[name="daily"]) button[type="submit"]').click();
+    await browser.waitUntil(async () =>
+      (await $('form:has(input[name="daily"]) [role="status"]').getText()).includes("已保存"),
+    );
+    await clickTestIdByDom(TID_SETTINGS_BACK_BUTTON);
+    sandbox = await openView();
+    const scheduledDatabase = join(getE2EAppDataPaths().storageRoot, "v2", "tasks-index.sqlite");
+    const scheduledRepo = new AutomationRepo(scheduledDatabase);
+    try {
+      const plan = (
+        await scheduledRepo.list({ workspacePath: join(pluginDataPath(), "workspace") })
+      ).find((p) => p.targetTaskId === original.brainId && p.title === "Zbot 定时核对");
+      expect(plan?.scheduleRule?.interval).toBe(15);
+      expect(plan?.nextRunAt).toBeGreaterThan(Date.now());
+      const dueNow = () => {
+        const db = new DatabaseSync(scheduledDatabase);
+        try {
+          db.prepare(
+            "UPDATE automations SET next_run_at=? WHERE automation_id=? AND running=0",
+          ).run(Date.now(), plan!.automationId);
+        } finally {
+          db.close();
+        }
+      };
+      dueNow();
+      await waitForViewPage(
+        viewId,
+        (p) => p.text.includes("ZBOT_TIMED_SUMMARY"),
+        "定时轮回到原会话",
+      );
+      await browser.waitUntil(
+        async () =>
+          (await scheduledRepo.listRuns(plan!.automationId)).some(
+            (r) => r.sessionId === original.brainId && r.outcome === "succeeded",
+          ),
+        { timeout: 35000 },
+      );
+      dueNow();
+      await browser.waitUntil(
+        async () =>
+          (await scheduledRepo.listRuns(plan!.automationId)).some(
+            (r) => r.dispatchStatus === "skipped" && r.error?.includes("上限"),
+          ),
+        { timeout: 60000 },
+      );
+      await evaluateInViewPage(
+        sandbox,
+        'document.getElementById("scheduled").open=true;document.getElementById("refreshSchedule").click();true',
+      );
+      await waitForViewPage(
+        viewId,
+        (p) => p.text.includes("今日自动运行已达上限"),
+        "面板显示额度和跳过记录",
+      );
+    } finally {
+      scheduledRepo.close();
+    }
+
     await openPluginManagementSettings();
     await openInstalledPluginSettingsDetail(pluginId);
     await clickPluginControl(TID_EXTENSION_PERMISSIONS_REVOKE, { pluginId });

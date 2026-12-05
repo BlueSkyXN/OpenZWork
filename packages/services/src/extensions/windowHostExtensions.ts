@@ -69,7 +69,8 @@ import { createAuditLog } from "#src/extensions/auditLog.js";
 import { createGrantsStore } from "#src/extensions/grantsStore.js";
 import { createGrantRequestRelay } from "#src/extensions/grantRequestRelay.js";
 import { createNotificationRelay } from "#src/extensions/notificationRelay.js";
-import { createPluginProjects } from "#src/extensions/pluginProjects.js";
+import { createZbotAutomationManager } from "./zbot-automation-manager-openzwork.js"; // OpenZWork(OZ-F015)
+import { createPluginProjects, extensionPluginProjectSource } from "#src/extensions/pluginProjects.js";
 import { createSessionsBackend } from "#src/extensions/sessionsBackend.js";
 import { createSessionReads } from "#src/extensions/sessionReads.js";
 import { createSessionControls } from "#src/extensions/sessionControls.js";
@@ -238,14 +239,7 @@ export function createWindowHostExtensions(deps: WindowHostExtensionsDeps): Wind
   // 插件项目只经现有项目服务读写（§17.4）：名字取静态表，数据目录取扩展声明（H6），都是本服务读的同一份清单。
   const pluginProjects = createPluginProjects({
     projects: deps.projects,
-    plugin(pluginId) {
-      const entry = table.plugins.find((plugin) => plugin.pluginId === pluginId);
-      if (!entry) return null;
-      const dataPath = declarations?.plugins.find(
-        (plugin) => plugin.pluginId === pluginId,
-      )?.dataPath;
-      return { name: entry.name, ...(dataPath ? { dataPath } : {}) };
-    },
+    plugin: (id) => extensionPluginProjectSource(id, table, declarations),
     sourceServerId: () => deps.appControl?.sourceServerId,
     logger,
   });
@@ -262,7 +256,9 @@ export function createWindowHostExtensions(deps: WindowHostExtensionsDeps): Wind
     },
     logger,
   });
+  const zbot = createZbotAutomationManager(deps, grants, () => extensionPluginProjectSource("zbot@zcode-plugins-official", table, declarations)?.dataPath);
   const handlers = createCapabilityHandlers({
+    zbot,
     workbench,
     env,
     context: contextPump,
@@ -598,6 +594,9 @@ export function createWindowHostExtensions(deps: WindowHostExtensionsDeps): Wind
   };
 
   const grantsService: IExtensionGrantsService = {
+    readZbotOverview: zbot.overview,
+    setZbotRunLimits: zbot.setLimits,
+    setZbotPlanEnabled: zbot.setPlan,
     onDynamicGrants: () =>
       ((listener: (snapshot: ExtensionGrantsSnapshot) => void) => {
         listener(grants.snapshot());

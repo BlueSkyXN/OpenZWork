@@ -32,7 +32,9 @@ export async function main() {
 
   const hookEventName = event.hook_event_name;
   if (hookEventName === "UserPromptSubmit") {
-    const additionalContext = profileContext(await readProfile(data));
+    const additionalContext = [profileContext(await readProfile(data)),
+      "定时跟进只按本人约定的范围、频率、时区和续办要求执行。创建后按工具回执的实际频率和 nextRunAt 回复下次时间。",
+    ].filter(Boolean).join("\n");
     if (additionalContext) {
       process.stdout.write(
         JSON.stringify({ hookSpecificOutput: { hookEventName, additionalContext } }),

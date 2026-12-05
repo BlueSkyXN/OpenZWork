@@ -616,6 +616,82 @@
         }
       },
       "maxMatches": 1
+    },
+    {
+      "id": "zbot-create-schedule",
+      "description": "zbot-create-schedule",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "回放模型选择定时工具，实际创建、到期、审批与额度结算由桌面执行。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "lastUserMessageIncludes": ["E2E_ZBOT_CREATE_SCHEDULE"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "CronCreate",
+          "id": "toolu_zbot_schedule",
+          "input": {
+            "cron": "*/5 * * * *",
+            "title": "Zbot 定时核对",
+            "prompt": "E2E_ZBOT_TIMED_STATUS",
+            "recurring": true
+          }
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-created-schedule",
+      "description": "zbot-created-schedule",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "回放模型选择定时工具，实际创建、到期、审批与额度结算由桌面执行。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "bodyIncludes": ["toolu_zbot_schedule", "nextRunAt", "Zbot 定时核对"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "ZBOT_SCHEDULE_CREATED 已建立定时，请查看定时跟进中的下次运行时间。"
+        }
+      },
+      "maxMatches": 1
+    },
+    {
+      "id": "zbot-scheduled-summary",
+      "description": "zbot-scheduled-summary",
+      "metadata": {
+        "kind": "main",
+        "source": "synthetic",
+        "timingPolicy": "fast-text",
+        "syntheticReason": "回放模型选择定时工具，实际创建、到期、审批与额度结算由桌面执行。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "lastUserMessageIncludes": ["E2E_ZBOT_TIMED_STATUS"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "text": "ZBOT_TIMED_SUMMARY 已核对原会话中的委托。"
+        }
+      },
+      "maxMatches": 1
     }
   ]
 }

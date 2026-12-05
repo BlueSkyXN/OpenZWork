@@ -80,6 +80,8 @@ export interface AppControlDiscoveryPort {
 }
 
 export interface AppControlServiceDependencies {
+  /** OpenZWork(OZ-F015)：模型校验成功、目标已解析后，由本机组装方预占自动输入额度。 */
+  reserveReport?: (session: AppSessionRef, commandId: string) => Promise<() => Promise<void>>;
   sourceServerId: string;
   projects: IProjectService;
   discovery?: AppControlDiscoveryPort;
