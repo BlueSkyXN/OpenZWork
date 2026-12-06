@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // OpenZWork 格式化入口：先按上游历史限制文件范围，再调用仓库已有的 oxfmt。
 import { spawn } from "node:child_process";
-import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -80,7 +80,52 @@ export async function selectFormatFiles(repo, selectors = []) {
   return files;
 }
 
+/**
+ * 子目录带自己的 .oxfmtrc.json 时（上游的 apps/zcode-cli 自带更高版本的 oxfmt），根仓的
+ * .prettierignore 会让根目录的 oxfmt 跳过整个子目录，检查照常返回 0。这类文件按最近的配置目录分组，
+ * 交给该目录自己的 oxfmt 与配置。返回 [配置目录（相对仓库，根为 "."）, 相对该目录的文件][]。
+ */
+export async function groupByFormatRoot(repo, files) {
+  const configured = new Map();
+  const hasConfig = async (dir) => {
+    if (!configured.has(dir))
+      configured.set(
+        dir,
+        access(join(repo, dir, ".oxfmtrc.json")).then(
+          () => true,
+          () => false,
+        ),
+      );
+    return configured.get(dir);
+  };
+  const groups = new Map();
+  for (const file of files) {
+    let root = ".";
+    for (let dir = dirname(file); dir !== "."; dir = dirname(dir))
+      if (await hasConfig(dir)) {
+        root = dir;
+        break;
+      }
+    if (!groups.has(root)) groups.set(root, []);
+    groups.get(root).push(root === "." ? file : file.slice(root.length + 1));
+  }
+  return [...groups];
+}
+
+/** 优先用配置目录自己安装的 oxfmt；目录没有单独安装时用仓库根的版本。 */
+function resolveOxfmt(root) {
+  for (const base of [join(root, "package.json"), import.meta.url]) {
+    try {
+      return join(dirname(createRequire(base).resolve("oxfmt/package.json")), "bin/oxfmt");
+    } catch {
+      // 继续尝试下一个位置。
+    }
+  }
+  throw new Error("找不到 oxfmt；先执行 pnpm install");
+}
+
 async function runOxfmt(repo, files, mode) {
+  const bin = resolveOxfmt(repo);
   // Windows checkout 会把已合格式的 LF 文件变成 CRLF；检查 Git 内容的排版，不能因此误报。
   // 临时副本保留相同路径与忽略配置，不改写用户的工作区。
   if (
@@ -111,19 +156,15 @@ async function runOxfmt(repo, files, mode) {
           if (error.code !== "ENOENT") throw error;
         }
       }
-      return await runOxfmtBatches(copy, files, mode);
+      return await runOxfmtBatches(copy, files, mode, bin);
     } finally {
       await rm(copy, { recursive: true, force: true });
     }
   }
-  return runOxfmtBatches(repo, files, mode);
+  return runOxfmtBatches(repo, files, mode, bin);
 }
 
-async function runOxfmtBatches(repo, files, mode) {
-  const bin = join(
-    dirname(createRequire(import.meta.url).resolve("oxfmt/package.json")),
-    "bin/oxfmt",
-  );
+async function runOxfmtBatches(repo, files, mode, bin) {
   // Windows 的命令行有长度限制；每批仍只包含明确选中的文件。
   const batches = [[]];
   let length = 0;
@@ -158,14 +199,18 @@ export async function formatOwnFiles(
   { selectors = [], mode = "write", formatter = runOxfmt } = {},
 ) {
   const files = await selectFormatFiles(repo, selectors);
-  // oxfmt 没有路径参数时会遍历当前目录；空清单必须在调用前结束。
-  return { files, code: files.length ? await formatter(repo, files, mode) : 0 };
+  // oxfmt 没有路径参数时会遍历当前目录；只为有文件的分组启动，空清单不调用。
+  let code = 0;
+  for (const [root, group] of await groupByFormatRoot(repo, files))
+    code = Math.max(code, await formatter(root === "." ? repo : join(repo, root), group, mode));
+  return { files, code };
 }
 
 const HELP = `用法：pnpm fmt [--check | --list-different] [--list] [文件、目录或 glob…]
 默认格式化 OpenZWork 自有文件；pnpm fmt:check 检查同一范围。
 --list 只列出候选文件，不写入。glob 支持 *、**、?，可以用 ! 前缀排除。
-上游原文、改名、修改、保留和移动文件不参与；沿用 oxfmt 的类型支持与忽略配置。`;
+上游原文、改名、修改、保留和移动文件不参与；沿用 oxfmt 的类型支持与忽略配置。
+带自己 .oxfmtrc.json 的子目录（如 apps/zcode-cli）用该目录的 oxfmt 与配置处理。`;
 
 async function main() {
   const args = process.argv.slice(2);

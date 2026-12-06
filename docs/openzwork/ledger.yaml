@@ -26,9 +26,11 @@ entries:
       - docs/testing/*-openzwork.md
       - docs/web-remote-control/*-openzwork.md
       - .zcodeignore
+      - scripts/test/openzwork-maintenance-fixture.mjs
     tests:
       - tests/ci/openzwork-maintenance.test.mjs
       - scripts/test/openzwork-maintenance-scan.test.mjs
+      - scripts/test/openzwork-format.test.mjs
       - tests/ci/downstream-patches.test.mjs
       - tests/private-cleanup/cleanup.test.cjs
     source: 本 PR
