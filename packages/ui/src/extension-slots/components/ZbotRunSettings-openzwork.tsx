@@ -1,18 +1,29 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Button } from "@/components/ui/button.js";
+import { Input } from "@/components/ui/input.js";
+import { Switch } from "@/components/ui/switch.js";
 import { useExtensionGrantsService } from "@/extension-slots/adapters/useExtensionGrants.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
+import {
+  ZbotCard,
+  ZbotRow,
+  ZbotRowText,
+  ZbotStatus,
+  ZbotSubsection,
+  zbotErrorMessage,
+  type ZbotStatusMessage,
+} from "./ZbotSettingsParts-openzwork.js";
 
 export function ZbotRunSettings() {
   const service = useExtensionGrantsService();
-  const { locale } = useZCodeIntl();
-  const zh = locale.startsWith("zh");
+  const { intl } = useZCodeIntl();
+  const id = useId();
   const [limits, setLimits] = useState<{ daily: number; minutes: number } | null>(null);
   const [plans, setPlans] = useState<
     Awaited<ReturnType<NonNullable<typeof service>["readZbotOverview"]>>["plans"]
   >([]);
   const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState<ZbotStatusMessage | null>(null);
   useEffect(() => {
     let current = true;
     if (service)
@@ -25,97 +36,133 @@ export function ZbotRunSettings() {
           }
         })
         .catch((error: Error) => {
-          if (current) setMessage(error.message);
+          if (current) setMessage(zbotErrorMessage(error));
         });
     return () => {
       current = false;
     };
   }, [service]);
+  const visiblePlans = plans.filter((p) => p.status === "active" || p.status === "paused");
+  const status = <ZbotStatus message={message} />;
   return (
-    <form
-      className="mt-3 grid gap-2"
-      onSubmit={async (event) => {
-        event.preventDefault();
-        if (!service || !limits || saving) return;
-        setSaving(true);
-        try {
-          await service.setZbotRunLimits(limits);
-          setMessage(zh ? "已保存" : "Saved");
-        } catch (error) {
-          setMessage(error instanceof Error ? error.message : String(error));
-        } finally {
-          setSaving(false);
-        }
-      }}
+    <ZbotSubsection
+      headingId={id}
+      title={intl.formatMessage({ id: "zbot.settings.run.title" })}
+      description={intl.formatMessage({ id: "zbot.settings.run.description" })}
     >
-      {limits && (
-        <>
-          <label className="grid gap-1 text-ui-base">
-            {zh ? "每日自动轮次上限" : "Daily automatic turn limit"}
-            <input
-              className="rounded border border-border bg-background px-2 py-1"
-              name="daily"
-              type="number"
-              required
-              min={1}
-              value={Number.isNaN(limits.daily) ? "" : limits.daily}
-              onChange={(event) =>
-                setLimits({ ...limits, daily: event.currentTarget.valueAsNumber })
+      {limits ? (
+        <ZbotCard>
+          <form
+            aria-labelledby={id}
+            onSubmit={async (event) => {
+              event.preventDefault();
+              if (!service || saving) return;
+              setSaving(true);
+              try {
+                await service.setZbotRunLimits(limits);
+                setMessage({
+                  text: intl.formatMessage({ id: "zbot.settings.saved" }),
+                  error: false,
+                });
+              } catch (error) {
+                setMessage(zbotErrorMessage(error));
+              } finally {
+                setSaving(false);
               }
-            />
-          </label>
-          <label className="grid gap-1 text-ui-base">
-            {zh ? "最短定时间隔（分钟）" : "Minimum schedule interval (minutes)"}
-            <input
-              className="rounded border border-border bg-background px-2 py-1"
-              name="minutes"
-              type="number"
-              required
-              min={1}
-              max={200}
-              value={Number.isNaN(limits.minutes) ? "" : limits.minutes}
-              onChange={(event) =>
-                setLimits({ ...limits, minutes: event.currentTarget.valueAsNumber })
-              }
-            />
-          </label>
-          <Button type="submit" variant="outline" size="sm" disabled={saving}>
-            {zh ? "保存运行设置" : "Save running preferences"}
-          </Button>
-        </>
-      )}
-      {plans
-        .filter((p) => p.status === "active" || p.status === "paused")
-        .map((plan) => (
-          <label key={plan.id} className="flex items-center gap-2 text-ui-base">
-            <input
-              type="checkbox"
-              checked={plan.enabled}
-              disabled={saving}
-              onChange={async (event) => {
-                if (!service) return;
-                setSaving(true);
-                try {
-                  await service.setZbotPlanEnabled({
-                    id: plan.id,
-                    enabled: event.currentTarget.checked,
-                  });
-                  setPlans((await service.readZbotOverview()).plans);
-                } catch (e) {
-                  setMessage(e instanceof Error ? e.message : String(e));
-                } finally {
-                  setSaving(false);
+            }}
+          >
+            <ZbotRow>
+              <ZbotRowText
+                title={
+                  <label htmlFor={id + "-daily"} className="font-medium">
+                    {intl.formatMessage({ id: "zbot.settings.run.daily" })}
+                  </label>
                 }
-              }}
-            />
-            {plan.title}
-          </label>
-        ))}
-      {message && (
-        <p role="status" className="text-ui-sm">
-          {message}
-        </p>
+                meta={intl.formatMessage({ id: "zbot.settings.run.dailyHint" })}
+              />
+              <Input
+                id={id + "-daily"}
+                className="w-24 tabular-nums"
+                size="lg"
+                name="daily"
+                type="number"
+                required
+                min={1}
+                value={Number.isNaN(limits.daily) ? "" : limits.daily}
+                onChange={(event) =>
+                  setLimits({ ...limits, daily: event.currentTarget.valueAsNumber })
+                }
+              />
+            </ZbotRow>
+            <ZbotRow>
+              <ZbotRowText
+                title={
+                  <label htmlFor={id + "-minutes"} className="font-medium">
+                    {intl.formatMessage({ id: "zbot.settings.run.minutes" })}
+                  </label>
+                }
+                meta={intl.formatMessage({ id: "zbot.settings.run.minutesHint" })}
+              />
+              <Input
+                id={id + "-minutes"}
+                className="w-24 tabular-nums"
+                size="lg"
+                name="minutes"
+                type="number"
+                required
+                min={1}
+                max={200}
+                value={Number.isNaN(limits.minutes) ? "" : limits.minutes}
+                onChange={(event) =>
+                  setLimits({ ...limits, minutes: event.currentTarget.valueAsNumber })
+                }
+              />
+            </ZbotRow>
+            <ZbotRow className="justify-end">
+              {status}
+              <Button type="submit" variant="outline" disabled={saving}>
+                {intl.formatMessage({ id: "zbot.settings.run.save" })}
+              </Button>
+            </ZbotRow>
+          </form>
+        </ZbotCard>
+      ) : (
+        status
       )}
-    </form>
+      {visiblePlans.length > 0 ? (
+        <div className="grid min-w-0 gap-2">
+          <h4 className="text-ui-sm font-medium text-foreground-subtle">
+            {intl.formatMessage({ id: "zbot.settings.run.plans" })}
+          </h4>
+          <ZbotCard>
+            {visiblePlans.map((plan) => (
+              <ZbotRow key={plan.id} data-zbot-plan={plan.id}>
+                <ZbotRowText title={plan.title} />
+                <Switch
+                  aria-label={intl.formatMessage(
+                    { id: "zbot.settings.planToggle" },
+                    { title: plan.title },
+                  )}
+                  checked={plan.enabled}
+                  disabled={saving}
+                  onCheckedChange={async (enabled) => {
+                    if (!service) return;
+                    setSaving(true);
+                    try {
+                      await service.setZbotPlanEnabled({ id: plan.id, enabled });
+                      setPlans((await service.readZbotOverview()).plans);
+                    } catch (error) {
+                      setMessage(zbotErrorMessage(error));
+                    } finally {
+                      setSaving(false);
+                    }
+                  }}
+                />
+              </ZbotRow>
+            ))}
+          </ZbotCard>
+        </div>
+      ) : null}
+    </ZbotSubsection>
   );
 }
