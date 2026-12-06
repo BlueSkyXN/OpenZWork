@@ -221,6 +221,12 @@ jobs:
           pnpm --filter @zcode/core exec vitest run tests/zbot-text-only-openzwork.test.ts
           pnpm --filter @zcode/bootstrap exec vitest run tests/v4-extension-input-source.test.ts
 
+      - name: Auxiliary model runtime regression
+        if: matrix.lane == 'regressions'
+        run: |
+          pnpm --filter @zcode/core exec vitest run tests/auxiliary-models-openzwork.test.ts
+          pnpm --filter @zcode/bootstrap exec vitest run tests/auxiliary-models-protocol-openzwork.test.ts
+
       - name: Local bundled plugins and metadata regression
         if: matrix.lane == 'regressions'
         # Windows 两次在不同冷缓存用例超过默认 5 秒；真实目录播种/清理沿用 30 秒集成预算。

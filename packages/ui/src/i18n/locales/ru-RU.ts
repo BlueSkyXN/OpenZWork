@@ -8542,6 +8542,14 @@ const ruRU: Record<string, string> = {
   "remoteSync.providers.error.hostExecutionFailed":
     "Синхронизацию не удалось выполнить на этом устройстве",
   "remoteSync.providers.error.unknown": "Неизвестная ошибка",
+  // OpenZWork(OZ-F016)：后台记忆与上下文压缩的模型
+  "auxiliaryModels.memory": "Модель фоновой памяти",
+  "auxiliaryModels.memoryDescription": "Модель и уровень рассуждений для извлечения, поиска и упорядочивания памяти. Применяется при следующем запуске или возобновлении сессии.",
+  "auxiliaryModels.compaction": "Модель сжатия контекста",
+  "auxiliaryModels.compactionDescription": "Модель и уровень рассуждений для сжатия истории в длинных разговорах. Модель с меньшим окном контекста обрежет больше истории. Применяется при следующем запуске или возобновлении сессии.",
+  "auxiliaryModels.inheritSession": "Наследовать модель сессии",
+  "auxiliaryModels.reasoning": "Уровень рассуждений",
+  "auxiliaryModels.saveFailed": "Не сохранено. Повторите попытку.",
 };
 
 export default ruRU;

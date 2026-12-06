@@ -23,8 +23,9 @@ const memory: ModelSelection = {
 describe("辅助模型的运行时偏好", () => {
   it("创建会话时带入 Host 给出的模型；null 保留为会话模型，旧 Host 缺席时不写入", async () => {
     const created: Array<ZCodeAppOptions["runtimeConfig"]> = [];
-    let auxiliaryModels: { memory?: ModelSelection | null; compaction?: ModelSelection | null } | undefined =
-      { memory, compaction: null };
+    let auxiliaryModels:
+      | { memory?: ModelSelection | null; compaction?: ModelSelection | null }
+      | undefined = { memory, compaction: null };
     const server = new ZCodeProtocolAgentServer({
       createZCodeApp: (options) => {
         created.push(options?.runtimeConfig);

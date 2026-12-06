@@ -42,7 +42,12 @@ function runtimeWith(
     {
       eventStore: createTestSessionEventStore(),
       logger: (() => {
-        const logger: Record<string, unknown> = { warn, info: vi.fn(), debug: vi.fn(), error: vi.fn() };
+        const logger: Record<string, unknown> = {
+          warn,
+          info: vi.fn(),
+          debug: vi.fn(),
+          error: vi.fn(),
+        };
         logger.child = () => logger;
         return logger;
       })() as never,
@@ -96,7 +101,9 @@ describe("后台记忆与上下文压缩的模型", () => {
     });
     expect(String(context.model.modelId)).toBe("memory-model");
     expect(context.reasoningLevel).toBe("medium");
-    expect(auxiliaryModelOptions(context.model, context.reasoningLevel).reasoningLevel).toBe("medium");
+    expect(auxiliaryModelOptions(context.model, context.reasoningLevel).reasoningLevel).toBe(
+      "medium",
+    );
     expect(auxiliaryModelOptions(context.model, "extreme").reasoningLevel).toBe("low");
     expect(auxiliaryModelOptions(context.model).reasoningLevel).toBe("low");
 
@@ -118,7 +125,10 @@ describe("后台记忆与上下文压缩的模型", () => {
 
   it("上下文压缩请求使用指定的模型与思考强度；未指定时用会话模型", async () => {
     for (const [config, expected] of [
-      [{ compaction: selection("compaction-model", "low") }, { modelId: "compaction-model", reasoningLevel: "low" }],
+      [
+        { compaction: selection("compaction-model", "low") },
+        { modelId: "compaction-model", reasoningLevel: "low" },
+      ],
       [{ compaction: null }, { modelId: "session-model", reasoningLevel: "high" }],
     ] as const) {
       const { runtime, calls, sessionId } = runtimeWith(config);
