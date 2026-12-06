@@ -6,17 +6,41 @@ import type {
 import { useOptionalBaseWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { Button } from "@/components/ui/button.js";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectRichItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select.js";
+import { SettingsFormTextarea } from "@/settings/SettingsFormTextarea.js";
+import {
+  ZbotCard,
+  ZbotField,
+  ZbotRow,
+  ZbotRowText,
+  ZbotStatus,
+  ZbotSubsection,
+  zbotErrorMessage,
+  type ZbotStatusMessage,
+} from "./ZbotSettingsParts-openzwork.js";
+
+const ACTION_LABEL_IDS: Record<ZbotDispatchScope["action"], string> = {
+  sendToSession: "zbot.settings.dispatch.action.sendToSession",
+  createSession: "zbot.settings.dispatch.action.createSession",
+};
 
 export function ZbotDispatchSettings() {
   const service = useOptionalBaseWorkspaceServices()?.zbotDesktopService;
-  const zh = useZCodeIntl().locale.startsWith("zh");
+  const { intl } = useZCodeIntl();
   const id = useId();
   const [settings, setSettings] = useState<Settings>();
   const [action, setAction] = useState<ZbotDispatchScope["action"]>("sendToSession");
   const [target, setTarget] = useState("");
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState<ZbotStatusMessage | null>(null);
   useEffect(() => {
     let active = true;
     void service?.dispatchSettings().then(
@@ -24,7 +48,7 @@ export function ZbotDispatchSettings() {
         if (active) setSettings(value);
       },
       (err: Error) => {
-        if (active) setMessage(err.message);
+        if (active) setMessage(zbotErrorMessage(err));
       },
     );
     return () => {
@@ -44,49 +68,65 @@ export function ZbotDispatchSettings() {
       );
       setTarget("");
       setPrompt("");
-      setMessage(zh ? "已保存" : "Saved");
+      setMessage({ text: intl.formatMessage({ id: "zbot.settings.saved" }), error: false });
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : String(e));
+      setMessage(zbotErrorMessage(e));
     } finally {
       setBusy(false);
     }
   }
   const candidates = action === "createSession" ? settings?.projects : settings?.sessions;
+  const targetName = (job: ZbotDispatchScope) =>
+    (job.action === "createSession" ? settings?.projects : settings?.sessions)?.find(
+      (t) => t.id === job.target,
+    )?.name ?? job.target;
+  const status = <ZbotStatus message={message} data-zbot-dispatch-status />;
   return (
-    <section className="mt-4 grid gap-2">
-      <h4 id={id} className="text-ui-base font-medium">
-        {zh ? "派工前确认" : "Dispatch approval"}
-      </h4>
-      {settings?.sourceId && (
+    <ZbotSubsection
+      headingId={id}
+      title={intl.formatMessage({ id: "zbot.settings.dispatch.title" })}
+      description={intl.formatMessage({ id: "zbot.settings.dispatch.description" })}
+    >
+      {settings?.sourceId ? (
         <>
-          <p className="text-ui-sm text-foreground-subtle">
-            {zh
-              ? "核心 Zbot 可向下列已授权目标自动派工。其他派工沿用会话的确认设置。"
-              : "Zbot can dispatch automatically to the targets you authorize here. Other work follows session approval settings."}
-          </p>
-          <ul className="grid gap-1">
-            {settings.jobs.map((job, index) => (
-              <li key={JSON.stringify(job)} className="flex items-center gap-2">
-                <span className="min-w-0 break-words">
-                  {(job.action === "createSession" ? settings.projects : settings.sessions).find(
-                    (t) => t.id === job.target,
-                  )?.name ?? job.target}
-                  {job.prompt && " · " + job.prompt}
-                </span>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => void save(settings.jobs.filter((_, i) => i !== index))}
-                >
-                  {zh ? "撤回" : "Revoke"}
-                </Button>
-              </li>
-            ))}
-          </ul>
+          <ZbotCard>
+            {settings.jobs.length === 0 ? (
+              <ZbotRow>
+                <p className="text-ui-sm text-foreground-subtle">
+                  {intl.formatMessage({ id: "zbot.settings.dispatch.empty" })}
+                </p>
+              </ZbotRow>
+            ) : (
+              settings.jobs.map((job, index) => (
+                <ZbotRow key={JSON.stringify(job)}>
+                  <ZbotRowText
+                    title={targetName(job)}
+                    meta={
+                      <span className="line-clamp-2" title={job.prompt}>
+                        {intl.formatMessage({ id: ACTION_LABEL_IDS[job.action] })}
+                        {job.prompt ? " · " + job.prompt : ""}
+                      </span>
+                    }
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy}
+                    aria-label={intl.formatMessage(
+                      { id: "zbot.settings.dispatch.revokeLabel" },
+                      { target: targetName(job) },
+                    )}
+                    onClick={() => void save(settings.jobs.filter((_, i) => i !== index))}
+                  >
+                    {intl.formatMessage({ id: "zbot.settings.dispatch.revoke" })}
+                  </Button>
+                </ZbotRow>
+              ))
+            )}
+          </ZbotCard>
           <form
-            className="grid gap-2"
+            className="grid min-w-0 gap-3"
             aria-labelledby={id}
             onSubmit={(event) => {
               event.preventDefault();
@@ -98,64 +138,98 @@ export function ZbotDispatchSettings() {
               ]);
             }}
           >
-            <label htmlFor={id + "-action"}>{zh ? "派工方式" : "Action"}</label>
-            <select
-              id={id + "-action"}
-              value={action}
-              onChange={(e) => {
-                setAction(e.currentTarget.value as ZbotDispatchScope["action"]);
-                setTarget("");
-              }}
+            <div className="grid min-w-0 gap-3 md:grid-cols-2">
+              <ZbotField
+                label={intl.formatMessage({ id: "zbot.settings.dispatch.action" })}
+                htmlFor={id + "-action"}
+              >
+                <Select
+                  value={action}
+                  onValueChange={(value) => {
+                    setAction(value as ZbotDispatchScope["action"]);
+                    setTarget("");
+                  }}
+                >
+                  <SelectTrigger id={id + "-action"} size="lg" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent position="popper">
+                    {(["sendToSession", "createSession"] as const).map((value) => (
+                      <SelectItem key={value} value={value}>
+                        {intl.formatMessage({ id: ACTION_LABEL_IDS[value] })}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </ZbotField>
+              <ZbotField
+                label={intl.formatMessage({ id: "zbot.settings.dispatch.target" })}
+                htmlFor={id + "-target"}
+              >
+                <Select value={target} onValueChange={setTarget} disabled={!candidates?.length}>
+                  <SelectTrigger
+                    id={id + "-target"}
+                    name="zbotDispatchSession"
+                    size="lg"
+                    className="w-full"
+                  >
+                    <SelectValue
+                      placeholder={intl.formatMessage({
+                        id: "zbot.settings.dispatch.targetPlaceholder",
+                      })}
+                    />
+                  </SelectTrigger>
+                  <SelectContent position="popper">
+                    {candidates?.map((row) =>
+                      action === "sendToSession" ? (
+                        // 会话标题可能重名，下一行给出会话 ID 区分；触发器只显示标题。
+                        <SelectRichItem
+                          key={row.id}
+                          value={row.id}
+                          data-value={row.id}
+                          title={row.name}
+                          description={<span className="font-mono">{row.id}</span>}
+                        />
+                      ) : (
+                        <SelectItem key={row.id} value={row.id} data-value={row.id}>
+                          {row.name}
+                        </SelectItem>
+                      ),
+                    )}
+                  </SelectContent>
+                </Select>
+              </ZbotField>
+            </div>
+            <ZbotField
+              label={intl.formatMessage({ id: "zbot.settings.dispatch.prompt" })}
+              hint={intl.formatMessage({ id: "zbot.settings.dispatch.promptHint" })}
+              htmlFor={id + "-prompt"}
             >
-              <option value="sendToSession">{zh ? "续办已有会话" : "Continue a session"}</option>
-              <option value="createSession">{zh ? "在项目中新建" : "Create in a project"}</option>
-            </select>
-            <label htmlFor={id + "-target"}>{zh ? "授权目标" : "Authorized target"}</label>
-            <select
-              id={id + "-target"}
-              name="zbotDispatchSession"
-              required
-              value={target}
-              onChange={(e) => setTarget(e.currentTarget.value)}
-            >
-              <option value="">{zh ? "请选择" : "Select a target"}</option>
-              {candidates?.map((row) => (
-                <option key={row.id} value={row.id}>
-                  {row.name} · {row.id}
-                </option>
-              ))}
-            </select>
-            <label htmlFor={id + "-prompt"}>
-              {zh ? "仅允许此工作要求（可选）" : "Limit to this instruction (optional)"}
-            </label>
-            <textarea
-              id={id + "-prompt"}
-              value={prompt}
-              maxLength={16000}
-              onChange={(e) => setPrompt(e.currentTarget.value)}
-            />
-            <Button
-              type="submit"
-              name="saveZbotDispatch"
-              size="sm"
-              variant="outline"
-              disabled={busy || !target}
-            >
-              {zh ? "授权自动派工" : "Authorize dispatch"}
-            </Button>
+              <SettingsFormTextarea
+                id={id + "-prompt"}
+                value={prompt}
+                maxLength={16000}
+                onChange={(e) => setPrompt(e.currentTarget.value)}
+              />
+            </ZbotField>
+            <div className="flex min-w-0 flex-wrap items-center justify-end gap-3">
+              {status}
+              <Button type="submit" name="saveZbotDispatch" disabled={busy || !target}>
+                {intl.formatMessage({ id: "zbot.settings.dispatch.submit" })}
+              </Button>
+            </div>
           </form>
         </>
+      ) : (
+        <>
+          {settings ? (
+            <p className="text-ui-sm text-foreground-subtle">
+              {intl.formatMessage({ id: "zbot.settings.dispatch.needsCore" })}
+            </p>
+          ) : null}
+          {status}
+        </>
       )}
-      {settings && !settings.sourceId && (
-        <p>
-          {zh
-            ? "先在 Zbot 发送一条消息以建立核心会话。"
-            : "Send a message to Zbot to create its core session."}
-        </p>
-      )}
-      <p role="status" data-zbot-dispatch-status>
-        {message}
-      </p>
-    </section>
+    </ZbotSubsection>
   );
 }

@@ -36,9 +36,11 @@
       p {
         margin: 0;
       }
+      /* 字号、圆角和主按钮颜色取宿主下发的样式变量，与桌面设计规范的 text-ui-* 与圆角层级对齐。 */
       h1 {
-        font: 600 1.2em/1.4 inherit;
-        font-size: 1.2em;
+        font-size: var(--font-heading-xs-size, 1.15em);
+        font-weight: var(--font-weight-semibold, 600);
+        line-height: 1.4;
       }
       h2,
       summary {
@@ -55,15 +57,23 @@
       button,
       select,
       textarea,
-      input[type="text"] {
+      input[type="text"],
+      input[type="search"] {
         border: 1px solid var(--color-border-primary, GrayText);
-        border-radius: 0.45rem;
+        border-radius: var(--border-radius-lg, 0.5rem);
         background: var(--color-background-primary, Canvas);
         padding: 0.35rem 0.6rem;
       }
       button,
       summary {
         cursor: pointer;
+      }
+      /* 网格容器里的按钮按内容宽度排列，不拉满整行。 */
+      button {
+        justify-self: start;
+        max-width: 100%;
+        overflow-wrap: anywhere;
+        text-align: start;
       }
       button:disabled {
         opacity: 0.55;
@@ -78,8 +88,9 @@
         outline-offset: 2px;
       }
       button.primary {
-        color: var(--color-background-primary, Canvas);
-        background: var(--color-text-primary, CanvasText);
+        border-color: transparent;
+        color: var(--color-text-inverse, Canvas);
+        background: var(--color-background-inverse, CanvasText);
       }
       .delivery {
         white-space: pre-wrap;
@@ -90,12 +101,20 @@
       }
       .secondary {
         color: var(--color-text-secondary, GrayText);
+        font-size: var(--font-text-sm-size, 0.86em);
       }
       details,
       .card {
         border: 1px solid var(--color-border-primary, GrayText);
-        border-radius: 0.55rem;
+        border-radius: var(--border-radius-xl, 0.75rem);
         padding: 0.6rem 0.75rem;
+      }
+      /* 折叠区内的卡片和其中的控件按嵌套层级各降一级圆角。 */
+      details .card {
+        border-radius: var(--border-radius-lg, 0.5rem);
+      }
+      details .card :is(button:not(.link), select, textarea, input[type="text"]) {
+        border-radius: var(--border-radius-md, 0.375rem);
       }
       details[open] > summary {
         margin-bottom: 0.5rem;
@@ -149,7 +168,7 @@
       }
       .state {
         white-space: nowrap;
-        font-size: 0.92em;
+        font-size: var(--font-text-sm-size, 0.86em);
       }
       .card fieldset {
         border: 0;
@@ -278,8 +297,10 @@
               <button type="button" id="reloadProfile"></button>
             </div>
           </form>
-          <button type="button" id="draftMemoryQuery"></button>
-          <button id="check"></button>
+          <div class="actions">
+            <button type="button" id="draftMemoryQuery"></button>
+            <button type="button" id="check"></button>
+          </div>
           <div id="pairbox" hidden class="card">
             <p id="pairlabel"></p>
             <button id="pair"></button>
@@ -504,6 +525,9 @@
           if (typeof v === "string" && k.startsWith("--"))
             document.documentElement.style.setProperty(k, v);
       }
+      function formatTime(at, timeOnly) {
+        return new Intl.DateTimeFormat(lang === zh ? "zh-CN" : "en-US", timeOnly ? { timeStyle: "short" } : { dateStyle: "short", timeStyle: "short" }).format(new Date(at));
+      }
       function sessionButton(id, label) {
         return button(label, () => call("open", { sessionId: id }), "link");
       }
@@ -640,11 +664,17 @@
             el.dataset.companionKey = key;
             return el;
           };
-          $("companionList").replaceChildren(...peers.bots.map(b=>button(b.name,()=>openPeer(b))),
+          const botRow = node("div", undefined, "actions");
+          botRow.append(...peers.bots.map(b=>button(b.name,()=>openPeer(b))));
+          $("companionList").replaceChildren(...(peers.bots.length ? [botRow] : []),
             ...peers.runs.map(r=>{
               const card = node("div", undefined, "card stack");
-              card.append(targetButton(r.name+" · "+(lang[r.status]??r.status)+" · "+new Date(r.at).toLocaleString(), "run/"+r.id, ()=>openBot(r.session)));
-              if (r.delivery?.text) card.append(node("p", r.delivery.text));
+              const line = node("div", undefined, "row");
+              const title = targetButton(r.name, "run/"+r.id, ()=>openBot(r.session));
+              title.className = "link";
+              line.append(title, node("span", (lang[r.status]??r.status)+" · "+formatTime(r.at), "secondary state"));
+              card.append(line);
+              if (r.delivery?.text) card.append(node("p", r.delivery.text, "delivery"));
               for (const file of r.delivery?.files ?? []) card.append(node("span", file, "secondary"));
               return card;
             }));
@@ -854,11 +884,11 @@
           for(const plan of plans) {
             const card=node("div",undefined,"card");
             card.append(node("strong",plan.title),node("p",[plan.owner,plan.frequency,
-              plan.enabled && plan.next ? new Date(plan.next).toLocaleString(lang===zh?"zh-CN":"en-US") : (lang[plan.status]??lang.paused)].join(" · ")));
+              plan.enabled && plan.next ? formatTime(plan.next) : (lang[plan.status]??lang.paused)].join(" · "), "secondary"));
             target.append(card);
           }
           for(const entry of usage.skipped)
-            target.append(node("p",lang.skipped+" · "+entry.label+" · "+new Date(entry.at).toLocaleTimeString(lang===zh?"zh-CN":"en-US")));
+            target.append(node("p",lang.skipped+" · "+entry.label+" · "+formatTime(entry.at, true),"secondary"));
         } catch(error) {
           if(id===overviewRequest && snapshot?.granted) target.textContent=String(error.message??error);
         }
