@@ -1,4 +1,5 @@
 import type { ComponentProps, ReactNode } from "react";
+import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { cn } from "@/components/lib/utils.js";
 
 // Zbot 原生设置共用的版式：分区标题、卡片行、字段和状态行。
@@ -104,6 +105,7 @@ export function ZbotTag({ children }: { children: ReactNode }) {
 export interface ZbotStatusMessage {
   text: string;
   error: boolean;
+  code?: string;
 }
 
 /** 保存结果与错误：成功用次级文字，失败用 destructive 文字；为空时不占位。 */
@@ -112,6 +114,11 @@ export function ZbotStatus({
   className,
   ...rest
 }: ComponentProps<"p"> & { message: ZbotStatusMessage | null }) {
+  const { intl, locale } = useZCodeIntl();
+  const localized =
+    message?.code && !locale.startsWith("zh")
+      ? intl.formatMessage({ id: message.code })
+      : undefined;
   return (
     <p
       role="status"
@@ -122,11 +129,22 @@ export function ZbotStatus({
       )}
       {...rest}
     >
-      {message?.text ?? ""}
+      {localized && localized !== message?.code ? localized : (message?.text ?? "")}
     </p>
   );
 }
 
 export function zbotErrorMessage(error: unknown): ZbotStatusMessage {
-  return { text: error instanceof Error ? error.message : String(error), error: true };
+  const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+  const key =
+    code === "not-granted"
+      ? "zbot.settings.error.grant"
+      : code === "forbidden"
+        ? "zbot.settings.error.access"
+        : code === "invalid-input"
+          ? "zbot.settings.error.input"
+          : typeof code === "string" && code.startsWith("zbot.settings.error.")
+            ? code
+            : undefined;
+  return { text: error instanceof Error ? error.message : String(error), error: true, code: key };
 }

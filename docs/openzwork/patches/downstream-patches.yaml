@@ -1324,3 +1324,21 @@ patches:
     refs:
       - apps/zcode-cli/packages/adapters/tests/plugins.test.ts
     retire: 上游能登记位于存储上方的本地清单，并从相对路径安装插件。
+
+  - id: OW-P064
+    title: 迟到的手动运行回执会释放同一计划的新认领
+    kind: product
+    status: fixed
+    upstream:
+      since: 4.0.0
+      checked: 4.0.0
+    trigger: 手动运行的认领超时，同一计划再次认领后收到旧运行的回执或心跳。
+    impact: 新一轮仍在执行时，同一计划可以被第三次认领。
+    cause: 手动认领的释放和续租只匹配计划与工作区，没有保存持有锁的运行 ID。
+    evidence: 上游 v4.0.0 的 releaseManualClaim 和 touchManualClaim 按计划 ID、工作区和 running 更新。SQLite 回归覆盖超时重领、旧回执与当前回执。
+    fix: 认领事务保存 runId，Host 与调度器用同一 ID 续租或结算。
+    files:
+      - packages/services/src/session/automationRepo.ts
+    regression:
+      - packages/services/test/zbotScheduledAccess-openzwork.test.ts
+    retire: 上游能够在超时重领后隔离旧运行的续租与释放操作。

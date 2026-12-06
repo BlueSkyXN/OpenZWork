@@ -198,7 +198,7 @@ export async function resolveToolPermission(
     });
     const bot = await deps.resolveZbotScope?.(); // OpenZWork(OZ-F015)：在 Hook 修改入参后核验本次工具的实际目标。
     if (bot?.kind === "companion" && decision.decision !== "deny") {
-      const access=await companionToolAccess(bot,toolCall.name,executionInput,context.workingDirectory,context.workspaceRoot,deps.getMemoryRoot?.());
+      const access=await companionToolAccess(bot,toolCall.name,executionInput,context.workingDirectory,context.workspaceRoot,deps.getMemoryRoot?.(),entry.permission?.permission === "mcp");
       if(access!=="normal") decision={...decision,allowed:false,decision:access,approvalMode:"user-once",alwaysAsk:true,escalated:access==="ask",
         ruleId:"zbot.directory",reason:access==="ask"?"小 bot 绑定了只读目录，本次执行需本人确认。":"小 bot 无权执行此操作。"};
     }
@@ -417,6 +417,15 @@ export async function resolveToolPermission(
       traceContext,
     });
     if (!adjusted.ok) return { allowed: false, result: adjusted.result };
+    // OpenZWork(OZ-F015)：本人确认期间可能已暂停、撤权或收紧绑定，最终入参必须再核验。
+    if (bot?.kind === "companion") {
+      const current = await deps.resolveZbotScope?.();
+      const access = current?.kind === "companion"
+        ? await companionToolAccess(current, toolCall.name, adjusted.executionInput, context.workingDirectory, context.workspaceRoot, deps.getMemoryRoot?.(), entry.permission?.permission === "mcp")
+        : "deny";
+      if (access === "deny" || (access === "ask" && decision.ruleId !== "zbot.directory"))
+        return { allowed: false, result: createPermissionErrorResult(toolCall, "小 bot 的权限已变化，请重新发起。", { mode, ruleId: "zbot.directory" }) };
+    }
     return {
       ...result,
       executionInput: adjusted.executionInput,

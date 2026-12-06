@@ -26,6 +26,11 @@ export async function loadState(root: string): Promise<AssistantState> {
     const index: unknown = JSON.parse(await readFile(join(root, indexFile(revision)), "utf8"));
     if (!record(index) || index.revision !== revision)
       throw new Error("Zbot assignment index does not match its checkpoint");
+    if (Array.isArray(index.companionRunIds)) {
+      data.companionRunIds = index.companionRunIds.filter((id): id is string => typeof id === "string");
+    } else if (Array.isArray(data.companionRunIds)) {
+      delete data.companionHistoryFloor;
+    }
     data = { ...data, items: index.items, autoCommands: index.autoCommands };
   }
   if (record(data)) {
@@ -150,6 +155,10 @@ export async function loadState(root: string): Promise<AssistantState> {
       !Number.isSafeInteger(data.history.revision))
   )
     delete data.history;
+  if (data.retiredBrainIds !== undefined && (!Array.isArray(data.retiredBrainIds) || !data.retiredBrainIds.every(sessionId)))
+    throw new Error("Invalid Zbot retired session record");
+  if (data.companionRunIds !== undefined && (!Array.isArray(data.companionRunIds) || !data.companionRunIds.every(id=>typeof id==="string")))
+    throw new Error("Invalid Zbot run receipt index");
   const state = data as unknown as AssistantState;
   if (legacy) {
     migratedIndexes.add(state);
@@ -172,16 +181,16 @@ export async function saveState(
   state: AssistantState,
   indexChanged = true,
 ): Promise<void> {
-  const { items, autoCommands, ...control } = state;
+  const { items, autoCommands, companionRunIds, ...control } = state;
   const rewrite = indexChanged || migratedIndexes.has(state) || state.indexRevision === undefined;
   const revision = rewrite ? (state.indexRevision ?? 0) + 1 : state.indexRevision!;
   // 先固定同一时刻的两份数据。写入备用槽，再原子切换指针，中途退出时旧槽仍完整。
-  const metadata = JSON.stringify({ ...control, version: 3, indexRevision: revision });
+  const metadata = JSON.stringify({ ...control, companionRunIds: companionRunIds?.slice(-100), version: 3, indexRevision: revision });
   if (rewrite)
     await writePrivateText(
       root,
       indexFile(revision),
-      JSON.stringify({ revision, items, autoCommands }),
+      JSON.stringify({ revision, items, autoCommands, companionRunIds }),
     );
   await writePrivateText(root, "state.json", metadata);
   state.indexRevision = revision;

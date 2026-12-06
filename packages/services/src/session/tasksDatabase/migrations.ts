@@ -1,4 +1,5 @@
 import { ZBOT_COMPANIONS_SCHEMA } from "./zbot-companions-v8-openzwork.js"; // OpenZWork(OZ-F015)
+import { ZBOT_CLAIM_SCHEMA, migrateZbotClaims } from "./zbot-automation-v9-openzwork.js"; // OpenZWork(OZ-F015)
 import { TASK_GROUP_ADMISSIONS_SQL } from "#src/task-groups/migration-v6.js";
 import { basename, dirname, join } from "node:path";
 import { createHash } from "node:crypto";
@@ -140,6 +141,8 @@ const definitions = [
   },
   { id:"0008_zbot_companions", touchedTables:["zbot_experiment","zbot_companions","zbot_plan_owners","zbot_run_owners"],
     checksumInput:[ZBOT_COMPANIONS_SCHEMA], apply:(db:DatabaseSync)=>db.exec(ZBOT_COMPANIONS_SCHEMA) }, // OpenZWork(OZ-F015)
+  { id:"0009_automation_manual_claim_owner", touchedTables:["automations"],
+    checksumInput:[ZBOT_CLAIM_SCHEMA, "restore-skipped-recurring-v1"], apply:migrateZbotClaims },
 ] as const;
 
 export type TasksDatabaseMigrationScope = "base" | "controller-remote" | "source-server";

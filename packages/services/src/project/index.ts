@@ -193,12 +193,12 @@ export function createProjectService(options: {
       });
       return { ...tree, projects: await projectPrimaryRootStatuses(tree.projects) };
     },
-    async saveProject(input) {
+    async saveProject(input, soleTask) {
       input = saveProjectSchema.parse(input);
       if (input.reuseExistingRoot && options.ownerHostId && options.ownerHostId !== "local")
         throw new Error("project.invalid-directory-open");
       const remote = await route(input.hostId);
-      if (remote) return remote.saveProject(input);
+      if (remote) return remote.saveProject(input, soleTask);
       const roots = input.roots
         ? [
             ...new Set(
@@ -218,14 +218,14 @@ export function createProjectService(options: {
         ...input,
         roots,
         ...(input.primaryRoot ? { primaryRoot: normalize(input.primaryRoot) } : {}),
-      });
+      }, soleTask);
       await changed();
       return result;
     },
-    async deleteProject(id, hostId) {
+    async deleteProject(id, hostId, soleTask) {
       const remote = await route(hostId);
-      if (remote) return remote.deleteProject(id);
-      (await options.repository()).deleteProject(id);
+      if (remote) return remote.deleteProject(id, hostId, soleTask);
+      (await options.repository()).deleteProject(id, soleTask);
       await changed();
     },
     async restoreProject(id, hostId) {
@@ -380,8 +380,8 @@ export function bindRemoteProjectIdentities(
       };
     },
     readDirectory: (params) => service.readDirectory(params),
-    saveProject: (input) => service.saveProject(input),
-    deleteProject: (id, hostId) => service.deleteProject(id, hostId),
+    saveProject: (input, soleTask) => service.saveProject(input, soleTask),
+    deleteProject: (id, hostId, soleTask) => service.deleteProject(id, hostId, soleTask),
     restoreProject: (id, hostId) => service.restoreProject(id, hostId),
     moveTask: (input) => service.moveTask(input),
     reorderProjects: (ids, hostId) => service.reorderProjects(ids, hostId),

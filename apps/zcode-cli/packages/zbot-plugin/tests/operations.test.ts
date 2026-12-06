@@ -80,3 +80,10 @@ describe("Zbot 委托回执", () => {
     expect(updateOperation(item, "running")).toBe(false);
   });
 });
+
+it("明确的权限拒绝关闭委托，传输错误保持未知", () => {
+  const refused = row({}, {status:"error",error:{code:"permission_denied",message:"rejected"}});
+  const unknown = row({}, {status:"error",error:{code:"tool_execution_failed",message:"unavailable"}});
+  expect(readDispatch(refused,"sess_brain")?.status).toBe("rejected");
+  expect(readDispatch(unknown,"sess_brain")?.status).toBe("unknown");
+});

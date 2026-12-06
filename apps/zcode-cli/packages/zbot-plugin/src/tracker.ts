@@ -543,8 +543,10 @@ export class OperationTracker {
       }
       if (outstanding && this.state.reports.includes(outstanding)) {
         await this.submitReport(outstanding).catch(this.ports.error);
-        if (this.active() && this.state.reports.length > 1 && !needsReportDecision(outstanding)) {
-          this.state.reports.splice(this.state.reports.indexOf(outstanding), 1);
+        // 接纳或额度跳过已经移走本批；对 -1 轮转会误删队尾的另一批。
+        const index = this.state.reports.indexOf(outstanding);
+        if (this.active() && index >= 0 && index < this.state.reports.length - 1 && !needsReportDecision(outstanding)) {
+          this.state.reports.splice(index, 1);
           this.state.reports.push(outstanding);
           await this.ports.save();
         }

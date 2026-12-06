@@ -73,6 +73,8 @@ export interface AssistantState {
   reports: ReportBatch[];
   autoCommands: string[];
   companionRunIds?: string[];
+  companionHistoryFloor?: { at: number; id: string } | null;
+  retiredBrainIds?: string[];
   companionWaiting?: string[];
 }
 export function newState(): AssistantState {
@@ -85,5 +87,12 @@ export function newState(): AssistantState {
     reports: [],
     autoCommands: [],
   };
+}
+/** 只记住已确认失效的核心，同目录普通会话继续执行自己的计划。 */
+export function resetBrainState(state: AssistantState) {
+  if (state.brainId)
+    state.retiredBrainIds = [...new Set([...(state.retiredBrainIds ?? []), state.brainId])];
+  Object.assign(state, newState());
+  delete state.history;
 }
 export const REPORT_MARKER = "[Zbot operation update v1]";

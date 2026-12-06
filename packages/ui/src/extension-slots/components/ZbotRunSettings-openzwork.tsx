@@ -42,7 +42,9 @@ export function ZbotRunSettings() {
       current = false;
     };
   }, [service]);
-  const visiblePlans = plans.filter((p) => p.status === "active" || p.status === "paused");
+  const visiblePlans = plans.filter(
+    (p) => !p.managedByRoster && (p.status === "active" || p.status === "paused"),
+  );
   const status = <ZbotStatus message={message} />;
   return (
     <ZbotSubsection

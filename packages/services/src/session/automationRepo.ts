@@ -705,10 +705,11 @@ export class AutomationRepo {
         return null;
       }
 
+      const runId = `${automationId}:manual:${randomUUID()}`;
       const claimed = db
         .prepare(
           `UPDATE automations
-          SET running = 1, claimed_at = @now, updated_at = @now
+          SET running = 1, claimed_at = @now, manual_claim_run_id = @runId, updated_at = @now
           WHERE automation_id = @id
             AND running = 0
             AND (@workspace_key IS NULL OR workspace_key = @workspace_key)`,
@@ -716,6 +717,7 @@ export class AutomationRepo {
         .run({
           id: automationId,
           now: options.now,
+          runId,
           workspace_key: workspaceKey ?? null,
         });
       if (claimed.changes !== 1) {
@@ -723,7 +725,6 @@ export class AutomationRepo {
         return null;
       }
 
-      const runId = `${automationId}:manual:${randomUUID()}`;
       db.prepare(
         `INSERT INTO automation_runs (
           run_id, automation_id, workspace_key, scheduled_at, trigger,
@@ -813,7 +814,7 @@ export class AutomationRepo {
       const claimed: ZCodeAutomation[] = [];
       const claim = db.prepare(
         `UPDATE automations
-        SET running = 1, claimed_at = @now, dispatch_status = 'claimed', updated_at = @now
+        SET running = 1, claimed_at = @now, manual_claim_run_id = NULL, dispatch_status = 'claimed', updated_at = @now
         WHERE automation_id = @id AND running = 0`,
       );
       for (const row of dueRows) {
@@ -919,7 +920,7 @@ export class AutomationRepo {
       const claimed: ClaimedManualAutomationRun[] = [];
       const claimAutomation = db.prepare(
         `UPDATE automations
-        SET running = 1, claimed_at = @now, updated_at = @now
+        SET running = 1, claimed_at = @now, manual_claim_run_id = @runId, updated_at = @now
         WHERE automation_id = @id AND running = 0`,
       );
       const claimRun = db.prepare(
@@ -931,7 +932,7 @@ export class AutomationRepo {
       for (const row of rows) {
         const automationId = row["a_automation_id"] as string;
         const runId = row["r_run_id"] as string;
-        const res = claimAutomation.run({ id: automationId, now });
+        const res = claimAutomation.run({ id: automationId, now, runId });
         if (res.changes !== 1) continue;
         claimRun.run({ run_id: runId, now });
         claimed.push({
@@ -1142,22 +1143,22 @@ export class AutomationRepo {
       .run({ id: automationId, now: Date.now() });
   }
 
-  /** manual run 结束后只释放 single-flight 锁，不修改 automation 的调度状态。 */
-  async releaseManualClaim(automationId: string, workspaceKey: string): Promise<void> {
+  /** OW-P064：迟到的 manual run 只释放自己的锁，不修改下一轮的认领或调度状态。 */
+  async releaseManualClaim(automationId: string, workspaceKey: string, runId: string): Promise<void> {
     await this.ensureReady();
     this.getDatabase()
       .prepare(
         `UPDATE automations
-        SET running = 0, claimed_at = NULL, updated_at = @now
+        SET running = 0, claimed_at = NULL, manual_claim_run_id = NULL, updated_at = @now
         WHERE automation_id = @id
           AND workspace_key = @workspace_key
-          AND running = 1`,
+          AND running = 1 AND manual_claim_run_id = @runId`,
       )
-      .run({ id: automationId, workspace_key: workspaceKey, now: Date.now() });
+      .run({ id: automationId, workspace_key: workspaceKey, runId, now: Date.now() });
   }
 
   /** host 仍持有 queued/running manual run 时续租，避免长任务被 scheduler 当作僵尸认领回收。 */
-  async touchManualClaim(automationId: string, workspaceKey: string): Promise<void> {
+  async touchManualClaim(automationId: string, workspaceKey: string, runId: string): Promise<void> {
     await this.ensureReady();
     this.getDatabase()
       .prepare(
@@ -1165,9 +1166,9 @@ export class AutomationRepo {
         SET claimed_at = @now, updated_at = @now
         WHERE automation_id = @id
           AND workspace_key = @workspace_key
-          AND running = 1`,
+          AND running = 1 AND manual_claim_run_id = @runId`,
       )
-      .run({ id: automationId, workspace_key: workspaceKey, now: Date.now() });
+      .run({ id: automationId, workspace_key: workspaceKey, runId, now: Date.now() });
   }
 
   /**
@@ -1241,13 +1242,15 @@ export class AutomationRepo {
         db.prepare("UPDATE automation_runs SET dispatch_status='skipped', error=?, updated_at=? WHERE run_id=?").run(reason, now, runId);
         const row = db.prepare("SELECT * FROM automations WHERE automation_id=? AND workspace_key=? AND running=1").get(run.automation_id, run.workspace_key) as unknown as AutomationRow | undefined;
         if (row && run.trigger === "manual") {
-          db.prepare("UPDATE automations SET running=0, claimed_at=NULL, updated_at=? WHERE automation_id=?").run(now, row.automation_id);
+          // OpenZWork(OZ-F015)：迟到回执只结算原 run，不释放新一轮认领。
+          db.prepare("UPDATE automations SET running=0, claimed_at=NULL, manual_claim_run_id=NULL, updated_at=? WHERE automation_id=? AND manual_claim_run_id=?").run(now, row.automation_id, runId);
         } else if (row && row.next_run_at === run.scheduled_at && row.dispatch_status === "claimed") {
           const plan = rowToAutomation(row);
-          const finish = plan.enabled && isOneShotAutomation(plan);
-          const next = plan.enabled && !finish ? computeAutomationNextRunAt(plan, now) : null;
+          const finish = isOneShotAutomation(plan);
+          // 暂停保留调度节奏；恢复只切换 enabled，丢失 next_run_at 会使周期计划无法再次认领。
+          const next = !finish && ["active","paused"].includes(plan.lifecycleStatus) ? computeAutomationNextRunAt(plan, now) : null;
           db.prepare(`UPDATE automations SET running=0, claimed_at=NULL, dispatch_status='idle', dispatch_attempts=0,
-            retry_at=NULL, updated_at=?, next_run_at=?, enabled=?, lifecycle_status=? WHERE automation_id=?`)
+            retry_at=NULL, updated_at=?, next_run_at=?, enabled=?, lifecycle_status=? WHERE automation_id=? AND manual_claim_run_id IS NULL`)
             .run(now, next, finish ? 0 : row.enabled, finish ? "completed" : row.lifecycle_status, row.automation_id);
         }
       }

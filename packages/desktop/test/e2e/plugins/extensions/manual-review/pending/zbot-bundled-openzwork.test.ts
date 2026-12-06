@@ -29,6 +29,7 @@ import {
   prepareV4ConversationE2E,
   startNewV4Draft,
   getV4ConversationState,
+  getV4ModelConfig,
   sendV4PromptAndWaitAccepted,
   waitForV4AssistantMessageContaining,
   approveV4Permission,
@@ -37,6 +38,8 @@ import { getUpstreamRequestEvidence } from "#e2e/helpers/conversation-session-ne
 import { restartIntoWorkspacePreservingProfile } from "#e2e/helpers/model-provider-restart-runtime";
 import {
   evaluateInViewPage,
+  readViewPane,
+  waitWithEvidence,
   waitForViewPage,
   waitForViewPane,
 } from "#e2e/helpers/extension-host-views";
@@ -77,12 +80,16 @@ async function verifyCompanionPlanReassignment(
   const original = records
     .recentRuns()
     .find((run) => run.plan === planId && run.outcome === "succeeded");
+  if (!original) throw new Error("缺少小 bot 原计划的成功运行 " + planId);
   expect(original).toMatchObject({ bot: bot.id, session: bot.session });
 
   await openPluginManagementSettings();
   await openInstalledPluginSettingsDetail(pluginId);
   const panel = await $("[data-zbot-companions]");
   const botRow = await panel.$(`[data-zbot-bot-name="${bot.name}"]`);
+  // 名册计划在其管理入口启停，普通运行设置不能再展示一个无法操作的开关。
+  await panel.$(`[data-zbot-plan="${planId}"]`).waitForDisplayed({ timeout: 20000 });
+  expect((await $$(`[data-zbot-plan="${planId}"]`)).length).toBe(1);
   await botRow.$("button=删除").click();
   // 删除在确认对话框里完成，默认保留本体资料。
   const removal = await $("[data-zbot-remove-dialog]");
@@ -91,6 +98,10 @@ async function verifyCompanionPlanReassignment(
   await removal.waitForDisplayed({ reverse: true, timeout: 20000 });
 
   const planRow = await panel.$('[data-zbot-plan-title="资料助手的定时"]');
+  const experiment = panel.$("[data-zbot-companions-enabled]");
+  await experiment.click();
+  await browser.waitUntil(async () => (await experiment.getAttribute("aria-checked")) === "false");
+  expect(await planRow.getText()).toContain(bot.name);
   const owner = planRow.$('button[name="zbotPlanOwner"]');
   await owner.waitForDisplayed({ timeout: 20000 });
   expect(await planRow.getText()).toContain("未归属");
@@ -103,14 +114,105 @@ async function verifyCompanionPlanReassignment(
   const enabled = planRow.$('button[role="switch"]');
   await enabled.waitForDisplayed({ timeout: 20000 });
   expect(await enabled.getAttribute("aria-checked")).toBe("false");
+  expect(await planRow.getText()).toContain("Zbot");
   expect(await repo.get(planId)).toMatchObject({ enabled: false, targetTaskId: coreSession });
   await enabled.click();
   await browser.waitUntil(async () => (await repo.get(planId))?.enabled === true);
-  expect(records.recentRuns().find((run) => run.id === original!.id)).toMatchObject({
+  // 启用成功后走一次真实派发，确保新承接者能解析模型并完成原计划。
+  const next = Date.now();
+  await repo.update(planId, {}, { nextRunAt: next });
+  await browser.waitUntil(
+    async () => {
+      const run = await repo.getRun(planId + ":" + next);
+      return run?.sessionId === coreSession && run.outcome === "succeeded";
+    },
+    { timeout: 90000, timeoutMsg: "重新归属后核心未完成原计划" },
+  );
+  await experiment.click();
+  await browser.waitUntil(async () => (await experiment.getAttribute("aria-checked")) === "true");
+  await clickTestIdByDom(TID_SETTINGS_BACK_BUTTON);
+  expect(records.recentRuns().find((run) => run.id === original.id)).toMatchObject({
     bot: bot.id,
     session: bot.session,
     plan: planId,
   });
+  await openView();
+  // 核心接手原计划后会生成相同的交付文本。等原 run 的历史卡片同步完成，再从该卡片打开会话。
+  const key = JSON.stringify("run/" + original.id);
+  const card = await waitWithEvidence(
+    async () => {
+      const pane = await readViewPane(viewId);
+      if (!pane?.sandbox || !pane.displayed || pane.phase !== "running") return null;
+      const state = await evaluateInViewPage<{ clicked: boolean }>(
+        pane.sandbox,
+        `(() => {
+          const section = document.getElementById("companions");
+          const buttons = Array.from(document.querySelectorAll("#companionList button[data-companion-key]"));
+          const button = buttons.find(b => b.dataset.companionKey === ${key});
+          const hasDelivery = Boolean(button?.closest(".card")?.querySelector(".delivery")?.textContent.includes("ZBOT_PEER_SCHEDULE_RESULT"));
+          if (section && !section.hidden && hasDelivery) {
+            if (!section.open) section.querySelector("summary").click();
+            if (button.checkVisibility()) { button.click(); return { clicked: true }; }
+          }
+          return { clicked: false, hasDelivery, keys: buttons.map(b => b.dataset.companionKey),
+            runIds: typeof snapshot === "undefined" ? [] : snapshot.companions?.runs?.map(r => r.id),
+            feedback: document.getElementById("err")?.textContent ?? "" };
+        })()`,
+      );
+      return state && { ...state, sandbox: pane.sandbox };
+    },
+    (state) => state.clicked,
+    "从原定时运行的历史卡片读取交付并打开会话 " + original.id,
+    60000,
+    500,
+  );
+  let activeSession: string | null = null;
+  try {
+    await browser.waitUntil(
+      async () => {
+        activeSession = (await getV4ConversationState()).sessionId;
+        return activeSession === bot.session;
+      },
+      { timeout: 30000, timeoutMsg: "从原运行打开已归档会话" },
+    );
+  } catch (error) {
+    const feedback = await evaluateInViewPage(
+      card.sandbox,
+      'document.getElementById("err")?.textContent',
+    );
+    const facts = await browser.execute(async (sessionId: string) => {
+      type Row = {
+        taskId: string;
+        workspacePath: string;
+        workspaceIdentity?: string;
+        projectId?: string;
+        archived: boolean;
+      };
+      const tree = await (
+        window as Window & {
+          __e2eProjectService?: {
+            readTree(
+              input: object,
+            ): Promise<{ tasks: Row[]; projects: { id: string; deleted: boolean }[] }>;
+          };
+        }
+      ).__e2eProjectService?.readTree({ includeDeleted: true });
+      const row = tree?.tasks.find((r) => r.taskId === sessionId);
+      return {
+        indexed: !!row,
+        archived: row?.archived,
+        localIdentityMatchesPath: row?.workspaceIdentity === row?.workspacePath,
+        projectDeleted: tree?.projects.find((p) => p.id === row?.projectId)?.deleted,
+      };
+    }, bot.session);
+    throw new Error(
+      "归档会话导航失败 " +
+        JSON.stringify({ feedback, facts, activeSession, expected: bot.session }),
+      { cause: error },
+    );
+  }
+  await openPluginManagementSettings();
+  await openInstalledPluginSettingsDetail(pluginId);
 }
 const viewId = pluginId + "/home";
 
@@ -625,7 +727,7 @@ describe("Zbot 随包桌面助理", () => {
     await evaluateInViewPage(sandbox, 'document.getElementById("scheduled").open=true;true');
     await waitForViewPage(
       viewId,
-      (p) => p.text.includes("Zbot 定时核对") && p.text.includes("15 min"),
+      (p) => p.text.includes("Zbot 定时核对") && p.text.replace(/\s/g, "").includes("每15分钟"),
       "定时概览显示实际频率",
     );
     const tally = String(
@@ -728,6 +830,8 @@ describe("Zbot 随包桌面助理", () => {
           ),
         { timeout: 35000 },
       );
+      // 超额跳过前给计划指定另一种模式，确保跳过的轮次不会改写核心会话的设置。
+      await scheduledRepo.update(plan!.automationId, { mode: "guarded" });
       dueNow();
       await browser.waitUntil(
         async () =>
@@ -746,6 +850,15 @@ describe("Zbot 随包桌面助理", () => {
           p.text.includes("今日自动运行已达上限") && p.text.includes(`${used + 2} / ${used + 2}`),
         "核心定时与小 bot 转交各计一轮",
       );
+      await evaluateInViewPage(sandbox, 'document.getElementById("original").click();true');
+      await browser.waitUntil(
+        async () =>
+          (await getV4ConversationState()).sessionId === original.brainId &&
+          Boolean((await getV4ModelConfig()).mode),
+        { timeout: 30000 },
+      );
+      expect((await getV4ModelConfig()).mode).toBe("build");
+      sandbox = await openView();
     } finally {
       scheduledRepo.close();
     }
@@ -762,7 +875,8 @@ describe("Zbot 随包桌面助理", () => {
     await clickTestIdByDom(TID_SETTINGS_BACK_BUTTON);
     await openPluginManagementSettings();
     await openInstalledPluginSettingsDetail(pluginId);
-    await $('input[name="daily"]').setValue(String(used + 3));
+    await $('input[name="daily"]').setValue(String(used + 4));
+    await $('input[name="minutes"]').setValue("1");
     await $('form:has(input[name="daily"]) button[type="submit"]').click();
     await browser.waitUntil(async () =>
       (await $('form:has(input[name="daily"]) [role="status"]').getText()).includes("已保存"),
@@ -773,7 +887,7 @@ describe("Zbot 随包桌面助理", () => {
     try {
       const bot = (await peerPlans.zbotRoster()).list().find((item) => item.name === "资料助手");
       if (!bot) throw new Error("缺少资料助手的原会话");
-      const dueAt = Date.now() - 1000;
+      const dueAt = Date.now() - 90_000;
       const peerPlan = await peerPlans.create(
         {
           workspacePath: bot.workspace,

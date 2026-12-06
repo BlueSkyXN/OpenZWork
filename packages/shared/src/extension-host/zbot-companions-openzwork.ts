@@ -30,6 +30,7 @@ export const zbotCompanionCommandSchema = z.discriminatedUnion("kind", [
 export type ZbotCompanionCommand = z.infer<typeof zbotCompanionCommandSchema>;
 export interface ZbotCompanions {
   enabled: boolean;
+  unreadableBots?: { id: string; name: string; revision: string }[];
   bots: (ZbotCompanionForm & {
     id: string;
     session: string;
@@ -44,6 +45,8 @@ export interface ZbotCompanions {
     title: string;
     ownerId: string | null;
     originalBot: string;
+    ownerName?: string | null;
+    originalName?: string | null;
     originalSession: string;
     enabled: boolean;
     status: string;

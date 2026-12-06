@@ -217,7 +217,7 @@ jobs:
         run: |
           pnpm --filter @openzwork/zbot-plugin build
           pnpm --filter @openzwork/zbot-plugin typecheck
-          pnpm --filter @openzwork/zbot-plugin exec vitest run --config scripts/vitest.config.ts tests/operations.test.ts tests/assistant.test.ts tests/runtime.test.ts tests/report-recovery.test.ts tests/hook.test.ts tests/mirror-route.test.ts tests/mirror-delivery.test.ts tests/local-channel.test.ts tests/workspace-capabilities.test.ts tests/scheduled-access.test.ts tests/automatic-limits.test.ts tests/native-dispatch.test.ts tests/companions.test.ts
+          pnpm --filter @openzwork/zbot-plugin exec vitest run --config scripts/vitest.config.ts tests/operations.test.ts tests/assistant.test.ts tests/runtime.test.ts tests/report-recovery.test.ts tests/hook.test.ts tests/mirror-route.test.ts tests/mirror-delivery.test.ts tests/local-channel.test.ts tests/workspace-capabilities.test.ts tests/automatic-limits.test.ts tests/companions.test.ts tests/browser-companions.test.ts
           pnpm --filter @zcode/core exec vitest run tests/zbot-text-only-openzwork.test.ts
           pnpm --filter @zcode/bootstrap exec vitest run tests/v4-extension-input-source.test.ts
 
@@ -372,9 +372,7 @@ jobs:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          if ! git diff --quiet "$PR_BASE...$PR_HEAD" -- apps/zcode-cli/packages/zbot-plugin packages/services/src/extensions/zbot-schedule-openzwork.ts 'packages/ui/src/extension-slots/components/Zbot*-openzwork.tsx' packages/desktop/test/e2e/plugins/extensions/manual-review/pending/zbot-bundled-openzwork.test.ts; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          fi
+          node apps/zcode-cli/packages/zbot-plugin/scripts/e2e-scope.mjs "$PR_BASE...$PR_HEAD" >> "$GITHUB_OUTPUT"
 
       - name: Replay Zbot scheduling and permissions on macOS
         if: steps.zbot_scope.outputs.changed == 'true'
@@ -429,7 +427,7 @@ jobs:
           --require-file tests/ci/desktop-restart-cases.json
 
       - name: Upload E2E artifacts
-        if: always() && steps.hub_e2e.outcome != 'skipped'
+        if: always() && (steps.hub_e2e.outcome != 'skipped' || steps.zbot_scope.outputs.changed == 'true')
         uses: actions/upload-artifact@v7.0.1
         with:
           name: desktop-e2e-hub-artifacts

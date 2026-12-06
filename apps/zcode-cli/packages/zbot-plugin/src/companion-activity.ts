@@ -1,18 +1,22 @@
 import type { ExtensionContext } from "@zcode-dev/plugin-api";
 import type { AssistantState, ReportEvent } from "./contract.js";
 import { readDelivery } from "./delivery.js";
+import { isClosed } from "./operations.js";
 import { inputDigest } from "./requests.js";
 
 type Activity = Awaited<ReturnType<ExtensionContext["sessions"]["zbotCompanionActivity"]>>;
 type Run = Activity["runs"][number] & { delivery?: ReportEvent["delivery"] };
 
 export function followCompanions(ctx: ExtensionContext, state: AssistantState, ports: {
-  changed(): void; save(): Promise<void>; automatic(): boolean; report(): void; locale(): string; error(e: unknown): void;
+  changed(): void; save(indexChanged?: boolean): Promise<void>; automatic(): boolean; report(): void; locale(): string; error(e: unknown): void;
 }) {
+  const newer = (a: { at: number; id: string }, b: { at: number; id: string }) => a.at > b.at || (a.at === b.at && a.id > b.id);
   let current: { bots: Activity["bots"]; runs: Run[] } = { bots: [], runs: [] };
   let disposed = false, again = false;
   let pending: Promise<void> | undefined;
   let checkpointPending = false;
+  let receiptsChanged = false;
+  const seen = new Set(state.companionRunIds ?? []);
   const notices = new Map<string, { title: string; waiting: boolean }>();
 
   async function refresh() {
@@ -35,13 +39,26 @@ export function followCompanions(ctx: ExtensionContext, state: AssistantState, p
       }
       const next = { bots: value.bots, runs };
       if (JSON.stringify(current) !== JSON.stringify(next)) { current = next; ports.changed(); }
-      const seen = new Set(state.companionRunIds ?? []);
-      const completed = runs.filter((r) => !seen.has(r.id) && (r.status !== "completed" || r.delivery || !ports.automatic()));
-      const waiting = value.bots.filter((b) => b.waiting && !state.items.some((i) => i.status === "needs_attention" && i.operation?.sessionId === b.session));
+      // 旧版只保留百条身份。升级时记住这页的历史下界，之后按精确 ID 核对，保留同毫秒完成的不同运行。
+      const initialize = state.companionHistoryFloor === undefined && runs.length > 0;
+      if (initialize) {
+        const prior = seen.size >= 100 ? runs.filter(r => seen.has(r.id)) : [];
+        const earliest = prior.reduce<Run | undefined>((a,b) => !a || newer(a,b) ? b : a, undefined);
+        state.companionHistoryFloor = earliest ? { at: earliest.at, id: earliest.id } : null;
+        receiptsChanged = true;
+      }
+      const floor = state.companionHistoryFloor;
+      const completed = runs.filter(r => !seen.has(r.id) && (!floor || !newer(floor, r)) &&
+        (r.status !== "completed" || r.delivery || !ports.automatic()));
+      const waiting = value.bots.filter((b) => b.waiting && !state.items.some((i) => !isClosed(i.status) && i.operation?.sessionId === b.session));
       const arrivals = waiting.filter((b) => !state.companionWaiting?.includes(b.session));
       const ids = waiting.map((b) => b.session);
-      if (completed.length || JSON.stringify(ids) !== JSON.stringify(state.companionWaiting ?? [])) {
-        state.companionRunIds = [...seen, ...completed.toReversed().map((r) => r.id)].slice(-100);
+      if (completed.length || initialize || JSON.stringify(ids) !== JSON.stringify(state.companionWaiting ?? [])) {
+        if (completed.length) {
+          for (const r of completed.toReversed()) seen.add(r.id);
+          state.companionRunIds = [...seen];
+          receiptsChanged = true;
+        }
         state.companionWaiting = ids;
         if (ports.automatic()) {
           for (const run of completed.toReversed()) state.events.push({
@@ -54,7 +71,8 @@ export function followCompanions(ctx: ExtensionContext, state: AssistantState, p
         checkpointPending = true;
       }
       if (!checkpointPending) continue;
-      await ports.save();
+      await ports.save(receiptsChanged || initialize);
+      receiptsChanged = false;
       checkpointPending = false;
       if (disposed) return;
       ports.report();

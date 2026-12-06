@@ -21,8 +21,8 @@ export interface CronRunLifecycleRepo {
     dispatchStatus: "failed_to_dispatch";
     error: string;
   }): Promise<void>;
-  touchManualClaim(automationId: string, workspaceKey: string): Promise<void>;
-  releaseManualClaim(automationId: string, workspaceKey: string): Promise<void>;
+  touchManualClaim(automationId: string, workspaceKey: string, runId: string): Promise<void>;
+  releaseManualClaim(automationId: string, workspaceKey: string, runId: string): Promise<void>;
 }
 
 export interface CronRunLifecycleIdentity {
@@ -46,7 +46,7 @@ export function startManualClaimHeartbeat(
 ): { dispose(): void } {
   const timer = setInterval(() => {
     void params.repo
-      .touchManualClaim(params.automationId, params.workspaceKey)
+      .touchManualClaim(params.automationId, params.workspaceKey, params.runId) // OpenZWork(OZ-F015)：旧心跳不能续租另一轮。
       .catch((error) =>
         params.logWarn(
           `续租 manual automation claim 失败 automation=${params.automationId} runId=${params.runId}`,
@@ -83,7 +83,7 @@ export async function releaseManualClaimBestEffort(
   },
 ): Promise<void> {
   try {
-    await params.repo.releaseManualClaim(params.automationId, params.workspaceKey);
+    await params.repo.releaseManualClaim(params.automationId, params.workspaceKey, params.runId);
   } catch (error) {
     params.logWarn(
       `释放 manual automation claim 失败 automation=${params.automationId} runId=${params.runId}`,

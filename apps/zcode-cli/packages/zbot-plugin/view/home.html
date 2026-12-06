@@ -654,8 +654,14 @@
         $("companions").hidden=!s.granted || (!peers.bots.length && !peers.runs.length);
         $("companionTitle").textContent=lang===zh?"小 bot":"Companion bots";
         const openBot=(id)=>call("open",{sessionId:id});
-        if(selectedCompanion && !peers.bots.some(b=>b.id===selectedCompanion)){selectedCompanion=null;$("companionForm").hidden=true;$("companionMessages").replaceChildren();}
-        const peerContent = JSON.stringify([peers.bots, peers.runs, s.items.filter(i=>i.status==="needs_attention").map(i=>i.sessionId), document.documentElement.lang]);
+        if(requestedCompanion && (!s.granted || !peers.bots.some(b=>b.id===requestedCompanion))){
+          requestedCompanion=selectedCompanion=null;
+          ++companionSeq;
+          $("companionForm").hidden=true;
+          $("companionMessages").replaceChildren();
+        }
+        const pendingSessions = new Set(s.items.filter(i=>!["completed","failed","interrupted","rejected"].includes(i.status)).map(i=>i.sessionId));
+        const peerContent = JSON.stringify([peers.bots, peers.runs, [...pendingSessions], document.documentElement.lang]);
         if (peerContent !== companionContent) {
           companionContent = peerContent;
           const openPeer = b => document.body.classList.contains("standalone") ? openCompanion(b.id) : openBot(b.session);
@@ -678,7 +684,7 @@
               for (const file of r.delivery?.files ?? []) card.append(node("span", file, "secondary"));
               return card;
             }));
-          $("companionAttention").replaceChildren(...peers.bots.filter(b=>b.waiting && !s.items.some(i=>i.sessionId===b.session && i.status==="needs_attention"))
+          $("companionAttention").replaceChildren(...peers.bots.filter(b=>b.waiting && !pendingSessions.has(b.session))
             .map(b=>targetButton(lang.needs_attention+" · "+b.name, "waiting/"+b.session, ()=>openBot(b.session))));
           $("companionAttention").hidden=!$("companionAttention").childElementCount;
         }
@@ -834,26 +840,35 @@
           ),
         );
       };
-      let selectedCompanion=null, companionSeq=0;
+      let requestedCompanion=null, selectedCompanion=null, companionSeq=0;
+      const draftRevisions = new Map();
       async function openCompanion(id) {
-        if(selectedCompanion!==id){if(selectedCompanion)sessionStorage.setItem("zbot.draft."+selectedCompanion,$("companionText").value);$("companionText").value=sessionStorage.getItem("zbot.draft."+id)??"";}
-        selectedCompanion=id;
+        // 切换时先撤下旧表单；读取成功才一起切换可见姓名、输入框和实际收件人。
+        if (requestedCompanion !== id) {
+          requestedCompanion = id;
+          selectedCompanion = null;
+          $("companionForm").hidden = true;
+        }
         const seq=++companionSeq;
         const result=await call("companionChat",{bot:id});
-        if(seq!==companionSeq || selectedCompanion!==id || !snapshot?.granted)return;
+        if(seq!==companionSeq || requestedCompanion!==id || result.bot.id!==id || !snapshot?.granted)return;
+        const pending=sessionStorage.getItem("zbot.companion."+id);
+        if (selectedCompanion !== id) {
+          selectedCompanion = id;
+          $("companionText").value = sessionStorage.getItem("zbot.draft."+id) ?? (pending ? JSON.parse(pending).text : "");
+        }
         $("companionForm").hidden=false;
         $("companionName").textContent=result.bot.name;
         $("companionLabel").textContent=lang===zh?"发给 "+result.bot.name:"Message "+result.bot.name;
         $("companionSubmit").textContent=lang.send;
         $("companionMessages").replaceChildren(...result.messages.map(m=>node("p",m.text,m.role==="user"?"message mine":"message")));
-        const pending=sessionStorage.getItem("zbot.companion."+id);
-        if(pending && !$("companionText").value)$("companionText").value=JSON.parse(pending).text;
         $("draftCompanionMemoryQuery").disabled = Boolean($("companionText").value) || Boolean(pending);
       }
       $("companionForm").onsubmit=(event)=>{
         event.preventDefault();
         const bot=selectedCompanion,text=$("companionText").value.trim();
         if(!bot || !text || $("companionSubmit").disabled)return;
+        const revision = draftRevisions.get(bot);
         const key="zbot.companion."+bot,raw=sessionStorage.getItem(key), prior=raw?JSON.parse(raw):null;
         if(prior && prior.text!==text){$("err").textContent=lang.sendPending;return;}
         const input=prior??{bot,text,requestId:newRequestId()};
@@ -862,9 +877,13 @@
           const receipt=await call("companionSend",input);
           if(receipt.requestId!==input.requestId || typeof receipt.accepted!=="boolean")throw Error(lang.sendPending);
           sessionStorage.removeItem(key);
-          if(receipt.accepted)sessionStorage.removeItem("zbot.draft."+bot);
           if(!receipt.accepted)throw Error(receipt.reason??lang.rejected);
-          if(selectedCompanion===bot){$("companionText").value="";await openCompanion(bot);}
+          // 回执只清理本次草稿；本人在等待期间可能已经输入下一条，或切换了收件人。
+          if (draftRevisions.get(bot) === revision) {
+            sessionStorage.removeItem("zbot.draft."+bot);
+            if (selectedCompanion === bot) $("companionText").value = "";
+          }
+          if(selectedCompanion===bot) await openCompanion(bot);
         }finally{$("companionSubmit").disabled=false;}});
       };
       const companionPoll=setInterval(()=>{if(selectedCompanion && !document.hidden && $("companions").open)void openCompanion(selectedCompanion).catch(e=>{$("err").textContent=e.message;});},4000);
@@ -883,7 +902,11 @@
           if(!plans.length) target.append(node("p",lang.noSchedules,"secondary"));
           for(const plan of plans) {
             const card=node("div",undefined,"card");
-            card.append(node("strong",plan.title),node("p",[plan.owner,plan.frequency,
+            const frequency = plan.oneShot ? (lang === zh ? "一次性" : "Once")
+              : plan.cadence ? (lang === zh ? "每 " : "Every ") + new Intl.NumberFormat(lang === zh ? "zh-CN" : "en-US", {
+                style: "unit", unit: plan.cadence.unit, unitDisplay: "long"
+              }).format(plan.cadence.interval) : plan.frequency;
+            card.append(node("strong",plan.title),node("p",[plan.owner || (lang === zh ? "未归属" : "Unassigned"),frequency,
               plan.enabled && plan.next ? formatTime(plan.next) : (lang[plan.status]??lang.paused)].join(" · "), "secondary"));
             target.append(card);
           }
@@ -907,6 +930,10 @@
       $("draftMemoryQuery").onclick = () => prepareMemoryQuery($("prompt"));
       $("draftCompanionMemoryQuery").onclick = () => prepareMemoryQuery($("companionText"));
       $("companionText").oninput = () => {
+        if (selectedCompanion) {
+          draftRevisions.set(selectedCompanion, (draftRevisions.get(selectedCompanion) ?? 0) + 1);
+          sessionStorage.setItem("zbot.draft."+selectedCompanion,$("companionText").value);
+        }
         $("draftCompanionMemoryQuery").disabled = Boolean($("companionText").value);
       };
       $("prompt").oninput = updateSend;

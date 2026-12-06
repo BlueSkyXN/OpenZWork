@@ -1,6 +1,6 @@
 import {
   appControlProtocol,
-  zbotDispatchCheckMethod, zbotDispatchCheckSchema, zbotDispatchJob, // OpenZWork(OZ-F015)
+  ZbotInputRejected, zbotDispatchCheckMethod, zbotDispatchCheckSchema, zbotDispatchJob, // OpenZWork(OZ-F015)
   appControlCancelMethod,
   appControlCancelParamsSchema,
   type AppControlAction,
@@ -184,11 +184,14 @@ export function createAppControlReverseRpc(options: {
             const { requestId: _requestId, ...toolInput } = raw;
             const job = zbotDispatchJob(action === "createSession" ? "CreateSession" : "SendToSession", toolInput, binding.sourceServerId);
             binding.assertDispatchPermit = async () => {
-              if (!job || await service.nativeDispatchPermit?.(binding,job) !== parsed.data.dispatchPermit)
+              if (!job || await service.nativeDispatchPermit?.(binding,job) !== parsed.data.dispatchPermit) {
+                if (action === "sendToSession") throw new ZbotInputRejected("桌面派工授权已变化，请重新发起。");
                 throw new SessionControlError("forbidden","桌面派工授权已变化，请重新发起。");
+              }
               binding.assertCurrent();
             };
-            await binding.assertDispatchPermit();
+            // SendToSession 在目标已解析后的 command() 中复核，明确拒绝走其结构化回执。
+            if (action !== "sendToSession") await binding.assertDispatchPermit();
           }
           const result = await dispatch(service, action, parsed.data, binding);
           await options.client.respond(request.id, entry.result.parse({ ok: true, result }));

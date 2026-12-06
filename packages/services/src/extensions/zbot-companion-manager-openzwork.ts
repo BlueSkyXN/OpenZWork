@@ -1,3 +1,5 @@
+import { ZbotScheduleSkipped } from "./zbot-schedule-openzwork.js";
+import { zbotSettingsError } from "@zcode/shared";
 import { ZbotRunBudget } from "./zbot-budget-openzwork.js";
 import { companionProjects, prepareCompanionProject } from "./zbot-companion-projects-openzwork.js";
 import { randomUUID } from "node:crypto";
@@ -6,7 +8,9 @@ import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { z } from "zod";
 import { atomicWritePrivateTextFile, withFileLock } from "@zcode/shared/node";
 import { projectMemoryDirectoryName } from "@zcode/shared/data-directory";
-import type { ZbotRuntimeScope, ModelSelection } from "@zcode/shared";
+import { ZbotInputRejected, type ZbotRuntimeScope, type ModelSelection } from "@zcode/shared";
+import { zbotScheduleSummary } from "./zbot-schedule-summary-openzwork.js";
+import { canonicalZbotPath } from "./zbot-path-openzwork.js";
 import type { CredentialCipher } from "@zcode/shared/credential-security";
 import {
   zbotCompanionCommandSchema,
@@ -46,13 +50,14 @@ export function createZbotCompanionManager(deps: {
   models: IModelSelectionService;
   cipher: CredentialCipher;
   dataDirectory: () => Promise<string | undefined>;
-  granted: () => boolean;
+  granted: () => boolean | Promise<boolean>;
   appControl: () => AppControlServiceHandle | undefined;
   cliStorageRoot: string;
 }) {
   async function data() {
     const path = await deps.dataDirectory();
-    if (!path || !deps.granted()) throw new Error("请在桌面启用 Zbot 并授予会话权限。");
+    if (!path || !(await deps.granted()))
+      throw zbotSettingsError("grant", "请在桌面启用 Zbot 并授予会话权限。");
     return path;
   }
   async function core(path: string) {
@@ -73,20 +78,22 @@ export function createZbotCompanionManager(deps: {
       item.session !== row.session ||
       item.workspace !== row.workspace
     )
-      throw new Error("小 bot 归属记录无法核对，请在桌面查看设置。");
+      throw zbotSettingsError("roster", "小 bot 归属记录无法核对，请在桌面查看设置。");
     return item;
   }
   async function normalized(form: ZbotCompanionForm) {
     const paths = await Promise.all(
       form.bindings.map(async (binding) => {
-        if (!isAbsolute(binding.path)) throw new Error("请选择附加目录的绝对路径。");
+        if (!isAbsolute(binding.path))
+          throw zbotSettingsError("folder", "请选择附加目录的绝对路径。");
         const path = await realpath(binding.path);
-        if (!(await stat(path)).isDirectory()) throw new Error("附加绑定须是目录。");
+        if (!(await stat(path)).isDirectory())
+          throw zbotSettingsError("folder", "附加绑定须是目录。");
         return { ...binding, path };
       }),
     );
     if (new Set(paths.map((p) => p.path)).size !== paths.length)
-      throw new Error("同一目录只需绑定一次。");
+      throw zbotSettingsError("duplicateFolder", "同一目录只需绑定一次。");
     return { ...form, bindings: paths };
   }
   async function selection(
@@ -114,7 +121,7 @@ export function createZbotCompanionManager(deps: {
         ...(reasoningLevel ? { options: { reasoningLevel } } : {}),
       };
     }
-    throw new Error("请重新选择可用模型。");
+    throw zbotSettingsError("model", "请重新选择可用模型。");
   }
   async function writeProfile(base: string, item: Stored) {
     await atomicWritePrivateTextFile(
@@ -125,7 +132,7 @@ export function createZbotCompanionManager(deps: {
   async function createSession(item: Stored, path: string) {
     await writeProfile(path, item);
     if (!(await deps.agent.supportsZbotCompanionScope?.({ workspacePath: item.workspace })))
-      throw new Error("请更新桌面与本机 CLI 后重试创建小 bot。");
+      throw zbotSettingsError("update", "请更新桌面与本机 CLI 后重试创建小 bot。");
     const modelSelection = await selection(item.form, item.core, path);
     const ack = await deps.agent.sendConversationCommandV4({
       workspacePath: item.workspace,
@@ -146,7 +153,7 @@ export function createZbotCompanionManager(deps: {
       },
     });
     if (ack.result?.type !== "createSession" || ack.result.sessionId !== item.session)
-      throw new Error("创建回执尚未核实，请在桌面重试同一小 bot。");
+      throw zbotSettingsError("retryCreate", "创建回执尚未核实，请在桌面重试同一小 bot。");
     await deps.tasks.renameTask({
       workspacePath: item.workspace,
       taskId: item.session,
@@ -157,25 +164,24 @@ export function createZbotCompanionManager(deps: {
   async function snapshot(base: string): Promise<ZbotCompanions> {
     const records = await deps.repo.zbotRoster();
     const enabled = records.enabled();
-    const [projects, view, bots] = await Promise.all([
+    const rows = enabled ? records.list() : [];
+    const [projects, view, configs] = await Promise.all([
       enabled ? companionProjects(deps.projects, deps.appControl()?.sourceServerId, base) : [],
       deps.models.getView(),
-      enabled
-        ? Promise.all(
-            records.list().map(async (row) => ({
-              ...(await decode(row)).form,
-              id: row.id,
-              session: row.session,
-              workspace: row.workspace,
-              state: row.state,
-              revision: row.revision,
-            })),
-          )
-        : [],
+      Promise.allSettled(rows.map(decode)),
     ]);
+    const bots: ZbotCompanions["bots"] = [];
+    const unreadableBots: NonNullable<ZbotCompanions["unreadableBots"]> = [];
+    for (const [index, result] of configs.entries()) {
+      const { id, name, session, workspace, state, revision } = rows[index]!;
+      if (result.status === "fulfilled")
+        bots.push({ ...result.value.form, id, session, workspace, state, revision });
+      else unreadableBots.push({ id, name, revision });
+    }
     return {
       enabled,
       bots,
+      unreadableBots,
       projects: projects.map(({ id, name }) => ({ id, name })),
       models: view.providers
         .filter((p) => p.config.visibility !== "hidden")
@@ -186,10 +192,11 @@ export function createZbotCompanionManager(deps: {
   async function eraseBody(base: string, item: Stored) {
     const container = join(base, "bots");
     const body = join(container, item.id);
-    if (relative(container, body) !== item.id) throw new Error("资料目录无法核对。");
+    if (relative(container, body) !== item.id)
+      throw zbotSettingsError("verifyFolder", "资料目录无法核对。");
     try {
       if ((await lstat(container)).isSymbolicLink() || (await lstat(body)).isSymbolicLink())
-        throw new Error("资料目录已改变，请核对后重试。");
+        throw zbotSettingsError("verifyFolder", "资料目录已改变，请核对后重试。");
       await rm(body, { recursive: true, force: true });
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
@@ -221,7 +228,7 @@ export function createZbotCompanionManager(deps: {
     if (cmd.kind === "reassign") {
       const brain = await core(base);
       if (cmd.to === "core") {
-        if (!brain) throw new Error("请先建立核心 Zbot 会话。");
+        if (!brain) throw zbotSettingsError("core", "请先建立核心 Zbot 会话。");
         records.reassign(cmd.plan, {
           id: "core",
           session: brain,
@@ -231,24 +238,33 @@ export function createZbotCompanionManager(deps: {
         });
       } else {
         const row = records.row(cmd.to);
-        if (!row) throw new Error("请选择承接的小 bot。");
+        if (!row) throw zbotSettingsError("chooseBot", "请选择承接的小 bot。");
         const item = await decode(row);
-        records.reassign(cmd.plan, { ...item, bindings: item.form.bindings.map((b) => b.path) });
+        records.reassign(cmd.plan, {
+          ...item,
+          mode: item.form.mode,
+          model: item.form.model ? await selection(item.form, item.core, base) : undefined,
+          bindings: item.form.bindings.map((b) => b.path),
+        });
       }
       return snapshot(base);
     }
     if (cmd.kind === "plan") {
       const plan = records.plans().find((p) => p.id === cmd.plan);
-      if (!plan?.ownerId) throw new Error("请先为计划选择承接者。");
+      if (!plan?.ownerId) throw zbotSettingsError("owner", "请先为计划选择承接者。");
+      if (!["active", "paused"].includes(plan.status))
+        throw zbotSettingsError("plan", "请选择仍可启停的计划。");
       await deps.repo.setEnabled(cmd.plan, cmd.enabled);
       return snapshot(base);
     }
-    if (!records.enabled()) throw new Error("请先启用小 bot。");
+    if (!records.enabled()) throw zbotSettingsError("enable", "请先启用小 bot。");
     if (cmd.kind === "create") {
       let row = records.row(cmd.id);
       if (!row) {
+        // 管理命令持有跨窗口文件锁；先核对名额，避免超限后留下空目录和项目。
+        records.assertCapacity();
         const brain = await core(base);
-        if (!brain) throw new Error("请先向核心 Zbot 发送一条消息。");
+        if (!brain) throw zbotSettingsError("core", "请先向核心 Zbot 发送一条消息。");
         const form = await normalized(cmd.form);
         const body = join(base, "bots", cmd.id, "workspace");
         await selection(form, brain, base);
@@ -294,17 +310,27 @@ export function createZbotCompanionManager(deps: {
       }
       const bound = await decode(row);
       if (JSON.stringify(bound.form) !== JSON.stringify(await normalized(cmd.form)))
-        throw new Error("创建请求已用于另一份小 bot 资料。");
+        throw zbotSettingsError("changed", "创建请求已用于另一份小 bot 资料。");
       if (row.state === "creating") await createSession(bound, base);
       return snapshot(base);
     }
     const row = records.row(cmd.id);
-    if (!row || row.state === "removed") throw new Error("请选择名册中的小 bot。");
-    const item = await decode(row);
+    if (!row || row.state === "removed")
+      throw zbotSettingsError("chooseBot", "请选择名册中的小 bot。");
+    let item: Stored;
+    try {
+      item = await decode(row);
+    } catch (error) {
+      // 密封身份无法核对时，仅移除本地名册记录与停止所属计划，保留会话和资料。
+      if (cmd.kind !== "remove" || cmd.eraseName !== undefined) throw error;
+      if (row.state !== "removing") records.lifecycle(row.id, cmd.revision, "remove");
+      records.archived(row.id);
+      return snapshot(base);
+    }
     if (cmd.kind === "open") {
       if (row.state === "creating") await createSession(item, base);
       const host = deps.appControl();
-      if (!host) throw new Error("请在本机桌面打开会话。");
+      if (!host) throw zbotSettingsError("open", "请在本机桌面打开会话。");
       const ctx = await host.service.bindClient({
         kind: "client",
         clientId: "zbot-desktop",
@@ -312,20 +338,27 @@ export function createZbotCompanionManager(deps: {
         connectionId: "zbot-desktop/" + randomUUID(),
         signal: new AbortController().signal,
         assertCurrent() {
-          if (!deps.granted()) throw new Error("请重新授权 Zbot。");
+          if (deps.appControl() !== host)
+            throw zbotSettingsError("open", "请重新打开本机桌面会话。");
         },
       });
+      if (!(await deps.granted())) throw zbotSettingsError("grant", "请重新授权 Zbot。");
       const opened = await host.service.control.openSession(ctx, { sessionId: item.session });
       if (opened.status !== "opened")
-        throw new Error("无法打开小 bot 会话，请重新打开桌面后重试。");
+        throw zbotSettingsError("open", "无法打开小 bot 会话，请重新打开桌面后重试。");
     } else if (cmd.kind === "edit") {
       const form = await normalized(cmd.form);
       if (form.projectId !== item.form.projectId)
-        throw new Error("请在目标项目新建助理，以保留原会话的项目归属。");
-      if (row.revision !== cmd.revision) throw new Error("小 bot 已变化，请重新选择。");
-      if (item.form.mode !== form.mode || item.form.model !== form.model) {
-        const modelSelection = await selection(form, item.core, base);
-        if (!modelSelection) throw new Error("请先在桌面选择模型。");
+        throw zbotSettingsError("newProject", "请在目标项目新建助理，以保留原会话的项目归属。");
+      if (row.revision !== cmd.revision)
+        throw zbotSettingsError("changed", "小 bot 已变化，请重新选择。");
+      const changedConfig =
+        item.form.mode !== form.mode ||
+        item.form.model !== form.model ||
+        JSON.stringify(item.form.bindings) !== JSON.stringify(form.bindings);
+      const modelSelection = changedConfig ? await selection(form, item.core, base) : undefined;
+      if (changedConfig) {
+        if (!modelSelection) throw zbotSettingsError("model", "请先在桌面选择模型。");
         const task = await deps.tasks.resumeTask({
           taskId: item.session,
           workspacePath: item.workspace,
@@ -338,25 +371,62 @@ export function createZbotCompanionManager(deps: {
           mode: form.mode,
         });
       }
-      if (item.form.name !== form.name)
+      if (item.form.name !== form.name) {
+        if (!item.form.projectId)
+          await deps.projects.saveProject(
+            { id: item.project, name: form.name },
+            { workspacePath: item.workspace, taskId: item.session },
+          );
         await deps.tasks.renameTask({
           workspacePath: item.workspace,
           taskId: item.session,
           title: form.name,
         });
+      }
       await writeProfile(base, { ...item, form });
       records.edit(
         item.id,
         cmd.revision,
         form.name,
         await deps.cipher.encrypt(JSON.stringify({ ...item, form })),
+        changedConfig
+          ? {
+              mode: form.mode,
+              model: form.model ? modelSelection : undefined,
+              bindings: form.bindings.map((b) => b.path),
+            }
+          : undefined,
       );
     } else if (cmd.kind === "remove") {
       if (cmd.eraseName !== undefined && cmd.eraseName !== item.form.name)
-        throw new Error("请输入小 bot 的完整名称以删除资料。");
+        throw zbotSettingsError("eraseName", "请输入小 bot 的完整名称以删除资料。");
+      const eraseIndependent = cmd.eraseName !== undefined && !item.form.projectId;
+      if (eraseIndependent) {
+        const tree = await deps.projects.readTree({ includeDeleted: true });
+        const project = tree.projects.find((p) => p.id === item.project);
+        if (
+          project?.roots.length !== 1 ||
+          project.roots[0]?.rootPath !== item.workspace ||
+          tree.tasks.some((t) => t.projectId === item.project && t.taskId !== item.session)
+        )
+          throw zbotSettingsError("keepFiles", "此项目已被其他会话或目录使用，请选择保留资料。");
+      }
       if (row.state !== "removing") records.lifecycle(item.id, cmd.revision, "remove");
       await deps.tasks.archiveTask({ workspacePath: item.workspace, taskId: item.session });
-      if (cmd.eraseName !== undefined) await eraseBody(base, item);
+      if (!item.form.projectId)
+        await deps.projects.deleteProject(item.project, undefined, {
+          workspacePath: item.workspace,
+          taskId: item.session,
+        });
+      if (cmd.eraseName !== undefined) {
+        // 仓储的写事务已核对全部任务，包括尚未进侧栏的预留会话。共享容器仍在时保留目录。
+        const safe =
+          !eraseIndependent ||
+          (await deps.projects.readProjects({ includeDeleted: true })).some(
+            (p) => p.id === item.project && p.deleted,
+          );
+        if (safe) await eraseBody(base, item);
+      }
       records.archived(item.id);
     } else records.lifecycle(item.id, cmd.revision, cmd.kind);
     return snapshot(base);
@@ -364,6 +434,34 @@ export function createZbotCompanionManager(deps: {
   async function manage(command?: ZbotCompanionCommand) {
     if (!command) return mutate();
     return withFileLock(join(dirname(deps.budgetFile), "zbot-management"), () => mutate(command));
+  }
+  async function withScheduleConfig<T>(
+    target: { targetTaskId?: string; workspacePath: string },
+    submit: (config?: {
+      mode: ZbotCompanionForm["mode"];
+      modelSelection: ModelSelection;
+      additionalDirectories: string[];
+    }) => Promise<T>,
+  ): Promise<T> {
+    const id = target.targetTaskId;
+    if (!id || !(await deps.repo.zbotRoster()).session(id)) return submit();
+    // 和原生编辑共用锁，直到 Host 得到本次提交回执。普通计划不持锁。
+    return withFileLock(join(dirname(deps.budgetFile), "zbot-management"), async () => {
+      const records = await deps.repo.zbotRoster();
+      const row = records.session(id);
+      if (!row || !records.enabled() || row.state !== "active" || !(await deps.granted()))
+        throw new ZbotScheduleSkipped("小 bot 已停用或会话授权发生变化，请在桌面核对。");
+      const item = await decode(row);
+      if (relative(item.workspace, target.workspacePath))
+        throw zbotSettingsError("verifyFolder", "请重新核对计划承接者的工作区。");
+      const modelSelection = await selection(item.form, item.core, await data());
+      if (!modelSelection) throw zbotSettingsError("model", "请先在桌面选择模型。");
+      return submit({
+        mode: item.form.mode,
+        modelSelection,
+        additionalDirectories: item.form.bindings.map((b) => b.path),
+      });
+    });
   }
   async function scope(target: {
     workspacePath: string;
@@ -375,7 +473,7 @@ export function createZbotCompanionManager(deps: {
       if (
         basename(target.workspacePath) !== "workspace" ||
         basename(dirname(target.workspacePath)) !== "zbot@zcode-plugins-official" ||
-        !deps.granted()
+        !(await deps.granted())
       )
         return;
       const base = await data();
@@ -384,7 +482,8 @@ export function createZbotCompanionManager(deps: {
         (await core(base)) !== target.sessionId
       )
         return;
-      const items = await Promise.all(
+      // 单条岗位解码失败只隔离该助理；也不把失败条目的岗位交给核心。
+      const items = await Promise.allSettled(
         (records.enabled() ? records.list() : []).filter((b) => b.state === "active").map(decode),
       );
       return {
@@ -394,19 +493,37 @@ export function createZbotCompanionManager(deps: {
         instruction: [
           memoryInstructions,
           ...items
+            .flatMap((result) => (result.status === "fulfilled" ? [result.value] : []))
             .filter((b) => b.core === target.sessionId)
             .map((b) => b.form.name + " · " + b.form.role + " · " + b.session),
         ].join("\n"),
       };
     }
     if (relative(target.workspacePath, row.workspace))
-      throw new Error("小 bot 的会话工作区已变化。");
+      throw zbotSettingsError("verifyFolder", "小 bot 的会话工作区已变化。");
     if (row.state === "removed" || row.state === "removing")
-      return { kind: "companion", active: false, bindings: [], instruction: "" };
+      return {
+        kind: "companion",
+        active: false,
+        inactiveReason: "removed",
+        bindings: [],
+        instruction: "",
+      };
+    const inactiveReason = !records.enabled()
+      ? "disabled"
+      : row.state === "paused"
+        ? "paused"
+        : row.state === "creating"
+          ? "creating"
+          : !(await deps.granted())
+            ? "revoked"
+            : undefined;
+    if (inactiveReason)
+      return { kind: "companion", active: false, inactiveReason, bindings: [], instruction: "" };
     const item = await decode(row);
     return {
       kind: "companion",
-      active: records.enabled() && deps.granted() && row.state === "active",
+      active: true,
       bindings: item.form.bindings,
       instruction: [
         item.form.name,
@@ -420,7 +537,8 @@ export function createZbotCompanionManager(deps: {
   async function handoff(sourceId: string, targetId: string) {
     const records = await deps.repo.zbotRoster();
     const row = records.session(targetId);
-    if (!row || !records.enabled() || row.state !== "active" || !deps.granted()) return null;
+    if (!row || !records.enabled() || row.state !== "active" || !(await deps.granted()))
+      return null;
     const item = await decode(row);
     return item.core === sourceId ? row.revision : null;
   }
@@ -429,20 +547,24 @@ export function createZbotCompanionManager(deps: {
     target: { sessionId: string },
     commandId: string,
   ) {
-    if (!binding.automationRunId || !(await handoff(binding.callerSessionId, target.sessionId)))
-      return;
+    if (!binding.automationRunId) return;
+    const records = await deps.repo.zbotRoster();
+    if (!records.session(target.sessionId)) return;
+    if (!(await handoff(binding.callerSessionId, target.sessionId)))
+      throw new ZbotInputRejected("小 bot 当前不可承接，请在桌面核对岗位及会话授权。");
     const run = await deps.repo.getRun(binding.automationRunId);
     if (!run || run.trigger !== "schedule") return;
     const plan = await deps.repo.get(run.automationId);
     if (
       plan?.targetTaskId !== binding.callerSessionId ||
-      plan.workspacePath !== binding.workspacePath
+      (await canonicalZbotPath(plan.workspacePath)) !==
+        (await canonicalZbotPath(binding.workspacePath))
     )
-      throw new Error("无法核对本次定时转交。");
+      throw new ZbotInputRejected("无法核对本次定时转交。");
     const budget = new ZbotRunBudget(deps.budgetFile);
     const key = "handoff/" + commandId;
     if ((await budget.reserve(key, "handoff", plan.title)) !== "reserved")
-      throw new Error("今日自动运行已达上限。");
+      throw new ZbotInputRejected("今日自动运行已达上限。");
     return () => budget.release(key);
   }
   async function projection(
@@ -482,19 +604,15 @@ export function createZbotCompanionManager(deps: {
       }));
     const plans = records.plans().map((p) => ({
       id: p.id,
+      managedByRoster: true,
       title: p.title,
-      owner:
-        p.ownerId === null
-          ? "未归属"
-          : p.ownerId === "core"
-            ? "Zbot"
-            : (records.row(p.ownerId)?.name ?? p.ownerId),
-      frequency: p.frequency,
+      owner: p.ownerId === null ? "" : p.ownerId === "core" ? "Zbot" : (p.ownerName ?? ""),
+      ...zbotScheduleSummary(p.frequency, p.scheduleRule, !!p.recurring, p.maxRuns),
       status: p.status,
       next: p.next,
       enabled: !!p.enabled,
     }));
     return { activity: { bots, runs }, plans };
   }
-  return { manage, scope, handoff, reserveHandoff, projection };
+  return { manage, scope, handoff, reserveHandoff, projection, withScheduleConfig };
 }

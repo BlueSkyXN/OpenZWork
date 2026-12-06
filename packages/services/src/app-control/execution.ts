@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { ZbotInputRejected } from "@zcode/shared"; // OpenZWork(OZ-F015)
 import { completeNewModelSelection, validateModelSelectionOptions } from "@zcode/provider";
 import {
   SessionControlError,
@@ -407,10 +408,15 @@ export function createAppExecutionPorts(
       // 不覆盖目标的 mode/plan；不带 model 时也不覆盖 model，CLI admission 在唯一 owner 内固定现有配置与 FIFO。
       const session = ref(task);
       const origin=getAppControlBinding(context); // OpenZWork(OZ-F015)：按数据库里的实际定时 run 判断核心转交的第二轮。
-      const handoff="callerSessionId" in origin && origin.automationRunId ? await deps.reserveHandoff?.(origin,session,request.commandId) : undefined;
-      const refund = input.textOnly && source.kind === "extension" && source.pluginId === "zbot@zcode-plugins-official"
-        ? await deps.reserveReport?.(session, request.commandId) : undefined; // OpenZWork(OZ-F015)
+      let handoff: (() => Promise<void>) | undefined;
+      let refund: (() => Promise<void>) | undefined;
+      let sending = false;
       try {
+        if ("callerSessionId" in origin && origin.automationRunId)
+          handoff = await deps.reserveHandoff?.(origin, session, request.commandId);
+        if (input.textOnly && source.kind === "extension" && source.pluginId === "zbot@zcode-plugins-official")
+          refund = await deps.reserveReport?.(session, request.commandId);
+        sending = true;
         const ack = await command(context, task, request);
         const accepted = ack.result?.type === "inputAccepted" ? ack.result : undefined;
         const rejected =
@@ -425,7 +431,13 @@ export function createAppExecutionPorts(
           ...(ack.reasonCode ? { reason: ack.reasonCode } : {}),
         };
       } catch (error) {
-        if (error instanceof SessionControlError) throw error;
+        if (error instanceof ZbotInputRejected) {
+          await handoff?.();
+          await refund?.();
+          return { requestId: input.requestId, session, operation: { session, sessionId: session.sessionId, commandId: request.commandId },
+            admission: "rejected", delivery: "none", reason: error.message };
+        }
+        if (!sending || error instanceof SessionControlError) throw error;
         return {
           requestId: input.requestId,
           session,

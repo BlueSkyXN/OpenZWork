@@ -43,7 +43,15 @@ export const zbotOverviewSchema = z.strictObject({
       id: z.string(),
       title: z.string(),
       owner: z.string(),
+      managedByRoster: z.boolean().optional(),
       frequency: z.string(),
+      cadence: z
+        .strictObject({
+          interval: z.number().int().positive(),
+          unit: z.enum(["minute", "hour", "day", "week", "month", "year"]),
+        })
+        .optional(),
+      oneShot: z.boolean().optional(),
       status: z.string(),
       next: z.number().nullable(),
       enabled: z.boolean(),
