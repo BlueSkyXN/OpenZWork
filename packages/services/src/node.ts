@@ -373,6 +373,7 @@ import { createCredentialService } from "./credential/credentialService.js";
 import { createBroadcastService } from "./broadcast/broadcastService.js";
 import { createZCodeAgentService } from "./zcode-agent/zcodeAgentService.js";
 import { IAppUsageService } from "./app-usage/appUsage.js";
+import { createHostZbot, IZbotService } from "./zbot-openzwork/index.js"; // OpenZWork(OZ-F015)
 import { buildAppUsageToolReport, createAppUsageService } from "./app-usage/appUsageService.js";
 import {
   getInProcessPluginUserOptionsReader,
@@ -1303,6 +1304,8 @@ export function createLocalServices(options: {
     taskIndexSyncer: zcodeTaskIndexSyncer,
     settingService,
   });
+  // OpenZWork(OZ-F015)：Zbot 只在桌面本机 Host 运行，观察 AppControl 的会话写回执。
+  const zbot = options.agentRuntimeContext?.runtimeSurface === "desktop_local_host" && options.serviceAuthorityMode === "desktop-local" ? createHostZbot({ agent: zcodeAgentService, projects: projectService }) : undefined;
   appControlService = createAppControlService({
     sourceServerId: options?.projectStorageHostId ?? "local",
     projects: projectService,
@@ -1336,6 +1339,7 @@ export function createLocalServices(options: {
       });
     },
   });
+  if (zbot) { appControlService = zbot.observe(appControlService); zbot.attach({ service: appControlService, sourceServerId: options?.projectStorageHostId ?? "local" }); } // OpenZWork(OZ-F015)
   options?.onAppControlServiceCreated?.({
     service: appControlService,
     sourceServerId: options?.projectStorageHostId ?? "local",
@@ -1502,6 +1506,7 @@ export function createLocalServices(options: {
       repo: providerConfigRuntime.personalRepository, registry: providerRuntime.registryService,
     }));
   }
+  if (zbot) { services.register(IZbotService, zbot.service); sqliteReposToClose.push({ close: () => zbot.dispose() }); } // OpenZWork(OZ-F015)
   providerProvisioningSources.set(services, providerProvisioningSource);
   providerProvisioningTriggerDisposers.set(services, providerProvisioningDisposers);
   // desktop-attached-remote 的组织态在远端 Host 库里，由远端自己的扫描器归档；本机不扫。

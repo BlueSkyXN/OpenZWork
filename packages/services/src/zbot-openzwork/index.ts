@@ -10,3 +10,4 @@ export {
 } from "#src/zbot-openzwork/service.js";
 export { createZbotProjects, createZbotWorkspace } from "#src/zbot-openzwork/workspace.js";
 export { observeZbotCommands, type ZbotCommandObserver } from "#src/zbot-openzwork/observer.js";
+export { createHostZbot, type HostZbot } from "#src/zbot-openzwork/host.js";
