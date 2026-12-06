@@ -6,10 +6,11 @@ import os
 from pathlib import Path
 import secrets
 import time
+import zipfile
 
 from colab import ColabError
 from plan import file_sha, load_run, write
-from evidence import identity
+from evidence import identity, open_sealed
 
 
 @contextmanager
@@ -107,6 +108,11 @@ class Run:
                     if index:
                         raise
         write(base / "receipt.json", sealed)
+        try:
+            open_sealed(archive, sealed, ids, case)
+        except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as exc:
+            # 已核对远端包摘要。重下载不能补回远端未封存的成员，保存现场供复核。
+            attempt["evidenceError"] = str(exc)
         attempt["status"] = "collected"
         self.save(f"已取回 {target['role']}/{case['caseId']}/{attempt['id']}")
 
@@ -191,7 +197,7 @@ class Run:
 
     def harvest(self):
         """截止或执行中断时，在释放之前补收已封存的结果。"""
-        self.vm.until = time.time() + 35
+        self.vm.until = time.time() + 25
         sessions, _ = self.vm.snapshot()
         if not self.bind(sessions):
             return

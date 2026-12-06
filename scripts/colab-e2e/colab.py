@@ -48,9 +48,11 @@ class Colab:
         except subprocess.TimeoutExpired as exc:
             raise ColabError(f"colab {args[0]} 超过本机时限") from exc
         if result.returncode:
-            msg = result.stderr or result.stdout
+            msg = result.stdout + "\n" + result.stderr
             # CLI 的诊断可能含带凭据的代理 URL，仅报告可识别的故障类别。
             classes = re.findall(r"\b(?:40[01349]|412|429|50[0234]|NotFound|ServiceUnavailable|Unauthorized|FileNotFoundError|TimeoutError)\b", msg)
+            if "file or directory not found" in msg.lower():
+                classes.append("FileNotFoundError")
             raise ColabError(f"colab {args[0]} 退出 {result.returncode} {' '.join(dict.fromkeys(classes))}")
         return result.stdout
 

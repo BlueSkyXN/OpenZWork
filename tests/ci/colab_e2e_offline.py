@@ -2,7 +2,6 @@
 import hashlib
 import io
 import json
-import os
 from pathlib import Path
 import platform
 import shutil
@@ -10,7 +9,6 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import time
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -28,7 +26,7 @@ from plan import freeze, read, resolve, sha, write
 class EntryContract(unittest.TestCase):
     def cli(self, *args):
         return subprocess.run([sys.executable, "-B", str(TOOL / "run.py"), *map(str, args)],
-                              text=True, capture_output=True, timeout=25)
+                              encoding="utf8", capture_output=True, timeout=25)
 
     def test_list_and_dry_run(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -178,6 +176,33 @@ class EvidenceAndRecovery(unittest.TestCase):
             run.release()
         self.assertEqual(vm.stops, 0)
         self.assertEqual(read(self.folder / "state.json")["cleanup"], "pending")
+
+    def test_valid_transfer_with_missing_assertion_is_inconclusive(self):
+        vm = SimulatedColab(self.folder)
+        run = Run(self.folder, vm)
+        run.allocate()
+        run.advance()
+        run.release()
+        path, = (self.folder / "targets/candidate").rglob("evidence.zip")
+        with zipfile.ZipFile(path) as archive:
+            data = {p: archive.read(p) for p in archive.namelist()}
+        report = json.loads(data["report.json"])
+        report["assertions"].pop()
+        data["report.json"] = json.dumps(report).encode()
+        manifest = json.loads(data["manifest.json"])
+        manifest["files"]["report.json"] = {"sha256": sha(data["report.json"]), "size": len(data["report.json"])}
+        data["manifest.json"] = json.dumps(manifest).encode()
+        with zipfile.ZipFile(path, "w") as archive:
+            for name, raw in data.items():
+                archive.writestr(name, raw)
+        receipt = path.with_name("receipt.json")
+        updated = read(receipt)
+        updated.update(size=path.stat().st_size, sha256=sha(path.read_bytes()))
+        write(receipt, updated)
+        self.assertEqual(review(self.folder, {}), 2)
+        row = read(self.folder / "report.json")["targets"]["candidate"]["headless-cli-file-roundtrip"]
+        self.assertEqual(row["status"], "inconclusive")
+        self.assertIn("断言", row["reason"])
 
     def test_empty_or_unrecognized_snapshot_never_proves_release(self):
         self.assertEqual(parse_sessions("[colab] No active sessions found on server."), {})

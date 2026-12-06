@@ -85,8 +85,8 @@ def main(argv=None):
             base = Path.cwd()
         fixed = resolve(input_plan, base)
         if args.dry_run:
-            print(json.dumps({"plan": fixed[0], "uploadFiles": [str(v) for v in fixed[2].values()],
-                              "caseSources": fixed[3]}, indent=2, ensure_ascii=False))
+            print(json.dumps({"plan": fixed[0], "uploadFiles": {k: str(v) for k, v in fixed[2].items()},
+                              "runnerMembers": sorted(fixed[1]), "caseSources": fixed[3]}, indent=2, ensure_ascii=False))
             return 0
         folder, trusted = freeze(runs, fixed)
         write(folder / "input.json", input_plan)
@@ -106,7 +106,9 @@ def main(argv=None):
         try:
             if not existing:
                 state.allocate()
-            if not args.release:
+            if args.release and state.state["cleanup"] == "pending" and state.state["attempts"]:
+                state.harvest()
+            elif not args.release:
                 state.advance(args.retry)
         except (*ERRORS, KeyboardInterrupt) as exc:
             state.state["error"] = str(exc) or "运行被中断"
@@ -129,6 +131,9 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        if not stream.isatty():
+            stream.reconfigure(encoding="utf-8")
     try:
         sys.exit(main())
     except ERRORS as error:

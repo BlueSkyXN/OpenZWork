@@ -240,6 +240,11 @@ def run_electron(ctx, out, checks, obs):
     fingerprints = {}
     for path in [spec_file, *sorted((desktop / "test/e2e/fixtures").rglob("*persistence-source*.json"))]:
         fingerprints[str(path.relative_to(source))] = hashlib.sha256(path.read_bytes()).hexdigest()
+    # WDIO 执行目标提交自带的测试。共享 helper 或回放材料变化时两侧结论仍可看，A/B 单独标记不可比。
+    for path in ("packages/desktop/wdio.conf.ts", "packages/desktop/test/e2e/helpers",
+                 "packages/desktop/test/e2e/fixtures"):
+        fingerprints[path] = subprocess.check_output(["git", "rev-parse", "HEAD:" + path],
+                                                     cwd=source, text=True).strip()
     obs.update(wdioExit=code, testSources=fingerprints, title=TITLE, spec=SPEC)
     check(checks, "selected_spec", TITLE, selected[0]["title"] or (TITLE if selected[0]["fullTitle"].endswith(TITLE) else ""))
     if summary.get("stability", {}).get("infraFailureCount") or summary.get("stability", {}).get("flakyCount"):
