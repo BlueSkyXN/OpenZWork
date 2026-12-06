@@ -38,6 +38,8 @@ import { getUpstreamRequestEvidence } from "#e2e/helpers/conversation-session-ne
 import { restartIntoWorkspacePreservingProfile } from "#e2e/helpers/model-provider-restart-runtime";
 import {
   evaluateInViewPage,
+  readViewPane,
+  waitWithEvidence,
   waitForViewPage,
   waitForViewPane,
 } from "#e2e/helpers/extension-host-views";
@@ -78,6 +80,7 @@ async function verifyCompanionPlanReassignment(
   const original = records
     .recentRuns()
     .find((run) => run.plan === planId && run.outcome === "succeeded");
+  if (!original) throw new Error("缺少小 bot 原计划的成功运行 " + planId);
   expect(original).toMatchObject({ bot: bot.id, session: bot.session });
 
   await openPluginManagementSettings();
@@ -128,23 +131,41 @@ async function verifyCompanionPlanReassignment(
   await experiment.click();
   await browser.waitUntil(async () => (await experiment.getAttribute("aria-checked")) === "true");
   await clickTestIdByDom(TID_SETTINGS_BACK_BUTTON);
-  const sandbox = await openView();
-  const key = "run/" + original!.id;
-  await evaluateInViewPage(sandbox, 'document.getElementById("companions").open=true;true');
-  await waitForViewPage(
-    viewId,
-    (page) => page.text.includes("ZBOT_PEER_SCHEDULE_RESULT"),
-    "归档后的定时交付仍可读取",
+  expect(records.recentRuns().find((run) => run.id === original.id)).toMatchObject({
+    bot: bot.id,
+    session: bot.session,
+    plan: planId,
+  });
+  await openView();
+  // 核心接手原计划后会生成相同的交付文本。等原 run 的历史卡片同步完成，再从该卡片打开会话。
+  const key = JSON.stringify("run/" + original.id);
+  const card = await waitWithEvidence(
+    async () => {
+      const pane = await readViewPane(viewId);
+      if (!pane?.sandbox || !pane.displayed || pane.phase !== "running") return null;
+      const state = await evaluateInViewPage<{ clicked: boolean }>(
+        pane.sandbox,
+        `(() => {
+          const section = document.getElementById("companions");
+          const buttons = Array.from(document.querySelectorAll("#companionList button[data-companion-key]"));
+          const button = buttons.find(b => b.dataset.companionKey === ${key});
+          const hasDelivery = Boolean(button?.closest(".card")?.querySelector(".delivery")?.textContent.includes("ZBOT_PEER_SCHEDULE_RESULT"));
+          if (section && !section.hidden && hasDelivery) {
+            if (!section.open) section.querySelector("summary").click();
+            if (button.checkVisibility()) { button.click(); return { clicked: true }; }
+          }
+          return { clicked: false, hasDelivery, keys: buttons.map(b => b.dataset.companionKey),
+            runIds: typeof snapshot === "undefined" ? [] : snapshot.companions?.runs?.map(r => r.id),
+            feedback: document.getElementById("err")?.textContent ?? "" };
+        })()`,
+      );
+      return state && { ...state, sandbox: pane.sandbox };
+    },
+    (state) => state.clicked,
+    "从原定时运行的历史卡片读取交付并打开会话 " + original.id,
     60000,
+    500,
   );
-  const selector = JSON.stringify('[data-companion-key="' + key + '"]');
-  const clicked = await evaluateInViewPage(
-    sandbox,
-    "(() => {const button=document.querySelector(" +
-      selector +
-      "); if (!button) return false; button.click();return true;})()",
-  );
-  expect(clicked).toBe(true);
   let activeSession: string | null = null;
   try {
     await browser.waitUntil(
@@ -156,7 +177,7 @@ async function verifyCompanionPlanReassignment(
     );
   } catch (error) {
     const feedback = await evaluateInViewPage(
-      sandbox,
+      card.sandbox,
       'document.getElementById("err")?.textContent',
     );
     const facts = await browser.execute(async (sessionId: string) => {
@@ -192,11 +213,6 @@ async function verifyCompanionPlanReassignment(
   }
   await openPluginManagementSettings();
   await openInstalledPluginSettingsDetail(pluginId);
-  expect(records.recentRuns().find((run) => run.id === original!.id)).toMatchObject({
-    bot: bot.id,
-    session: bot.session,
-    plan: planId,
-  });
 }
 const viewId = pluginId + "/home";
 
