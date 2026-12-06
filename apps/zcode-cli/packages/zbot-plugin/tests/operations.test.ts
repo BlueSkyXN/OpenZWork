@@ -81,9 +81,27 @@ describe("Zbot 委托回执", () => {
   });
 });
 
-it("明确的权限拒绝关闭委托，传输错误保持未知", () => {
-  const refused = row({}, {status:"error",error:{code:"permission_denied",message:"rejected"}});
-  const unknown = row({}, {status:"error",error:{code:"tool_execution_failed",message:"unavailable"}});
-  expect(readDispatch(refused,"sess_brain")?.status).toBe("rejected");
-  expect(readDispatch(unknown,"sess_brain")?.status).toBe("unknown");
+it("明确的权限与入参前置拒绝关闭委托，传输错误保持未知", () => {
+  for (const toolName of ["SendToSession", "CreateSession"] as const) {
+    for (const code of ["permission_denied", "invalid_input", "session_not_found", "not_found"]) {
+      const refused = row({}, { toolName, status: "error", error: { code, message: "rejected" } });
+      expect(readDispatch(refused, "sess_brain")?.status).toBe("rejected");
+    }
+    const unknown = row(
+      {},
+      { toolName, status: "error", error: { code: "tool_execution_failed", message: "unavailable" } },
+    );
+    expect(readDispatch(unknown, "sess_brain")?.status).toBe("unknown");
+  }
+  const createRejected = row(
+    {
+      requestId: "dispatch",
+      creation: "rejected",
+      firstInput: "rejected",
+      delivery: "none",
+      reason: "桌面派工授权已变化，请重新发起。",
+    },
+    { toolName: "CreateSession" },
+  );
+  expect(readDispatch(createRejected, "sess_brain")?.status).toBe("rejected");
 });

@@ -95,7 +95,13 @@ export function readDispatch(row: SessionRow, brain: string): WorkItem | undefin
     status: "unknown",
     sequence: 0,
   };
-  if (row.status === "error" && row.error?.code === "permission_denied") return { ...item, status: "rejected" };
+  if (
+    row.status === "error" &&
+    ["permission_denied", "invalid_input", "session_not_found", "not_found"].includes(
+      row.error?.code ?? "",
+    )
+  )
+    return { ...item, status: "rejected" };
   if (row.status !== "success" || !row.output || row.output.truncated) return item;
   let decoded: unknown;
   try {

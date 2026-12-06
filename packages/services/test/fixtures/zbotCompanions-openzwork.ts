@@ -40,6 +40,7 @@ export async function fixture() {
     primaryRoot: project,
   });
   const sessions: string[] = [];
+  let failNextCreate = false;
   const owner = {
     async sendConversationCommandV4({
       workspacePath,
@@ -55,6 +56,10 @@ export async function fixture() {
       };
     }) {
       expect(envelope.payload.firstInput).toBeUndefined();
+      if (failNextCreate) {
+        failNextCreate = false;
+        throw new Error("createSession interrupted before reserveCreatedTask");
+      }
       const placement = (await projectIndex.getProjectRepository()).reserveCreatedTask({
         task: { workspacePath, taskId: envelope.payload.sessionId },
         projectId,
@@ -71,8 +76,10 @@ export async function fixture() {
   };
   const tasks = {
     renameTask: vi.fn(async () => ({})),
-    archiveTask: vi.fn(async () => ({})),
-    resumeTask: async () => ({ traceId: "trace" }),
+    archiveTask: vi.fn((params: { workspacePath: string; taskId: string }) =>
+      projectIndex.updateTaskState({ ...params, patch: { archived: true } }),
+    ),
+    resumeTask: vi.fn(async () => ({ traceId: "trace" })),
     setAutomationSessionConfig: vi.fn(async () => []),
   };
   let granted = true;
@@ -132,6 +139,9 @@ export async function fixture() {
     tasks,
     revoke: () => {
       granted = false;
+    },
+    failNextCreate: () => {
+      failNextCreate = true;
     },
   };
 }

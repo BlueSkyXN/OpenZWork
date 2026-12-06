@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { ZbotInputRejected } from "@zcode/shared";
+import { createAppControlService, createAppControlReverseRpc } from "../src/app-control/index.js";
 import { createAppExecutionPorts } from "../src/app-control/execution.js";
 import { appControlBindingKey } from "../src/app-control/context.js";
 import { createZbotDispatchAuthority } from "../src/extensions/zbot-dispatch-authority-openzwork.js";
@@ -187,4 +188,154 @@ it("定时转交的明确拒绝可结案，失联仍保留待核对命令身份"
     operation: { sessionId: session.sessionId },
   });
   expect(refund).toHaveBeenCalledTimes(1);
+});
+
+it("新建会话在许可失效或项目已删时进入明确拒绝且不产生目录副作用，失联仍保持 unknown", async () => {
+  const permit = "a".repeat(64);
+  let validPermit: string | null = null;
+  let projectDeleted = false;
+  const prepareCreation = vi.fn(async ({ projectId }: { projectId: string }) => {
+    if (projectDeleted) throw new Error("project.deleted");
+    return { projectId, workspacePath: "/fixture/new-project", additionalDirectories: [] };
+  });
+  const send = vi.fn(async () => ({
+    status: "accepted",
+    result: { type: "createSession", sessionId: "sess_created", input: { delivery: "start_now" } },
+  }));
+  const service = createAppControlService({
+    sourceServerId: "local",
+    projects: {
+      readTree: async () => ({
+        projects: [{ id: "proj_target", hostId: "local", deleted: false }],
+        tasks: [{ taskId: "sess_core", hostId: "local", workspacePath: "/fixture" }],
+      }),
+      readProjects: async () => [{ id: "proj_target", hostId: "local", deleted: false }],
+    } as never,
+    tasks: {} as never,
+    prepareCreation: prepareCreation as never,
+    models: {
+      getView: async () => ({
+        preferredSelection: {
+          providerId: "openai",
+          modelId: "gpt-5",
+          options: { reasoningLevel: "medium" },
+        },
+        providers: [
+          {
+            providerId: "openai",
+            config: { visibility: "visible" },
+            models: [
+              {
+                modelId: "gpt-5",
+                config: { optionSpecs: { reasoningLevel: { values: ["medium"] } } },
+              },
+            ],
+          },
+        ],
+      }),
+    } as never,
+    agent: { sendConversationCommandV4: send } as never,
+    nativeDispatchPermit: async () => validPermit,
+  });
+  const responses: Array<{ id: unknown; value: unknown }> = [];
+  const rpc = createAppControlReverseRpc({
+    client: {
+      respond: async (id, value) => {
+        responses.push({ id, value });
+      },
+      respondError: async (id, error) => {
+        responses.push({ id, value: error });
+      },
+    },
+    service: () => service,
+    bind: async (req) => ({
+      sourceServerId: "local",
+      connectionId: "conn-1",
+      workspacePath: "/fixture",
+      callerSessionId: req.callerSessionId,
+      callId: req.callId,
+      signal: req.signal,
+      assertCurrent() {},
+    }),
+    onResponseError: () => {},
+  });
+  const sendRequest = async (id: string, withPermit?: string) => {
+    responses.length = 0;
+    expect(
+      rpc.handle({
+        jsonrpc: "2.0",
+        id,
+        method: "appControl/createSession",
+        params: {
+          callerSessionId: "sess_core",
+          callId: id,
+          ...(withPermit ? { dispatchPermit: withPermit } : {}),
+          input: {
+            requestId: id,
+            project: { kind: "app", projectId: "proj_target", sourceServerId: "local" },
+            prompt: "建立本周跟进任务",
+          },
+        },
+      } as never),
+    ).toBe(true);
+    await vi.waitFor(() => expect(responses).toHaveLength(1));
+    return responses[0]!.value;
+  };
+
+  // 1. 创建前原生派工许可已撤回：直接返回结构化 rejected，不调用 prepareCreation（零目录副作用）或发命令。
+  expect(await sendRequest("call-revoked-before", permit)).toEqual({
+    ok: true,
+    result: {
+      requestId: "call-revoked-before",
+      creation: "rejected",
+      firstInput: "rejected",
+      delivery: "none",
+      reason: "桌面派工授权已变化，请重新发起。",
+    },
+  });
+  expect(prepareCreation).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+
+  // 2. prepareCreation 期间项目刚被删除：返回 forbidden 错误，不退化为 unavailable/unknown。
+  projectDeleted = true;
+  expect(await sendRequest("call-project-deleted")).toEqual({
+    ok: false,
+    error: { code: "forbidden", message: "Project is unavailable" },
+  });
+  expect(send).not.toHaveBeenCalled();
+  projectDeleted = false;
+
+  // 3. 创建前验权通过，但发命令前一刻许可被撤回：仍在 command 入口拦截并返回结构化 rejected。
+  let checks = 0;
+  validPermit = permit;
+  prepareCreation.mockImplementationOnce(async ({ projectId }: { projectId: string }) => {
+    validPermit = null;
+    checks += 1;
+    return { projectId, workspacePath: "/fixture/new-project", additionalDirectories: [] };
+  });
+  expect(await sendRequest("call-revoked-midflight", permit)).toEqual({
+    ok: true,
+    result: {
+      requestId: "call-revoked-midflight",
+      creation: "rejected",
+      firstInput: "rejected",
+      delivery: "none",
+      reason: "桌面派工授权已变化，请重新发起。",
+    },
+  });
+  expect(checks).toBe(1);
+  expect(send).not.toHaveBeenCalled();
+
+  // 4. 真实发送阶段连接中断：保持 unknown 待原 requestId 对账，不误标为 rejected。
+  send.mockRejectedValueOnce(new Error("transport disconnected"));
+  expect(await sendRequest("call-disconnected")).toEqual({
+    ok: true,
+    result: {
+      requestId: "call-disconnected",
+      creation: "unknown",
+      firstInput: "unknown",
+      delivery: "unknown",
+      reason: "Creation result unavailable",
+    },
+  });
 });

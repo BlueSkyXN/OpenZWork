@@ -347,6 +347,8 @@ export function createZbotCompanionManager(deps: {
       if (opened.status !== "opened")
         throw zbotSettingsError("open", "无法打开小 bot 会话，请重新打开桌面后重试。");
     } else if (cmd.kind === "edit") {
+      if (row.state !== "active" && row.state !== "paused")
+        throw zbotSettingsError("changed", "小 bot 已变化，请重新选择。");
       const form = await normalized(cmd.form);
       if (form.projectId !== item.form.projectId)
         throw zbotSettingsError("newProject", "请在目标项目新建助理，以保留原会话的项目归属。");
@@ -412,12 +414,26 @@ export function createZbotCompanionManager(deps: {
           throw zbotSettingsError("keepFiles", "此项目已被其他会话或目录使用，请选择保留资料。");
       }
       if (row.state !== "removing") records.lifecycle(item.id, cmd.revision, "remove");
-      await deps.tasks.archiveTask({ workspacePath: item.workspace, taskId: item.session });
-      if (!item.form.projectId)
-        await deps.projects.deleteProject(item.project, undefined, {
-          workspacePath: item.workspace,
-          taskId: item.session,
+      // 原会话在创建中途失败（tasks 表尚无记录）或已在侧栏删除（deleted=1）时，真实 TaskIndexRepo
+      // 会报告该任务不存在；忽略这一已知缺席以保证名册移除收敛并释放名额，其他存储错误照常抛出。
+      await deps.tasks
+        .archiveTask({ workspacePath: item.workspace, taskId: item.session })
+        .catch((error: unknown) => {
+          if (
+            !(error instanceof Error) ||
+            !error.message.includes(`task index 中不存在 task: ${item.session}`)
+          )
+            throw error;
         });
+      if (!item.form.projectId)
+        await deps.projects
+          .deleteProject(item.project, undefined, {
+            workspacePath: item.workspace,
+            taskId: item.session,
+          })
+          .catch((error: unknown) => {
+            if (!(error instanceof Error) || error.message !== "project.not-found") throw error;
+          });
       if (cmd.eraseName !== undefined) {
         // 仓储的写事务已核对全部任务，包括尚未进侧栏的预留会话。共享容器仍在时保留目录。
         const safe =
