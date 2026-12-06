@@ -5,6 +5,7 @@ import {
   TID_EXTENSION_PERMISSIONS_NOTIFICATIONS,
   TID_EXTENSION_PERMISSIONS_REVOKE,
 } from "@zcode/shared/test-ids";
+import { ZbotDispatchSettings } from "./ZbotDispatchSettings-openzwork.js"; // OpenZWork(OZ-F015)
 import { ZbotRunSettings } from "./ZbotRunSettings-openzwork.js"; // OpenZWork(OZ-F015)
 import { Button } from "@/components/ui/button.js";
 import { Switch } from "@/components/ui/switch.js";
@@ -177,7 +178,7 @@ export function ExtensionPermissionsSection({ pluginId }: ExtensionPermissionsSe
           })}
         </p>
       )}
-      {pluginId === "zbot@zcode-plugins-official" && state.status === "granted" && <ZbotRunSettings />}
+      {pluginId === "zbot@zcode-plugins-official" && state.status === "granted" && <><ZbotRunSettings /><ZbotDispatchSettings /></>}
     </section>
   );
 }

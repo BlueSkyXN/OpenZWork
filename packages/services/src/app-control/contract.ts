@@ -24,6 +24,7 @@ export interface AppControlCallerConnection {
 /** 只由 Host 的活跃 CLI 连接构造；模型参数不能提供身份、权限或 bypass。 */
 export interface AppControlBinding extends ZCodeAgentWorkspaceTarget, AppControlCallerConnection {
   callerSessionId: string;
+  assertDispatchPermit?: () => Promise<void>; // OpenZWork(OZ-F015)：只由 Host 闭包复核。
   uiTarget?: string;
   turnId?: string;
   callId?: string;
@@ -79,7 +80,10 @@ export interface AppControlDiscoveryPort {
   listSources(binding: AppControlCallerConnection): Promise<AppControlDiscoveryBatch>;
 }
 
+export type NativeDispatchPermit = (binding: AppControlBinding, job: import("@zcode/shared").ZbotDispatchJob) => Promise<string | null>;
+
 export interface AppControlServiceDependencies {
+  nativeDispatchPermit?: NativeDispatchPermit;
   /** OpenZWork(OZ-F015)：模型校验成功、目标已解析后，由本机组装方预占自动输入额度。 */
   reserveReport?: (session: AppSessionRef, commandId: string) => Promise<() => Promise<void>>;
   sourceServerId: string;
@@ -125,6 +129,7 @@ export interface AppControlServiceDependencies {
 }
 
 export interface AppControlService {
+  nativeDispatchPermit?: NativeDispatchPermit; // OpenZWork(OZ-F015)
   control: AppSessionControl;
   /** 绑定范围只从 Host 项目归属事实产生，不接受调用方自报授权。 */
   bind(binding: AppControlBinding): Promise<AppTrustedContext>;

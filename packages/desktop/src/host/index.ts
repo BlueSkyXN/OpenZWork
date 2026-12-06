@@ -59,7 +59,7 @@ import {
   IProviderProvisioningStatusService,
   IExtensionsService,
   IExtensionViewsService,
-  IExtensionGrantsService,
+  IExtensionGrantsService, IZbotDesktopService, // OpenZWork(OZ-F015)
   IPluginManagementService,
   IWindowControllerService,
   IPromptAttachmentTransferService,
@@ -93,7 +93,7 @@ import {
   // data-sync 域（本机配置推送远端设备）保留；上游同处的闲时任务错误类型属闲时任务净化域，不随入。
   createDeviceSyncStateService,
   createHostProviderProvisioningStatus,
-  createWindowHostExtensions,
+  createWindowHostExtensions, createNativeZbotDispatch, // OpenZWork(OZ-F015)
   authorizeZbotSchedule, ZbotScheduleSkipped, // OpenZWork(OZ-F015)
   getPluginUserOptionsReader,
   type AppControlServiceHandle,
@@ -3553,6 +3553,7 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
         // createLocalServices 交出的会话控制 facade：只交给扩展网关（docs/plugins/extension-host.md §17.2），
         // 不注册进 ServiceCollection，不在任何 RPC 频道上。
         let appControlForExtensions: AppControlServiceHandle | undefined;
+        let zbotDispatch: ReturnType<typeof createNativeZbotDispatch> | undefined; // OpenZWork(OZ-F015)
         let recoverZbotSubscriptions: (() => void) | undefined;
         const services = await initializeHostApiNetworkTransportOwner({
           transport: hostApiNetworkTransport,
@@ -3782,6 +3783,7 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
                 runtimeSurface: "desktop_local_host",
               },
               serviceAuthorityMode: "desktop-local",
+              nativeDispatchPermit: async (binding, job) => await zbotDispatch?.permit(binding, job) ?? null, // OpenZWork(OZ-F015)
               hasZbotSessionGrant: () => windowHostExtensions?.hasSessionWriteGrant("zbot@zcode-plugins-official") === true, // OpenZWork(OZ-F015)
               onZbotRecoveryReady: (recover) => { recoverZbotSubscriptions = recover; },
               zcodeAgentSpawnFallbackCwd: msg.agentSpawnFallbackCwd,
@@ -3948,6 +3950,16 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
         services.register(IExtensionsService, windowHostExtensions.service);
         services.register(IExtensionViewsService, windowHostExtensions.viewsService);
         services.register(IExtensionGrantsService, windowHostExtensions.grantsService);
+        const nativeProjects = services.get(IProjectService);
+        const nativeZbotId = "zbot@zcode-plugins-official";
+        zbotDispatch = createNativeZbotDispatch({ // OpenZWork(OZ-F015)
+          file:join(getAppConfigDir(), "extensions", "zbot-dispatch.sealed"), cipher:credentialCipherBridge.cipher,
+          readTree:() => nativeProjects.readTree(), sourceServerId:() => appControlForExtensions?.sourceServerId,
+          granted:() => windowHostExtensions?.hasSessionWriteGrant(nativeZbotId) === true,
+          dataDirectory:async () => (await services.get(IPluginManagementService).listPlugins({workspacePath:msg.agentSpawnFallbackCwd ?? process.cwd(),configScope:"user"}))
+            .plugins.find(p => p.id === nativeZbotId && p.enabled && p.enabledSource !== "workspace" && p.packageStatus !== "missing")?.dataPath,
+        });
+        services.register(IZbotDesktopService,{dispatchSettings:zbotDispatch.settings});
         // OpenZWork(OZ-F015)：使用本窗口既有的授权事件，窗口退出时授权服务一并解除监听。
         let zbotGranted = false;
         windowHostExtensions.grantsService.onDynamicGrants()(() => {

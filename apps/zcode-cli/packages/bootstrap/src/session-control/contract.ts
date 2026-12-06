@@ -11,6 +11,7 @@ export interface AppSessionControlBindingOptions {
 export interface AppSessionControlBinding {
   kind: "app";
   control: AppSessionControl;
+  authorizeDispatch?(tool: string, input: unknown, callId: string, turnId?: string, signal?: AbortSignal): Promise<string | null>; // OpenZWork(OZ-F015)
   /** 模型工具是会话类调用方：上下文总带根会话。 */
   context(): AppSessionTrustedContext;
 }

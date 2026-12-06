@@ -1,5 +1,6 @@
 import {
   appControlProtocol,
+  zbotDispatchCheckMethod, zbotDispatchCheckSchema, zbotDispatchJob, // OpenZWork(OZ-F015)
   appControlCancelMethod,
   appControlCancelParamsSchema,
   type AppControlAction,
@@ -104,6 +105,19 @@ export function createAppControlReverseRpc(options: {
   let disposed = false;
   return {
     handle(request: ZCodeProtocolRequest): boolean {
+      if (request.method === zbotDispatchCheckMethod) { // OpenZWork(OZ-F015)
+        const parsed = zbotDispatchCheckSchema.safeParse(request.params);
+        void (async () => {
+          if (!disposed && parsed.success && options.service()?.nativeDispatchPermit) {
+            const binding = await options.bind({...parsed.data, signal:new AbortController().signal});
+            const permit = await options.service()?.nativeDispatchPermit?.(binding,parsed.data.job);
+            binding.assertCurrent();
+            return {permit: disposed ? null : permit ?? null};
+          }
+          return {permit:null};
+        })().catch(() => ({permit:null})).then(value => options.client.respond(request.id,value)).catch(options.onResponseError);
+        return true;
+      }
       if (request.method === appControlCancelMethod) {
         const parsed = appControlCancelParamsSchema.safeParse(request.params);
         if (!parsed.success) {
@@ -164,6 +178,17 @@ export function createAppControlReverseRpc(options: {
           binding.assertCurrent();
           if (controller.signal.aborted)
             throw new SessionControlError("cancelled", "App control call cancelled");
+          if (parsed.data.dispatchPermit) { // OpenZWork(OZ-F015)：只有携带原生许可的调用需要再次按同一正文、目标和连接验权。
+            const raw = parsed.data.input as Record<string, unknown>;
+            const { requestId: _requestId, ...toolInput } = raw;
+            const job = zbotDispatchJob(action === "createSession" ? "CreateSession" : "SendToSession", toolInput, binding.sourceServerId);
+            binding.assertDispatchPermit = async () => {
+              if (!job || await service.nativeDispatchPermit?.(binding,job) !== parsed.data.dispatchPermit)
+                throw new SessionControlError("forbidden","桌面派工授权已变化，请重新发起。");
+              binding.assertCurrent();
+            };
+            await binding.assertDispatchPermit();
+          }
           const result = await dispatch(service, action, parsed.data, binding);
           await options.client.respond(request.id, entry.result.parse({ ok: true, result }));
         } finally {

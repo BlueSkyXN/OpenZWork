@@ -303,6 +303,7 @@ export function createAppControlService(deps: AppControlServiceDependencies): Ap
     },
   });
   return {
+    nativeDispatchPermit: deps.nativeDispatchPermit, // OpenZWork(OZ-F015)
     control,
     async bind(binding) {
       binding.assertCurrent();

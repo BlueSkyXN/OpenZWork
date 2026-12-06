@@ -271,7 +271,7 @@ export { createDeviceSyncStateService, createUserConfigSyncService } from "./dat
 export { createHostProviderProvisioningStatus } from "./provider-provisioning-status/node.js";
 import { ExtensionError } from "@zcode/shared/extension-host";
 import { authorizeZbotSchedule, normalizeZbotSchedule, ZbotRunBudget } from "./extensions/node.js";
-export { createWindowHostExtensions, type WindowHostExtensions, authorizeZbotSchedule, ZbotScheduleSkipped } from "./extensions/node.js"; // OpenZWork(OZ-F015)
+export { createWindowHostExtensions, createNativeZbotDispatch, type WindowHostExtensions, authorizeZbotSchedule, ZbotScheduleSkipped } from "./extensions/node.js"; // OpenZWork(OZ-F015)
 export { createMcpSyncService } from "./mcp-sync/mcpSyncService.js";
 export { createPluginSyncService } from "./plugin-sync/pluginSyncService.js";
 export { createPluginsService } from "./plugins/pluginsService.js";
@@ -637,6 +637,7 @@ export function createLocalServices(options: {
   /** Desktop Host 私有通知；只在 Source 成功持久化后请求 Main 调度远端镜像。 */
   onProviderProvisioningSourceChanged?: (trigger: ProviderProvisioningSourceTrigger) => void;
   serviceAuthorityMode?: ServiceAuthorityMode;
+  nativeDispatchPermit?: import("#src/app-control/contract.js").NativeDispatchPermit;
   hasZbotSessionGrant?: () => boolean; // OpenZWork(OZ-F015)
   onZbotRecoveryReady?: (recover: () => void) => void;
   /** 可信 Server Core 注入，区分物理持库 Host 与历史 workspace canonical route。 */
@@ -1315,6 +1316,7 @@ export function createLocalServices(options: {
     settingService,
   });
   appControlService = createAppControlService({
+    nativeDispatchPermit: options?.nativeDispatchPermit, // OpenZWork(OZ-F015)
     ...(options?.serviceAuthorityMode === "desktop-local" ? {reserveReport: async (session, commandId) => {
       const owned = await authorizeZbotSchedule({workspacePath:session.workspacePath,targetTaskId:session.sessionId}, zbotRunPaths(), () => zcodeAgentService.listPlugins({workspacePath:session.workspacePath,configScope:"user"}));
       if (!owned) throw new ExtensionError("forbidden","汇报必须发回原助理会话。");

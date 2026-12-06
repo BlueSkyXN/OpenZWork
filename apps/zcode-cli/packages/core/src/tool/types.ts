@@ -173,6 +173,7 @@ export interface InputPreemptionSlot extends InputPreemptionControl {
 export type DynamicWorkflowToolSurfaceDeferral = "none" | "session" | "subagent";
 
 export interface ToolExecutionContext {
+  dispatchPermit?: string; // OpenZWork(OZ-F015)：仅在本次执行上下文传递。
   toolSearch?: ToolSearchExecutionContext;
   toolCallId: string;
   /**

@@ -328,8 +328,21 @@ describe("Zbot 随包桌面助理", () => {
       (p) => p.text.includes("ZBOT_ASSIGNED") && p.text.includes("已完成"),
       "首项委托完成",
     );
+    // ZB-16：核心的派工由本人从原生设置授权，目标写入仍须回到原会话处理。
+    const delegatedId = (await readState()).items[0]?.sessionId;
+    if (!delegatedId) throw new Error("缺少首笔派工的目标会话");
+    await openPluginManagementSettings();
+    await openInstalledPluginSettingsDetail(pluginId);
+    const targetChoice = await $('select[name="zbotDispatchSession"]');
+    await targetChoice.waitForDisplayed({ timeout: 20000 });
+    await targetChoice.selectByAttribute("value", delegatedId);
+    await $('button[name="saveZbotDispatch"]').click();
+    await browser.waitUntil(async () =>
+      (await $("[data-zbot-dispatch-status]").getText()).includes("已保存"),
+    );
+    await clickTestIdByDom(TID_SETTINGS_BACK_BUTTON);
+    sandbox = await openView();
     await send(sandbox, "E2E_ZBOT_FOLLOW");
-    await approve(sandbox, "始终允许本项目");
     await waitForViewPage(
       viewId,
       (p) => p.text.includes("等你处理"),
