@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { resolvePluginManifest } from "@zcode/shared/extension-host";
 import { createGrantsStore, coversPersistedGrant } from "../src/extensions/grantsStore.js";
+import { createZbotAutomationManager } from "../src/extensions/zbot-automation-manager-openzwork.js";
 import { checkZbotScheduleAccess } from "../src/extensions/zbot-schedule-openzwork.js";
 import { AutomationRepo, CLAIM_STALE_MS } from "../src/session/automationRepo.js";
 import { AutomationService } from "../src/session/automationService.js";
@@ -50,22 +51,41 @@ it("另一个桌面窗口撤销写授权后，旧窗口的有效快照不能继�
   const filePath = join(root, "grants.json");
   const deps = { filePath, logger: { info: vi.fn(), warn: vi.fn() } };
   const id = "zbot@zcode-plugins-official";
+  const manifest = {
+    name: "zbot",
+    version: "1.0.0",
+    extension: {
+      main: "./dist/extension.js",
+      engines: { zcode: "^1.6.0" },
+      grants: ["sessions.write"],
+      protocols: { sessions: 1 },
+    },
+  };
+  await mkdir(join(data, ".zcode-plugin"), { recursive: true });
+  await writeFile(join(data, ".zcode-plugin", "plugin.json"), JSON.stringify(manifest));
   const { entry } = resolvePluginManifest(
     { pluginId: id, name: "Zbot", rootPath: data },
-    {
-      status: "ok",
-      manifest: {
-        name: "zbot",
-        version: "1.0.0",
-        extension: {
-          main: "./dist/extension.js",
-          engines: { zcode: "^1.6.0" },
-          grants: ["sessions.write"],
-          protocols: { sessions: 1 },
-        },
-      },
-    },
+    { status: "ok", manifest },
   );
+  const settings = createZbotAutomationManager({
+    dataDir: root,
+    inventoryWorkspacePath: root,
+    agent: {} as never,
+    pluginManagement: {
+      listPlugins: async () => ({
+        plugins: [
+          {
+            id,
+            name: "Zbot",
+            rootPath: data,
+            dataPath: data,
+            enabled: true,
+            enabledSource: "user",
+          },
+        ],
+      }),
+    } as never,
+  });
   const table = { rev: 1, plugins: [entry] };
   const writer = createGrantsStore(deps);
   let reader: ReturnType<typeof createGrantsStore> | undefined;
@@ -73,6 +93,7 @@ it("另一个桌面窗口撤销写授权后，旧窗口的有效快照不能继�
     await writer.ready;
     writer.reconcile(table);
     await writer.grant(id, ["sessions.write"]);
+    expect(await settings.readGrantedZbotDirectory()).toBe(data);
     reader = createGrantsStore(deps);
     await reader.ready;
     reader.reconcile(table);
@@ -80,6 +101,9 @@ it("另一个桌面窗口撤销写授权后，旧窗口的有效快照不能继�
     await writer.revoke(id);
     expect(reader.covers(id, "sessions.write")).toBe(true);
     expect(await coversPersistedGrant(filePath, entry, "sessions.write")).toBe(false);
+    await expect(settings.setLimits({ daily: 30, minutes: 15 })).rejects.toMatchObject({
+      code: "not-granted",
+    });
   } finally {
     reader?.dispose();
     writer.dispose();

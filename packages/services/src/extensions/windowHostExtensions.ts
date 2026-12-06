@@ -135,7 +135,7 @@ export interface WindowHostExtensions {
   /** 授权门面（§17.7）：与 service 同一份状态，另一个频道；只在桌面本机 Host 注册。 */
   readonly grantsService: IExtensionGrantsService;
   /** OpenZWork(OZ-F015)：本机私聊沿用窗口当前的会话权限。 */
-  hasSessionWriteGrant(pluginId: string): boolean;
+  readGrantedZbotDirectory(): Promise<string | undefined>;
   /** Window Host 服务已就绪：读静态表，并请 Main 牵线。 */
   announceReady(): void;
   /** Main 的 L0 消息：pair 带一个已包装的端口。 */
@@ -257,7 +257,7 @@ export function createWindowHostExtensions(deps: WindowHostExtensionsDeps): Wind
     },
     logger,
   });
-  const zbot = createZbotAutomationManager(deps, grants, () => extensionPluginProjectSource("zbot@zcode-plugins-official", table, declarations)?.dataPath);
+  const zbot = createZbotAutomationManager(deps); // OpenZWork(OZ-F015)
   const handlers = createCapabilityHandlers({
     zbot,
     workbench,
@@ -707,7 +707,7 @@ export function createWindowHostExtensions(deps: WindowHostExtensionsDeps): Wind
     service,
     viewsService,
     grantsService,
-    hasSessionWriteGrant: (id) => grants.covers(id, "sessions.write"),
+    readGrantedZbotDirectory: zbot.readGrantedZbotDirectory,
     announceReady() {
       refreshStatic("startup");
       deps.postToMain({ type: "extension-host/window-ready" });

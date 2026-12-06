@@ -271,7 +271,7 @@ export { createDeviceSyncStateService, createUserConfigSyncService } from "./dat
 export { createHostProviderProvisioningStatus } from "./provider-provisioning-status/node.js";
 import { ExtensionError } from "@zcode/shared/extension-host";
 import { authorizeZbotSchedule, normalizeZbotSchedule, ZbotRunBudget } from "./extensions/node.js";
-export { createWindowHostExtensions, createNativeZbotDispatch, createZbotCompanionManager, type WindowHostExtensions, authorizeZbotSchedule, hasPersistedZbotGrant, reserveZbotSchedule, ZbotScheduleSkipped } from "./extensions/node.js"; // OpenZWork(OZ-F015)
+export { createWindowHostExtensions, createNativeZbotDispatch, createZbotCompanionManager, type WindowHostExtensions, authorizeZbotSchedule, reserveZbotSchedule, ZbotScheduleSkipped } from "./extensions/node.js"; // OpenZWork(OZ-F015)
 export { createMcpSyncService } from "./mcp-sync/mcpSyncService.js";
 export { createPluginSyncService } from "./plugin-sync/pluginSyncService.js";
 export { createPluginsService } from "./plugins/pluginsService.js";

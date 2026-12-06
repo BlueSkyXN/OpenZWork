@@ -37,7 +37,7 @@ import {
   appNavigationResultMessageSchema,
 } from "#src/app-control-navigation/host.js";
 import { materializeBrowserRecordingArtifact } from "./browserRecordingArtifactMaterializer.js";
-import { mainToExtensionWindowMessageSchema } from "@zcode/shared/extension-host";
+import { grantsCover, mainToExtensionWindowMessageSchema } from "@zcode/shared/extension-host";
 import {
   ServiceCollection,
   // OpenZWork(OZ-F014): 本机桌面端口持有自己的配置包预览。
@@ -94,7 +94,7 @@ import {
   createDeviceSyncStateService,
   createHostProviderProvisioningStatus,
   createWindowHostExtensions, createNativeZbotDispatch, createZbotCompanionManager, // OpenZWork(OZ-F015)
-  authorizeZbotSchedule, hasPersistedZbotGrant, reserveZbotSchedule, ZbotScheduleSkipped, // OpenZWork(OZ-F015)
+  authorizeZbotSchedule, reserveZbotSchedule, ZbotScheduleSkipped, // OpenZWork(OZ-F015)
   getPluginUserOptionsReader,
   type AppControlServiceHandle,
   type WindowHostExtensions,
@@ -3977,11 +3977,8 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
         services.register(IExtensionViewsService, windowHostExtensions.viewsService);
         services.register(IExtensionGrantsService, windowHostExtensions.grantsService);
         const nativeProjects = services.get(IProjectService);
-        const nativeZbotId = "zbot@zcode-plugins-official";
-        const currentZbotPlugin=async () => (await services.get(IPluginManagementService).listPlugins({workspacePath:msg.agentSpawnFallbackCwd ?? process.cwd(),configScope:"user"}))
-          .plugins.find(p=>p.id===nativeZbotId && p.enabled && p.enabledSource!=="workspace" && p.packageStatus!=="missing");
-        const zbotDataDirectory = async () => (await currentZbotPlugin())?.dataPath;
-        hasCurrentZbotGrant = async () => hasPersistedZbotGrant(await currentZbotPlugin(), join(getAppConfigDir(), "extensions", "grants.json"));
+        const zbotDataDirectory = async () => windowHostExtensions?.readGrantedZbotDirectory();
+        hasCurrentZbotGrant = async () => !!(await zbotDataDirectory());
         companions=createZbotCompanionManager({budgetFile:join(getAppConfigDir(),"extensions","zbot-automatic.sqlite"),repo:cronAutomationRepo,projects:nativeProjects,agent:services.get(IZCodeAgentService),tasks:services.get(IZCodeTaskService),models:services.get(IModelSelectionService),
           cipher:credentialCipherBridge.cipher,cliStorageRoot:join(getZCodeDataRootDir(),"cli"),appControl:()=>appControlForExtensions,
           granted:hasCurrentZbotGrant,dataDirectory:zbotDataDirectory});
@@ -3996,8 +3993,8 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
         services.register(IZbotDesktopService,{dispatchSettings:zbotDispatch.settings,companions:companions.manage});
         // OpenZWork(OZ-F015)：使用本窗口既有的授权事件，窗口退出时授权服务一并解除监听。
         let zbotGranted = false;
-        windowHostExtensions.grantsService.onDynamicGrants()(() => {
-          const granted = windowHostExtensions?.hasSessionWriteGrant("zbot@zcode-plugins-official") === true;
+        windowHostExtensions.grantsService.onDynamicGrants()((snapshot) => {
+          const granted = grantsCover(snapshot.plugins.find(p=>p.pluginId==="zbot@zcode-plugins-official")?.granted ?? [], "sessions.write");
           if (granted && !zbotGranted) recoverZbotSubscriptions?.();
           zbotGranted = granted;
         });
