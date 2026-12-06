@@ -36,8 +36,11 @@ class Colab:
         self.session = session
         self.root = "/content/" + session
         self.until = None
+        self.check_request = None
 
     def cmd(self, *args, payload=None, timeout=60):
+        if self.check_request:
+            self.check_request()
         if self.until is not None:
             timeout = min(timeout, self.until - time.time())
         if timeout <= 0:

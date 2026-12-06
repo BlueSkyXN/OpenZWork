@@ -13,6 +13,7 @@ try {
   const projectId = await seedProject(url, workspace, rpcSource, out, playwright);
   observation.projectId = projectId;
   browser = await chromium.launch({ headless: true });
+  observation.chromiumVersion = browser.version();
   page = await browser.newPage({ viewport: { width: 1400, height: 900 }, locale: "en-US" });
   page.setDefaultTimeout(30_000);
   await page.goto(url);

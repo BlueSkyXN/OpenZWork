@@ -121,6 +121,13 @@ def attempt_result(folder, lock, target, case, attempt, trusted):
         rec = read(base / "receipt.json")
         data, remote = open_sealed(path, rec, ids, case)
         row["evidence"] = str(path.relative_to(folder))
+        environment = remote.get("environment", {})
+        row["environment"] = {key: environment[key] for key in ("os", "nodeVersion", "chromedriver")
+                              if key in environment}
+        if case["caseId"] == "web-task-reload" and "observations.json" in data:
+            chromium = json.loads(data["observations.json"]).get("chromiumVersion")
+            if chromium:
+                row["environment"]["chromiumVersion"] = chromium
         if remote["status"] in ("blocked", "inconclusive"):
             row.update(status=remote["status"], reason=remote.get("reason", "未执行完整断言"))
             return row
@@ -164,7 +171,12 @@ def compare(a, b):
 def render(folder, report):
     write(folder / "report.json", report)
     counts = report["counts"]
+    targets = []
+    for target in report["versions"]:
+        label = target.get("tag") or target.get("version") or target["kind"]
+        targets.append(f"- {target['role']} · {label} · `{target['digest']}`")
     lines = ["# Colab 远程 E2E", "", f"运行 `{report['runId']}`，资源状态 `{report['cleanup']}`，退出码 {report['exitCode']}。",
+             "", *targets,
              "", f"计划 {counts['planned']} 项，可判定 {counts['passed'] + counts['product_failed']} 项。"
              f"通过 {counts['passed']}，产品失败 {counts['product_failed']}，环境受阻 {counts['blocked']}，"
              f"证据不足 {counts['inconclusive']}。", "",

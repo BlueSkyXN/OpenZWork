@@ -9,26 +9,31 @@ import time
 import zipfile
 
 from colab import ColabError
-from plan import file_sha, load_run, write
+from plan import file_sha, load_run, read, write
 from evidence import identity, open_sealed
 
 
 @contextmanager
-def writer(folder):
+def writer(folder, wait_seconds=0):
     with (folder / ".writer.lock").open("a+b") as stream:
-        try:
-            if os.name == "nt":
-                import msvcrt
-                if stream.tell() == 0:
-                    stream.write(b"1")
-                    stream.flush()
-                stream.seek(0)
-                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as exc:
-            raise RuntimeError("另一个控制进程正在推进本次运行") from exc
+        until = time.monotonic() + wait_seconds
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    if stream.tell() == 0:
+                        stream.write(b"1")
+                        stream.flush()
+                    stream.seek(0)
+                    msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as exc:
+                if time.monotonic() >= until:
+                    raise TimeoutError("另一个控制进程仍在推进本次运行") from exc
+                time.sleep(.25)
         yield
 
 
@@ -37,6 +42,12 @@ class Run:
         self.folder = Path(folder)
         self.lock, self.state = load_run(self.folder)
         self.vm = vm
+        self.vm.check_request = self.check_release_request
+
+    def check_release_request(self):
+        path = self.folder / "release-request.json"
+        if path.is_file() and read(path) == {"runId": self.lock["runId"], "planSha256": self.state["lockSha256"]}:
+            raise RuntimeError("已收到本次运行的提前释放请求")
 
     def save(self, event, **fields):
         write(self.folder / "state.json", self.state)
@@ -64,16 +75,20 @@ class Run:
         return True
 
     def allocate(self):
+        self.check_release_request()
         if self.state["phase"] != "planned":
             raise ValueError("该运行已有申请记录，请使用 --recover")
         before, usage = self.vm.snapshot()
         if self.lock["session"] in before.values():
             raise ValueError("同名 Colab 实例已存在")
+        self.check_release_request()
         self.state.update(phase="allocating", cleanup="pending", before=list(before),
                           deadline=time.time() + self.lock["runtime"]["deadlineSeconds"])
         self.state["usage"]["before"] = usage
         self.save("已记录实例申请意图")
         self.vm.until = self.state["deadline"] - 60
+        # 已受理的申请先核对 endpoint，再响应在途的释放请求。
+        self.vm.check_request = None
         try:
             self.vm.allocate()
         except ColabError as exc:
@@ -88,6 +103,7 @@ class Run:
         self.state.update(phase="allocated")
         self.state["usage"]["during"] = usage
         self.save("已分配标准 CPU")
+        self.vm.check_request = self.check_release_request
 
     def collect(self, target, case, attempt, sealed):
         ids = identity(self.lock, target, case, attempt["id"])
@@ -135,6 +151,7 @@ class Run:
                    "planSha256": self.state["lockSha256"], "deadline": self.state["deadline"] - 60}
         errors = 0
         while time.time() < self.state["deadline"] - 60:
+            self.check_release_request()
             try:
                 receipt = self.vm.job("poll", request)
                 if receipt["status"] == "absent":
@@ -165,6 +182,7 @@ class Run:
     def advance(self, retry=None):
         if self.state["cleanup"] != "pending":
             return
+        self.check_release_request()
         sessions, _ = self.vm.snapshot()
         if not self.bind(sessions):
             self.state.update(cleanup="released", phase="gone")
@@ -182,6 +200,7 @@ class Run:
         self.state.pop("error", None)
 
     def release(self):
+        self.vm.check_request = None
         if self.state["cleanup"] != "pending":
             return
         self.vm.until = time.time() + 50
@@ -202,6 +221,7 @@ class Run:
 
     def harvest(self):
         """截止或执行中断时，在释放之前补收已封存的结果。"""
+        self.vm.check_request = None
         self.vm.until = time.time() + 25
         sessions, _ = self.vm.snapshot()
         if not self.bind(sessions):

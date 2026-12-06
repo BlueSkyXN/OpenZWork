@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from threading import Event
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -20,7 +21,7 @@ sys.path.insert(0, str(TOOL))
 
 from colab import Colab, ColabError, parse_sessions
 from evidence import identity, review
-from lifecycle import Run
+from lifecycle import Run, writer
 from plan import freeze, read, resolve, sha, write
 from product import run_electron
 
@@ -212,6 +213,26 @@ class EvidenceAndRecovery(unittest.TestCase):
             parse_sessions("server unavailable")
         with self.assertRaises(ColabError):
             parse_sessions("[colab] No active sessions found on server.\n[a] ep | Hardware: CPU | Shape: STANDARD | Variant: DEFAULT")
+
+    def test_second_terminal_requests_release_from_active_owner(self):
+        vm = SimulatedColab(self.folder)
+        with writer(self.folder):
+            owner = Run(self.folder, vm)
+            owner.allocate()
+            child = subprocess.Popen([sys.executable, "-B", str(TOOL / "run.py"), "--release", str(self.folder)],
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf8")
+            self.addCleanup(lambda: child.kill() if child.poll() is None else None)
+            for _ in range(100):
+                if (self.folder / "release-request.json").is_file():
+                    break
+                Event().wait(.025)
+            with self.assertRaisesRegex(RuntimeError, "提前释放"):
+                owner.advance()
+            owner.release()
+        stdout, stderr = child.communicate(timeout=6)
+        self.assertEqual(child.returncode, 0, stdout + stderr)
+        self.assertEqual(vm.starts, [])
+        self.assertEqual(vm.assignments, {"foreign": "unrelated"})
 
 
 class LocalTransport(Colab):

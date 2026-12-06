@@ -95,10 +95,17 @@ def main(argv=None):
         code = legacy(folder)
         print("原型 CLI 用例复核" + ("通过" if code == 0 else "未通过"))
         return code
-    with writer(folder):
+    if args.release:
+        lock, previous = load_run(folder)
+        write(folder / "release-request.json", {"runId": lock["runId"], "planSha256": previous["lockSha256"]})
+        print("已登记提前释放请求，正在核对资源回收", flush=True)
+    with writer(folder, wait_seconds=180 if args.release else 0):
         if args.verify:
             return review(folder, trusted)
         state = Run(folder, Colab(read(folder / "plan.lock.json")["session"]))
+        if args.release and state.state["cleanup"] != "pending":
+            print(f"资源状态 {state.state['cleanup']}")
+            return 0
         if args.retry:
             history = state.state["attempts"].get(args.retry, [])
             if state.state["cleanup"] != "pending" or not history or history[-1]["status"] not in ("collected", "lost"):
@@ -127,6 +134,8 @@ def main(argv=None):
                 state.save("回收待确认 " + str(exc))
         code = review(folder, trusted)
         print(f"报告 {folder / 'summary.md'}")
+        if args.release:
+            return 3 if state.state["cleanup"] == "pending" else 0
         return code
 
 
@@ -136,6 +145,9 @@ if __name__ == "__main__":
             stream.reconfigure(encoding="utf-8")
     try:
         sys.exit(main())
+    except TimeoutError as error:
+        print(str(error), file=sys.stderr)
+        sys.exit(3 if "--release" in sys.argv else 2)
     except ERRORS as error:
         print(str(error), file=sys.stderr)
         sys.exit(2)

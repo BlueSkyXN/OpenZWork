@@ -225,8 +225,10 @@ def resolve(plan, basedir):
     if "inputs/challenge.txt" in uploads and any(c["builtin"] and "challenge.txt" in c["inputs"] for c in cases):
         if not re.fullmatch(rb"OZCOLAB-[a-f0-9]{32}\n", uploads["inputs/challenge.txt"].read_bytes()):
             raise ValueError("内置文件用例的 challenge.txt 需要 OZCOLAB-、32 位小写十六进制标记和换行符")
+    controller_files = ("run.py", "plan.py", "colab.py", "lifecycle.py", "evidence.py")
     return ({"schemaVersion": 1, "targets": sorted(targets, key=lambda t: t["role"]), "cases": cases,
              "runtime": runtime, "runnerDigest": sha(encoded({f: sha(bundle[f]) for f in (*REMOTE_FILES, *rpc)})),
+             "controllerDigest": sha(encoded({f: file_sha(HERE / f) for f in controller_files})),
              "verifierSchema": 1, "verifierDigest": file_sha(HERE / "evidence.py"),
              "uploads": {k: file_sha(v) for k, v in uploads.items()}}, bundle, uploads, trusted)
 
