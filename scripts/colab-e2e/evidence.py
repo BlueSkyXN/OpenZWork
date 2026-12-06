@@ -118,7 +118,12 @@ def attempt_result(folder, lock, target, case, attempt, trusted):
     path = base / "evidence.zip"
     row = {"attemptId": attempt, "status": "inconclusive", "assertions": {}}
     try:
-        rec = read(base / "receipt.json")
+        receipt = base / "receipt.json"
+        if not receipt.is_file():
+            raise ValueError("缺少本次尝试的封存回执")
+        if not path.is_file():
+            raise ValueError("已有封存回执，尚缺本次尝试的证据包")
+        rec = read(receipt)
         data, remote = open_sealed(path, rec, ids, case)
         row["evidence"] = str(path.relative_to(folder))
         environment = remote.get("environment", {})
@@ -179,8 +184,10 @@ def render(folder, report):
              "", *targets,
              "", f"计划 {counts['planned']} 项，可判定 {counts['passed'] + counts['product_failed']} 项。"
              f"通过 {counts['passed']}，产品失败 {counts['product_failed']}，环境受阻 {counts['blocked']}，"
-             f"证据不足 {counts['inconclusive']}。", "",
-             "| 目标 | 用例 | 结果 | 完成的断言 | 证据 |", "| --- | --- | --- | ---: | --- |"]
+             f"证据不足 {counts['inconclusive']}。"]
+    if report["error"]:
+        lines.extend(["", report["error"]])
+    lines.extend(["", "| 目标 | 用例 | 结果 | 完成的断言 | 证据 |", "| --- | --- | --- | ---: | --- |"])
     for role, cases in report["targets"].items():
         for case_id, result in cases.items():
             path = result.get("evidence")
@@ -202,13 +209,18 @@ def render(folder, report):
     (folder / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf8")
 
 
-def review(folder, trusted):
+def load_verified_run(folder):
     lock, state = load_run(folder)
     if file_sha(folder / "runner.zip") != lock["bundleSha256"]:
         raise ValueError("运行计划或固定运行器已变更")
     for path, expected in lock["uploads"].items():
         if file_sha(folder / member(path)) != expected:
             raise ValueError(f"本机输入不匹配 {path}")
+    return lock, state
+
+
+def review(folder, trusted):
+    lock, state = load_verified_run(folder)
     targets = {}
     for target in lock["targets"]:
         role = target["role"]

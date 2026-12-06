@@ -19,11 +19,12 @@ ROOT = Path(__file__).resolve().parents[2]
 TOOL = ROOT / "scripts/colab-e2e"
 sys.path.insert(0, str(TOOL))
 
-from colab import Colab, ColabError, parse_sessions
+from colab import Colab, ColabError, ColabTimeout, parse_sessions
 from evidence import identity, review
 from lifecycle import Run, writer
 from plan import freeze, read, resolve, sha, write
 from product import run_electron
+from run import catalog
 
 
 class EntryContract(unittest.TestCase):
@@ -168,6 +169,54 @@ class EvidenceAndRecovery(unittest.TestCase):
         write(receipt, rec)
         receipt.with_name("evidence.zip").write_bytes(b"changed")
         self.assertEqual(review(self.folder, {}), 2)
+
+    def test_catalog_only_links_reports_with_intact_locked_materials(self):
+        vm = SimulatedColab(self.folder)
+        run = Run(self.folder, vm)
+        run.allocate()
+        run.advance()
+        run.release()
+        self.assertEqual(review(self.folder, {}), 0)
+        report = self.folder / "report.json"
+
+        def listed():
+            return next(case["lastPassingReport"] for case in catalog(self.folder.parent)
+                        if case["caseId"] == "headless-cli-file-roundtrip")
+
+        self.assertEqual(listed(), str(report))
+        for name in ("runner.zip", "packages/candidate.tar.gz", "report.json"):
+            with self.subTest(name=name):
+                path = self.folder / name
+                saved = path.read_bytes()
+                path.write_bytes(b"{}")
+                try:
+                    self.assertIsNone(listed())
+                finally:
+                    path.write_bytes(saved)
+
+    def test_staging_timeout_reuses_the_allocation_and_attempts(self):
+        vm = SimulatedColab(self.folder)
+        with patch.object(vm, "bootstrap", side_effect=[ColabTimeout("staging timeout"), None]) as stage:
+            run = Run(self.folder, vm)
+            run.allocate()
+            run.advance()
+            run.release()
+        self.assertEqual(stage.call_count, 2)
+        self.assertEqual(vm.allocations, 1)
+        self.assertEqual(len(vm.starts), 2)
+        self.assertEqual(review(self.folder, {}), 0)
+
+    def test_interrupted_attempt_summary_explains_missing_receipt(self):
+        run = Run(self.folder, SimulatedColab(self.folder))
+        run.allocate()
+        run.state["attempts"]["baseline/headless-cli-file-roundtrip"] = [{"id": "a" * 24, "status": "running"}]
+        run.state["error"] = "已收到本次运行的提前释放请求"
+        run.release()
+        self.assertEqual(review(self.folder, {}), 2)
+        summary = (self.folder / "summary.md").read_text(encoding="utf8")
+        self.assertIn("提前释放", summary)
+        self.assertIn("封存回执", summary)
+        self.assertNotIn(str(self.folder), summary)
 
     def test_unknown_endpoint_and_reused_alias_do_not_get_stopped(self):
         vm = SimulatedColab(self.folder)

@@ -8,7 +8,7 @@ import secrets
 import time
 import zipfile
 
-from colab import ColabError
+from colab import ColabError, ColabTimeout
 from plan import file_sha, load_run, read, write
 from evidence import identity, open_sealed
 
@@ -189,7 +189,15 @@ class Run:
             self.save("服务端已回收原实例")
             return
         self.vm.until = self.state["deadline"] - 60
-        self.vm.bootstrap(self.folder, self.lock, self.state["lockSha256"])
+        try:
+            self.vm.bootstrap(self.folder, self.lock, self.state["lockSha256"])
+        except ColabTimeout:
+            # 新实例可能在材料上传时超时。bootstrap 先核对归属和已传字节，可接续同一份材料。
+            if time.time() >= self.vm.until:
+                raise
+            self.check_release_request()
+            self.save("准备材料超时，正在原实例继续上传")
+            self.vm.bootstrap(self.folder, self.lock, self.state["lockSha256"])
         self.state.update(phase="executing")
         self.save("远端材料校验完成")
         pairs = [(t, c) for t in self.lock["targets"] for c in self.lock["cases"]]

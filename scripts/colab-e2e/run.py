@@ -7,7 +7,7 @@ import sys
 import zipfile
 
 from colab import Colab
-from evidence import attempt_result, legacy, review
+from evidence import attempt_result, legacy, load_verified_run, review
 from lifecycle import Run, writer
 from plan import HERE, DEFAULT_CASE, builtin_cases, case_package, freeze, load_run, read, resolve, write
 
@@ -20,19 +20,28 @@ def catalog(runs):
     registered = {key: case_package(HERE / "cases" / key, True)[0] for key in builtin_cases()}
     if runs.is_dir():
         for p in sorted(runs.glob("*/report.json"), reverse=True):
+            if len(records) == len(registered):
+                break
             try:
                 if not (p.parent / "plan.lock.json").is_file():
                     if DEFAULT_CASE not in records and legacy(p.parent) == 0:
                         records[DEFAULT_CASE] = str(p)
                     continue
-                lock, state = load_run(p.parent)
+                lock, state = load_verified_run(p.parent)
+                report = read(p)
+                if report["runId"] != lock["runId"]:
+                    continue
                 for case in lock["cases"]:
                     key = case["caseId"]
                     if key in records or key not in registered or case["digest"] != registered[key]["digest"]:
                         continue
                     for target in lock["targets"]:
-                        history = state["attempts"].get(target["role"] + "/" + key, [])
-                        if history and attempt_result(p.parent, lock, target, case, history[-1]["id"], {})["status"] == "passed":
+                        role = target["role"]
+                        history = state["attempts"].get(role + "/" + key, [])
+                        recorded = report["targets"][role][key]
+                        if not history or recorded["status"] != "passed" or recorded["attemptId"] != history[-1]["id"]:
+                            continue
+                        if attempt_result(p.parent, lock, target, case, recorded["attemptId"], {})["status"] == "passed":
                             records[key] = str(p)
                             break
             except ERRORS:
