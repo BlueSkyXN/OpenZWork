@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { zbotOverviewSchema } from "./zbot-automation-openzwork.js"; // OpenZWork(OZ-F015)
 import {
   appCreateSessionInputSchema,
   appForkSessionInputSchema,
@@ -280,6 +281,7 @@ export const EXTENSION_CAPABILITIES = {
     requestIdentity: true,
   },
   // OpenZWork(OZ-F015)：随包助理的本人问答与插件项目既有的审批接口分开授权。
+  "sessions.zbotOverview": { kind: "call", input: z.undefined(), output: zbotOverviewSchema, backend: "service", grant: "sessions.write", protocol: "sessions" }, // OpenZWork(OZ-F015)
   "sessions.readUserQuestions": {
     kind: "call",
     input: sessionTargetInputSchema,

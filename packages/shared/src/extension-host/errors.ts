@@ -21,6 +21,7 @@ export const EXTENSION_ERROR_CODES = [
   "cancelled",
   /** 超过上限（例如同时在途的 wait）。 */
   "limit-exceeded",
+  "zbot-daily-limit", // OpenZWork(OZ-F015)
 ] as const;
 export type ExtensionErrorCode = (typeof EXTENSION_ERROR_CODES)[number];
 

@@ -74,9 +74,11 @@ export class AutomationService {
     private readonly prepareProjectExecution?: (
       projectId: string,
     ) => Promise<ProjectExecutionSnapshot>,
+    private readonly adjustSchedule?: import("#src/extensions/node.js").AdjustZbotSchedule, // OpenZWork(OZ-F015)
   ) {}
 
   async create(params: ZCodeAutomationCreateParams): Promise<ZCodeAutomation> {
+    if (this.adjustSchedule && params.targetTaskId) params = await this.adjustSchedule(params, params);
     const createdAt = Date.now();
     const relativeDelayMinutes = params.relativeDelayMinutes;
     if (
@@ -205,6 +207,8 @@ export class AutomationService {
     const existing = await this.repo.get(automationId, workspaceKey);
     if (!existing) return null;
 
+    if (this.adjustSchedule && existing.targetTaskId && (params.cronExpr || params.scheduleRule || params.intervalUnit))
+      params = await this.adjustSchedule(existing, params); // OpenZWork(OZ-F015)
     if (params.scheduleRule) assertValidAutomationScheduleRule(params.scheduleRule);
 
     // 会话侧自定义重复 carrier 校验：intervalUnit+interval 必须配对且限定为 1–200，并与直传 scheduleRule 互斥。

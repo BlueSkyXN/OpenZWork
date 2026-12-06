@@ -217,7 +217,7 @@ jobs:
         run: |
           pnpm --filter @openzwork/zbot-plugin build
           pnpm --filter @openzwork/zbot-plugin typecheck
-          pnpm --filter @openzwork/zbot-plugin exec vitest run --config scripts/vitest.config.ts tests/operations.test.ts tests/assistant.test.ts tests/runtime.test.ts tests/report-recovery.test.ts tests/hook.test.ts tests/mirror-route.test.ts tests/mirror-delivery.test.ts tests/local-channel.test.ts tests/workspace-capabilities.test.ts tests/scheduled-access.test.ts
+          pnpm --filter @openzwork/zbot-plugin exec vitest run --config scripts/vitest.config.ts tests/operations.test.ts tests/assistant.test.ts tests/runtime.test.ts tests/report-recovery.test.ts tests/hook.test.ts tests/mirror-route.test.ts tests/mirror-delivery.test.ts tests/local-channel.test.ts tests/workspace-capabilities.test.ts tests/scheduled-access.test.ts tests/automatic-limits.test.ts
           pnpm --filter @zcode/core exec vitest run tests/zbot-text-only-openzwork.test.ts
           pnpm --filter @zcode/bootstrap exec vitest run tests/v4-extension-input-source.test.ts
 
@@ -335,7 +335,7 @@ jobs:
   workflows-hub-e2e:
     name: desktop e2e (macos-arm64)
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7.0.1
         with:

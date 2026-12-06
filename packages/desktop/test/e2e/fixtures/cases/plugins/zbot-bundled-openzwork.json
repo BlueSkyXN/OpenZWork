@@ -167,6 +167,27 @@
       "source": "synthetic",
       "timingPolicy": "fast-text",
       "syntheticReason": "模型回放仅选择工具和回复；任务由 Electron、CLI 和真实项目 Host 创建并审批。"
+    },
+    {
+      "id": "zbot-create-schedule",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "回放模型选择定时工具，实际创建、到期、审批与额度结算由桌面执行。"
+    },
+    {
+      "id": "zbot-created-schedule",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "回放模型选择定时工具，实际创建、到期、审批与额度结算由桌面执行。"
+    },
+    {
+      "id": "zbot-scheduled-summary",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "回放模型选择定时工具，实际创建、到期、审批与额度结算由桌面执行。"
     }
   ]
 }

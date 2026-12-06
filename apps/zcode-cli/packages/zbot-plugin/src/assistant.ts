@@ -138,6 +138,10 @@ export class Assistant {
       void this.tracker?.flushReport().catch(this.problem);
     this.changed();
   }
+  async automationOverview() {
+    if (!this.granted) throw new Error("请先授予 Zbot 会话权限。");
+    return this.ctx.sessions.zbotOverview();
+  }
   async profile() {
     if (!this.granted) throw new Error("请先授予 Zbot 会话权限。");
     return readProfile(this.ctx.extension.dataPath);

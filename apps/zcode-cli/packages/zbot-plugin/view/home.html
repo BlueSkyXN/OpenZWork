@@ -250,6 +250,11 @@
         </div>
         <p id="questionStatus" role="status"></p>
       </details>
+      <details id="scheduled">
+        <summary id="scheduledTitle"></summary>
+        <div class="stack" id="scheduleOverview" role="status"></div>
+        <button type="button" class="link" id="refreshSchedule"></button>
+      </details>
       <details id="settings">
         <summary id="settingsTitle"></summary>
         <div class="stack">
@@ -326,6 +331,7 @@
         workTitle: "我的委托",
         settingsTitle: "助理设置",
         modelLabel: "聊天模型",
+        scheduledTitle: "定时跟进", refreshSchedule:"刷新定时跟进", totalTokens:"助理会话累计 token",usage:"今日自动轮次", atLimit:"今日自动运行已达上限", noSchedules:"还没有定时跟进。",paused:"已停用",skipped:"已跳过",
         autoLabel: "自动生成进展汇报",
         autoHint: "模型会整理任务状态、答复摘要和产物名称。已绑定的本人飞书私聊也会收到汇报。",
         check: "检查飞书绑定请求",
@@ -398,6 +404,7 @@
         workTitle: "My assignments",
         settingsTitle: "Assistant settings",
         modelLabel: "Chat model",
+        scheduledTitle: "Scheduled follow-ups", refreshSchedule:"Refresh schedules",totalTokens:"Total assistant session tokens",usage:"Automatic turns today",atLimit:"Daily automatic turn limit reached",noSchedules:"No scheduled follow-ups.",paused:"Inactive",skipped:"Skipped",
         autoLabel: "Generate progress reports",
         autoHint:
           "The model summarizes task status, reply excerpts, and file names. Reports also reach your paired Feishu chat.",
@@ -533,6 +540,7 @@
           "openQuestionChat",
           "cancelRevision",
           "retry",
+          "scheduledTitle", "refreshSchedule",
           "workTitle",
           "settingsTitle",
           "modelLabel",
@@ -754,6 +762,34 @@
           ),
         );
       };
+      let overviewRequest = 0;
+      async function readScheduleOverview() {
+        if (!$("scheduled").open || !snapshot?.granted) return;
+        const id=++overviewRequest;
+        const target=$("scheduleOverview");
+        try {
+          const {usage,plans,tokens}=await call("automationOverview");
+          if(id!==overviewRequest || !snapshot?.granted || !$("scheduled").open) return;
+          target.replaceChildren(node("strong",lang.usage+" "+usage.count+" / "+usage.daily));
+          if(typeof tokens==="number") target.append(node("p",lang.totalTokens+" "+tokens.toLocaleString(),"secondary"));
+          if(usage.count>=usage.daily) target.append(node("p",lang.atLimit));
+          if(!plans.length) target.append(node("p",lang.noSchedules,"secondary"));
+          for(const plan of plans) {
+            const card=node("div",undefined,"card");
+            card.append(node("strong",plan.title),node("p",[plan.owner,plan.frequency,
+              plan.enabled && plan.next ? new Date(plan.next).toLocaleString(lang===zh?"zh-CN":"en-US") : (lang[plan.status]??lang.paused)].join(" · ")));
+            target.append(card);
+          }
+          for(const entry of usage.skipped)
+            target.append(node("p",lang.skipped+" · "+entry.label+" · "+new Date(entry.at).toLocaleTimeString(lang===zh?"zh-CN":"en-US")));
+        } catch(error) {
+          if(id===overviewRequest && snapshot?.granted) target.textContent=String(error.message??error);
+        }
+      }
+      $("scheduled").addEventListener("toggle",()=>{ if($("scheduled").open) void readScheduleOverview(); else overviewRequest++; });
+      $("refreshSchedule").onclick=()=>void readScheduleOverview();
+      const overviewTimer=setInterval(()=>{if(!document.hidden) void readScheduleOverview();},30000);
+      window.addEventListener("pagehide",()=>clearInterval(overviewTimer),{once:true});
       $("grant").onclick = () => action(() => call("grant"));
       $("prompt").oninput = updateSend;
       $("retry").onclick = () => {
