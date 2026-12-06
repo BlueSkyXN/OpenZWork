@@ -668,7 +668,7 @@ describe("Zbot 随包桌面助理", () => {
     await evaluateInViewPage(sandbox, 'document.getElementById("scheduled").open=true;true');
     await waitForViewPage(
       viewId,
-      (p) => p.text.includes("Zbot 定时核对") && p.text.includes("15 min"),
+      (p) => p.text.includes("Zbot 定时核对") && p.text.replace(/\s/g, "").includes("每15分钟"),
       "定时概览显示实际频率",
     );
     const tally = String(
