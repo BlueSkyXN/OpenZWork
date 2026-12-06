@@ -87,6 +87,18 @@ export interface ZbotRevisionResult {
   reason?: string;
 }
 
+export interface ZbotStartInput {
+  prompt: string;
+  /** 重试时复用；同一请求只创建一条核心会话。 */
+  requestId: string;
+}
+
+export interface ZbotStartResult {
+  creation: "created" | "existing" | "rejected" | "unknown";
+  session?: ZbotSessionRef;
+  reason?: string;
+}
+
 /** 助理资料：每轮输入前由插件 Hook 注入。revision 用于保存时核对。 */
 export interface ZbotProfile {
   name: string;
@@ -112,6 +124,8 @@ export interface IZbotService {
   getOverview(): Promise<ZbotOverview>;
   /** 启用时确保核心助理的专属工作区与项目存在；已有核心会话时一并返回，供标准会话界面打开。 */
   openCore(): Promise<ZbotCore>;
+  /** 还没有核心会话时，用本人的第一条消息在专属项目中创建它；已有时直接返回。 */
+  startCore(input: ZbotStartInput): Promise<ZbotStartResult>;
   /** 引用某次交付要求返工：向原会话提交，记为新的委托。 */
   requestRevision(input: ZbotRevisionInput): Promise<ZbotRevisionResult>;
   getProfile(assistantId: string): Promise<ZbotProfile>;

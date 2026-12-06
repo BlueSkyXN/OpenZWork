@@ -56,44 +56,53 @@ const snapshot = (
   ...(attention ? { attention } : {}),
 });
 
-function harness(options: { enabled?: boolean; sessions?: Array<{ id: string; updatedAt: string }> } = {}) {
+function harness(options: { enabled?: boolean } = {}) {
   const plugin = join(root, "plugin");
   const state = { enabled: options.enabled ?? true };
-  const projectSessions = options.sessions ?? [];
   const bindings: Array<{ inputSource?: unknown }> = [];
   const waitResults: Array<OperationSnapshot<AppSessionRef>[]> = [];
   const control = {
-    listSessions: vi.fn(async (_ctx: unknown, input: { project?: unknown }) => ({
-      sessions: input.project
-        ? projectSessions.map((entry) => ({
-            session: ref(entry.id, join(root, "core")),
-            title: "Zbot",
-            status: "idle" as const,
-            availableActions: [],
-            updatedAt: entry.updatedAt,
-          }))
-        : [
-            {
-              session: ref("other"),
-              title: "需要确认的任务",
-              status: "needs_attention" as const,
-              availableActions: [],
-            },
-          ],
+    listSessions: vi.fn(async () => ({
+      sessions: [
+        {
+          session: ref("other"),
+          title: "需要确认的任务",
+          status: "needs_attention" as const,
+          availableActions: [],
+        },
+      ],
       searchScope: { scopes: [], unavailableSources: [] },
+    })),
+    createSession: vi.fn(async (_ctx: unknown, input: { requestId: string }) => ({
+      requestId: input.requestId,
+      creation: "created" as const,
+      firstInput: "accepted" as const,
+      delivery: "start_now" as const,
+      session: ref(`core-${input.requestId}`, join(root, "core")),
+      operation: {
+        session: ref(`core-${input.requestId}`, join(root, "core")),
+        sessionId: `core-${input.requestId}`,
+        commandId: "cmd-core",
+      },
     })),
     readSession: vi.fn(async () => ({ view: "summary" })),
     waitSessions: vi.fn(async () => ({
       status: "completed" as const,
       operations: waitResults.shift() ?? [],
     })),
-    sendToSession: vi.fn(async (_ctx: unknown, input: { session: AppSessionRef; requestId: string }) => ({
-      requestId: input.requestId,
-      session: input.session,
-      operation: { session: input.session, sessionId: input.session.sessionId, commandId: "cmd-revision" },
-      admission: "accepted" as const,
-      delivery: "start_now" as const,
-    })),
+    sendToSession: vi.fn(
+      async (_ctx: unknown, input: { session: AppSessionRef; requestId: string }) => ({
+        requestId: input.requestId,
+        session: input.session,
+        operation: {
+          session: input.session,
+          sessionId: input.session.sessionId,
+          commandId: "cmd-revision",
+        },
+        admission: "accepted" as const,
+        delivery: "start_now" as const,
+      }),
+    ),
   };
   const handle = {
     sourceServerId: HOST,
@@ -133,38 +142,71 @@ it("未启用时总览为空，委托不记录", async () => {
   await expect(service.openCore()).rejects.toThrow(SessionControlError);
 });
 
-it("打开 Zbot 建立专属工作区，只写一次岗位模板，并采用最近更新的会话", async () => {
-  const { service, plugin, projects } = harness({
-    sessions: [
-      { id: "older", updatedAt: "2026-12-01T00:00:00.000Z" },
-      { id: "newer", updatedAt: "2026-12-02T00:00:00.000Z" },
-    ],
-  });
+it("打开 Zbot 建立专属工作区，只写一次岗位模板；第一条消息创建核心会话", async () => {
+  const { service, plugin, projects, control, bindings } = harness();
   await mkdir(join(plugin, "templates"), { recursive: true });
   await writeFile(join(plugin, "templates", "AGENTS.md"), "岗位模板");
   const core = await service.openCore();
-  expect(core).toMatchObject({ projectId: "project-zbot", session: { sessionId: "newer" } });
+  expect(core).toEqual({ workspacePath: join(root, "core"), projectId: "project-zbot" });
   expect(projects.ensure).toHaveBeenCalledWith(join(root, "core"), "Zbot");
   await writeFile(join(root, "core", "AGENTS.md"), "用户改过的岗位");
-  await service.openCore();
+  const started = await service.startCore({ prompt: "看看今天的进展", requestId: "r1" });
+  expect(started).toMatchObject({ creation: "created", session: { sessionId: "core-r1" } });
+  expect(control.createSession).toHaveBeenCalledWith(expect.anything(), {
+    project: { kind: "app", projectId: "project-zbot", sourceServerId: HOST },
+    prompt: "看看今天的进展",
+    requestId: "r1",
+    mode: "build",
+  });
+  expect(bindings.at(-1)?.inputSource).toEqual({ kind: "extension", pluginId: ZBOT_PLUGIN_ID });
+  expect(await service.startCore({ prompt: "再来一次", requestId: "r2" })).toMatchObject({
+    creation: "existing",
+    session: { sessionId: "core-r1" },
+  });
+  expect(control.createSession).toHaveBeenCalledOnce();
   expect(await readFile(join(root, "core", "AGENTS.md"), "utf8")).toBe("用户改过的岗位");
 });
 
 it("只记录名册会话已接纳的命令，同一命令只记一次", async () => {
-  const { service } = harness({ sessions: [{ id: "core-session", updatedAt: "2026-12-02" }] });
+  const { service } = harness();
   const core = await service.openCore();
+  await service.startCore({ prompt: "开始", requestId: "session" });
   const fromCore = sessionCaller("core-session", core.workspacePath);
-  const result = (sessionId: string, commandId: string, admission: "accepted" | "rejected" | "unknown") => ({
+  const result = (
+    sessionId: string,
+    commandId: string,
+    admission: "accepted" | "rejected" | "unknown",
+  ) => ({
     requestId: "r",
     session: ref(sessionId),
     operation: { session: ref(sessionId), sessionId, commandId },
     admission,
     delivery: admission === "rejected" ? ("none" as const) : ("unknown" as const),
   });
-  await service.recordCommand({ context: fromCore, kind: "send", prompt: "修复 CI\n细节", result: result("t1", "c1", "accepted") });
-  await service.recordCommand({ context: fromCore, kind: "send", prompt: "修复 CI", result: result("t1", "c1", "accepted") });
-  await service.recordCommand({ context: fromCore, kind: "send", prompt: "被拒绝", result: result("t2", "c2", "rejected") });
-  await service.recordCommand({ context: fromCore, kind: "send", prompt: "未知", result: result("t3", "c3", "unknown") });
+  await service.recordCommand({
+    context: fromCore,
+    kind: "send",
+    prompt: "修复 CI\n细节",
+    result: result("t1", "c1", "accepted"),
+  });
+  await service.recordCommand({
+    context: fromCore,
+    kind: "send",
+    prompt: "修复 CI",
+    result: result("t1", "c1", "accepted"),
+  });
+  await service.recordCommand({
+    context: fromCore,
+    kind: "send",
+    prompt: "被拒绝",
+    result: result("t2", "c2", "rejected"),
+  });
+  await service.recordCommand({
+    context: fromCore,
+    kind: "send",
+    prompt: "未知",
+    result: result("t3", "c3", "unknown"),
+  });
   await service.recordCommand({
     context: sessionCaller("stranger", "/work/other"),
     kind: "send",
@@ -179,10 +221,14 @@ it("只记录名册会话已接纳的命令，同一命令只记一次", async (
 });
 
 it("跟进到完成时写入预览；待处理事项与其他需要处理的会话进入列表", async () => {
-  const { service, waitResults } = harness({ sessions: [{ id: "core-session", updatedAt: "2026-12-02" }] });
+  const { service, waitResults } = harness();
   const core = await service.openCore();
+  await service.startCore({ prompt: "开始", requestId: "session" });
   const fromCore = sessionCaller("core-session", core.workspacePath);
-  for (const [session, command] of [["t1", "c1"], ["t2", "c2"]] as const)
+  for (const [session, command] of [
+    ["t1", "c1"],
+    ["t2", "c2"],
+  ] as const)
     await service.recordCommand({
       context: fromCore,
       kind: "create",
@@ -216,7 +262,7 @@ it("跟进到完成时写入预览；待处理事项与其他需要处理的会�
 });
 
 it("返工以 Zbot 客户端身份提交到原会话，新委托带原委托出处", async () => {
-  const { service, control, bindings } = harness({ sessions: [{ id: "core-session", updatedAt: "2026-12-02" }] });
+  const { service, control, bindings } = harness();
   await service.openCore();
   const { id } = store.insertDelegation({
     assistantId: "core",
@@ -226,7 +272,11 @@ it("返工以 Zbot 客户端身份提交到原会话，新委托带原委托出�
     title: "初版",
     createdAt: 1,
   });
-  const result = await service.requestRevision({ delegationId: id, text: "按评审意见修改", requestId: "req-1" });
+  const result = await service.requestRevision({
+    delegationId: id,
+    text: "按评审意见修改",
+    requestId: "req-1",
+  });
   expect(result.admission).toBe("accepted");
   expect(control.sendToSession).toHaveBeenCalledWith(expect.anything(), {
     session: expect.objectContaining({ sessionId: "t1" }),
@@ -234,34 +284,55 @@ it("返工以 Zbot 客户端身份提交到原会话，新委托带原委托出�
     requestId: "req-1",
   });
   expect(bindings.at(-1)?.inputSource).toEqual({ kind: "extension", pluginId: ZBOT_PLUGIN_ID });
-  expect(store.getDelegation(result.delegationId!)).toMatchObject({ revisionOf: id, commandId: "cmd-revision" });
+  expect(store.getDelegation(result.delegationId!)).toMatchObject({
+    revisionOf: id,
+    commandId: "cmd-revision",
+  });
 });
 
-it("原核心会话确认删除后改用专属项目中的新会话；查询失败不释放", async () => {
-  const sessions = [{ id: "first", updatedAt: "2026-12-01" }];
-  const { service, control } = harness({ sessions });
-  expect((await service.openCore()).session?.sessionId).toBe("first");
+it("原核心会话确认删除后释放，下一条消息重新创建；查询失败不释放", async () => {
+  const { service, control } = harness();
+  await service.startCore({ prompt: "开始", requestId: "first" });
   control.readSession.mockRejectedValueOnce(new SessionControlError("unavailable", "offline"));
-  sessions.splice(0, 1, { id: "second", updatedAt: "2026-12-03" });
-  expect((await service.openCore()).session?.sessionId).toBe("first");
+  expect((await service.openCore()).session?.sessionId).toBe("core-first");
   control.readSession.mockRejectedValueOnce(new SessionControlError("forbidden", "deleted"));
-  expect((await service.openCore()).session?.sessionId).toBe("second");
+  expect((await service.openCore()).session).toBeUndefined();
+  expect(
+    (await service.startCore({ prompt: "重新开始", requestId: "second" })).session?.sessionId,
+  ).toBe("core-second");
 });
 
 it("资料按修订号保存并写入专属工作区，过期修订返回冲突", async () => {
   const { service } = harness();
   const core = await service.openCore();
-  expect(JSON.parse(await readFile(join(core.workspacePath, ".zbot", "assistant.json"), "utf8"))).toEqual({
+  expect(
+    JSON.parse(await readFile(join(core.workspacePath, ".zbot", "assistant.json"), "utf8")),
+  ).toEqual({
     assistantId: "core",
   });
   const first = await service.getProfile("core");
   expect(first).toEqual({ name: "", role: "", memory: "", revision: 0 });
-  const saved = await service.saveProfile({ assistantId: "core", name: "小助", role: "跟进 CI", memory: "", revision: 0 });
-  expect(saved).toEqual({ status: "saved", profile: { name: "小助", role: "跟进 CI", memory: "", revision: 1 } });
+  const saved = await service.saveProfile({
+    assistantId: "core",
+    name: "小助",
+    role: "跟进 CI",
+    memory: "",
+    revision: 0,
+  });
+  expect(saved).toEqual({
+    status: "saved",
+    profile: { name: "小助", role: "跟进 CI", memory: "", revision: 1 },
+  });
   expect(await readFile(join(core.workspacePath, ".zbot", "profile.md"), "utf8")).toBe(
     "# 助理资料\n\n称呼：小助\n\n岗位要求：\n跟进 CI\n",
   );
-  const stale = await service.saveProfile({ assistantId: "core", name: "旧", role: "", memory: "", revision: 0 });
+  const stale = await service.saveProfile({
+    assistantId: "core",
+    name: "旧",
+    role: "",
+    memory: "",
+    revision: 0,
+  });
   expect(stale).toEqual({ status: "conflict", profile: saved.profile });
 });
 

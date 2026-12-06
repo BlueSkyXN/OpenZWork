@@ -23,6 +23,8 @@ import {
   type ZbotProfileSaveResult,
   type ZbotRevisionInput,
   type ZbotRevisionResult,
+  type ZbotStartInput,
+  type ZbotStartResult,
   type ZbotSessionRef,
 } from "#src/zbot-openzwork/contract.js";
 import type { ZbotStore } from "#src/zbot-openzwork/store.js";
@@ -42,7 +44,10 @@ export interface ZbotWorkspacePort {
   /** 建立专属工作区与助理标记，并在缺少时写入岗位模板；返回规范化后的目录。 */
   prepare(path: string, templateRoot: string | undefined, assistantId: string): Promise<string>;
   /** 写出插件 Hook 读取的资料文件。 */
-  writeProfile(workspacePath: string, profile: { name: string; role: string; memory: string }): Promise<void>;
+  writeProfile(
+    workspacePath: string,
+    profile: { name: string; role: string; memory: string },
+  ): Promise<void>;
 }
 
 export interface ZbotProjectPort {
@@ -99,9 +104,9 @@ function titleOf(prompt: string): string {
 }
 
 /** 操作快照映射为委托状态；unknown 与 idle 不改变已有状态（不能单独结案）。 */
-export function delegationStatusOf(snapshot: OperationSnapshot<AppSessionRef>):
-  | ZbotDelegationStatus
-  | undefined {
+export function delegationStatusOf(
+  snapshot: OperationSnapshot<AppSessionRef>,
+): ZbotDelegationStatus | undefined {
   switch (snapshot.status) {
     case "accepted":
     case "queued":
@@ -176,29 +181,12 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     }
   }
 
-  /** 未记录核心会话时，采用专属项目中最近更新的会话；之后固定。 */
-  async function adoptCore(store: ZbotStore, projectId: string): Promise<void> {
+  /** 核心会话确认删除时释放绑定，下一条消息重新创建。 */
+  async function verifyCore(store: ZbotStore): Promise<void> {
     const core = store.getAssistant("core");
-    if (!core) return;
-    if (core.session) {
-      if (await coreMissing(core.session)) {
-        store.releaseSession("core", core.session.sessionId, now());
-        deps.logger.info(undefined, "zbot core session released: original session deleted");
-      } else return;
-    }
-    const { handle, context } = await client(false);
-    const page = await handle.service.control.listSessions(context, {
-      project: { kind: "app", projectId, sourceServerId: handle.sourceServerId },
-      archived: "exclude",
-      limit: 200,
-    });
-    const candidates = page.sessions
-      .filter((entry) => (entry.session.sourceServerId ?? handle.sourceServerId) === handle.sourceServerId)
-      .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
-    const chosen = candidates[0];
-    if (!chosen) return;
-    store.adoptSession("core", toRef(chosen.session, handle.sourceServerId), now());
-    deps.logger.info(undefined, `zbot core session adopted session=${chosen.session.sessionId}`);
+    if (!core?.session || !(await coreMissing(core.session))) return;
+    store.releaseSession("core", core.session.sessionId, now());
+    deps.logger.info(undefined, "zbot core session released: original session deleted");
   }
 
   /** 目录、标记与项目每个进程只准备一次；显式打开 Zbot 时重新准备（目录可能被删）。 */
@@ -214,7 +202,8 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
         );
         const projectId = await deps.projects.ensure(workspacePath, "Zbot");
         const core = store.saveCore({ workspacePath, projectId, now: now() });
-        if (core.profile.revision > 0) await deps.workspace.writeProfile(workspacePath, core.profile);
+        if (core.profile.revision > 0)
+          await deps.workspace.writeProfile(workspacePath, core.profile);
         return { workspacePath, projectId };
       })();
     try {
@@ -227,14 +216,18 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
 
   async function ensureCore(store: ZbotStore, refresh = false): Promise<ZbotCore> {
     const { workspacePath, projectId } = await prepareCore(store, refresh);
-    await adoptCore(store, projectId).catch((error) =>
-      deps.logger.warn(undefined, `zbot core adoption skipped (${(error as Error).name})`),
+    await verifyCore(store).catch((error) =>
+      deps.logger.warn(undefined, `zbot core verification skipped (${(error as Error).name})`),
     );
     const core = store.getAssistant("core")!;
     return { workspacePath, projectId, ...(core.session ? { session: core.session } : {}) };
   }
 
-  async function settle(store: ZbotStore, delegation: ZbotDelegation, status: ZbotDelegationStatus) {
+  async function settle(
+    store: ZbotStore,
+    delegation: ZbotDelegation,
+    status: ZbotDelegationStatus,
+  ) {
     let preview: string | undefined;
     if (status === "completed") {
       preview = await deps.readLatestReply(delegation.target).catch(() => undefined);
@@ -401,14 +394,36 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     },
 
     async openCore(): Promise<ZbotCore> {
-      if (!(await enabled()))
-        throw new SessionControlError("unavailable", "Zbot is not enabled");
+      if (!(await enabled())) throw new SessionControlError("unavailable", "Zbot is not enabled");
       return ensureCore(await deps.store(), true);
     },
 
+    async startCore(input: ZbotStartInput): Promise<ZbotStartResult> {
+      if (!(await enabled())) throw new SessionControlError("unavailable", "Zbot is not enabled");
+      const store = await deps.store();
+      const core = await ensureCore(store, true);
+      if (core.session) return { creation: "existing", session: core.session };
+      const { handle, context } = await client(true);
+      const result = await handle.service.control.createSession(context, {
+        project: { kind: "app", projectId: core.projectId, sourceServerId: handle.sourceServerId },
+        prompt: input.prompt,
+        requestId: input.requestId,
+        mode: "build",
+      });
+      if (result.creation !== "created" || !result.session)
+        return {
+          creation: result.creation === "rejected" ? "rejected" : "unknown",
+          ...(result.reason ? { reason: result.reason } : {}),
+        };
+      const session = toRef(result.session, handle.sourceServerId);
+      const adopted = store.adoptSession("core", session, now());
+      deps.logger.info(undefined, `zbot core session created session=${session.sessionId}`);
+      changed.fire();
+      return { creation: "created", session: adopted.session ?? session };
+    },
+
     async getProfile(assistantId: string): Promise<ZbotProfile> {
-      if (!(await enabled()))
-        throw new SessionControlError("unavailable", "Zbot is not enabled");
+      if (!(await enabled())) throw new SessionControlError("unavailable", "Zbot is not enabled");
       const store = await deps.store();
       if (assistantId === "core") await ensureCore(store);
       const assistant = store.getAssistant(assistantId);
@@ -417,22 +432,25 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     },
 
     async saveProfile(input: ZbotProfileSaveInput): Promise<ZbotProfileSaveResult> {
-      if (!(await enabled()))
-        throw new SessionControlError("unavailable", "Zbot is not enabled");
+      if (!(await enabled())) throw new SessionControlError("unavailable", "Zbot is not enabled");
       const store = await deps.store();
       const assistant = store.getAssistant(input.assistantId);
       if (!assistant) throw new SessionControlError("invalid_input", "Assistant not found");
       const fields = { name: input.name, role: input.role, memory: input.memory };
-      const result = store.saveProfile(input.assistantId, { ...fields, revision: input.revision }, now());
-      if (!result?.saved) return { status: "conflict", profile: result?.profile ?? assistant.profile };
+      const result = store.saveProfile(
+        input.assistantId,
+        { ...fields, revision: input.revision },
+        now(),
+      );
+      if (!result?.saved)
+        return { status: "conflict", profile: result?.profile ?? assistant.profile };
       await deps.workspace.writeProfile(assistant.workspacePath, fields);
       changed.fire();
       return { status: "saved", profile: result.profile };
     },
 
     async requestRevision(input: ZbotRevisionInput): Promise<ZbotRevisionResult> {
-      if (!(await enabled()))
-        throw new SessionControlError("unavailable", "Zbot is not enabled");
+      if (!(await enabled())) throw new SessionControlError("unavailable", "Zbot is not enabled");
       const store = await deps.store();
       const original = store.getDelegation(input.delegationId);
       if (!original) throw new SessionControlError("invalid_input", "Delegation not found");

@@ -299,11 +299,10 @@ export class ZbotStore {
     const next = {
       status: settled ? current.status : (patch.status ?? current.status),
       attention:
-        settled || patch.attention === null
-          ? undefined
-          : (patch.attention ?? current.attention),
+        settled || patch.attention === null ? undefined : (patch.attention ?? current.attention),
       title: patch.title ?? current.title,
-      preview: patch.preview !== undefined ? patch.preview.slice(0, PREVIEW_LIMIT) : current.preview,
+      preview:
+        patch.preview !== undefined ? patch.preview.slice(0, PREVIEW_LIMIT) : current.preview,
       settledAt: settled ? current.settledAt : patch.settledAt,
     };
     const result = this.db
