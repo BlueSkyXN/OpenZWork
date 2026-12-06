@@ -1,12 +1,16 @@
 import { expect, it, vi } from "vitest";
 import {
+  CoreErrorType,
   createSessionId,
   SessionEventType,
   type ModelRequest,
   type SessionStorePort,
   type TurnInputIntentMetadata,
 } from "@zcode/contracts";
+import { SessionControlError, type AppSessionControl } from "@zcode/session-control/contracts";
 import { createToolRegistry } from "../src/tool/registry.js";
+import { sessionControlToolsByKind } from "../src/tool/session-control/index.js";
+import type { ToolExecutionContext } from "../src/tool/types.js";
 import {
   createRecordingMessageStore,
   registerReadOnlyTool,
@@ -157,3 +161,77 @@ it.each(["on", "off"] as const)(
     expect(f.handler).toHaveBeenCalledOnce();
   },
 );
+
+it("CreateSession 与 SendToSession 的前置拒绝映射为终态错误码，连接中断与输出异常保持未定态", async () => {
+  const rootSession = {
+    kind: "app" as const,
+    sourceServerId: "local",
+    workspacePath: "/workspace",
+    sessionId: "sess_caller",
+  };
+  const createSession = vi.fn();
+  const sendToSession = vi.fn();
+  const context: ToolExecutionContext = {
+    toolCallId: "toolu_dispatch",
+    traceId: "trace-dispatch" as never,
+    sessionId: "sess_caller" as never,
+    runtimeScope: "main",
+    abortSignal: new AbortController().signal,
+    workingDirectory: "/workspace",
+    workspaceRoot: "/workspace",
+    sessionControl: {
+      kind: "app",
+      control: { createSession, sendToSession } as unknown as AppSessionControl,
+      context: () => ({ callerId: "caller", rootSession, allowedScopes: [] }),
+    },
+  };
+  const createTool = sessionControlToolsByKind.app.find((t) => t.metadata.name === "CreateSession")!;
+  const sendTool = sessionControlToolsByKind.app.find((t) => t.metadata.name === "SendToSession")!;
+  const project = { kind: "app" as const, projectId: "proj_1", sourceServerId: "local" };
+
+  // 1. 入参校验未通过（未进入端口）→ invalid_input
+  await expect(createTool.handler({ project, prompt: "   " }, context)).rejects.toMatchObject({
+    type: CoreErrorType.InvalidInput,
+  });
+  expect(createSession).not.toHaveBeenCalled();
+
+  // 2. 宿主明确权限/不存在拒绝（forbidden）→ permission_denied
+  createSession.mockRejectedValueOnce(new SessionControlError("forbidden", "Project is unavailable"));
+  await expect(createTool.handler({ project, prompt: "建会话" }, context)).rejects.toMatchObject({
+    type: CoreErrorType.PermissionDenied,
+    message: "Project is unavailable",
+  });
+  sendToSession.mockRejectedValueOnce(
+    new SessionControlError("forbidden", "Target is outside the trusted scope"),
+  );
+  await expect(
+    sendTool.handler({ sessionId: "sess_missing", prompt: "继续" }, context),
+  ).rejects.toMatchObject({
+    type: CoreErrorType.PermissionDenied,
+    message: "Target is outside the trusted scope",
+  });
+
+  // 3. 宿主明确输入拒绝（如模型不唯一 invalid_input）→ invalid_input
+  createSession.mockRejectedValueOnce(
+    new SessionControlError("invalid_input", "Model selection is missing or ambiguous"),
+  );
+  await expect(
+    createTool.handler({ project, prompt: "建会话", model: "ambiguous" }, context),
+  ).rejects.toMatchObject({
+    type: CoreErrorType.InvalidInput,
+  });
+
+  // 4. 连接中断（unavailable）或端口返回后输出解析异常：不映射为终态拒绝
+  createSession.mockRejectedValueOnce(new SessionControlError("unavailable", "App connection closed"));
+  await expect(createTool.handler({ project, prompt: "建会话" }, context)).rejects.toSatisfy(
+    (err: { code?: string; type?: string }) =>
+      err.code === "unavailable" &&
+      err.type !== CoreErrorType.PermissionDenied &&
+      err.type !== CoreErrorType.InvalidInput,
+  );
+  createSession.mockResolvedValueOnce({ malformed: true });
+  await expect(createTool.handler({ project, prompt: "建会话" }, context)).rejects.toSatisfy(
+    (err: { type?: string }) =>
+      err.type !== CoreErrorType.PermissionDenied && err.type !== CoreErrorType.InvalidInput,
+  );
+});

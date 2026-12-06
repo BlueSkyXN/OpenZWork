@@ -262,29 +262,38 @@ function createEntry(kind: "cli" | "app", definition: Definition): ToolEntry {
       ? { describeUnsettledCall: describeUnsettledRequest }
       : {}),
     handler: async (input, context) => {
-      const { binding, trusted } = requireBinding(context, kind);
-      context.abortSignal.throwIfAborted();
-      const tool = modelFacing(definition.input);
-      const raw = tool.parse(input);
-      const parsed = needsRequestId(tool) ? withRequestId(raw, context) : raw;
-      // 此表只包含静态声明的有限方法；schema 与 facade 均来自核心公共契约，不读存储或选择另一 surface。
-      const method = (
-        binding.control as unknown as Record<
-          string,
-          (ctx: typeof trusted, value: unknown) => Promise<unknown>
-        >
-      )[definition.method];
-      if (!method)
-        throw new schemas.SessionControlError(
-          "unavailable",
-          "Session control capability is unavailable.",
-        );
+      let called = false; // OpenZWork(OZ-F015)：区分发命令前的前置拒绝与调用后的输出异常。
       try {
-        return definition.output.parse(await method(trusted, parsed));
+        const { binding, trusted } = requireBinding(context, kind);
+        context.abortSignal.throwIfAborted();
+        const tool = modelFacing(definition.input);
+        const raw = tool.parse(input);
+        const parsed = needsRequestId(tool) ? withRequestId(raw, context) : raw;
+        // 此表只包含静态声明的有限方法；schema 与 facade 均来自核心公共契约，不读存储或选择另一 surface。
+        const method = (
+          binding.control as unknown as Record<
+            string,
+            (ctx: typeof trusted, value: unknown) => Promise<unknown>
+          >
+        )[definition.method];
+        if (!method)
+          throw new schemas.SessionControlError(
+            "unavailable",
+            "Session control capability is unavailable.",
+          );
+        const output = await method(trusted, parsed);
+        called = true;
+        return definition.output.parse(output);
       } catch (error) {
-        // OpenZWork(OZ-F015)：宿主的明确拒绝要进入委托终态，连接中断仍交给原回执核对。
-        if (kind === "app" && definition.method === "sendToSession" && error instanceof schemas.SessionControlError && error.code === "forbidden")
-          throw createCoreError(CoreErrorType.PermissionDenied, error.message, { recoverable: true });
+        // OpenZWork(OZ-F015)：明确的前置拒绝要进入委托终态，连接中断与输出异常仍交给原回执核对。
+        if (definition.method === "createSession" || definition.method === "sendToSession") {
+          if (!called && error instanceof z.ZodError)
+            throw createCoreError(CoreErrorType.InvalidInput, error.message, { recoverable: true });
+          if (error instanceof schemas.SessionControlError && error.code === "forbidden")
+            throw createCoreError(CoreErrorType.PermissionDenied, error.message, { recoverable: true });
+          if (error instanceof schemas.SessionControlError && error.code === "invalid_input")
+            throw createCoreError(CoreErrorType.InvalidInput, error.message, { recoverable: true });
+        }
         throw error;
       }
     },

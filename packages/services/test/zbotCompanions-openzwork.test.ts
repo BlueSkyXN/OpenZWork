@@ -244,3 +244,98 @@ it("首次启用时资料目录尚未创建，仍能列出真实项目", async (
   const settings = await f.manager.manage({ kind: "experiment", enabled: true });
   expect(settings.projects.map((p) => p.id)).toEqual([f.projectId]);
 });
+
+it("会话已在侧栏删除或创建中途停在 creating 时，移除小 bot 仍释放名额并清理专属项目与数据", async () => {
+  const f = await fixture();
+  await f.manager.manage({ kind: "experiment", enabled: true });
+
+  // 1. 会话已在侧栏删除（tasks.deleted=1），勾选同时删除数据时仍收敛到 removed 并删除本体区。
+  const created = (await f.create("侧栏已删")).bots[0]!;
+  const sidebarProject = (await f.projects.readProjects()).find((p) => p.name === "侧栏已删")!;
+  await f.projectIndex.applyCliDeletion({
+    workspacePath: created.workspace,
+    taskId: created.session,
+  });
+  await expect(
+    f.projectIndex.updateTaskState({
+      workspacePath: created.workspace,
+      taskId: created.session,
+      patch: { archived: true },
+    }),
+  ).rejects.toThrow("task index 中不存在 task");
+  const afterSidebarDelete = await f.manager.manage({
+    kind: "remove",
+    id: created.id,
+    revision: created.revision,
+    eraseName: created.name,
+  });
+  expect(afterSidebarDelete.bots.some((b) => b.id === created.id)).toBe(false);
+  expect(
+    (await f.projects.readProjects({ includeDeleted: true })).find(
+      (p) => p.id === sidebarProject.id,
+    )?.deleted,
+  ).toBe(true);
+  await expect(readFile(join(created.workspace, "profile.json"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+
+  // 2. 创建中途失败停在 creating（tasks 表无记录，rows.length === 0）：编辑被拒绝，移除清理专属项目与资料并释放名额。
+  f.failNextCreate();
+  const stuckId = randomUUID();
+  await expect(
+    f.manager.manage({
+      kind: "create",
+      id: stuckId,
+      form: {
+        name: "半途失败",
+        projectId: null,
+        bindings: [],
+        model: "",
+        mode: "build",
+        role: "测试",
+      },
+    }),
+  ).rejects.toThrow("createSession interrupted");
+  const stuck = (await f.manager.manage()).bots.find((b) => b.id === stuckId)!;
+  expect(stuck.state).toBe("creating");
+  const stuckProject = (await f.projects.readProjects()).find((p) => p.name === "半途失败")!;
+  await expect(
+    f.manager.manage({
+      kind: "edit",
+      id: stuck.id,
+      revision: stuck.revision,
+      form: {
+        name: "改名",
+        projectId: null,
+        bindings: [],
+        model: "local/selected",
+        mode: "guarded",
+        role: "测试",
+      },
+    }),
+  ).rejects.toThrow("已变化");
+  expect(f.tasks.resumeTask).not.toHaveBeenCalled();
+
+  const afterStuckRemove = await f.manager.manage({
+    kind: "remove",
+    id: stuck.id,
+    revision: stuck.revision,
+    eraseName: "半途失败",
+  });
+  expect(afterStuckRemove.bots.some((b) => b.id === stuckId)).toBe(false);
+  expect(
+    (await f.projects.readProjects({ includeDeleted: true })).find((p) => p.id === stuckProject.id)
+      ?.deleted,
+  ).toBe(true);
+  await expect(readFile(join(f.base, "bots", stuckId))).rejects.toMatchObject({ code: "ENOENT" });
+
+  // 3. 真实存储异常不被误吞，修复后重试仍可移除。
+  const normal = (await f.create("正常助理")).bots[0]!;
+  f.tasks.archiveTask.mockRejectedValueOnce(new Error("SQLITE_IOERR"));
+  await expect(
+    f.manager.manage({ kind: "remove", id: normal.id, revision: normal.revision }),
+  ).rejects.toThrow("SQLITE_IOERR");
+  const retried = (await f.manager.manage()).bots.find((b) => b.id === normal.id)!;
+  await f.manager.manage({ kind: "remove", id: normal.id, revision: retried.revision });
+  expect((await f.manager.manage()).bots).toHaveLength(0);
+});

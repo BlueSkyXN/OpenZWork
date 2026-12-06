@@ -262,11 +262,18 @@ export function createAppExecutionPorts(
   }
   return {
     async createSession(context, input, grant) {
-      getAppControlBinding(context);
-      if (grant.fence !== getAppControlBinding(context).connectionId)
+      const binding = getAppControlBinding(context);
+      if (grant.fence !== binding.connectionId)
         throw new SessionControlError("forbidden", "Creation grant expired");
       if (!deps.prepareCreation)
         throw new SessionControlError("unavailable", "Stable product creation is unavailable");
+      try {
+        if ("assertDispatchPermit" in binding) await binding.assertDispatchPermit?.(); // OpenZWork(OZ-F015)：创建前先验许可，避免 0 root 项目产生目录副作用。
+      } catch (error) {
+        if (error instanceof ZbotInputRejected)
+          return { requestId: input.requestId, creation: "rejected", firstInput: "rejected", delivery: "none", reason: error.message };
+        throw error;
+      }
       const creationCommand = {
         clientId: context.callerId,
         commandId: appControlCommandId(context, input.requestId),
@@ -284,7 +291,11 @@ export function createAppExecutionPorts(
         receipt?.directories ??
         (await resolveAppCreationDirectories(
           deps.sourceServerId,
-          await deps.prepareCreation({ projectId: input.project.projectId }),
+          await deps.prepareCreation({ projectId: input.project.projectId }).catch((error: unknown) => {
+            if (error instanceof Error && (error.message === "project.not-found" || error.message === "project.deleted"))
+              throw new SessionControlError("forbidden", "Project is unavailable"); // OpenZWork(OZ-F015)：已删或缺失项目在发命令前按明确权限拒绝结案。
+            throw error;
+          }),
           deps.resolveWorkspaceIdentity,
         ));
       if (directories.projectId !== input.project.projectId)
@@ -337,6 +348,8 @@ export function createAppExecutionPorts(
       try {
         ack = await command(context, directories, request, input.project.projectId);
       } catch (error) {
+        if (error instanceof ZbotInputRejected) // OpenZWork(OZ-F015)：发送前许可失效按明确拒绝结案。
+          return { requestId: input.requestId, creation: "rejected", firstInput: "rejected", delivery: "none", reason: error.message };
         if (error instanceof SessionControlError) throw error;
         const session = await createdSession().catch(() => undefined);
         return {
