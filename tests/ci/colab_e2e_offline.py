@@ -2,6 +2,7 @@
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import platform
 import shutil
@@ -21,6 +22,7 @@ from colab import Colab, ColabError, parse_sessions
 from evidence import identity, review
 from lifecycle import Run
 from plan import freeze, read, resolve, sha, write
+from product import run_electron
 
 
 class EntryContract(unittest.TestCase):
@@ -242,6 +244,29 @@ class LocalTransport(Colab):
 
 
 class TransportContract(unittest.TestCase):
+    def test_wdio_home_reset_preserves_diagnostics_and_zero_is_not_a_pass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            attempt = Path(tmp).resolve()
+            home, out = attempt / "home", attempt / "out"
+            home.mkdir()
+            out.mkdir()
+            ctx = {"home": str(home), "environment": {"source": str(ROOT), "buildHome": str(attempt),
+                   "path": os.defpath, "chromedriver": "fixture"}}
+
+            def reset_home_then_fail(args, *, cwd, env, stdout, stderr):
+                self.assertEqual(args[:2], ["dbus-run-session", "--"])
+                shutil.rmtree(home)
+                home.mkdir()
+                stdout.write(b"fixture: no Electron session\n")
+                write(Path(env["ZCODE_E2E_ARTIFACT_DIR"]) / "summary.json", {"exitCode": 1, "tests": {"results": []}})
+                return subprocess.CompletedProcess(args, 1)
+
+            with patch("product.subprocess.run", side_effect=reset_home_then_fail):
+                with self.assertRaisesRegex(RuntimeError, "WDIO"):
+                    run_electron(ctx, out, [], {})
+            self.assertIn("no Electron session", (out / "wdio-diagnostics.txt").read_text())
+            self.assertEqual(read(out / "wdio-summary.json")["results"], [])
+
     def test_kernel_upload_can_resume_from_partial_and_checks_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -31,9 +31,25 @@ def unpack(archive, directory):
         tar.extractall(directory, filter="data")
 
 
-def needs_libraries(binary):
+def missing_libraries(binary):
     result = subprocess.run(["ldd", str(binary)], text=True, capture_output=True)
-    return "not found" in result.stdout
+    return [line.split()[0] for line in result.stdout.splitlines() if "=> not found" in line]
+
+
+def prepare_electron_libraries(source, node, env):
+    binary = subprocess.check_output([node, "-p", "require('electron')"], cwd=source / "packages/desktop",
+                                     env=env, text=True).strip()
+    missing = missing_libraries(binary)
+    if missing:
+        command([node, source / "node_modules/playwright-core/cli.js", "install-deps", "chromium"], env=env)
+        # Ubuntu 24.04 上 Chromium 的依赖清单安装 GTK4，Electron 实际链接 GTK3。
+        if "libgtk-3.so.0" in missing_libraries(binary):
+            probe = subprocess.run(["apt-cache", "show", "libgtk-3-0t64"], capture_output=True, env=env)
+            gtk = "libgtk-3-0t64" if probe.returncode == 0 and probe.stdout.strip() else "libgtk-3-0"
+            command(["apt-get", "-qq", "install", "-y", gtk], env=env)
+    missing = missing_libraries(binary)
+    if missing:
+        raise RuntimeError("Electron 缺少动态库 " + ", ".join(missing))
 
 
 def prepare(root, target, spec):
@@ -98,7 +114,7 @@ def prepare(root, target, spec):
             command(["npm", "install", "--prefix", prefix, "--no-save", "--no-audit", "--no-fund",
                      "pnpm@" + target["pnpm"]], env=env)
         env["PATH"] = str(prefix / "node_modules/.bin") + os.pathsep + env["PATH"]
-        if "xvfb" in spec["requires"] and (not shutil.which("Xvfb") or not shutil.which("xauth")):
+        if "xvfb" in spec["requires"] and not all(shutil.which(tool) for tool in ("Xvfb", "xauth", "dbus-run-session")):
             if os.geteuid() != 0 or not shutil.which("apt-get"):
                 raise RuntimeError("桌面用例需要 Xvfb 和 xauth")
             command(["apt-get", "-qq", "update"], env=env)
@@ -106,9 +122,7 @@ def prepare(root, target, spec):
                      "libgtk-3-0", "libgbm1", "libxkbfile1"], env=env)
         if not (dest / "built").exists():
             command(["pnpm", "install", "--frozen-lockfile"], cwd=source, env=env)
-            electron = source / "node_modules/electron/dist/electron"
-            if electron.is_file() and needs_libraries(electron):
-                command([node, source / "node_modules/playwright-core/cli.js", "install-deps", "chromium"], env=env)
+            prepare_electron_libraries(source, node, env)
             command([node, "scripts/build-desktop-agent-cli.mjs"], cwd=source, env=env)
             command(["pnpm", "--filter", "@zcode/e2e-report", "build:node"], cwd=source, env=env)
             (dest / "built").touch()
@@ -127,7 +141,7 @@ def prepare(root, target, spec):
                      "--no-fund", "--no-save", "playwright-core@1.59.1", "esbuild@0.25.12"], env=env)
             command([node, cli, "install", "chromium", "--only-shell"], env=env)
             shell, = browser_cache.glob("chromium_headless_shell-*/chrome-headless-shell-linux*/chrome-headless-shell")
-            if needs_libraries(shell):
+            if missing_libraries(shell):
                 command([node, cli, "install-deps", "chromium"], env=env)
             command([node, "--input-type=module", "-e",
                      "const {chromium}=await import(process.argv[1]);const b=await chromium.launch();await b.close()",

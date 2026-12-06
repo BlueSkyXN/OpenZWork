@@ -203,18 +203,22 @@ def run_web(ctx, out, env, steps, checks, obs):
 def run_electron(ctx, out, checks, obs):
     source = Path(ctx["environment"]["source"])
     desktop = source / "packages/desktop"
-    wd = Path(ctx["home"]) / "wdio"
+    # WDIO 会在 beforeSession 清空 E2E_HOME_DIR。报告、显示会话和控制台必须归测试进程所有。
+    attempt = Path(ctx["home"]).parent
+    wd = attempt / "wdio-artifacts"
     env = {**os.environ, "HOME": ctx["environment"]["buildHome"], "PATH": ctx["environment"]["path"],
            "CI": "true", "ZCODE_E2E_CONTAINER": "1", "ZCODE_E2E_HOME_DIR": ctx["home"],
            "ZCODE_E2E_ARTIFACT_DIR": str(wd), "CHROMEDRIVER_PATH": ctx["environment"]["chromedriver"],
-           "E2E_PROVIDER_HTTP_MODE": "replay"}
+           "E2E_PROVIDER_HTTP_MODE": "replay",
+           # 当前目标已在 prepare 中用同一提交构建并暂存 Agent，桌面套件继续执行自己的应用构建。
+           "ZCODE_E2E_SKIP_AGENT_BUILD": "1"}
     spec_file = desktop / SPEC
     if not spec_file.is_file():
         raise RuntimeError("该提交缺少指定桌面 spec")
-    runtime_dir = Path(ctx["home"]) / "xdg-runtime"
+    runtime_dir = attempt / "xdg-runtime"
     runtime_dir.mkdir(mode=0o700, exist_ok=True)
     env["XDG_RUNTIME_DIR"] = str(runtime_dir)
-    log_path = Path(ctx["home"]) / "wdio-console.log"
+    log_path = attempt / "wdio-console.log"
     # 桌面 Host 和窗口启动都需要真实 DISPLAY，沿用容器入口的独立 D-Bus 会话。
     argv = ["dbus-run-session", "--", "xvfb-run", "--auto-servernum", "--server-args=-screen 0 1440x900x24",
             "pnpm", "exec", "wdio", "run", "wdio.conf.ts", "--spec", "./" + SPEC]

@@ -38,10 +38,12 @@ class Run:
         self.lock, self.state = load_run(self.folder)
         self.vm = vm
 
-    def save(self, event):
+    def save(self, event, **fields):
         write(self.folder / "state.json", self.state)
         with (self.folder / "events.jsonl").open("a", encoding="utf8") as log:
-            log.write(json.dumps({"at": datetime.now(timezone.utc).isoformat(), "event": event},
+            log.write(json.dumps({"at": datetime.now(timezone.utc).isoformat(), "event": event,
+                                  "runId": self.lock["runId"], "phase": self.state["phase"],
+                                  "cleanup": self.state["cleanup"], **fields},
                                  ensure_ascii=False) + "\n")
         print(event, flush=True)
 
@@ -114,7 +116,8 @@ class Run:
             # 已核对远端包摘要。重下载不能补回远端未封存的成员，保存现场供复核。
             attempt["evidenceError"] = str(exc)
         attempt["status"] = "collected"
-        self.save(f"已取回 {target['role']}/{case['caseId']}/{attempt['id']}")
+        self.save(f"已取回 {target['role']}/{case['caseId']}/{attempt['id']}", role=target["role"],
+                  caseId=case["caseId"], attemptId=attempt["id"])
 
     def attempt(self, target, case, retry):
         key = target["role"] + "/" + case["caseId"]
@@ -123,7 +126,8 @@ class Run:
             raise ValueError("只有已封存或已确认进程终止的尝试可以显式重跑")
         if not history or retry:
             history.append({"id": secrets.token_hex(12), "status": "intent"})
-            self.save("已固定用例尝试 " + key)
+            self.save("已固定用例尝试 " + key, role=target["role"], caseId=case["caseId"],
+                      attemptId=history[-1]["id"])
         attempt = history[-1]
         if attempt["status"] in ("collected", "lost"):
             return
@@ -142,13 +146,14 @@ class Run:
                     return
                 if receipt["status"] == "lost":
                     attempt["status"] = "lost"
-                    self.save("远端进程已终止且缺少封存结果 " + key)
+                    self.save("远端进程已终止且缺少封存结果 " + key, role=target["role"],
+                              caseId=case["caseId"], attemptId=attempt["id"])
                     return
                 if receipt["status"] != "running":
                     raise ColabError("远端尝试归属或进程状态不明")
                 if attempt["status"] != "running":
                     attempt["status"] = "running"
-                    self.save("正在运行 " + key)
+                    self.save("正在运行 " + key, role=target["role"], caseId=case["caseId"], attemptId=attempt["id"])
                 errors = 0
             except ColabError:
                 errors += 1
