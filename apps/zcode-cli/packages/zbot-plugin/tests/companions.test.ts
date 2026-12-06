@@ -4,10 +4,14 @@ import {randomUUID} from "node:crypto";
 import {expect,it,vi} from "vitest";
 import { createConfig } from "@zcode/adapters/config";
 import { resolveAppRuntimeConfig } from "../../bootstrap/src/app/runtime-config.js";
+import { createScriptWorkflowAgentRuntime } from "../../bootstrap/src/app/script-workflow-child-runtime.js";
+import { PermissionService, defaultPermissionConfig } from "../../core/src/permission/service.js";
+import { createToolRegistry, registerBuiltInTools } from "../../core/src/tool/index.js";
+import { resolveToolPermission } from "../../core/src/tool/executor/permission-flow.js";
 import { createTestAgentRuntime } from "../../core/tests/test-agent-runtime.js";
 import { createTestSessionEventStore } from "../../core/tests/test-event-store.js";
 import { createTestModelFactory } from "../../core/tests/test-runtime-model.js";
-import { createSessionId } from "@zcode/contracts";
+import { createRootTraceContext, createSessionId, createToolCallId } from "@zcode/contracts";
 import {companionToolAccess} from "../../core/src/tool/session-control/companion-policy-openzwork.js";
 import {resolveProjectMemoryRoot} from "../../core/src/memory/project-root.js";
 
@@ -46,11 +50,52 @@ it("只读绑定对子路径和别名生效，可写目录沿用模式，有只�
   expect(await check("Write",{file_path:join(alias,"new","notes")})).toBe("deny");
   expect(await check("Edit",{file_path:join(write,"notes")})).toBe("normal");
   // 只断言权限判定，不执行通用工具，也不连接外部 MCP。
-  for (const tool of ["Bash", "PowerShell", "js", "EvalWorkflowSnippet", "Task", "Agent", "SendMessage", "mcp__fixture__lookup"])
+  for (const tool of ["Bash", "PowerShell", "js", "CreateWorkflow", "AmendWorkflow", "FillWorkflowHole", "ResumeWorkflowRun", "EvalWorkflowSnippet", "Task", "Agent", "SendMessage", "mcp__fixture__lookup"])
     expect(await check(tool, {})).toBe("ask");
   expect(await companionToolAccess(scope, "catalogAlias", {}, f.tmp, f.base, undefined, true)).toBe("ask");
   expect(await companionToolAccess({...scope,active:false}, "Read", {}, f.tmp, f.base)).toBe("deny");
   expect(await check("SendToSession",{sessionId:"sess_any",prompt:"其他项目"})).toBe("deny");
+
+  // SaveWorkflow：校验允许工作区、只读绑定（含软链）、全局目录与入参路径篡改。
+  const saveInput = (extra: Record<string, unknown>) => ({ name: "daily-sync", description: "sync", scope: "project", script: "export default async () => {}", ...extra });
+  expect(await companionToolAccess(scope, "SaveWorkflow", saveInput({}), f.base, f.base)).toBe("normal");
+  expect(await companionToolAccess(scope, "SaveWorkflow", saveInput({}), write, f.base)).toBe("normal");
+  expect(await companionToolAccess(scope, "SaveWorkflow", saveInput({ scope: "global" }), f.base, f.base)).toBe("deny");
+  expect(await companionToolAccess(scope, "SaveWorkflow", saveInput({}), f.tmp, f.base)).toBe("deny");
+  expect(await companionToolAccess(scope, "SaveWorkflow", saveInput({}), alias, f.base)).toBe("deny");
+  expect(await companionToolAccess(scope, "SaveWorkflow", saveInput({ path: join(f.base, ".zcode/workflows/other.dwf.ts") }), f.base, f.base)).toBe("deny");
+  expect(await companionToolAccess(scope, "SaveWorkflow", saveInput({ name: "../escape" }), f.base, f.base)).toBe("deny");
+  await mkdir(join(f.base, ".zcode"), { recursive: true });
+  await symlink(f.project, join(f.base, ".zcode", "workflows"), process.platform === "win32" ? "junction" : "dir");
+  expect(await companionToolAccess(scope, "SaveWorkflow", saveInput({}), f.base, f.base)).toBe("deny");
+
+  // 真实 PermissionService + resolveToolPermission：本会话已有 run 命中 workflowOwner 免确认时，只读绑定仍强制逐次确认。
+  const registry = createToolRegistry();
+  registerBuiltInTools(registry, { includeDynamicWorkflow: true });
+  const permissionService = new PermissionService(defaultPermissionConfig);
+  const trace = createRootTraceContext({ sessionId: createSessionId("sess_companion") });
+  for (const [toolName, input] of [
+    ["AmendWorkflow", { run_id: "dwf_1", max_concurrency: 2, predecessor: { owned_by_this_session: true } }],
+    ["FillWorkflowHole", { run_id: "dwf_1", hole_id: "h1", script: "return 1;", hole: { owned_by_this_session: true } }],
+  ] as const) {
+    const entry = registry.get(toolName)!;
+    expect(permissionService.checkPermission({ toolName, input, riskLevel: entry.metadata.riskLevel, mode: "yolo", workingDirectory: f.base }, entry.permission!).ruleId).toBe("rule.session.workflowOwner");
+    const asked: string[] = [];
+    const outcome = await resolveToolPermission({
+      registry,
+      permissionService,
+      permissionBroker: { requestPermission: async (req) => { asked.push(req.toolName); return { decision: "deny", reason: "declined" }; } },
+      emitEvent: async () => undefined,
+      sessionId: createSessionId("sess_companion"),
+      traceContext: trace,
+      getMode: () => "yolo",
+      getWorkingDirectory: () => f.base,
+      getWorkspaceRoot: () => f.base,
+      resolveZbotScope: async () => scope,
+    } as never, { id: createToolCallId("call_" + toolName), name: toolName, input }, entry, input, { additionalContexts: [] }, "yolo", trace);
+    expect(asked).toEqual([toolName]);
+    expect(outcome.allowed).toBe(false);
+  }
 });
 
 it("定时结果按原回合补取，晚到的普通答复不进入核心面板或自动汇报", async () => {
@@ -226,26 +271,56 @@ it("历史窗口滑动和重启不会重报旧运行，新运行仍通知一次"
   } finally { tracker.dispose(); }
 });
 
-it("只读子任务保留自己的提示，父岗位停用后不再启动模型", async () => {
-  const {tmp} = await fixture();
+it("子代理与动态工作流子任务保留自己的提示，父岗位停用后不再启动模型", async () => {
+  const { tmp, project } = await fixture();
   let active = true;
   const modelCalls: string[] = [];
-  const runtime = createTestAgentRuntime(createSessionId("sess_parent"), {
-    workingDirectory:tmp,workspaceRoot:tmp,modelStreaming:"off",mode:"build",
-    subagents:{enabled:true},titleGeneration:{enabled:false},
-    resolveZbotScope:async()=>({kind:"companion", active, bindings:[], instruction:"PARENT_ROLE_ONLY"}),
-  }, {eventStore:createTestSessionEventStore(), modelFactory:createTestModelFactory({
+  const modelFactory = createTestModelFactory({
     async generateText(request) { modelCalls.push(JSON.stringify(request.messages)); return {text:"done",finishReason:"stop",usage:{}}; },
-  })});
+  });
+  const runtimeConfig = {
+    workingDirectory:tmp,workspaceRoot:tmp,modelStreaming:"off" as const,mode:"build" as const,
+    subagents:{enabled:true},titleGeneration:{enabled:false},
+    resolveZbotScope:async()=>({kind:"companion" as const, active, bindings:[{path:project,access:"read" as const}], instruction:"PARENT_ROLE_ONLY"}),
+  };
+  const runtime = createTestAgentRuntime(createSessionId("sess_parent"), runtimeConfig, {
+    eventStore:createTestSessionEventStore(), modelFactory,
+  });
   const port = (runtime as unknown as import("../../core/src/runtime/internal.js").AgentRuntimeInternal).subagentPort!;
   const request = {agentType:"Explore",description:"review",prompt:"Return done",sessionId:runtime.sessionId,
     turnId:"turn" as never,trace:runtime.rootTraceContext,workingDirectory:tmp,workspaceRoot:tmp};
+  const wfChild = await createScriptWorkflowAgentRuntime({
+    childSessionId: createSessionId("sess_dwf_actor"),
+    request: { prompt: "Actor work" },
+    traceContext: runtime.rootTraceContext,
+    deps: {
+      appOptions: {},
+      appVersion: "0.0.0-test",
+      configResult: createConfig({ env: {}, skipUserConfig: true, workingDirectory: tmp }),
+      fileSystemPort: {} as never,
+      imageProcessorPort: {} as never,
+      logger: { debug() {}, info() {}, warn() {}, error() {}, child() { return this; } } as never,
+      modelFactory,
+      permissionService: new PermissionService(defaultPermissionConfig),
+      pluginSkillRoots: [],
+      runtime,
+      runtimeConfig,
+      sessionId: runtime.sessionId,
+      sessionStore: undefined as never,
+      storageRoot: tmp,
+      workingDirectory: tmp,
+    },
+  });
   try {
     await port.run(request);
     expect(modelCalls).toHaveLength(1);
     expect(modelCalls[0]).not.toContain("PARENT_ROLE_ONLY");
+    await wfChild.executeTurn("Actor work");
+    expect(modelCalls).toHaveLength(2);
+    expect(modelCalls[1]).not.toContain("PARENT_ROLE_ONLY");
     active = false;
     await port.run(request);
-    expect(modelCalls).toHaveLength(1);
-  } finally { await port.close?.(); await runtime.closeBrowserSession(); }
+    await wfChild.executeTurn("Actor work after pause");
+    expect(modelCalls).toHaveLength(2);
+  } finally { await wfChild.close(); await port.close?.(); await runtime.closeBrowserSession(); }
 });
