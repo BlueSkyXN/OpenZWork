@@ -1,4 +1,8 @@
-import { resolveSystemPromptRuntimeSection, type SystemPromptRuntimeTemplate, type SystemPromptSettings } from "@zcode/shared";
+import {
+  resolveSystemPromptRuntimeSection,
+  type SystemPromptRuntimeTemplate,
+  type SystemPromptSettings,
+} from "@zcode/shared";
 import type { ContextBuilderConfig } from "../types.js";
 import { buildDesktopContextSection, buildDesktopRuntimeContent } from "../sections/desktop.js";
 import {
@@ -93,7 +97,9 @@ export function resolveAnnouncedOutputStyleInstructions(
 ): string | null {
   const template = getRuntimePromptTemplate("output_style", { outputStyle })!;
   if (!template.defaultContent) return null;
-  return settings ? resolveSystemPromptRuntimeSection(settings, "output_style", template) : template.defaultContent;
+  return settings
+    ? resolveSystemPromptRuntimeSection(settings, "output_style", template)
+    : template.defaultContent;
 }
 
 export function getPromptPreviewScenarios(id: string) {

@@ -113,12 +113,17 @@ export const cliStorageRelocation: CliStorageRelocationContract = {
 async function relocateWorkspaceSettings(plan: DataRelocationPlan): Promise<void> {
   if (!(await exists(plan.stageRoot))) return;
   const root = await realpath(plan.stageRoot);
-  const files = ["cli/plugin-secrets.json", ...RELOCATABLE_TRUST_FILES.map((name) => `security/${name}`)];
+  const files = [
+    "cli/plugin-secrets.json",
+    ...RELOCATABLE_TRUST_FILES.map((name) => `security/${name}`),
+  ];
   for (const name of files) {
     const path = join(root, name);
     if (!(await exists(path))) continue;
     if (!(await lstat(path)).isFile() || (await realpath(path)) !== path)
-      throw new Error("Expected a regular settings file in the relocation staging directory: " + name);
+      throw new Error(
+        "Expected a regular settings file in the relocation staging directory: " + name,
+      );
     const raw = await readFile(path, "utf8");
     const settings = record(JSON.parse(raw));
     if (!settings) throw new Error("Invalid workspace settings: " + name);
@@ -129,7 +134,8 @@ async function relocateWorkspaceSettings(plan: DataRelocationPlan): Promise<void
       const moved = new Map<string, unknown>();
       for (const [key, value] of Object.entries(workspaces)) {
         const next = relocateDataPath(key, plan);
-        if (moved.has(next)) throw new Error("Conflicting workspace plugin settings during relocation");
+        if (moved.has(next))
+          throw new Error("Conflicting workspace plugin settings during relocation");
         moved.set(next, value);
       }
       settings.workspaces = Object.fromEntries(moved);
@@ -140,7 +146,8 @@ async function relocateWorkspaceSettings(plan: DataRelocationPlan): Promise<void
         mapFields(entry, ["workspaceIdentity", "sourcePathAtGrant"], plan);
       }
     }
-    if (JSON.stringify(settings) !== original) await writeFile(path, JSON.stringify(settings), { mode: 0o600 });
+    if (JSON.stringify(settings) !== original)
+      await writeFile(path, JSON.stringify(settings), { mode: 0o600 });
   }
 }
 

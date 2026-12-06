@@ -23,29 +23,31 @@ describe("CLI 内存诊断默认落盘根（WP-03 数据根）", () => {
     }
   });
 
-  it("未显式传 directory 时写入 <home>/.openzwork/cli/memory-diagnostics", { timeout: 30_000 }, async () => {
-    const fakeHome = mkdtempSync(join(tmpdir(), "openzwork-memdiag-home-"));
-    tempDirs.push(fakeHome);
-    homedirMock.mockReturnValue(fakeHome);
+  it(
+    "未显式传 directory 时写入 <home>/.openzwork/cli/memory-diagnostics",
+    { timeout: 30_000 },
+    async () => {
+      const fakeHome = mkdtempSync(join(tmpdir(), "openzwork-memdiag-home-"));
+      tempDirs.push(fakeHome);
+      homedirMock.mockReturnValue(fakeHome);
 
-    const { startCliMemoryDiagnostics } = await import(
-      "../../src/memory-diagnostics/index.js"
-    );
-    const diagnostics = startCliMemoryDiagnostics(() => ({ sessions: 1 }));
-    try {
-      // 采样窗口 15s（MEMORY_DIAGNOSTIC_INTERVAL_MS）；推进一个采样周期并等待落盘。
-      await vi.waitFor(
-        () => {
-          const dir = join(fakeHome, ".openzwork", "cli", "memory-diagnostics");
-          const files = readdirSync(dir);
-          expect(files.length).toBeGreaterThan(0);
-        },
-        { timeout: 25_000, interval: 1_000 },
-      );
-    } finally {
-      diagnostics.stop();
-    }
-    // 上游官方数据根不得被创建。
-    expect(existsSync(join(fakeHome, ".zcode"))).toBe(false);
-  });
+      const { startCliMemoryDiagnostics } = await import("../../src/memory-diagnostics/index.js");
+      const diagnostics = startCliMemoryDiagnostics(() => ({ sessions: 1 }));
+      try {
+        // 采样窗口 15s（MEMORY_DIAGNOSTIC_INTERVAL_MS）；推进一个采样周期并等待落盘。
+        await vi.waitFor(
+          () => {
+            const dir = join(fakeHome, ".openzwork", "cli", "memory-diagnostics");
+            const files = readdirSync(dir);
+            expect(files.length).toBeGreaterThan(0);
+          },
+          { timeout: 25_000, interval: 1_000 },
+        );
+      } finally {
+        diagnostics.stop();
+      }
+      // 上游官方数据根不得被创建。
+      expect(existsSync(join(fakeHome, ".zcode"))).toBe(false);
+    },
+  );
 });

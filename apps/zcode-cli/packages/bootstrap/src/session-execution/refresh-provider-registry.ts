@@ -1,5 +1,11 @@
-import { zcodeProviderRefreshRegistryParamsSchema, type ZCodeProviderRefreshRegistryResult } from "@zcode/shared";
-import { ProtocolRequestError, type ZCodeProtocolAgentServerContext } from "../zcode-protocol/server-types.js";
+import {
+  zcodeProviderRefreshRegistryParamsSchema,
+  type ZCodeProviderRefreshRegistryResult,
+} from "@zcode/shared";
+import {
+  ProtocolRequestError,
+  type ZCodeProtocolAgentServerContext,
+} from "../zcode-protocol/server-types.js";
 
 /**
  * 让当前 Worker 重新读取自己的 Personal Config Store。

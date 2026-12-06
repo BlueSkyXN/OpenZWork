@@ -39,7 +39,9 @@ describe("CP-10 配置包与 Bootstrap 会话", () => {
         authorization: req.headers.authorization,
         messages,
         instructions: JSON.stringify(
-          body.messages.filter((message) => message.role === "system" || message.role === "developer"),
+          body.messages.filter(
+            (message) => message.role === "system" || message.role === "developer",
+          ),
         ),
       });
       if (messages.includes("first-marker")) {
@@ -175,17 +177,21 @@ describe("CP-10 配置包与 Bootstrap 会话", () => {
       const hostImport = fileURLToPath(
         new URL("packages/services/test/configPackageHostImport.ts", rootUrl),
       );
-      await promisify(execFile)(process.execPath, ["--import", "tsx", hostImport, b, file, builtin], {
-        cwd: fileURLToPath(rootUrl),
-        env: {
-          ...process.env,
-          HOME: b,
-          USERPROFILE: b,
-          ZCODE_DATA_BASE_DIR: b,
-          ZCODE_DESKTOP_HOME_DIR: b,
+      await promisify(execFile)(
+        process.execPath,
+        ["--import", "tsx", hostImport, b, file, builtin],
+        {
+          cwd: fileURLToPath(rootUrl),
+          env: {
+            ...process.env,
+            HOME: b,
+            USERPROFILE: b,
+            ZCODE_DATA_BASE_DIR: b,
+            ZCODE_DESKTOP_HOME_DIR: b,
+          },
+          timeout: 20_000,
         },
-        timeout: 20_000,
-      });
+      );
       release.resolve();
       const first = await pending;
       expect(first.authorization).toBe("Bearer synthetic-old");

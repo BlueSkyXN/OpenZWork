@@ -230,3 +230,15 @@ entries:
     since: 2026-11-24
     checked: 4.0.0
     status: active
+  - id: OZK-PIT-021
+    title: 格式检查退出 0 不代表文件被检查过
+    when: 新增或修改格式、lint 这类按文件清单调用工具的门禁，或根据门禁通过判断某个目录已覆盖。
+    do: 在目标目录放一个故意不合格的文件，确认门禁报错；工具输出的已检查文件数要与候选清单对得上。子目录带自己的工具配置时，用该目录的工具和配置检查。
+    why: 上游根目录的 .prettierignore 忽略 apps/zcode-cli（它自带更高版本的 oxfmt），fmt:check 把 CLI 文件交给根目录 oxfmt，全部被忽略后仍返回 0；CLI 下的 OpenZWork 自有文件因此长期没有被检查，main 上已有 15 个不合格。
+    evidence:
+      - .prettierignore
+      - .agents/skills/openzwork-maintenance/scripts/format.mjs
+      - scripts/test/openzwork-maintenance-scan.test.mjs
+    since: 2026-12-06
+    checked: 4.0.0
+    status: active
