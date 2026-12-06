@@ -18,6 +18,8 @@ export const projectSidebarModule = {
     "task-row-hover",
     // 主导航挂 nav.primary 插槽组件（docs/plugins/extension-host.md §16.4）。
     "extension-slots",
+    // OpenZWork(OZ-F015)：主导航挂原生 Zbot 入口。
+    "zbot-ui",
   ],
   provides: ["project-sidebar"],
   publicEntrypoints: [

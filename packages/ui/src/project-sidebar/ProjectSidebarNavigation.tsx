@@ -7,6 +7,7 @@ import { NewTaskButtonGroup } from "@/NewTaskButtonGroup.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { WebRemoteControlDeviceHeader } from "@/web-remote-control/WebRemoteControlDeviceHeader.js";
 import { NavPrimarySlot } from "@/extension-slots/index.js";
+import { ZbotNavEntry } from "@/zbot-openzwork/index.js"; // OpenZWork(OZ-F015)
 
 /** 顶部导航只展示 Shell 的选中状态，路由仍由 Shell 唯一持有。 */
 // 展开偏好会更新侧栏父组件；导航按原 props 和稳定命令隔离，避免无关菜单跟随渲染。
@@ -67,6 +68,13 @@ export const ProjectSidebarNavigation = memo(function ProjectSidebarNavigation({
           {intl.formatMessage({ id: "workspace.openPluginsSettings" })}
         </Button>
       ) : null}
+      {/* OpenZWork(OZ-F015)：原生 Zbot 入口，桌面与网页远控都显示；未启用时不渲染。 */}
+      <ZbotNavEntry
+        {...(props.isWebRemoteControl ? { isWebRemoteControl: true } : {})}
+        {...(props.workspacePath ? { workspacePath: props.workspacePath } : {})}
+        {...(props.workspaceIdentity ? { workspaceIdentity: props.workspaceIdentity } : {})}
+        {...(props.workspaceRemoteSessionId ? { workspaceRemoteSessionId: props.workspaceRemoteSessionId } : {})}
+      />
       {/* 扩展导航条目（nav.primary）：手机远控与「插件市场」一同隐藏；逻辑都在 extension-slots。 */}
       {!props.isWebRemoteControl && props.navPrimarySlot ? (
         <NavPrimarySlot

@@ -331,6 +331,8 @@ modules:
       - task-row-hover
       # 主导航挂 nav.primary 插槽组件（docs/plugins/extension-host.md §16.4）。
       - extension-slots
+      # OpenZWork(OZ-F015)：主导航挂原生 Zbot 入口。
+      - zbot-ui
     publicEntrypoints:
       - packages/ui/src/project-sidebar/index.tsx
       - packages/ui/src/project-sidebar/contract.ts
@@ -2165,6 +2167,20 @@ modules:
     layers:
       adapters: .
     owner: plugin
+
+  # zbot-ui：OpenZWork(OZ-F015) 原生 Zbot 入口与面板
+  - id: zbot-ui
+    roots:
+      - packages/ui/src/zbot-openzwork
+    managed: true
+    requires: [ui, services, shared]
+    publicEntrypoints:
+      - packages/ui/src/zbot-openzwork/index.ts
+      - packages/ui/src/zbot-openzwork/contract.ts
+    layers:
+      contract: contract.ts
+      ui: .
+    owner: conversation
 
   # zbot-native：OpenZWork(OZ-F015) Host 内的 Zbot 状态所有者
   - id: zbot-native
