@@ -74,6 +74,7 @@
 | OZ-F013 | 本地内存诊断与采样节拍   | 保留本地内存诊断与 60s 采样节拍，落盘根改为 `.openzwork/cli`，裁剪官方上传链。  | [整合说明](upstream/v3.18.1-integration.md)                    |
 | OZ-F014 | 多机配置包               | 桌面手动迁移七类用户配置，预览后按项导入。                                      | [规格](../specs/config-package-openzwork.md)                   |
 | OZ-F015 | Zbot 个人工作助理        | 原生功能：Host 持有助理、委托与资料，桌面和网页远控共用面板，插件只作启用开关。 | [使用与规格](../specs/zbot-openzwork.md)                       |
+| OZ-F016 | 后台记忆与压缩的模型     | 记忆提取、召回、整理与上下文压缩可继承会话模型或按设备指定模型与思考强度。      | [规格](../specs/auxiliary-models-openzwork.md)                 |
 
 ### 上游已删除、OpenZWork 保留
 

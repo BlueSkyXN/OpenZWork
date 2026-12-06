@@ -8393,6 +8393,14 @@ const enUS: Record<string, string> = {
   "zbot.profile.saved": "Saved. Used from the next message.",
   "zbot.profile.conflict": "The profile was updated elsewhere. The latest version is loaded; review it before saving.",
   "zbot.error.unavailable": "Zbot is unavailable. Try again later.",
+  // OpenZWork(OZ-F016)：后台记忆与上下文压缩的模型
+  "auxiliaryModels.memory": "Background memory model",
+  "auxiliaryModels.memoryDescription": "Model and reasoning effort for memory extraction, recall, and consolidation. Takes effect the next time a session starts or resumes.",
+  "auxiliaryModels.compaction": "Context compaction model",
+  "auxiliaryModels.compactionDescription": "Model and reasoning effort for summarizing history when a conversation gets long. A model with a smaller context window trims more history. Takes effect the next time a session starts or resumes.",
+  "auxiliaryModels.inheritSession": "Inherit session model",
+  "auxiliaryModels.reasoning": "Reasoning effort",
+  "auxiliaryModels.saveFailed": "Not saved. Try again.",
 };
 
 export default enUS;

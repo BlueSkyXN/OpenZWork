@@ -8577,6 +8577,14 @@ const ruRU: Record<string, string> = {
   "zbot.profile.saved": "Сохранено. Используется со следующего сообщения.",
   "zbot.profile.conflict": "Профиль изменён в другом месте. Загружена последняя версия — проверьте её перед сохранением.",
   "zbot.error.unavailable": "Zbot сейчас недоступен. Повторите попытку позже.",
+  // OpenZWork(OZ-F016)：后台记忆与上下文压缩的模型
+  "auxiliaryModels.memory": "Модель фоновой памяти",
+  "auxiliaryModels.memoryDescription": "Модель и уровень рассуждений для извлечения, поиска и упорядочивания памяти. Применяется при следующем запуске или возобновлении сессии.",
+  "auxiliaryModels.compaction": "Модель сжатия контекста",
+  "auxiliaryModels.compactionDescription": "Модель и уровень рассуждений для сжатия истории в длинных разговорах. Модель с меньшим окном контекста обрежет больше истории. Применяется при следующем запуске или возобновлении сессии.",
+  "auxiliaryModels.inheritSession": "Наследовать модель сессии",
+  "auxiliaryModels.reasoning": "Уровень рассуждений",
+  "auxiliaryModels.saveFailed": "Не сохранено. Повторите попытку.",
 };
 
 export default ruRU;

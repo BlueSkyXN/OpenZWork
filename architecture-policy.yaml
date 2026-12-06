@@ -2201,6 +2201,20 @@ modules:
       adapters: .
     owner: conversation
 
+  # auxiliary-models-ui：OpenZWork(OZ-F016) 继承或自定义模型的控件与后台模型设置
+  - id: auxiliary-models-ui
+    roots:
+      - packages/ui/src/auxiliary-models-openzwork
+    managed: true
+    requires: [ui, services, shared, provider]
+    publicEntrypoints:
+      - packages/ui/src/auxiliary-models-openzwork/index.ts
+      - packages/ui/src/auxiliary-models-openzwork/contract.ts
+    layers:
+      contract: contract.ts
+      ui: .
+    owner: desktop-settings
+
 global:
   # 临时时间戳（2026-09-10）：unmanaged-new-file 只约束此日期之后首次入库的文件。
   # 基于领先 staging 很多的分支开工时，merge-base 之前的"新增"文件不应被追溯。
@@ -2738,6 +2752,10 @@ exceptions:
     rule: disable-count
     paths: [apps/zcode-cli/packages/adapters/src/fs/index.ts]
     reason: 存量 1673 计数行，超过 max-lines 上限；本次只为 ZP-20261110-04 在草稿写入路径增加符号链接校验，校验已移到 fs/symlink-guard.ts 以限制增长。拆分 index.ts 另开工单，不在本次安全修复范围内。
+  - id: auxiliary-models-runtime-helper
+    rule: unmanaged-new-file
+    paths: [apps/zcode-cli/packages/core/src/runtime/helpers/auxiliary-models-openzwork.ts]
+    reason: OpenZWork(OZ-F016) 后台记忆与上下文压缩按 Host 指定的模型创建运行时 Model，与现有 runtime helpers 同层，供记忆和压缩两处复用。
   - id: zbot-bundled-runtime-adapter
     rule: unmanaged-new-file
     paths: [apps/zcode-cli/packages/adapters/src/plugins/zbot-hooks-openzwork.ts]

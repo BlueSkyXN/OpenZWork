@@ -219,6 +219,8 @@ export interface AgentRuntimeConfig {
   /** 根 Session runtime 创建时固定；false 只关闭 Bash 的 bfs/ugrep prelude。 */
   nativeSearchEnhancementsEnabled?: boolean;
   memory?: MemoryRuntimeConfig;
+  /** OpenZWork(OZ-F016)：后台记忆与上下文压缩的模型；缺省或 null 时用会话模型。 */
+  auxiliaryModels?: { memory?: ModelSelection | null; compaction?: ModelSelection | null };
   /** 历史恢复允许未绑定；只有完整选择才能创建本轮执行 Model。 */
   modelSelection?: ModelSelection;
   titleGeneration?: {

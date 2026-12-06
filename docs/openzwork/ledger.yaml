@@ -542,6 +542,42 @@ entries:
       - apps/zcode-cli/packages/bootstrap/tests/v4-extension-input-source.test.ts
       - scripts/test/openzwork-cli-distribution.test.mjs
     source: docs/specs/zbot-openzwork.md
+  - id: OZ-F016
+    kind: feature
+    status: active
+    title: 后台记忆与上下文压缩的模型
+    summary: 记忆提取、召回与整理以及上下文压缩可以继承会话模型，或按设备指定模型与思考强度；Host 解析后随运行时偏好交给 CLI。
+    spec: docs/specs/auxiliary-models-openzwork.md
+    modules: [auxiliary-models-ui]
+    paths:
+      - apps/zcode-cli/packages/core/src/runtime/helpers/auxiliary-models-openzwork.ts
+    hooks:
+      - packages/shared/src/protocol.ts
+      - packages/shared/src/validationAppSettings.ts
+      - packages/shared/src/zcode-protocol/index.ts
+      - packages/services/src/node.ts
+      - apps/zcode-cli/packages/bootstrap/src/zcode-protocol/server-operations.ts
+      - apps/zcode-cli/packages/bootstrap/src/zcode-protocol/server-types.ts
+      - apps/zcode-cli/packages/core/src/runtime/types.ts
+      - apps/zcode-cli/packages/core/src/model/auxiliary-model-options.ts
+      - apps/zcode-cli/packages/core/src/memory/memory-agent-loop.ts
+      - apps/zcode-cli/packages/core/src/memory/recall/selector.ts
+      - apps/zcode-cli/packages/core/src/runtime/helpers/project-memory-agent.ts
+      - apps/zcode-cli/packages/core/src/runtime/helpers/project-memory-dream.ts
+      - apps/zcode-cli/packages/core/src/runtime/helpers/project-memory-extraction.ts
+      - apps/zcode-cli/packages/core/src/runtime/helpers/project-memory-recall.ts
+      - apps/zcode-cli/packages/core/src/runtime/methods/compact-active.ts
+      - packages/ui/src/settings/MemorySettingsSection.tsx
+      - packages/ui/src/i18n/locales/zh-CN.ts
+      - packages/ui/src/i18n/locales/en-US.ts
+      - packages/ui/src/i18n/locales/ja-JP.ts
+      - packages/ui/src/i18n/locales/ko-KR.ts
+      - packages/ui/src/i18n/locales/ru-RU.ts
+    tests:
+      - apps/zcode-cli/packages/core/tests/auxiliary-models-openzwork.test.ts
+      - apps/zcode-cli/packages/bootstrap/tests/auxiliary-models-protocol-openzwork.test.ts
+      - packages/ui/test/auxiliaryModelSettings-openzwork.test.ts
+    source: docs/specs/auxiliary-models-openzwork.md
   - id: OZ-C001
     kind: change
     status: active

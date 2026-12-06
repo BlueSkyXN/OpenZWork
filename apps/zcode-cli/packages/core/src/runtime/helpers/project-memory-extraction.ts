@@ -146,6 +146,7 @@ async function executeProjectMemoryExtraction(
         registry: runtime.registry,
         renderRequest: (entries) => renderProjectMemoryAgentRequest(input.snapshot, entries),
         model: input.snapshot.model,
+        ...(input.snapshot.reasoningLevel ? { reasoningLevel: input.snapshot.reasoningLevel } : {}), // OpenZWork(OZ-F016)
         rootDir: input.snapshot.memoryRoot,
         workingDirectory: input.snapshot.workingDirectory,
         workspaceRoot: input.snapshot.workspaceRoot,

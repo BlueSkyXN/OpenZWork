@@ -8552,6 +8552,14 @@ const jaJP: Record<string, string> = {
   "zbot.profile.saved": "保存しました。次のメッセージから使われます。",
   "zbot.profile.conflict": "プロフィールが別の場所で更新されました。最新の内容を読み込んだので、確認してから保存してください。",
   "zbot.error.unavailable": "Zbot は現在利用できません。しばらくしてからお試しください。",
+  // OpenZWork(OZ-F016)：后台记忆与上下文压缩的模型
+  "auxiliaryModels.memory": "バックグラウンドの記憶モデル",
+  "auxiliaryModels.memoryDescription": "記憶の抽出・想起・整理に使うモデルと思考の強さ。次にセッションを開始または再開したときに反映されます。",
+  "auxiliaryModels.compaction": "コンテキスト圧縮のモデル",
+  "auxiliaryModels.compactionDescription": "会話が長くなったときに履歴を要約するモデルと思考の強さ。コンテキストウィンドウが小さいモデルでは履歴がより多く切り詰められます。次にセッションを開始または再開したときに反映されます。",
+  "auxiliaryModels.inheritSession": "セッションのモデルを継承",
+  "auxiliaryModels.reasoning": "思考の強さ",
+  "auxiliaryModels.saveFailed": "保存できませんでした。もう一度お試しください。",
 };
 
 export default jaJP;

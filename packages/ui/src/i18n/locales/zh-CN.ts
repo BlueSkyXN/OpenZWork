@@ -7981,6 +7981,14 @@ const zhCN: Record<string, string> = {
   "zbot.profile.saved": "已保存，下一条消息开始使用。",
   "zbot.profile.conflict": "资料已在别处更新，已载入最新内容，请确认后再保存。",
   "zbot.error.unavailable": "Zbot 暂时不可用，请稍后重试。",
+  // OpenZWork(OZ-F016)：后台记忆与上下文压缩的模型
+  "auxiliaryModels.memory": "后台记忆模型",
+  "auxiliaryModels.memoryDescription": "记忆提取、召回与整理使用的模型和思考强度。修改后在会话下次启动或恢复时生效。",
+  "auxiliaryModels.compaction": "上下文压缩总结模型",
+  "auxiliaryModels.compactionDescription": "会话过长时压缩历史使用的模型和思考强度。上下文窗口较小的模型会截短更多历史。修改后在会话下次启动或恢复时生效。",
+  "auxiliaryModels.inheritSession": "继承会话模型",
+  "auxiliaryModels.reasoning": "思考强度",
+  "auxiliaryModels.saveFailed": "没有保存，请重试。",
 };
 
 export default zhCN;

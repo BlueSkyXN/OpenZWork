@@ -8356,6 +8356,14 @@ const koKR: Record<string, string> = {
   "zbot.profile.saved": "저장했습니다. 다음 메시지부터 사용됩니다.",
   "zbot.profile.conflict": "프로필이 다른 곳에서 변경되었습니다. 최신 내용을 불러왔으니 확인 후 저장하세요.",
   "zbot.error.unavailable": "지금은 Zbot을 사용할 수 없습니다. 잠시 후 다시 시도하세요.",
+  // OpenZWork(OZ-F016)：后台记忆与上下文压缩的模型
+  "auxiliaryModels.memory": "백그라운드 기억 모델",
+  "auxiliaryModels.memoryDescription": "기억 추출, 회상, 정리에 쓰는 모델과 사고 강도입니다. 다음에 세션을 시작하거나 재개할 때 적용됩니다.",
+  "auxiliaryModels.compaction": "컨텍스트 압축 모델",
+  "auxiliaryModels.compactionDescription": "대화가 길어질 때 기록을 요약하는 모델과 사고 강도입니다. 컨텍스트 창이 작은 모델은 기록을 더 많이 잘라냅니다. 다음에 세션을 시작하거나 재개할 때 적용됩니다.",
+  "auxiliaryModels.inheritSession": "세션 모델 상속",
+  "auxiliaryModels.reasoning": "사고 강도",
+  "auxiliaryModels.saveFailed": "저장하지 못했습니다. 다시 시도하세요.",
 };
 
 export default koKR;
