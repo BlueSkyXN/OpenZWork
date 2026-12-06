@@ -271,7 +271,7 @@ export { createDeviceSyncStateService, createUserConfigSyncService } from "./dat
 export { createHostProviderProvisioningStatus } from "./provider-provisioning-status/node.js";
 import { ExtensionError } from "@zcode/shared/extension-host";
 import { authorizeZbotSchedule, normalizeZbotSchedule, ZbotRunBudget } from "./extensions/node.js";
-export { createWindowHostExtensions, createNativeZbotDispatch, createZbotCompanionManager, type WindowHostExtensions, authorizeZbotSchedule, ZbotScheduleSkipped } from "./extensions/node.js"; // OpenZWork(OZ-F015)
+export { createWindowHostExtensions, createNativeZbotDispatch, createZbotCompanionManager, type WindowHostExtensions, authorizeZbotSchedule, reserveZbotSchedule, ZbotScheduleSkipped } from "./extensions/node.js"; // OpenZWork(OZ-F015)
 export { createMcpSyncService } from "./mcp-sync/mcpSyncService.js";
 export { createPluginSyncService } from "./plugin-sync/pluginSyncService.js";
 export { createPluginsService } from "./plugins/pluginsService.js";
@@ -997,7 +997,7 @@ export function createLocalServices(options: {
     ...(options?.serviceAuthorityMode === "desktop-local" ? {adjustZbotSchedule: async (target, input) => {
       const defaults = zbotRunPaths();
       const scope = target.targetTaskId ? await options?.readZbotScope?.({workspacePath:target.workspacePath,sessionId:target.targetTaskId}) : undefined;
-      const owned = await authorizeZbotSchedule(target, defaults, () => zcodeAgentService.listPlugins({workspacePath:target.workspacePath,configScope:"user"}),undefined,scope?.kind==="companion"?scope:undefined);
+      const owned = await authorizeZbotSchedule(target, defaults, () => zcodeAgentService.listPlugins({workspacePath:target.workspacePath,configScope:"user"}),scope?.kind==="companion"?scope:undefined);
       if (!owned) return input;
       const budget = new ZbotRunBudget(defaults.budget);
       return normalizeZbotSchedule(input, (await budget.snapshot()).minutes);

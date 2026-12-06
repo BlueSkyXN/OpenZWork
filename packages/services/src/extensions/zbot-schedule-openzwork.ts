@@ -1,4 +1,5 @@
 import { ZbotRunBudget } from "./zbot-budget-openzwork.js";
+import { ZCodeV4CommandRejectedError } from "#src/zcode-agent/zcodeV4HostCommand.js";
 import { readFile, realpath } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
 
@@ -60,7 +61,6 @@ export async function authorizeZbotSchedule(
   target: { workspacePath: string; targetTaskId?: string },
   defaults: { dataPath: string; grantFile: string },
   inventory: () => Promise<Pick<ZCodePluginsListResult, "plugins">>,
-  automatic?: { runId: string; planId: string; title: () => Promise<string> },
   companion?: { active: boolean }, // 归属由当前 Host 按已解析的目标会话验证。
 ): Promise<boolean> {
   if (!target.targetTaskId) return false;
@@ -92,19 +92,38 @@ export async function authorizeZbotSchedule(
   };
   if (companion && (!companion.active || !(await hasGrant())))
     throw new ZbotScheduleSkipped("小 bot 已暂停、未归属或会话授权已撤销。");
-  const enrolled =
+  return (
     !!companion ||
-    (await checkZbotScheduleAccess(target, plugin?.dataPath ?? defaults.dataPath, hasGrant));
-  if (automatic && enrolled) {
-    const budget = new ZbotRunBudget(join(dirname(defaults.grantFile), "zbot-automatic.sqlite"));
-    const status = await budget.reserve(
-      "schedule/" + automatic.runId,
-      "schedule",
-      await automatic.title(),
-      automatic.planId,
-    );
-    if (status === "limit") throw new ZbotScheduleSkipped("今日自动运行已达上限。");
-    if (status === "interval") throw new ZbotScheduleSkipped("距上次运行不足设定的最短间隔。");
-  }
-  return enrolled;
+    (await checkZbotScheduleAccess(target, plugin?.dataPath ?? defaults.dataPath, hasGrant))
+  );
+}
+
+/** 先预占再恢复和配置会话。只退回尚未提交或由接纳方明确拒绝的轮次。 */
+export async function reserveZbotSchedule(
+  budgetFile: string,
+  run: { runId: string; planId: string; title: string; scheduledAt: number },
+) {
+  const budget = new ZbotRunBudget(budgetFile);
+  const key = "schedule/" + run.runId;
+  const status = await budget.reserve(key, "schedule", run.title, run.planId, run.scheduledAt);
+  if (status === "limit") throw new ZbotScheduleSkipped("今日自动运行已达上限。");
+  if (status === "interval") throw new ZbotScheduleSkipped("距上次运行不足设定的最短间隔。");
+  return {
+    cancelBeforeSubmission: () => budget.releaseUnsubmittedSchedule(key),
+    async submit<T>(send: () => Promise<T>) {
+      await budget.markScheduleSubmitted(key);
+      try {
+        return await send();
+      } catch (error) {
+        if (
+          error instanceof ZCodeV4CommandRejectedError &&
+          error.commandType === "sendText" &&
+          (error.ack.status === "rejected" || error.ack.status === "stale") &&
+          error.ack.result?.type !== "inputAccepted"
+        )
+          await budget.release(key);
+        throw error;
+      }
+    },
+  };
 }

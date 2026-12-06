@@ -153,6 +153,7 @@ modules:
       - packages/services/src/session/contract.ts
       - packages/services/src/session/taskIndexRepo.ts
       - packages/services/src/session/automationRepo.ts
+      - packages/services/src/session/automationCron.ts # OpenZWork(OZ-F015)：调度和旧计划迁移复用同一触发时间计算。
       - packages/services/src/session/tasksDatabase/migrations.ts
       - packages/services/src/session/tasksDatabase/prepared.ts
       # claude-native 公开面：zcode-agent/zcode-session 既有调用方与 session-external-import

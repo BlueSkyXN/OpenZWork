@@ -3,7 +3,7 @@ export interface ManualClaimReleaseRepo {
     automationId: string,
   ): Promise<{ workspaceKey: string } | null>;
   getRun(runId: string): Promise<{ workspaceKey: string } | null>;
-  releaseManualClaim(automationId: string, workspaceKey: string): Promise<void>;
+  releaseManualClaim(automationId: string, workspaceKey: string, runId: string): Promise<void>;
 }
 
 export interface ManualClaimReleaseParams {
@@ -29,7 +29,7 @@ export async function releaseManualClaimForSettledRun(
   }
   // scheduler 重启 / inFlight 丢失后仍可能收到 main 的迟到回报；manual
   // single-flight 锁必须用 run 台账或 automation 兜回 workspaceKey，否则会卡到 stale 回收。
-  await params.repo.releaseManualClaim(params.automationId, releaseWorkspaceKey);
+  await params.repo.releaseManualClaim(params.automationId, releaseWorkspaceKey, params.runId); // OpenZWork(OZ-F015)：只释放本次手动认领。
 }
 
 export async function settleManualClaimForDispatchResult(

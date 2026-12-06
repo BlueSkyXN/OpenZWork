@@ -71,9 +71,17 @@ export function createNativeZbotDispatch(deps: {
         const input = zbotDispatchChangeSchema.parse(change);
         if (input.sourceId !== targets.sourceId || input.revision !== (saved?.revision ?? null))
           throw new ExtensionError("invalid-input", "助理或授权已变化，请重新打开设置。");
+        // 旧目标可能已归档。原样保留同一核心的已有条目，新增或修改的范围须重新选验。
+        const retained = active ? saved?.jobs : undefined;
         if (
           input.jobs.some(
             (job) =>
+              !retained?.some(
+                (prior) =>
+                  prior.action === job.action &&
+                  prior.target === job.target &&
+                  prior.prompt === job.prompt,
+              ) &&
               !(job.action === "createSession" ? targets.projects : targets.sessions).some(
                 (target) => target.id === job.target,
               ),

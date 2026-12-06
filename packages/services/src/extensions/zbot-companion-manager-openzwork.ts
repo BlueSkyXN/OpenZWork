@@ -157,25 +157,24 @@ export function createZbotCompanionManager(deps: {
   async function snapshot(base: string): Promise<ZbotCompanions> {
     const records = await deps.repo.zbotRoster();
     const enabled = records.enabled();
-    const [projects, view, bots] = await Promise.all([
+    const rows = enabled ? records.list() : [];
+    const [projects, view, configs] = await Promise.all([
       enabled ? companionProjects(deps.projects, deps.appControl()?.sourceServerId, base) : [],
       deps.models.getView(),
-      enabled
-        ? Promise.all(
-            records.list().map(async (row) => ({
-              ...(await decode(row)).form,
-              id: row.id,
-              session: row.session,
-              workspace: row.workspace,
-              state: row.state,
-              revision: row.revision,
-            })),
-          )
-        : [],
+      Promise.allSettled(rows.map(decode)),
     ]);
+    const bots: ZbotCompanions["bots"] = [];
+    const unreadableBots: NonNullable<ZbotCompanions["unreadableBots"]> = [];
+    for (const [index, result] of configs.entries()) {
+      const { id, name, session, workspace, state, revision } = rows[index]!;
+      if (result.status === "fulfilled")
+        bots.push({ ...result.value.form, id, session, workspace, state, revision });
+      else unreadableBots.push({ id, name, revision });
+    }
     return {
       enabled,
       bots,
+      unreadableBots,
       projects: projects.map(({ id, name }) => ({ id, name })),
       models: view.providers
         .filter((p) => p.config.visibility !== "hidden")
@@ -240,6 +239,7 @@ export function createZbotCompanionManager(deps: {
     if (cmd.kind === "plan") {
       const plan = records.plans().find((p) => p.id === cmd.plan);
       if (!plan?.ownerId) throw new Error("请先为计划选择承接者。");
+      if (!["active", "paused"].includes(plan.status)) throw new Error("请选择仍可启停的计划。");
       await deps.repo.setEnabled(cmd.plan, cmd.enabled);
       return snapshot(base);
     }
@@ -247,6 +247,8 @@ export function createZbotCompanionManager(deps: {
     if (cmd.kind === "create") {
       let row = records.row(cmd.id);
       if (!row) {
+        // 管理命令持有跨窗口文件锁；先核对名额，避免超限后留下空目录和项目。
+        records.assertCapacity();
         const brain = await core(base);
         if (!brain) throw new Error("请先向核心 Zbot 发送一条消息。");
         const form = await normalized(cmd.form);
@@ -300,7 +302,16 @@ export function createZbotCompanionManager(deps: {
     }
     const row = records.row(cmd.id);
     if (!row || row.state === "removed") throw new Error("请选择名册中的小 bot。");
-    const item = await decode(row);
+    let item: Stored;
+    try {
+      item = await decode(row);
+    } catch (error) {
+      // 密封身份无法核对时，仅移除本地名册记录与停止所属计划，保留会话和资料。
+      if (cmd.kind !== "remove" || cmd.eraseName !== undefined) throw error;
+      if (row.state !== "removing") records.lifecycle(row.id, cmd.revision, "remove");
+      records.archived(row.id);
+      return snapshot(base);
+    }
     if (cmd.kind === "open") {
       if (row.state === "creating") await createSession(item, base);
       const host = deps.appControl();
@@ -384,7 +395,8 @@ export function createZbotCompanionManager(deps: {
         (await core(base)) !== target.sessionId
       )
         return;
-      const items = await Promise.all(
+      // 单条岗位解码失败只隔离该助理；也不把失败条目的岗位交给核心。
+      const items = await Promise.allSettled(
         (records.enabled() ? records.list() : []).filter((b) => b.state === "active").map(decode),
       );
       return {
@@ -394,6 +406,7 @@ export function createZbotCompanionManager(deps: {
         instruction: [
           memoryInstructions,
           ...items
+            .flatMap((result) => (result.status === "fulfilled" ? [result.value] : []))
             .filter((b) => b.core === target.sessionId)
             .map((b) => b.form.name + " · " + b.form.role + " · " + b.session),
         ].join("\n"),
@@ -482,6 +495,7 @@ export function createZbotCompanionManager(deps: {
       }));
     const plans = records.plans().map((p) => ({
       id: p.id,
+      managedByRoster: true,
       title: p.title,
       owner:
         p.ownerId === null

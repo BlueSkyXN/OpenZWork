@@ -52,8 +52,17 @@ it("桌面保存授权后从磁盘恢复，过期原生表单不能覆盖其他�
     granted = false;
     expect(await manager.permit(binding,job)).toBeNull();
     granted = true;
-    await manager.settings({...input,jobs:[],revision:saved.revision});
+    const archived = ["sess_a", "sess_b"].map(taskId => ({hostId:"local",taskId,workspacePath:root,archived:false}));
+    tree.tasks.push(...archived);
+    const expanded = await manager.settings({...input,revision:saved.revision,jobs:[
+      ...input.jobs, ...archived.map(({taskId}) => ({action:"sendToSession" as const,target:taskId,prompt:"已同意"})),
+    ]});
+    for (const row of archived) row.archived = true;
+    const remaining = expanded.jobs.filter(job => job.target !== target);
+    const revoked = await manager.settings({...input,jobs:remaining,revision:expanded.revision});
     expect(await manager.permit(binding,job)).toBeNull();
+    await expect(manager.settings({...input,revision:revoked.revision,jobs:[{...remaining[0]!,prompt:undefined}]})).rejects.toThrow("本机");
+    await manager.settings({...input,jobs:remaining.slice(1),revision:revoked.revision});
     await writeFile(file,(await readFile(file,"utf8")).slice(7));
     await expect(manager.settings()).rejects.toThrow("重新保存");
   } finally {await rm(root,{recursive:true,force:true});}

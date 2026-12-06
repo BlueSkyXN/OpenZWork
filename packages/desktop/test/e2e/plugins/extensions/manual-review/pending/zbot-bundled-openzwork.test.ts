@@ -29,6 +29,7 @@ import {
   prepareV4ConversationE2E,
   startNewV4Draft,
   getV4ConversationState,
+  getV4ModelConfig,
   sendV4PromptAndWaitAccepted,
   waitForV4AssistantMessageContaining,
   approveV4Permission,
@@ -99,6 +100,16 @@ async function verifyCompanionPlanReassignment(
   expect(await repo.get(planId)).toMatchObject({ enabled: false, targetTaskId: coreSession });
   await enabled.click();
   await browser.waitUntil(async () => (await repo.get(planId))?.enabled === true);
+  // 启用成功后走一次真实派发，确保新承接者能解析模型并完成原计划。
+  const next = Date.now();
+  await repo.update(planId, {}, { nextRunAt: next });
+  await browser.waitUntil(
+    async () => {
+      const run = await repo.getRun(planId + ":" + next);
+      return run?.sessionId === coreSession && run.outcome === "succeeded";
+    },
+    { timeout: 90000, timeoutMsg: "重新归属后核心未完成原计划" },
+  );
   expect(records.recentRuns().find((run) => run.id === original!.id)).toMatchObject({
     bot: bot.id,
     session: bot.session,
@@ -719,6 +730,8 @@ describe("Zbot 随包桌面助理", () => {
           ),
         { timeout: 35000 },
       );
+      // 超额跳过前给计划指定另一种模式，确保跳过的轮次不会改写核心会话的设置。
+      await scheduledRepo.update(plan!.automationId, { mode: "guarded" });
       dueNow();
       await browser.waitUntil(
         async () =>
@@ -737,6 +750,15 @@ describe("Zbot 随包桌面助理", () => {
           p.text.includes("今日自动运行已达上限") && p.text.includes(`${used + 2} / ${used + 2}`),
         "核心定时与小 bot 转交各计一轮",
       );
+      await evaluateInViewPage(sandbox, 'document.getElementById("original").click();true');
+      await browser.waitUntil(
+        async () =>
+          (await getV4ConversationState()).sessionId === original.brainId &&
+          Boolean((await getV4ModelConfig()).mode),
+        { timeout: 30000 },
+      );
+      expect((await getV4ModelConfig()).mode).toBe("build");
+      sandbox = await openView();
     } finally {
       scheduledRepo.close();
     }
@@ -753,7 +775,8 @@ describe("Zbot 随包桌面助理", () => {
     await clickTestIdByDom(TID_SETTINGS_BACK_BUTTON);
     await openPluginManagementSettings();
     await openInstalledPluginSettingsDetail(pluginId);
-    await $('input[name="daily"]').setValue(String(used + 3));
+    await $('input[name="daily"]').setValue(String(used + 4));
+    await $('input[name="minutes"]').setValue("1");
     await $('form:has(input[name="daily"]) button[type="submit"]').click();
     await browser.waitUntil(async () =>
       (await $('form:has(input[name="daily"]) [role="status"]').getText()).includes("已保存"),
@@ -764,7 +787,7 @@ describe("Zbot 随包桌面助理", () => {
     try {
       const bot = (await peerPlans.zbotRoster()).list().find((item) => item.name === "资料助手");
       if (!bot) throw new Error("缺少资料助手的原会话");
-      const dueAt = Date.now() - 1000;
+      const dueAt = Date.now() - 90_000;
       const peerPlan = await peerPlans.create(
         {
           workspacePath: bot.workspace,

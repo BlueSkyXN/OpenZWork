@@ -85,7 +85,7 @@ export function ZbotRunSettings() {
         </>
       )}
       {plans
-        .filter((p) => p.status === "active" || p.status === "paused")
+        .filter((p) => !p.managedByRoster && (p.status === "active" || p.status === "paused"))
         .map((plan) => (
           <label key={plan.id} className="flex items-center gap-2 text-ui-base">
             <input

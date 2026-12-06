@@ -31,6 +31,9 @@ export class ZbotRunBudget {
         CREATE TABLE IF NOT EXISTS limits(id INTEGER PRIMARY KEY CHECK(id=1), daily INTEGER NOT NULL, minutes INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS automated_turns(identity TEXT PRIMARY KEY, day TEXT NOT NULL, kind TEXT NOT NULL, label TEXT NOT NULL, ts INTEGER NOT NULL, skipped INTEGER NOT NULL, schedule_id TEXT);
         CREATE INDEX IF NOT EXISTS automatic_day ON automated_turns(day, skipped);
+        CREATE TABLE IF NOT EXISTS schedule_reservations(identity TEXT PRIMARY KEY, scheduled_at INTEGER NOT NULL, submitted INTEGER NOT NULL DEFAULT 0);
+        CREATE TRIGGER IF NOT EXISTS cleanup_schedule_reservation AFTER DELETE ON automated_turns
+          BEGIN DELETE FROM schedule_reservations WHERE identity=OLD.identity; END;
       `);
       const result = run(db);
       db.exec("COMMIT");
@@ -84,6 +87,7 @@ export class ZbotRunBudget {
     kind: "schedule" | "handoff" | "report",
     label: string,
     scheduleId?: string,
+    scheduledAt?: number,
   ): Promise<"reserved" | "limit" | "interval"> {
     const time = this.now();
     const day = localDay(time);
@@ -101,11 +105,24 @@ export class ZbotRunBudget {
       const prior = scheduleId
         ? db
             .prepare(
-              "SELECT max(ts) AS last FROM automated_turns WHERE schedule_id=? AND skipped=0",
+              `SELECT t.ts,t.identity,r.scheduled_at FROM automated_turns t
+               LEFT JOIN schedule_reservations r ON r.identity=t.identity
+               WHERE t.schedule_id=? AND t.skipped=0 ORDER BY t.ts DESC,t.rowid DESC LIMIT 1`,
             )
-            .get(scheduleId)?.last
+            .get(scheduleId)
         : null;
-      const tooSoon = typeof prior === "number" && time.getTime() - prior < limits.minutes * 60_000;
+      const slot = scheduledAt ?? time.getTime();
+      // 旧记录也有调度器生成的 planId:scheduledAt；轮询抖动不应吞掉下一周期。
+      const prefix = "schedule/" + scheduleId + ":";
+      const previousId = String(prior?.identity ?? "");
+      const legacySlot = previousId.startsWith(prefix)
+        ? Number(previousId.slice(prefix.length))
+        : 0;
+      const previousSlot = Number(
+        prior?.scheduled_at ??
+          (Number.isSafeInteger(legacySlot) && legacySlot > 0 ? legacySlot : prior?.ts),
+      );
+      const tooSoon = !!prior && slot - previousSlot < limits.minutes * 60_000;
       const skipped = count >= limits.daily ? 1 : tooSoon ? 2 : 0;
       db.prepare("INSERT INTO automated_turns VALUES(?,?,?,?,?,?,?)").run(
         identity,
@@ -116,12 +133,36 @@ export class ZbotRunBudget {
         skipped,
         scheduleId ?? null,
       );
+      if (!skipped && scheduleId) {
+        db.prepare("INSERT INTO schedule_reservations(identity,scheduled_at) VALUES(?,?)").run(
+          identity,
+          slot,
+        );
+      }
       db.prepare("DELETE FROM automated_turns WHERE ts < ?").run(time.getTime() - 8 * 86400000);
       if (skipped)
         db.exec(
           "DELETE FROM automated_turns WHERE rowid IN (SELECT rowid FROM automated_turns WHERE skipped<>0 ORDER BY ts DESC, rowid DESC LIMIT -1 OFFSET 200)",
         );
       return skipped === 0 ? "reserved" : skipped === 1 ? "limit" : "interval";
+    });
+  }
+
+  markScheduleSubmitted(identity: string) {
+    return this.transaction((db) => {
+      if (!db.prepare("SELECT 1 FROM automated_turns WHERE identity=? AND skipped=0").get(identity))
+        throw new Error("本次定时预占已释放，请重新认领。");
+      db.prepare("UPDATE schedule_reservations SET submitted=1 WHERE identity=?").run(identity);
+    });
+  }
+
+  releaseUnsubmittedSchedule(identity: string) {
+    // 已尝试发送或属于旧版的未知预占，后续准备失败也不能释放。
+    return this.transaction((db) => {
+      db.prepare(`DELETE FROM automated_turns WHERE identity=? AND EXISTS
+        (SELECT 1 FROM schedule_reservations WHERE identity=automated_turns.identity AND submitted=0)`).run(
+        identity,
+      );
     });
   }
 

@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { expect, it } from "vitest";
 import { ZbotRunBudget } from "../../../../../packages/services/src/extensions/zbot-budget-openzwork.js";
+import { reserveZbotSchedule } from "../../../../../packages/services/src/extensions/zbot-schedule-openzwork.js";
+import { ZCodeV4CommandRejectedError } from "../../../../../packages/services/src/zcode-agent/zcodeV4HostCommand.js";
 
 it("短周期按 15 分钟创建，指定工作时段保持在原日历内，长周期照常", async () => {
   const { normalizeZbotSchedule: normalize } =
@@ -30,6 +32,56 @@ it("短周期按 15 分钟创建，指定工作时段保持在原日历内，长
     "0,15,30,45 9,10,11,12,13,14,15,16,17 * * 1-5",
   );
   expect(normalize({ cronExpr: "30 16 * * 5" }, 15)).toEqual({ cronExpr: "30 16 * * 5" });
+});
+
+it("计划间隔按预定时间核对，提前失败和拒绝退回额度，失联及其重试保留额度", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "zbot-schedule-admission-"));
+  try {
+    const file = join(dir, "budget.sqlite");
+    const t = new Date();
+    t.setHours(9, 0, 0, 0);
+    let actual = t.getTime() + 5000;
+    const budget = new ZbotRunBudget(file, () => new Date(actual));
+    await budget.reserve("schedule/plan:" + t.getTime(), "schedule", "09:00", "plan", t.getTime());
+    actual = t.getTime() + 15 * 60000 + 1000;
+    expect(
+      await budget.reserve(
+        "schedule/plan:second",
+        "schedule",
+        "09:15",
+        "plan",
+        t.getTime() + 15 * 60000,
+      ),
+    ).toBe("reserved");
+    const guard = (id: string) =>
+      reserveZbotSchedule(file, { runId: id, planId: id, title: "测试", scheduledAt: Date.now() });
+    const current = new ZbotRunBudget(file);
+    const count = (await current.snapshot()).count;
+    const cancelled = await guard("prepare");
+    await cancelled.cancelBeforeSubmission();
+    expect((await current.snapshot()).count).toBe(count);
+    const refused = await guard("rejected");
+    await expect(
+      refused.submit(async () => {
+        throw new ZCodeV4CommandRejectedError(
+          "sendText",
+          { status: "rejected", reasonCode: "modelUnavailable" } as never,
+          "fixture",
+        );
+      }),
+    ).rejects.toThrow("rejected");
+    expect((await current.snapshot()).count).toBe(count);
+    const unknown = await guard("unknown");
+    await expect(
+      unknown.submit(async () => {
+        throw new Error("lost ACK");
+      }),
+    ).rejects.toThrow("lost ACK");
+    await (await guard("unknown")).cancelBeforeSubmission();
+    expect((await current.snapshot()).count).toBe(count + 1);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 it("超出限额的自动汇报只更新面板，原批次停止重试", async () => {

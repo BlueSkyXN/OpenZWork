@@ -1,6 +1,8 @@
 import { mkdir, mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { createHash } from "node:crypto";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { resolvePluginManifest } from "@zcode/shared/extension-host";
 import {
@@ -8,8 +10,9 @@ import {
   coversPersistedGrant,
 } from "../../../../../packages/services/src/extensions/grantsStore.js";
 import { checkZbotScheduleAccess } from "../../../../../packages/services/src/extensions/zbot-schedule-openzwork.js";
-import { AutomationRepo } from "../../../../../packages/services/src/session/automationRepo.js";
+import { AutomationRepo, CLAIM_STALE_MS } from "../../../../../packages/services/src/session/automationRepo.js";
 import { AutomationService } from "../../../../../packages/services/src/session/automationService.js";
+import { runTasksDatabaseMigrations } from "../../../../../packages/services/src/session/tasksDatabase/migrations.js";
 
 let root: string;
 let data: string;
@@ -140,5 +143,140 @@ it("跳过一次性计划保留历史；周期推进；重复回执不再推进�
     ).toMatchObject([{ trigger: "manual", dispatchStatus: "skipped" }]);
   } finally {
     repo.close();
+  }
+});
+
+it("认领后暂停、跳过并恢复时，周期计划能再次被认领", async () => {
+  const repo = new AutomationRepo(join(root, "pause.sqlite"));
+  try {
+    const due = Date.now();
+    const plan = await repo.create(
+      {
+        workspacePath: root,
+        targetTaskId: "core",
+        title: "跟进",
+        prompt: "核对",
+        cronExpr: "*/15 * * * *",
+        recurring: true,
+      },
+      { nextRunAt: due },
+    );
+    await repo.claimDue(due);
+    const runId = plan.automationId + ":" + due;
+    await repo.upsertRunClaimed({
+      runId,
+      automationId: plan.automationId,
+      workspaceKey: plan.workspaceKey,
+      scheduledAt: due,
+      trigger: "schedule",
+    });
+    await repo.setEnabled(plan.automationId, false);
+    await repo.skipClaimedZbotRun(runId, "暂停", due);
+    const paused = await repo.get(plan.automationId);
+    expect(paused?.enabled).toBe(false);
+    expect(paused?.nextRunAt).toBeGreaterThan(due);
+    await repo.setEnabled(plan.automationId, true);
+    expect(await repo.claimDue(paused!.nextRunAt!)).toMatchObject([
+      { automationId: plan.automationId },
+    ]);
+  } finally {
+    repo.close();
+  }
+});
+
+// OW-P064：用实际仓储超时重领，再交回旧运行的回执。
+it("旧手动跳过回执不能释放后来一次认领", async () => {
+  const repo = new AutomationRepo(join(root, "claims.sqlite"));
+  try {
+    const now = Date.now();
+    const plan = await repo.create(
+      {
+        workspacePath: root,
+        title: "跟进",
+        prompt: "核对",
+        cronExpr: "0 * * * *",
+        recurring: true,
+      },
+      { nextRunAt: now + 3600000 },
+    );
+    const claim = (at: number) => repo.runNow(plan.automationId, { now: at });
+    const old = (await claim(now))!.run;
+    const second = (await claim(now + CLAIM_STALE_MS + 1))!.run;
+    await repo.releaseManualClaim(plan.automationId, plan.workspaceKey, old.runId);
+    await repo.skipClaimedZbotRun(old.runId, "迟到", now + CLAIM_STALE_MS + 2);
+    expect(await claim(now + CLAIM_STALE_MS + 3)).toBeNull();
+    await repo.skipClaimedZbotRun(second.runId, "暂停", now + CLAIM_STALE_MS + 4);
+    expect(await claim(now + CLAIM_STALE_MS + 5)).not.toBeNull();
+  } finally {
+    repo.close();
+  }
+});
+
+it("升级 v8 只修复受影响的计划，重复启动保留旧运行和其他表", async () => {
+  const file = join(root, "upgrade.sqlite");
+  const repo = new AutomationRepo(file);
+  const params = {
+    workspacePath: root,
+    targetTaskId: "core",
+    title: "旧计划",
+    prompt: "核对",
+    cronExpr: "*/15 * * * *",
+    recurring: true,
+  };
+  const plan = await repo.create(params, { nextRunAt: Date.now() });
+  const manual = await repo.runNow(plan.automationId, { now: Date.now() });
+  const untouched = await repo.create({ ...params, title: "其他项目" }, { nextRunAt: null });
+  repo.close();
+  const db = new DatabaseSync(file);
+  try {
+    db.exec("ALTER TABLE automations DROP COLUMN manual_claim_run_id");
+    db.prepare("DELETE FROM tasks_schema_migration WHERE id=?").run(
+      "0009_automation_manual_claim_owner",
+    );
+    db.prepare(
+      "INSERT INTO zbot_plan_owners(plan,bot,session,original_bot,original_session) VALUES(?,'core','core','old','old-session')",
+    ).run(plan.automationId);
+    db.prepare(
+      "UPDATE automations SET model_selection=NULL,next_run_at=NULL WHERE automation_id=?",
+    ).run(plan.automationId);
+    db.prepare(
+      "INSERT INTO automation_runs(run_id,automation_id,workspace_key,trigger,dispatch_status,created_at,updated_at) VALUES('old-skip',?,?,'schedule','skipped',1,1)",
+    ).run(plan.automationId, root);
+    const hashes = () =>
+      Object.fromEntries(
+        db
+          .prepare(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT IN ('automations','tasks_schema_migration') ORDER BY name",
+          )
+          .all()
+          .map(({ name }) => {
+            const rows = db
+              .prepare('SELECT * FROM "' + String(name).replaceAll('"', '""') + '"')
+              .all();
+            return [name, createHash("sha256").update(JSON.stringify(rows)).digest("hex")];
+          }),
+      );
+    const before = hashes();
+    await runTasksDatabaseMigrations(db, file);
+    const repaired = db
+      .prepare("SELECT * FROM automations WHERE automation_id=?")
+      .get(plan.automationId)!;
+    expect(repaired).toMatchObject({
+      model_selection: "null",
+      manual_claim_run_id: manual!.run.runId,
+    });
+    expect(repaired.next_run_at).toBeGreaterThan(Date.now());
+    expect(
+      db
+        .prepare("SELECT next_run_at FROM automations WHERE automation_id=?")
+        .get(untouched.automationId)?.next_run_at,
+    ).toBeNull();
+    await runTasksDatabaseMigrations(db, file);
+    expect(
+      db.prepare("SELECT * FROM automations WHERE automation_id=?").get(plan.automationId),
+    ).toEqual(repaired);
+    expect(hashes()).toEqual(before);
+  } finally {
+    db.close();
   }
 });

@@ -92,6 +92,7 @@ it("定时暂停保留归属，删除后不能启用；重新指定承接者只�
   const other=(await f.create("项目资料")).bots[1]!;
   const bound={workspacePath:who!.workspace,targetTaskId:who!.session,title:"跟进",prompt:"检查",cronExpr:"0 * * * *",recurring:true};
   const p=await f.repo.create(bound,{nextRunAt:Date.now()+3600000});
+  expect((await f.manager.projection([])).plans).toMatchObject([{id:p.automationId,managedByRoster:true}]);
   await f.repo.ensureRunClaimed({runId:"first",automationId:p.automationId,workspaceKey:who!.workspace,trigger:"schedule",scheduledAt:Date.now()});
   await f.repo.markRunOutcome("first","succeeded");
   await f.manager.manage({kind:"experiment",enabled:false});
@@ -107,6 +108,7 @@ it("定时暂停保留归属，删除后不能启用；重新指定承接者只�
   await f.manager.manage({kind:"reassign",plan:p.automationId,to:other.id});
   expect(await f.repo.get(p.automationId)).toMatchObject({enabled:false,targetTaskId:other.session,workspacePath:other.workspace});
   await f.manager.manage({kind:"plan",plan:p.automationId,enabled:true});
+  await expect(f.repo.getModelSelectionForDispatch(p.automationId, other.workspace)).resolves.toBeUndefined();
   const reopened=await f.repo.zbotRoster();
   expect(reopened.recentRuns()[0]).toMatchObject({bot:who!.id,session:who!.session,name:"写作"});
   expect(await readFile(join(who!.workspace,"profile.json"),"utf8")).toContain("写作");
@@ -256,6 +258,29 @@ it("同项目助理共享项目记忆，岗位和资料故障只作用于指定�
   roster.edit(b.id, b.revision, b.name, "unreadable");
   await expect(scope(b.session)).rejects.toThrow();
   expect(await scope("sess_ordinary")).toBeUndefined();
+  expect((await f.manager.scope({sessionId:f.brain,workspacePath:join(f.base,"workspace")}))?.instruction).toContain(independent.session);
+  const damaged = (await f.manager.manage()).unreadableBots!.find((item) => item.id === b.id)!;
+  expect(damaged.name).toBe(b.name);
+  await f.manager.manage({kind:"remove",id:b.id,revision:damaged.revision});
+  expect((await f.manager.manage()).bots.some((item) => item.id === b.id)).toBe(false);
+  expect(await readFile(join(f.base,"bots",b.id,"workspace","profile.json"),"utf8")).toContain("负责校对");
+});
+
+it("名册满时不创建独立项目和目录", async () => {
+  const f = await fixture();
+  await f.manager.manage({ kind: "experiment", enabled: true });
+  for (let i = 0; i < 10; i++) await f.create("助理" + i);
+  const projects = await f.projects.readProjects({ hostId: "local" });
+  const id = randomUUID();
+  await expect(
+    f.manager.manage({
+      kind: "create",
+      id,
+      form: { name: "第十一位", role: "", model: "", mode: "build", projectId: null, bindings: [] },
+    }),
+  ).rejects.toThrow("10");
+  expect(await f.projects.readProjects({ hostId: "local" })).toEqual(projects);
+  await expect(readFile(join(f.base, "bots", id))).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 it("浏览器与 CLI 向本人选定的小 bot 发送，重复提交只接纳一次",async()=>{

@@ -43,6 +43,7 @@ export const zbotOverviewSchema = z.strictObject({
       id: z.string(),
       title: z.string(),
       owner: z.string(),
+      managedByRoster: z.boolean().optional(),
       frequency: z.string(),
       status: z.string(),
       next: z.number().nullable(),

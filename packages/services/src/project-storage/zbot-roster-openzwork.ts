@@ -29,6 +29,12 @@ export function zbotRosterRecords(db: DatabaseSync) {
     db.prepare("SELECT * FROM zbot_companions WHERE id=?").get(id) as unknown as
       | CompanionRow
       | undefined;
+  function assertCapacity() {
+    const count = db
+      .prepare("SELECT COUNT(*) AS n FROM zbot_companions WHERE state<>'removed'")
+      .get();
+    if (Number(count?.n) >= 10) throw new Error("最多可创建 10 个小 bot。");
+  }
   function refreshPlans() {
     db.exec(`
       UPDATE zbot_plan_owners SET resume=1 WHERE bot IN
@@ -42,6 +48,7 @@ export function zbotRosterRecords(db: DatabaseSync) {
   }
   return {
     enabled,
+    assertCapacity,
     row,
     session(id: string) {
       return db.prepare("SELECT * FROM zbot_companions WHERE session=?").get(id) as unknown as
@@ -64,12 +71,7 @@ export function zbotRosterRecords(db: DatabaseSync) {
         if (!enabled()) throw new Error("请先启用小 bot。");
         const existing = row(bot.id);
         if (existing) return existing;
-        if (
-          Number(
-            db.prepare("SELECT COUNT(*) AS n FROM zbot_companions WHERE state<>'removed'").get()?.n,
-          ) >= 10
-        )
-          throw new Error("最多可创建 10 个小 bot。");
+        assertCapacity();
         db.prepare("INSERT INTO zbot_companions VALUES(?,?,?,?,?,'creating',?)").run(
           bot.id,
           bot.session,
@@ -164,8 +166,9 @@ export function zbotRosterRecords(db: DatabaseSync) {
           to.session,
           plan,
         );
+        // 与创建计划相同，JSON null 表示跟随工作区模型；SQL NULL 是无效配置。
         db.prepare(
-          `UPDATE automations SET target_task_id=?,workspace_path=?,workspace_key=?,workspace_identity=NULL,project_id=?,additional_directories=?,bot_delivery_target=NULL,mode=NULL,model_selection=NULL WHERE automation_id=?`,
+          `UPDATE automations SET target_task_id=?,workspace_path=?,workspace_key=?,workspace_identity=NULL,project_id=?,additional_directories=?,bot_delivery_target=NULL,mode=NULL,model_selection='null' WHERE automation_id=?`,
         ).run(
           to.session,
           to.workspace,

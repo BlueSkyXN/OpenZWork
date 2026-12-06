@@ -101,7 +101,8 @@ export function ZbotCompanionSettings() {
     }
   }
   const selected = value?.bots.find((b) => b.id === editing);
-  const target = value?.bots.find((b) => b.id === removing);
+  const unreadableTarget = value?.unreadableBots?.find((b) => b.id === removing);
+  const target = unreadableTarget ?? value?.bots.find((b) => b.id === removing);
   const field = "w-full min-w-0 rounded border border-border bg-background px-2 py-1";
   return (
     <section data-zbot-companions className="mt-4 grid min-w-0 gap-2">
@@ -183,24 +184,56 @@ export function ZbotCompanionSettings() {
               </Button>
             </div>
           ))}
+          {value.unreadableBots?.map((b) => (
+            <div key={b.id} className="flex flex-wrap items-center gap-2">
+              <strong>{b.name}</strong>
+              <span>{zh ? "岗位配置无法读取" : "Configuration unreadable"}</span>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => {
+                  setRemoving(b.id);
+                  setErase(false);
+                  setNameCheck("");
+                }}
+              >
+                {zh ? "移除记录" : "Remove record"}
+              </Button>
+            </div>
+          ))}
           {target && (
             <fieldset className="grid gap-1">
               <legend>
-                {zh ? "删除并归档" : "Remove and archive"} {target.name}
+                {unreadableTarget
+                  ? zh
+                    ? "移除名册记录"
+                    : "Remove roster entry"
+                  : zh
+                    ? "删除并归档"
+                    : "Remove and archive"}{" "}
+                {target.name}
               </legend>
               <p>
                 {zh
                   ? "所属定时将停用并标记为未归属。"
                   : "Owned schedules will be disabled and marked unassigned."}
               </p>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={erase}
-                  onChange={(e) => setErase(e.currentTarget.checked)}
-                />{" "}
-                {zh ? "同时删除本体资料和独立记忆" : "Also erase bot files and independent memory"}
-              </label>
+              {unreadableTarget ? (
+                <p>{zh ? "原会话与资料将保留。" : "The session and its files will be kept."}</p>
+              ) : (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={erase}
+                    onChange={(e) => setErase(e.currentTarget.checked)}
+                  />{" "}
+                  {zh
+                    ? "同时删除本体资料和独立记忆"
+                    : "Also erase bot files and independent memory"}
+                </label>
+              )}
               {erase && (
                 <label>
                   {zh ? "输入小 bot 的完整名称" : "Enter the bot’s full name"}
@@ -438,7 +471,12 @@ export function ZbotCompanionSettings() {
               <input
                 type="checkbox"
                 checked={p.enabled}
-                disabled={busy || !["paused", "active"].includes(p.status)}
+                disabled={
+                  busy ||
+                  !["paused", "active"].includes(p.status) ||
+                  (p.ownerId !== "core" &&
+                    !value.bots.some((b) => b.id === p.ownerId && b.state === "active"))
+                }
                 onChange={(e) =>
                   void apply({ kind: "plan", plan: p.id, enabled: e.currentTarget.checked })
                 }

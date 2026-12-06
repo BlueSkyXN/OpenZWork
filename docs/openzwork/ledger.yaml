@@ -497,6 +497,7 @@ entries:
       - packages/shared/src/extension-host/zbot-companions-openzwork.ts
       - packages/shared/src/app-control/zbot-companion-openzwork.ts
       - packages/services/src/session/tasksDatabase/zbot-companions-v8-openzwork.ts
+      - packages/services/src/session/tasksDatabase/zbot-automation-v9-openzwork.ts
       - packages/services/src/project-storage/zbot-roster-openzwork.ts
       - apps/zcode-cli/packages/core/src/tool/session-control/companion-policy-openzwork.ts
       - packages/ui/src/extension-slots/components/ZbotCompanions-openzwork.tsx
@@ -526,6 +527,8 @@ entries:
       - packages/services/src/project-storage/contract.ts
       - packages/services/src/project-storage/module.ts
       - packages/services/src/project-storage/schema.baseline.sql
+      - packages/desktop/src/host/cronRunLifecycle.ts
+      - packages/desktop/src/scheduler/manualClaimRelease.ts
       - packages/services/src/session/tasksDatabase/migrations.ts
       - packages/services/src/zcode-agent/zcodeAgent.ts
       - packages/shared/src/extension-host/module.ts
@@ -644,6 +647,7 @@ entries:
       - apps/zcode-cli/packages/zbot-plugin/tests/companions.test.ts
       - apps/zcode-cli/packages/zbot-plugin/tests/native-dispatch.test.ts
       - apps/zcode-cli/packages/zbot-plugin/tests/automatic-limits.test.ts
+      - apps/zcode-cli/packages/zbot-plugin/tests/browser-companions.test.ts
       - apps/zcode-cli/packages/zbot-plugin/tests/hook.test.ts
       - apps/zcode-cli/packages/zbot-plugin/tests/mirror-delivery.test.ts
       - apps/zcode-cli/packages/zbot-plugin/tests/local-channel.test.ts

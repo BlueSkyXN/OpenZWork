@@ -94,7 +94,7 @@ import {
   createDeviceSyncStateService,
   createHostProviderProvisioningStatus,
   createWindowHostExtensions, createNativeZbotDispatch, createZbotCompanionManager, // OpenZWork(OZ-F015)
-  authorizeZbotSchedule, ZbotScheduleSkipped, // OpenZWork(OZ-F015)
+  authorizeZbotSchedule, reserveZbotSchedule, ZbotScheduleSkipped, // OpenZWork(OZ-F015)
   getPluginUserOptionsReader,
   type AppControlServiceHandle,
   type WindowHostExtensions,
@@ -641,17 +641,17 @@ async function dispatchCronRun(request: CronRunDispatchRequest): Promise<{
   sessionId: string;
 }> {
   const targetServices = resolveAutomationTargetServices(request);
-  const checkZbot = async (automatic?: {runId:string; planId:string; title:()=>Promise<string>}) => {
+  const checkZbot = async () => {
     if (targetServices !== activeServices || !request.targetTaskId) return;
     const scope=await desktopZbotCompanions?.scope({workspacePath:request.workspacePath,sessionId:request.targetTaskId});
     const ownership=(await cronAutomationRepo.zbotRoster()).plans().find(p=>p.id===request.automationId);
     if(ownership && (!ownership.ownerId || ownership.session!==request.targetTaskId))throw new ZbotScheduleSkipped("定时计划未归属或已更换承接者。");
-    await authorizeZbotSchedule(request, {
+    return authorizeZbotSchedule(request, {
       dataPath: join(getZCodeDataRootDir(), "cli", "plugins", "data", "zbot@zcode-plugins-official"),
       grantFile: join(getAppConfigDir(), "extensions", "grants.json"),
-    }, () => targetServices.get(IPluginManagementService).listPlugins({workspacePath: request.workspacePath, configScope: "user"}), automatic,scope?.kind==="companion"?scope:undefined);
+    }, () => targetServices.get(IPluginManagementService).listPlugins({workspacePath: request.workspacePath, configScope: "user"}), scope?.kind==="companion"?scope:undefined);
   };
-  await checkZbot(); // OpenZWork(OZ-F015)：撤权时在恢复会话、配置模型前返回跳过。
+  const enrolled = await checkZbot(); // OpenZWork(OZ-F015)：撤权时在恢复会话、配置模型前返回跳过。
   const zcodeTaskService = targetServices.getOptional(IZCodeTaskService);
   if (!zcodeTaskService) {
     throw new Error("ZCode task service is not initialized.");
@@ -683,6 +683,12 @@ async function dispatchCronRun(request: CronRunDispatchRequest): Promise<{
   const workspaceKey = resolveWorkspaceKey(request);
   const trigger = request.runId.includes(":manual:") ? "manual" : "schedule";
   const scheduledAt = parseCronRunScheduledAt(request.runId, request.automationId);
+  // OpenZWork(OZ-F015)：额度不足时，计划不能先改变用户随后手动使用的会话配置。
+  const reservation = enrolled && trigger === "schedule" ? await reserveZbotSchedule(
+    join(getAppConfigDir(), "extensions", "zbot-automatic.sqlite"),
+    {runId:request.runId, planId:request.automationId, scheduledAt:scheduledAt ?? Date.now(),
+      title:(await cronAutomationRepo.get(request.automationId, workspaceKey))?.title ?? request.automationId},
+  ) : undefined;
   try {
     const task = request.targetTaskId
       ? { taskId: request.targetTaskId }
@@ -741,8 +747,7 @@ async function dispatchCronRun(request: CronRunDispatchRequest): Promise<{
         );
       }
     }
-    await checkZbot(trigger === "schedule" ? {runId:request.runId,planId:request.automationId,
-      title:async () => (await cronAutomationRepo.get(request.automationId, workspaceKey))?.title ?? request.automationId} : undefined); // 提交前核对授权，自动触发按原 runId 预占。
+    if ((await checkZbot()) !== enrolled) throw new ZbotScheduleSkipped("定时计划的承接者已变化。");
     trackedKey = cronRunSubscriptionKey(task.taskId, promptTraceId);
     trackCronRunOutcome({
       zcodeTaskService,
@@ -756,18 +761,21 @@ async function dispatchCronRun(request: CronRunDispatchRequest): Promise<{
       scheduledAt,
       trigger,
     });
-    await zcodeTaskService.sendPrompt({
+    const send = () => zcodeTaskService.sendPrompt({
       taskId: task.taskId,
       traceId: promptTraceId,
       content: request.prompt,
       clientMode: "desktop-continuous",
       automationId: request.automationId,
     });
+    if (reservation) await reservation.submit(send);
+    else await send();
     // prompt 创建的定时任务带 targetTaskId，追加原会话不能计成 session_create。
     // OpenZWork(OZ-D001)：session_create 遥测上报不引入。
     return { taskId: task.taskId, sessionId: task.taskId };
   } catch (error) {
     if (trackedKey) disposeCronRunSubscription(trackedKey);
+    await reservation?.cancelBeforeSubmission();
     if (error instanceof ZbotScheduleSkipped) throw error;
     markCronRunOutcome({
       runId: request.runId,
