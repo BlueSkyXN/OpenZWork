@@ -617,7 +617,9 @@ export class Assistant {
   }
   async open(id: string) {
     if (!this.granted || !sessionId(id)) throw new Error("Task is unavailable");
-    return this.ctx.sessions.openSession({ sessionId: id });
+    const opened = await this.ctx.sessions.openSession({ sessionId: id });
+    if (opened.status !== "opened") throw new Error((this.locale.startsWith("zh") ? "无法打开原会话" : "Could not open the original chat") + (opened.reason ? " · " + opened.reason : ""));
+    return opened;
   }
   async chats(query = "", cursor?: string) {
     if (!this.granted) throw new Error("请先授予 Zbot 会话权限。");

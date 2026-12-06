@@ -137,16 +137,59 @@ async function verifyCompanionPlanReassignment(
     "归档后的定时交付仍可读取",
     60000,
   );
-  await evaluateInViewPage(
+  const selector = JSON.stringify('[data-companion-key="' + key + '"]');
+  const clicked = await evaluateInViewPage(
     sandbox,
-    'document.getElementById("companions").open=true;document.querySelector(' +
-      JSON.stringify('[data-companion-key="' + key + '"]') +
-      ").click();true",
+    "(() => {const button=document.querySelector(" +
+      selector +
+      "); if (!button) return false; button.click();return true;})()",
   );
-  await browser.waitUntil(async () => (await getV4ConversationState()).sessionId === bot.session, {
-    timeout: 30000,
-    timeoutMsg: "从原运行打开已归档会话",
-  });
+  expect(clicked).toBe(true);
+  let activeSession: string | null = null;
+  try {
+    await browser.waitUntil(
+      async () => {
+        activeSession = (await getV4ConversationState()).sessionId;
+        return activeSession === bot.session;
+      },
+      { timeout: 30000, timeoutMsg: "从原运行打开已归档会话" },
+    );
+  } catch (error) {
+    const feedback = await evaluateInViewPage(
+      sandbox,
+      'document.getElementById("err")?.textContent',
+    );
+    const facts = await browser.execute(async (sessionId: string) => {
+      type Row = {
+        taskId: string;
+        workspacePath: string;
+        workspaceIdentity?: string;
+        projectId?: string;
+        archived: boolean;
+      };
+      const tree = await (
+        window as Window & {
+          __e2eProjectService?: {
+            readTree(
+              input: object,
+            ): Promise<{ tasks: Row[]; projects: { id: string; deleted: boolean }[] }>;
+          };
+        }
+      ).__e2eProjectService?.readTree({ includeDeleted: true });
+      const row = tree?.tasks.find((r) => r.taskId === sessionId);
+      return {
+        indexed: !!row,
+        archived: row?.archived,
+        localIdentityMatchesPath: row?.workspaceIdentity === row?.workspacePath,
+        projectDeleted: tree?.projects.find((p) => p.id === row?.projectId)?.deleted,
+      };
+    }, bot.session);
+    throw new Error(
+      "归档会话导航失败 " +
+        JSON.stringify({ feedback, facts, activeSession, expected: bot.session }),
+      { cause: error },
+    );
+  }
   await openPluginManagementSettings();
   await openInstalledPluginSettingsDetail(pluginId);
   expect(records.recentRuns().find((run) => run.id === original!.id)).toMatchObject({

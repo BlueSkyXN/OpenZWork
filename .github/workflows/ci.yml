@@ -427,7 +427,7 @@ jobs:
           --require-file tests/ci/desktop-restart-cases.json
 
       - name: Upload E2E artifacts
-        if: always() && steps.hub_e2e.outcome != 'skipped'
+        if: always() && (steps.hub_e2e.outcome != 'skipped' || steps.zbot_scope.outputs.changed == 'true')
         uses: actions/upload-artifact@v7.0.1
         with:
           name: desktop-e2e-hub-artifacts
