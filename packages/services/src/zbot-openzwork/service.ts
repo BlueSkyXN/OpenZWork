@@ -18,6 +18,9 @@ import {
   type ZbotDelegation,
   type ZbotDelegationStatus,
   type ZbotOverview,
+  type ZbotProfile,
+  type ZbotProfileSaveInput,
+  type ZbotProfileSaveResult,
   type ZbotRevisionInput,
   type ZbotRevisionResult,
   type ZbotSessionRef,
@@ -36,8 +39,10 @@ export interface ZbotPluginState {
 }
 
 export interface ZbotWorkspacePort {
-  /** 建立专属工作区并在缺少时写入岗位模板；返回规范化后的目录。 */
-  prepare(path: string, templateRoot: string | undefined): Promise<string>;
+  /** 建立专属工作区与助理标记，并在缺少时写入岗位模板；返回规范化后的目录。 */
+  prepare(path: string, templateRoot: string | undefined, assistantId: string): Promise<string>;
+  /** 写出插件 Hook 读取的资料文件。 */
+  writeProfile(workspacePath: string, profile: { name: string; role: string; memory: string }): Promise<void>;
 }
 
 export interface ZbotProjectPort {
@@ -196,11 +201,32 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     deps.logger.info(undefined, `zbot core session adopted session=${chosen.session.sessionId}`);
   }
 
-  async function ensureCore(store: ZbotStore): Promise<ZbotCore> {
-    const plugin = await deps.plugin();
-    const workspacePath = await deps.workspace.prepare(deps.coreWorkspacePath, plugin.rootPath);
-    const projectId = await deps.projects.ensure(workspacePath, "Zbot");
-    store.saveCore({ workspacePath, projectId, now: now() });
+  /** 目录、标记与项目每个进程只准备一次；显式打开 Zbot 时重新准备（目录可能被删）。 */
+  let prepared: Promise<{ workspacePath: string; projectId: string }> | undefined;
+  async function prepareCore(store: ZbotStore, refresh: boolean) {
+    if (refresh || !prepared)
+      prepared = (async () => {
+        const plugin = await deps.plugin();
+        const workspacePath = await deps.workspace.prepare(
+          deps.coreWorkspacePath,
+          plugin.rootPath,
+          "core",
+        );
+        const projectId = await deps.projects.ensure(workspacePath, "Zbot");
+        const core = store.saveCore({ workspacePath, projectId, now: now() });
+        if (core.profile.revision > 0) await deps.workspace.writeProfile(workspacePath, core.profile);
+        return { workspacePath, projectId };
+      })();
+    try {
+      return await prepared;
+    } catch (error) {
+      prepared = undefined;
+      throw error;
+    }
+  }
+
+  async function ensureCore(store: ZbotStore, refresh = false): Promise<ZbotCore> {
+    const { workspacePath, projectId } = await prepareCore(store, refresh);
     await adoptCore(store, projectId).catch((error) =>
       deps.logger.warn(undefined, `zbot core adoption skipped (${(error as Error).name})`),
     );
@@ -377,7 +403,31 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     async openCore(): Promise<ZbotCore> {
       if (!(await enabled()))
         throw new SessionControlError("unavailable", "Zbot is not enabled");
-      return ensureCore(await deps.store());
+      return ensureCore(await deps.store(), true);
+    },
+
+    async getProfile(assistantId: string): Promise<ZbotProfile> {
+      if (!(await enabled()))
+        throw new SessionControlError("unavailable", "Zbot is not enabled");
+      const store = await deps.store();
+      if (assistantId === "core") await ensureCore(store);
+      const assistant = store.getAssistant(assistantId);
+      if (!assistant) throw new SessionControlError("invalid_input", "Assistant not found");
+      return assistant.profile;
+    },
+
+    async saveProfile(input: ZbotProfileSaveInput): Promise<ZbotProfileSaveResult> {
+      if (!(await enabled()))
+        throw new SessionControlError("unavailable", "Zbot is not enabled");
+      const store = await deps.store();
+      const assistant = store.getAssistant(input.assistantId);
+      if (!assistant) throw new SessionControlError("invalid_input", "Assistant not found");
+      const fields = { name: input.name, role: input.role, memory: input.memory };
+      const result = store.saveProfile(input.assistantId, { ...fields, revision: input.revision }, now());
+      if (!result?.saved) return { status: "conflict", profile: result?.profile ?? assistant.profile };
+      await deps.workspace.writeProfile(assistant.workspacePath, fields);
+      changed.fire();
+      return { status: "saved", profile: result.profile };
     },
 
     async requestRevision(input: ZbotRevisionInput): Promise<ZbotRevisionResult> {

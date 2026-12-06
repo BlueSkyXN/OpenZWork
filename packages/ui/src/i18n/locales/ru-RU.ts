@@ -1,7 +1,5 @@
 /** Russian translations（缺失 key 由 IntlProvider 回退到 en-US） */
 const ruRU: Record<string, string> = {
-  // OpenZWork(OZ-F015)
-  "extensions.grants.tier.sessions.questions": "Просмотр обычных вопросов и ответы на них в доступных локальных чатах через Zbot",
   "chat.error.copy.heading": "Ошибка OpenZWork",
   "chat.error.copy.summary": "Описание ошибки",
   "chat.error.copy.traceId": "Идентификатор трассировки: {traceId}",

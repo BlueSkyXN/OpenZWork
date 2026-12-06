@@ -5,6 +5,7 @@ import { dirname } from "node:path";
 import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
 import { sqliteMigrations } from "@zcode/shared/sqlite-migrations";
 import type {
+  ZbotProfile,
   ZbotAttention,
   ZbotDelegation,
   ZbotDelegationStatus,
@@ -30,6 +31,10 @@ CREATE TABLE zbot_assistants (
   session_workspace_path TEXT,
   session_workspace_identity TEXT,
   session_id TEXT,
+  profile_name TEXT NOT NULL DEFAULT '',
+  profile_role TEXT NOT NULL DEFAULT '',
+  profile_memory TEXT NOT NULL DEFAULT '',
+  profile_revision INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
@@ -62,6 +67,7 @@ export interface ZbotAssistantRow {
   workspacePath: string;
   projectId?: string;
   session?: ZbotSessionRef;
+  profile: ZbotProfile;
 }
 
 export interface NewDelegation {
@@ -103,6 +109,12 @@ function toAssistant(row: Row): ZbotAssistantRow {
     kind: row.kind === "companion" ? "companion" : "core",
     name: String(row.name),
     workspacePath: String(row.workspace_path),
+    profile: {
+      name: String(row.profile_name ?? ""),
+      role: String(row.profile_role ?? ""),
+      memory: String(row.profile_memory ?? ""),
+      revision: Number(row.profile_revision ?? 0),
+    },
     ...(text(row.project_id) ? { projectId: String(row.project_id) } : {}),
     ...(sessionId && sourceServerId && sessionWorkspace
       ? {
@@ -198,6 +210,23 @@ export class ZbotStore {
       )
       .run({ workspace: input.workspacePath, project: input.projectId, now: input.now });
     return this.getAssistant("core")!;
+  }
+
+  /** 修订号与当前一致才写入并加一；返回是否写入与最新资料。 */
+  saveProfile(
+    assistantId: string,
+    input: { name: string; role: string; memory: string; revision: number },
+    now: number,
+  ): { saved: boolean; profile: ZbotProfile } | undefined {
+    const result = this.db
+      .prepare(
+        `UPDATE zbot_assistants SET profile_name = @name, profile_role = @role, profile_memory = @memory,
+           profile_revision = profile_revision + 1, updated_at = @now
+         WHERE id = @id AND profile_revision = @revision`,
+      )
+      .run({ id: assistantId, ...input, now });
+    const current = this.getAssistant(assistantId);
+    return current ? { saved: result.changes === 1, profile: current.profile } : undefined;
   }
 
   /** 只在尚未记录会话时写入，返回最终记录的会话。 */

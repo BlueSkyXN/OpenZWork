@@ -188,7 +188,7 @@ export interface ExtensionViewPaneProps {
 }
 
 /** 打开扩展视图标签：启动页条目与能力 views.open 共用。没有该视图时返回 false。 */
-export type OpenExtensionView = (viewId: string, anchor?: string) => boolean; // OpenZWork(OZ-F015)
+export type OpenExtensionView = (viewId: string) => boolean;
 
 /**
  * 能力 workbench.startDraft（docs/plugins/extension-host.md §18.1 H2）由 App 层执行：开一个预填文字的新草稿，

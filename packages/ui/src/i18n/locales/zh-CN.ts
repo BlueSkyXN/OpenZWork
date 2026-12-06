@@ -1281,8 +1281,6 @@ const zhCN: Record<string, string> = {
   "extensions.grants.grant": "授权",
   "extensions.grants.tier.sessions.read": "读取会话",
   "extensions.grants.tier.sessions.write": "读写会话",
-  // OpenZWork(OZ-F015)
-  "extensions.grants.tier.sessions.questions": "在 Zbot 中查看并回答本机可操作会话的普通提问",
   "extensions.grants.tier.sessions.fullAccess": "读写会话（含完全访问）",
   "extensions.grants.tier.notifications": "发送系统通知",
   "extensions.grants.dialog.titleRead": "允许「{plugin}」读取会话？",

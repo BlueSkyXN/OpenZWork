@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { appClientSessionModeSchema } from "@zcode/session-control/contracts";
 import { commandPayloadSchemas } from "#src/zcode-protocol-v4/command.js";
-import { pendingInteractionSchema, userInputQuestionPayloadSchema } from "#src/zcode-protocol-v4/snapshot.js";
+import { pendingInteractionSchema } from "#src/zcode-protocol-v4/snapshot.js";
 
 // 插件回答审批、提问与切换权限模式（docs/plugins/extension-host.md §17.12，P3e）。
 // 只对插件项目里的会话开放；只投影工具审批（permission）与 AskUserQuestion（userInput）两种交互，
@@ -71,20 +71,3 @@ export const sessionSetPermissionModeResultSchema = z.strictObject({
   status: z.enum(["accepted", "unchanged"]),
 });
 export type SessionSetPermissionModeResult = z.infer<typeof sessionSetPermissionModeResultSchema>;
-
-// OpenZWork(OZ-F015)：跨项目只传普通提问的显示字段和本人输入，权限选项不进入此接口。
-export const sessionUserQuestionsSchema = z.strictObject({
-  questions: z.array(
-    z.strictObject({
-      id: z.string(),
-      prompt: z.string(),
-      questions: z.array(userInputQuestionPayloadSchema),
-    }),
-  ),
-});
-export const sessionAnswerUserQuestionSchema = z.strictObject({
-  sessionId: sessionIdSchema,
-  interactionId: z.string().min(1).max(200),
-  requestId: requestIdSchema,
-  answers: z.record(z.string().min(1), z.array(z.string().trim().min(1).max(16000)).min(1).max(64)),
-});

@@ -134,7 +134,7 @@ export function createSessionsBackend(deps: SessionsBackendDeps): SessionsBacken
       if (!handle) throw new ExtensionError("unavailable", "session control is unavailable");
       const { pluginId, gen } = call;
       const wait = capabilityId === WAIT_CAPABILITY;
-      const write = grant === "sessions.write" || capabilityId === "sessions.answerUserQuestion"; // OpenZWork(OZ-F015)
+      const write = grant === "sessions.write";
       if (wait) {
         const waits = [...(inFlight.get(pluginId) ?? [])].filter((entry) => entry.wait).length;
         if (waits >= MAX_WAITS_PER_PLUGIN)

@@ -106,7 +106,6 @@ export interface SessionReads {
   readInteractions(
     call: CapabilityCallContext,
     sessionId: string,
-    questionsOnly?: boolean,
   ): Promise<SessionInteractionsRead>;
   /** 换代或断开：释放连接作用域与全部镜像。 */
   detach(): void;
@@ -541,7 +540,6 @@ export function createSessionReads(deps: SessionReadsDeps): SessionReads {
     sessionId: string,
     capabilityId: string,
     kind?: Registration["kind"],
-    questionsOnly = false,
   ): Promise<Target> => {
     // 交互一类的能力是写档：解析会话只是读，按 readSession 走（不写审计行；审计由调用方的写动作写一次）。
     const runAs = kind === "interactions" ? "sessions.readSession" : capabilityId;
@@ -553,15 +551,7 @@ export function createSessionReads(deps: SessionReadsDeps): SessionReads {
     if (session.kind !== "app" || session.sourceServerId !== deps.localSourceServerId())
       throw new ExtensionError("forbidden", "only sessions on this device can be read");
     // 交互与权限模式只对插件项目里的会话开放（§17.12）：在挂镜像之前检查。
-    if (questionsOnly) {
-      // OpenZWork(OZ-F015)：目标必须是宿主确认可操作的本机会话；普通插件仍受项目范围限制。
-      if (
-        call.pluginId !== "zbot@zcode-plugins-official" ||
-        !result.summary.availableActions.includes("sendToSession")
-      ) {
-        throw new ExtensionError("forbidden", "this session is not available for personal questions");
-      }
-    } else if (kind === "interactions") {
+    if (kind === "interactions") {
       if (!deps.controlScope)
         throw new ExtensionError("forbidden", "session approvals are not available");
       await deps.controlScope(call.pluginId, session);
@@ -637,7 +627,6 @@ export function createSessionReads(deps: SessionReadsDeps): SessionReads {
     listener: (event: never) => void,
     fail: (error: ExtensionError) => void,
     oneShot = false,
-    questionsOnly = false,
   ): Registration | null => {
     const sessions = new Set(
       [...registrations]
@@ -664,7 +653,7 @@ export function createSessionReads(deps: SessionReadsDeps): SessionReads {
       disposed: false,
     };
     registrations.add(registration);
-    void resolve(call, input.sessionId, capabilityId, kind, questionsOnly)
+    void resolve(call, input.sessionId, capabilityId, kind)
       .then((target) => {
         if (registration.disposed) return;
         attach(registration, target, call.gen);
@@ -732,7 +721,7 @@ export function createSessionReads(deps: SessionReadsDeps): SessionReads {
       "interactions",
       "sessions.onDidChangeInteractions",
     ),
-    readInteractions(call, sessionId, questionsOnly = false) {
+    readInteractions(call, sessionId) {
       // 临时挂一个交互登记：第一个事件就是当前值（镜像已有快照时立刻到，没有时等首个快照），拿到就释放。
       return new Promise<SessionInteractionsRead>((resolveRead, rejectRead) => {
         let settled = false;
@@ -760,7 +749,6 @@ export function createSessionReads(deps: SessionReadsDeps): SessionReads {
           }) as (event: never) => void,
           (error) => finish(() => rejectRead(error)),
           true,
-          questionsOnly,
         );
         // 登记时同步失败（上限）：fail 已经结束了这次读取；镜像已有快照时首个事件也是同步到达的。
         if (settled && registration) release(registration);

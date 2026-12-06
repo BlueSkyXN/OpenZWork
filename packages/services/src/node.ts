@@ -636,8 +636,6 @@ export function createLocalServices(options: {
   /** Desktop Host 私有通知；只在 Source 成功持久化后请求 Main 调度远端镜像。 */
   onProviderProvisioningSourceChanged?: (trigger: ProviderProvisioningSourceTrigger) => void;
   serviceAuthorityMode?: ServiceAuthorityMode;
-  hasZbotSessionGrant?: () => boolean; // OpenZWork(OZ-F015)
-  onZbotRecoveryReady?: (recover: () => void) => void;
   /** 可信 Server Core 注入，区分物理持库 Host 与历史 workspace canonical route。 */
   projectStorageHostId?: string;
   sourceServerWorkspaceService?: ISourceServerWorkspaceService;
@@ -1423,15 +1421,6 @@ export function createLocalServices(options: {
     .register(
       IBotsService,
       createBotsService({
-        // OpenZWork(OZ-F015)：仅为个人助理私聊解析用户级已启用扩展，兼容自定义存储目录。
-        enableDesktopZbotRelay: options?.serviceAuthorityMode === "desktop-local",
-        onZbotRecoveryReady: options?.onZbotRecoveryReady,
-        resolveZbotDataDirectory: async (workspacePath) => {
-          if (!options?.hasZbotSessionGrant?.()) return undefined;
-          const inventory = await zcodeAgentService.listPlugins({ workspacePath, configScope: "user" });
-          return inventory.plugins.find((plugin) => plugin.id === "zbot@zcode-plugins-official" && plugin.enabled &&
-            plugin.enabledSource !== "workspace" && plugin.packageStatus !== "missing")?.dataPath;
-        },
         repo: botsRepo,
         projectService,
         remoteProjectService,

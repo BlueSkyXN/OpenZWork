@@ -127,25 +127,22 @@ export const OFFICIAL_DESIGN_REQUIRED_SEED_PATHS = [
 ] as const;
 
 export const OFFICIAL_PLUGIN_DEFINITIONS: readonly OfficialPluginDefinition[] = [
-  // OpenZWork(OZ-F015)：随包提供，用户启用后才激活助理扩展。
+  // OpenZWork(OZ-F015)：Zbot 的启用开关，携带岗位模板与资料 Hook；功能本体在 Host。
   {
     name: "zbot",
-    version: "0.3.1",
+    version: "0.4.0",
     rootCandidates: [
       "packages/zbot-plugin", "../zbot-plugin", "../../zbot-plugin", "../../../zbot-plugin",
     ],
-    requiredSeedPaths: [
-      "dist/extension.js", "dist/workspace-hook.js", "dist/web-client.js", "dist/view.html", "templates/AGENTS.md", "hooks/hooks.json",
-    ],
+    requiredSeedPaths: ["dist/workspace-hook.js", "templates/AGENTS.md", "hooks/hooks.json"],
     listing: {
       displayName: "Zbot",
       author: { name: "OpenZWork" },
       category: "productivity",
       description_i18n: {
-        "zh-CN": "交办跨项目工作，跟进结果和待确认事项。",
-        "en-US": "Delegate work across projects and track outcomes and decisions.",
+        "zh-CN": "启用个人工作助理：交办跨项目工作，跟进结果和待处理事项。",
+        "en-US": "Turn on the personal assistant: delegate work across projects and track outcomes.",
       },
-      extensionSummary: { engines: { zcode: "^1.6.0" }, grants: ["sessions.write", "sessions.questions", "notifications"] },
     },
   },
   {

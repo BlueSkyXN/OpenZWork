@@ -1377,8 +1377,6 @@ const enUS: Record<string, string> = {
   "extensions.grants.grant": "Grant",
   "extensions.grants.tier.sessions.read": "Read sessions",
   "extensions.grants.tier.sessions.write": "Read and change sessions",
-  // OpenZWork(OZ-F015)
-  "extensions.grants.tier.sessions.questions": "View and answer ordinary questions from local chats you can operate in Zbot",
   "extensions.grants.tier.sessions.fullAccess": "Read and change sessions, with full access",
   "extensions.grants.tier.notifications": "Send system notifications",
   "extensions.grants.dialog.titleRead": "Allow “{plugin}” to read sessions?",

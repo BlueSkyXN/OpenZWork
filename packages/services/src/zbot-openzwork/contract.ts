@@ -87,12 +87,35 @@ export interface ZbotRevisionResult {
   reason?: string;
 }
 
+/** 助理资料：每轮输入前由插件 Hook 注入。revision 用于保存时核对。 */
+export interface ZbotProfile {
+  name: string;
+  role: string;
+  memory: string;
+  revision: number;
+}
+
+export interface ZbotProfileSaveInput {
+  assistantId: string;
+  name: string;
+  role: string;
+  memory: string;
+  /** 读取时拿到的修订号；与当前不一致时返回 conflict，不覆盖。 */
+  revision: number;
+}
+
+export type ZbotProfileSaveResult =
+  | { status: "saved"; profile: ZbotProfile }
+  | { status: "conflict"; profile: ZbotProfile };
+
 export interface IZbotService {
   getOverview(): Promise<ZbotOverview>;
   /** 启用时确保核心助理的专属工作区与项目存在；已有核心会话时一并返回，供标准会话界面打开。 */
   openCore(): Promise<ZbotCore>;
   /** 引用某次交付要求返工：向原会话提交，记为新的委托。 */
   requestRevision(input: ZbotRevisionInput): Promise<ZbotRevisionResult>;
+  getProfile(assistantId: string): Promise<ZbotProfile>;
+  saveProfile(input: ZbotProfileSaveInput): Promise<ZbotProfileSaveResult>;
   /** 委托、待处理事项或启用状态变化。 */
   readonly onDidChange: Event<void>;
 }

@@ -248,6 +248,23 @@ it("原核心会话确认删除后改用专属项目中的新会话；查询失�
   expect((await service.openCore()).session?.sessionId).toBe("second");
 });
 
+it("资料按修订号保存并写入专属工作区，过期修订返回冲突", async () => {
+  const { service } = harness();
+  const core = await service.openCore();
+  expect(JSON.parse(await readFile(join(core.workspacePath, ".zbot", "assistant.json"), "utf8"))).toEqual({
+    assistantId: "core",
+  });
+  const first = await service.getProfile("core");
+  expect(first).toEqual({ name: "", role: "", memory: "", revision: 0 });
+  const saved = await service.saveProfile({ assistantId: "core", name: "小助", role: "跟进 CI", memory: "", revision: 0 });
+  expect(saved).toEqual({ status: "saved", profile: { name: "小助", role: "跟进 CI", memory: "", revision: 1 } });
+  expect(await readFile(join(core.workspacePath, ".zbot", "profile.md"), "utf8")).toBe(
+    "# 助理资料\n\n称呼：小助\n\n岗位要求：\n跟进 CI\n",
+  );
+  const stale = await service.saveProfile({ assistantId: "core", name: "旧", role: "", memory: "", revision: 0 });
+  expect(stale).toEqual({ status: "conflict", profile: saved.profile });
+});
+
 it("已结束的委托只保留最近的固定条数", () => {
   for (let index = 0; index < SETTLED_DELEGATION_LIMIT + 5; index++) {
     const { id } = store.insertDelegation({

@@ -9,35 +9,6 @@ import type { DataDirectoryContract, DataRelocationPlan } from "./contract.js";
 export * from "./contract.js";
 export { localProjectId, projectMemoryDirectoryName } from "./identity.js";
 
-export function desktopBootstrapSettingsPath(home: string): string {
-  return join(home, OPENZWORK_DATA_DIR_NAME, "v2", "setting.json");
-}
-export function committedDesktopBase(settings: unknown): string | null {
-  const value = (settings as { dataBaseDir?: unknown } | null)?.dataBaseDir;
-  return typeof value === "string" ? value.trim() || null : null;
-}
-/** OpenZWork(OZ-F015)：外部入口和桌面读取同一个已提交指针，迁移计划仍属于设置服务。 */
-export async function resolveDesktopDataRoot(
-  home: string,
-  env: NodeJS.ProcessEnv,
-): Promise<string> {
-  let committed: string | null = null;
-  try {
-    committed = committedDesktopBase(
-      JSON.parse(await readFile(desktopBootstrapSettingsPath(home), "utf8")),
-    );
-  } catch (error) {
-    if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== "ENOENT")
-      throw error;
-  }
-  const base = committed ?? env.ZCODE_DATA_BASE_DIR?.trim();
-  if (base) return join(resolve(base), OPENZWORK_DATA_DIR_NAME);
-  const override = env.ZCODE_STORAGE_DIR?.trim();
-  if (override && resolve(override) === join(dirname(resolve(override)), OPENZWORK_DATA_DIR_NAME))
-    return resolve(override);
-  return join(home, OPENZWORK_DATA_DIR_NAME);
-}
-
 /** Host 下发的业务根优先于 CLI 配置；独立进程未指定时保留其用户配置。 */
 export function resolveEnvironmentStorageRoot(env: NodeJS.ProcessEnv): string | undefined {
   const storageRoot = env.ZCODE_STORAGE_DIR?.trim();

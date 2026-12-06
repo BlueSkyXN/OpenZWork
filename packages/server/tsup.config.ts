@@ -63,7 +63,7 @@ export default defineConfig({
   onSuccess: async () => {
     await stageThirdPartyNotices(resolve(import.meta.dirname, "dist"));
   },
-  entry: { "entry-http": "src/entry-http.ts", "entry-zbot": "../services/src/bots/zbot-private-mirror/gateway-entry.ts" },
+  entry: { "entry-http": "src/entry-http.ts" },
   outDir: "dist",
   format: "esm",
   platform: "node",
@@ -76,7 +76,6 @@ export default defineConfig({
     "@zcode/rpc",
     "@zcode/services",
     "@zcode/services/node",
-    "@openzwork/zbot-plugin",
     "@zcode/client",
   ],
   // ssh2 / node-pty 含 .node native addon，不能被 esbuild 处理。

@@ -212,12 +212,12 @@ jobs:
         # 保留用例与期限，限制这个集成步骤的文件并发；平台和 Extended runner 仍并行。
         run: pnpm --filter @zcode/bootstrap exec vitest run tests/provider-registry-app-runtime.test.ts tests/config-package-runtime.test.ts tests/v4-cold-resume.test.ts tests/workflow-concurrency-governor.test.ts tests/workflow-effective-selection.test.ts tests/workflow-fault-matrix.stop.test.ts tests/zcode-protocol-transport.test.ts --no-file-parallelism --maxWorkers=1 --bail=1
 
-      - name: Zbot extension build, typecheck and assignment regression
+      - name: Zbot profile hook build, typecheck and runtime regression
         if: matrix.lane == 'regressions'
         run: |
           pnpm --filter @openzwork/zbot-plugin build
           pnpm --filter @openzwork/zbot-plugin typecheck
-          pnpm --filter @openzwork/zbot-plugin exec vitest run --config scripts/vitest.config.ts tests/operations.test.ts tests/assistant.test.ts tests/runtime.test.ts tests/hook.test.ts tests/mirror-route.test.ts tests/mirror-delivery.test.ts tests/local-channel.test.ts
+          pnpm --filter @openzwork/zbot-plugin exec vitest run --config scripts/vitest.config.ts tests/hook.test.ts
           pnpm --filter @zcode/core exec vitest run tests/zbot-text-only-openzwork.test.ts
           pnpm --filter @zcode/bootstrap exec vitest run tests/v4-extension-input-source.test.ts
 

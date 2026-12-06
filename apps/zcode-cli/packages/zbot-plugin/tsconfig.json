@@ -4,9 +4,8 @@
     "rootDir": "src",
     "outDir": "out/tsc",
     "tsBuildInfoFile": "out/tsc/tsconfig.tsbuildinfo",
-    "lib": ["es2024", "dom"],
+    "lib": ["es2024"],
     "types": ["node"]
   },
-  "include": ["src/**/*.ts"],
-  "references": [{ "path": "../../../../packages/plugin-api" }]
+  "include": ["src/**/*.ts"]
 }
