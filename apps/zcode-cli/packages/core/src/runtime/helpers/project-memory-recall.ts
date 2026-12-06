@@ -25,6 +25,7 @@ import type { ProjectMemoryRetrievalBranch } from "../../memory/project-memory-r
 import type { AgentRuntimeInternal } from "../internal.js";
 import { createRefreshRuntimeHeadersBeforeModelAttempt } from "../methods/model-runtime-headers.js";
 import { withModelInvocationContext } from "../methods/runtime-model.js";
+import { configuredAuxiliaryModel } from "./auxiliary-models-openzwork.js"; // OpenZWork(OZ-F016)
 import {
   systemReminderAttachmentEntry,
   type RuntimeMessageEntry,
@@ -51,8 +52,11 @@ export function startProjectMemoryRecallPrefetch(
   if (retrievalBranch !== "semantic-recall") return;
   if (runtime.memoryRecallPrefetch) return;
   if (!runtime.memoryRoot || !runtime.fileSystemPort) return;
+  // OpenZWork(OZ-F016)：Host 指定了记忆模型时召回也用它；否则沿用本轮模型。
+  const configured = configuredAuxiliaryModel(runtime, "memory");
+  const model = configured?.model ?? input.model;
   // Selector 必须得到严格 JSON Schema；禁止因能力不足另选一个隐式 Provider/Model。
-  if (!input.model.properties.supportsJsonSchemaOutput) return;
+  if (!model.properties.supportsJsonSchemaOutput) return;
   if (!canStartMemoryRecall(runtime.memoryRecallState)) return;
 
   const query = findLatestMemoryRecallQuery(runtime.messageHistory.borrowReadOnlyRuntimeEntries());
@@ -75,7 +79,8 @@ export function startProjectMemoryRecallPrefetch(
   void runtime.trackResidencyBlockingWork(
     prefetchProjectMemories(runtime, {
       abortSignal: abortController.signal,
-      model: input.model,
+      model,
+      ...(configured?.reasoningLevel ? { reasoningLevel: configured.reasoningLevel } : {}),
       query,
       readFileStateSnapshot,
       recalledPathsSnapshot,
@@ -180,6 +185,7 @@ async function prefetchProjectMemories(
   input: {
     abortSignal: AbortSignal;
     model: Model;
+    reasoningLevel?: string;
     query: string;
     readFileStateSnapshot: ReadFileStateMap;
     recalledPathsSnapshot: ReadonlySet<string>;
@@ -206,6 +212,7 @@ async function prefetchProjectMemories(
       const selection = await runMemorySelector({
         abortSignal: input.abortSignal,
         model: selectorModel(input.model, runtime, input.traceContext),
+        ...(input.reasoningLevel ? { reasoningLevel: input.reasoningLevel } : {}),
         query: input.query,
         state: input.state,
       });

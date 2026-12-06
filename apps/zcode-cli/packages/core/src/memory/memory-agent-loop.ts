@@ -84,6 +84,8 @@ export async function runMemoryAgentLoop(input: {
   registry: Pick<ToolRegistry, "get">;
   maxTurns: number;
   model: Model;
+  /** OpenZWork(OZ-F016)：用户选定的思考强度；缺省用最低档。 */
+  reasoningLevel?: string;
   rootDir: string;
   workingDirectory: string;
   workspaceRoot: string;
@@ -103,7 +105,7 @@ export async function runMemoryAgentLoop(input: {
     const request: ModelRequest = {
       abortSignal: input.abortSignal,
       messages: mediaProjection.messages,
-      options: auxiliaryModelOptions(input.model),
+      options: auxiliaryModelOptions(input.model, input.reasoningLevel), // OpenZWork(OZ-F016)
       // Memory agent 的 provider request 必须保留 Main 的真实工具目录；执行权限只在 tool-use 边界收窄。
       tools: rendered.tools,
       toolSearchEnabled: rendered.toolSearchEnabled,

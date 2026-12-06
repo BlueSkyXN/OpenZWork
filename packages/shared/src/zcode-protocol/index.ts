@@ -2172,6 +2172,14 @@ export const zcodeSessionRuntimePreferencesResultSchema = z
     // 旧 Host 缺席即不注册 App 控制工具；只由 Host 装配能力声明。
     appControlEnabled: z.boolean().optional(),
     memoryEnabled: z.boolean().default(false),
+    // OpenZWork(OZ-F016)：后台记忆与上下文压缩使用的模型。null 表示用会话模型；缺席（旧 Host）同样用会话模型。
+    auxiliaryModels: z
+      .object({
+        memory: modelSelectionSchema.nullable().optional(),
+        compaction: modelSelectionSchema.nullable().optional(),
+      })
+      .strict()
+      .optional(),
     systemPromptSettings: systemPromptSettingsSchema.optional(),
     askUserQuestionAutoResolutionEnabled: z.boolean().default(true),
     integratedTerminalShell: integratedTerminalShellSelectionSchema.optional(),
