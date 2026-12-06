@@ -759,8 +759,8 @@ test("allows skill-only official plugins when SEA runtime assets are required", 
 
   try {
     await writeVisualizePluginFixture(root);
-    // OpenZWork(OZ-F015)：桌面助理的运行入口、视图和岗位说明都须进入独立 CLI 包。
-    for (const path of [".zcode-plugin/plugin.json", "dist/extension.js", "dist/workspace-hook.js", "dist/web-client.js", "dist/view.html", "templates/AGENTS.md", "hooks/hooks.json"]) {
+    // OpenZWork(OZ-F015)：Zbot 的资料 Hook 与岗位模板须进入独立 CLI 包。
+    for (const path of [".zcode-plugin/plugin.json", "dist/workspace-hook.js", "templates/AGENTS.md", "hooks/hooks.json"]) {
       await writeTestFile(root, `packages/zbot-plugin/${path}`, "");
     }
     await writeTestFile(root, "packages/android-emulator-plugin/.zcode-plugin/plugin.json", "{}");
@@ -821,7 +821,7 @@ test("allows skill-only official plugins when SEA runtime assets are required", 
     const skillCreatorPlugin = manifest.plugins.find((item) => item.name === "skill-creator");
     const pluginCreatorPlugin = manifest.plugins.find((item) => item.name === "plugin-creator");
     const designSeaPlugin = manifest.plugins.find((item) => item.name === "design");
-    assert.ok(manifest.plugins.find((item) => item.name === "zbot")?.files.some((file) => file.path === "dist/view.html"));
+    assert.ok(manifest.plugins.find((item) => item.name === "zbot")?.files.some((file) => file.path === "dist/workspace-hook.js"));
     assert.equal(
       designSeaPlugin?.files.find((file) => file.path === "hooks/design-rules")?.mode,
       0o755,

@@ -1,0 +1,69 @@
+import { useCallback, useEffect, useState } from "react";
+import type { IZbotService, ZbotOverview, ZbotSessionRef } from "@/zbot-openzwork/contract.js";
+import { ensureTaskNavigationWorkspace } from "@/app-shell/taskNavigationWorkspace.js";
+import { useServices } from "@/hooks/useServices.js";
+import { useWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
+import { logger } from "@/logger.js";
+import { useTabStoreApi } from "@/store/TabStoreProvider.js";
+import { useZCodeSessionStore } from "@/store/zcodeSessionStore.js";
+
+import type { ZbotEntryProps } from "@/zbot-openzwork/contract.js";
+
+/**
+ * Zbot 服务属于桌面本机 Host：桌面直接用本机服务；手机与网页远控经当前已连接桌面的工作区服务访问。
+ * 服务缺失或调用失败（例如远端工作区 Host）时视为不可用，不显示入口。
+ */
+export function useZbot(target: ZbotEntryProps) {
+  const base = useServices();
+  const remote = useWorkspaceServices(
+    target.isWebRemoteControl ? target.workspacePath : null,
+    target.workspaceRemoteSessionId,
+    target.workspaceIdentity,
+  );
+  const service: IZbotService | undefined = (target.isWebRemoteControl ? remote : base).zbotService;
+  const [overview, setOverview] = useState<ZbotOverview | null>(null);
+
+  const refresh = useCallback(async () => {
+    if (!service) {
+      setOverview(null);
+      return;
+    }
+    try {
+      setOverview(await service.getOverview());
+    } catch (error) {
+      logger.warn("[zbot] overview unavailable", error);
+      setOverview(null);
+    }
+  }, [service]);
+
+  useEffect(() => {
+    void refresh();
+    if (!service) return;
+    const subscription = service.onDidChange(() => void refresh());
+    return () => subscription.dispose();
+  }, [service, refresh]);
+
+  return { service, overview, refresh };
+}
+
+/** 复用自动化页的跨项目导航：激活或打开会话所在工作区，再选中该会话。 */
+export function useOpenZbotSession() {
+  const tabStore = useTabStoreApi();
+  return useCallback(
+    (session: ZbotSessionRef) => {
+      const tabs = tabStore.getState();
+      const result = ensureTaskNavigationWorkspace({
+        workspacePath: session.workspacePath,
+        ...(session.workspaceIdentity ? { workspaceIdentity: session.workspaceIdentity } : {}),
+        activateTabByPath: tabs.activateTabByPath,
+        addLocalWorkspaceTab: (workspacePath) => tabs.addTab(workspacePath),
+      });
+      if (!result.accepted) return false;
+      useZCodeSessionStore
+        .getState()
+        .setActiveTaskId(session.workspacePath, session.sessionId, session.workspaceIdentity);
+      return true;
+    },
+    [tabStore],
+  );
+}

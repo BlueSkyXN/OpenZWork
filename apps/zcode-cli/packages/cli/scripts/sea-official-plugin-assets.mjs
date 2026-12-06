@@ -256,7 +256,7 @@ export const officialSeaPlugins = [
     version: zbotPackage.version,
     rootPath: join("packages", "zbot-plugin"),
     requiresRuntime: true,
-    requiredRuntimePaths: ["dist/extension.js", "dist/workspace-hook.js", "dist/web-client.js", "dist/view.html"],
+    requiredRuntimePaths: ["dist/workspace-hook.js"],
     requiredSeedPaths: ["templates/AGENTS.md", "hooks/hooks.json"],
   },
   // OpenZWork(OZ-D005, OZ-D006): zcode-site 与 computer-use 已裁剪，不打入 SEA 资源清单。

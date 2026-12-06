@@ -20,6 +20,7 @@ export {
 export type { IServiceAccessor } from "./accessor.js";
 export { IAppUsageService } from "./app-usage/appUsage.js";
 export type { AppUsageStatsParams, AppUsageSessionsParams } from "./app-usage/appUsage.js";
+export * from "./zbot-openzwork/contract.js"; // OpenZWork(OZ-F015)
 export {
   createConversationTelemetryService,
   type ConversationTelemetryWorkspaceTarget,

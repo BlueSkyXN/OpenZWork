@@ -58,8 +58,8 @@ const cliWorkspaceBuilds = [
 // dist/mcp/server.js 不再被任何远端构建步骤产出，而插件 dist 被 gitignore，干净 CI 会把缺 MCP
 // 入口的插件打进 archive。凡 plugin.json 声明了 mcpServers 的官方插件都必须登记在此。
 const requiredDevPluginRuntimeBuilds = [
-  // OpenZWork(OZ-F015)：开发启动与桌面打包使用同一个 Zbot 入口。
-  { packageName: "@openzwork/zbot-plugin", artifactPath: "zbot-plugin/dist/extension.js" },
+  // OpenZWork(OZ-F015)：开发启动与桌面打包使用同一个 Zbot 资料 Hook。
+  { packageName: "@openzwork/zbot-plugin", artifactPath: "zbot-plugin/dist/workspace-hook.js" },
   {
     packageName: "@zcode/android-emulator-plugin",
     artifactPath: "android-emulator-plugin/dist/mcp/server.js",

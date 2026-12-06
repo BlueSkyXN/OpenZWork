@@ -27,8 +27,8 @@ nodes:
     aliases: [Zbot, 个人助理, 跨项目委托]
     docs: [docs/specs/zbot-openzwork.md, docs/testing/zbot-e2e-openzwork.md]
     codeSeeds:
-      - file: apps/zcode-cli/packages/zbot-plugin/src/extension.ts
-        symbol: activate
+      - file: packages/services/src/zbot-openzwork/service.ts
+        symbol: createZbotService
     invariants:
       - Each assignment follows its own accepted operation and the target session owns its result.
   - id: "capability.desktop-crash-restart"

@@ -1508,12 +1508,6 @@ function createWindowInstance(startupBootstrap: StartupWindowBootstrap = {}) {
   return win;
 }
 
-// OpenZWork(OZ-F015)：macOS 关掉最后一个窗口后 Main 仍可存活，助理需要恢复原 Window Host。
-function wakeZbotHost(): void {
-  if (app.isReady() && getApplicationWindows().length === 0) {
-    void primaryWindowCoordinator.ensurePrimaryWindow("zbot-wake").catch((error) => logger.warn("[zbot] 唤起主窗口失败", error));
-  }
-}
 registerDeepLinkProtocol(logger, { iconPath: linuxDesktopIntegrationIconPath });
 app.on("open-url", (event, url) => {
   event.preventDefault();
@@ -1528,7 +1522,6 @@ app.on("open-url", (event, url) => {
     return;
   }
   handleDeepLink(url, logger, {
-    wakeZbotHost,
     confirmationCopy: resolveExternalWorkspaceConfirmationCopy(),
     resolveApplicationWindow: () => getApplicationWindows()[0] ?? null,
   });
@@ -1542,7 +1535,7 @@ app.on("second-instance", (_event, argv, _workingDirectory, additionalData) => {
     handleSecondInstanceWorkspaceRequest({
       additionalData,
       argv,
-      handleDeepLink: (url, options) => handleDeepLink(url, logger, { ...options, wakeZbotHost }),
+      handleDeepLink: (url, options) => handleDeepLink(url, logger, options),
       handleOpenWorkspacePath: (path, options) =>
         handleOpenWorkspacePath(path, logger, {
           allowWithoutReadyWindow: true,

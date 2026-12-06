@@ -27,7 +27,6 @@ function resultCode(result: unknown): string | undefined {
 const NOOP_RESULT_CAPABILITIES = new Set([
   "sessions.resolveInteraction",
   "sessions.setPermissionMode",
-  "sessions.answerUserQuestion", // OpenZWork(OZ-F015)
 ]);
 function noopCode(capability: string, result: unknown): string | undefined {
   if (!NOOP_RESULT_CAPABILITIES.has(capability)) return undefined;
@@ -67,7 +66,7 @@ export function buildSessionWriteAudit(options: {
     gen: options.gen,
     pluginId: options.pluginId,
     capability: options.capability,
-    grant: options.capability === "sessions.answerUserQuestion" ? "sessions.questions" : "sessions.write",
+    grant: "sessions.write",
     ...(text(input.requestId) ? { requestId: text(input.requestId) } : {}),
     ...(text(operation.commandId) ? { commandId: text(operation.commandId) } : {}),
     target: {

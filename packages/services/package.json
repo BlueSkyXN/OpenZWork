@@ -22,7 +22,6 @@
     "@zcode/provider-node": "workspace:*",
     "@zcode/rpc": "workspace:*",
     "@zcode/session-control": "workspace:*",
-    "@openzwork/zbot-plugin": "workspace:*",
     "@zcode/shared": "workspace:*",
     "chokidar": "4.0.3",
     "croner": "^10.0.1",

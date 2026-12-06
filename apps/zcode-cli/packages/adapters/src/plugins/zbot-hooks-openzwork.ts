@@ -1,5 +1,5 @@
-import { realpath } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { access, realpath } from "node:fs/promises";
+import { join } from "node:path";
 import {
   ZCODE_OFFICIAL_PLUGIN_MARKETPLACE,
   ZCODE_PLUGIN_HOST_COMMAND,
@@ -27,13 +27,14 @@ function currentRuntime(): ZbotHookRuntime {
   };
 }
 
-async function isAssistantProject(dataPath: string, projectRoot: string): Promise<boolean> {
-  const expected = join(dataPath, "workspace");
-  if (relative(expected, projectRoot) === "") return true;
+/** Host 在每位助理的专属工作区写入的标记；项目根带这个标记才注册 Zbot 的资料 Hook。 */
+export const ZBOT_ASSISTANT_MARKER = join(".zbot", "assistant.json");
+
+async function isAssistantProject(projectRoot: string): Promise<boolean> {
   try {
-    // 插件目录与启动路径可能经过不同软链；只接受同一个项目根，独立打开的子目录有自己的策略。
-    const [assistant, project] = await Promise.all([realpath(expected), realpath(projectRoot)]);
-    return relative(assistant, project) === "";
+    // 只认会话的项目根本身；在项目内单独打开的子目录有自己的策略。
+    await access(join(await realpath(projectRoot), ZBOT_ASSISTANT_MARKER));
+    return true;
   } catch (error) {
     if (isNotFoundError(error) || (error as NodeJS.ErrnoException).code === "ENOTDIR") return false;
     throw error;
@@ -58,13 +59,12 @@ function bindHook(hook: HookConfig, runtime: ZbotHookRuntime): HookConfig {
 
 export async function resolveZbotRuntimeHooks(
   pluginId: string,
-  dataPath: string,
   projectRoot: string,
   hooks: HookEvents,
   runtime?: ZbotHookRuntime,
 ): Promise<HookEvents> {
   if (pluginId !== ZBOT_PLUGIN_ID || Object.keys(hooks).length === 0) return hooks;
-  if (!(await isAssistantProject(dataPath, projectRoot))) return {};
+  if (!(await isAssistantProject(projectRoot))) return {};
   const host = runtime ?? currentRuntime();
   const bound: HookEvents = {};
   for (const event of Object.keys(hooks) as HookEventName[]) {

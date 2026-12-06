@@ -7,7 +7,6 @@ import { extractWorkspaceOpenPath, isWorkspaceOpenUrl } from "./desktopDeepLinkU
 import { registerLinuxDeepLinkProtocol } from "./desktopLinuxDeepLinkRegistration.js";
 
 interface DeepLinkWorkspaceGateOptions {
-  wakeZbotHost?: () => void; // OpenZWork(OZ-F015)
   canOpenWorkspace?: (workspacePath: string) => boolean;
   confirmationCopy?: ExternalWorkspaceOpenDialogCopy;
   onWorkspaceOpenBlocked?: (workspacePath: string) => void;
@@ -181,11 +180,6 @@ export function handleDeepLink(
     return false;
   }
 
-  // OpenZWork(OZ-F015)：本机 CLI 可唤起已配置的助理；协议链接本身不接受提示、授权或命令。
-  if (parsedUrl.href === "openzwork://zbot/open") {
-    options.wakeZbotHost?.();
-    return true;
-  }
   if (isWorkspaceOpenUrl(parsedUrl)) {
     const workspacePath = extractWorkspaceOpenPath(parsedUrl);
     if (!workspacePath) {

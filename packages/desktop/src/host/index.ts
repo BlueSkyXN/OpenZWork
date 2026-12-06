@@ -3537,7 +3537,6 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
         // createLocalServices 交出的会话控制 facade：只交给扩展网关（docs/plugins/extension-host.md §17.2），
         // 不注册进 ServiceCollection，不在任何 RPC 频道上。
         let appControlForExtensions: AppControlServiceHandle | undefined;
-        let recoverZbotSubscriptions: (() => void) | undefined;
         const services = await initializeHostApiNetworkTransportOwner({
           transport: hostApiNetworkTransport,
           log: (message, details) => logger.warn(message, details),
@@ -3766,8 +3765,6 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
                 runtimeSurface: "desktop_local_host",
               },
               serviceAuthorityMode: "desktop-local",
-              hasZbotSessionGrant: () => windowHostExtensions?.hasSessionWriteGrant("zbot@zcode-plugins-official") === true, // OpenZWork(OZ-F015)
-              onZbotRecoveryReady: (recover) => { recoverZbotSubscriptions = recover; },
               zcodeAgentSpawnFallbackCwd: msg.agentSpawnFallbackCwd,
               zcodeBuiltinProviderConfigFilePath: msg.zcodeBuiltinProviderConfigFilePath,
               // OW-P024：本地 Desktop 才可能共享查询载体；自定义命令/未固定绝对 DB 时
@@ -3932,13 +3929,6 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
         services.register(IExtensionsService, windowHostExtensions.service);
         services.register(IExtensionViewsService, windowHostExtensions.viewsService);
         services.register(IExtensionGrantsService, windowHostExtensions.grantsService);
-        // OpenZWork(OZ-F015)：使用本窗口既有的授权事件，窗口退出时授权服务一并解除监听。
-        let zbotGranted = false;
-        windowHostExtensions.grantsService.onDynamicGrants()(() => {
-          const granted = windowHostExtensions?.hasSessionWriteGrant("zbot@zcode-plugins-official") === true;
-          if (granted && !zbotGranted) recoverZbotSubscriptions?.();
-          zbotGranted = granted;
-        });
         hasDisposedHostResources = false;
         disposeHostResourcesInFlight = null;
         const agentWarmupTargets =

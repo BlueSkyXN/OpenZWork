@@ -1,0 +1,352 @@
+import { createHash } from "node:crypto";
+import { mkdir } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { dirname } from "node:path";
+import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
+import { sqliteMigrations } from "@zcode/shared/sqlite-migrations";
+import type {
+  ZbotProfile,
+  ZbotAttention,
+  ZbotDelegation,
+  ZbotDelegationStatus,
+  ZbotSessionRef,
+} from "#src/zbot-openzwork/contract.js";
+
+const require = createRequire(import.meta.url);
+const { DatabaseSync } = require("node:sqlite") as typeof import("node:sqlite");
+
+/** 已结束的委托保留条数；未结束的全部保留。 */
+export const SETTLED_DELEGATION_LIMIT = 200;
+/** 交付预览上限（字符）。 */
+export const PREVIEW_LIMIT = 4000;
+
+const CORE_SQL = `
+CREATE TABLE zbot_assistants (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('core', 'companion')),
+  name TEXT NOT NULL,
+  workspace_path TEXT NOT NULL,
+  project_id TEXT,
+  source_server_id TEXT,
+  session_workspace_path TEXT,
+  session_workspace_identity TEXT,
+  session_id TEXT,
+  profile_name TEXT NOT NULL DEFAULT '',
+  profile_role TEXT NOT NULL DEFAULT '',
+  profile_memory TEXT NOT NULL DEFAULT '',
+  profile_revision INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE zbot_delegations (
+  id TEXT PRIMARY KEY,
+  assistant_id TEXT NOT NULL,
+  source_server_id TEXT NOT NULL,
+  workspace_path TEXT NOT NULL,
+  workspace_identity TEXT,
+  session_id TEXT NOT NULL,
+  command_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('create', 'send')),
+  title TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL,
+  attention_kind TEXT,
+  attention_message TEXT,
+  revision_of TEXT,
+  preview TEXT,
+  created_at INTEGER NOT NULL,
+  settled_at INTEGER,
+  UNIQUE (source_server_id, session_id, command_id)
+);
+CREATE INDEX zbot_delegations_settled ON zbot_delegations (settled_at);
+`;
+
+export interface ZbotAssistantRow {
+  id: string;
+  kind: "core" | "companion";
+  name: string;
+  workspacePath: string;
+  projectId?: string;
+  session?: ZbotSessionRef;
+  profile: ZbotProfile;
+}
+
+export interface NewDelegation {
+  assistantId: string;
+  target: ZbotSessionRef;
+  commandId: string;
+  kind: "create" | "send";
+  title: string;
+  revisionOf?: string;
+  createdAt: number;
+}
+
+export interface DelegationPatch {
+  status?: ZbotDelegationStatus;
+  attention?: ZbotAttention | null;
+  title?: string;
+  preview?: string;
+  settledAt?: number;
+}
+
+/** 同一目标来源、会话和命令只对应一条委托。 */
+export function delegationId(target: ZbotSessionRef, commandId: string): string {
+  return createHash("sha256")
+    .update(JSON.stringify([target.sourceServerId, target.sessionId, commandId]))
+    .digest("hex")
+    .slice(0, 32);
+}
+
+type Row = Record<string, unknown>;
+const text = (value: unknown) => (typeof value === "string" && value ? value : undefined);
+
+function toAssistant(row: Row): ZbotAssistantRow {
+  const sessionId = text(row.session_id);
+  const sourceServerId = text(row.source_server_id);
+  const sessionWorkspace = text(row.session_workspace_path);
+  const identity = text(row.session_workspace_identity);
+  return {
+    id: String(row.id),
+    kind: row.kind === "companion" ? "companion" : "core",
+    name: String(row.name),
+    workspacePath: String(row.workspace_path),
+    profile: {
+      name: String(row.profile_name ?? ""),
+      role: String(row.profile_role ?? ""),
+      memory: String(row.profile_memory ?? ""),
+      revision: Number(row.profile_revision ?? 0),
+    },
+    ...(text(row.project_id) ? { projectId: String(row.project_id) } : {}),
+    ...(sessionId && sourceServerId && sessionWorkspace
+      ? {
+          session: {
+            sourceServerId,
+            workspacePath: sessionWorkspace,
+            ...(identity ? { workspaceIdentity: identity } : {}),
+            sessionId,
+          },
+        }
+      : {}),
+  };
+}
+
+function toDelegation(row: Row): ZbotDelegation {
+  const identity = text(row.workspace_identity);
+  const attentionKind = row.attention_kind;
+  const message = text(row.attention_message);
+  return {
+    id: String(row.id),
+    assistantId: String(row.assistant_id),
+    target: {
+      sourceServerId: String(row.source_server_id),
+      workspacePath: String(row.workspace_path),
+      ...(identity ? { workspaceIdentity: identity } : {}),
+      sessionId: String(row.session_id),
+    },
+    title: String(row.title ?? ""),
+    commandId: String(row.command_id),
+    kind: row.kind === "create" ? "create" : "send",
+    status: String(row.status) as ZbotDelegationStatus,
+    ...(attentionKind === "approval" || attentionKind === "question"
+      ? { attention: { kind: attentionKind, ...(message ? { message } : {}) } }
+      : {}),
+    ...(text(row.revision_of) ? { revisionOf: String(row.revision_of) } : {}),
+    createdAt: Number(row.created_at),
+    ...(row.settled_at != null ? { settledAt: Number(row.settled_at) } : {}),
+    ...(text(row.preview) ? { preview: String(row.preview) } : {}),
+  };
+}
+
+/** zbot.sqlite 的唯一写入方。所有方法同步执行，调用方按 Host 单进程串行使用。 */
+export class ZbotStore {
+  private constructor(private readonly db: DatabaseSyncType) {}
+
+  static async open(path: string, backupDirectory: string): Promise<ZbotStore> {
+    await mkdir(dirname(path), { recursive: true });
+    const db = new DatabaseSync(path);
+    db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
+    try {
+      await sqliteMigrations.migrate(
+        db,
+        [
+          {
+            id: "0001_zbot_core",
+            appVersion: "4.0.0-openzwork",
+            touchedTables: ["zbot_assistants", "zbot_delegations"],
+            sql: CORE_SQL,
+          },
+        ],
+        { database: "zbot", backupDirectories: [backupDirectory] },
+      );
+    } catch (error) {
+      db.close();
+      throw error;
+    }
+    return new ZbotStore(db);
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  getAssistant(id: string): ZbotAssistantRow | undefined {
+    const row = this.db.prepare("SELECT * FROM zbot_assistants WHERE id = ?").get(id);
+    return row ? toAssistant(row as Row) : undefined;
+  }
+
+  /** 名册中会话对应的助理；会话不在名册时返回 undefined。 */
+  findAssistantBySession(sourceServerId: string, sessionId: string): ZbotAssistantRow | undefined {
+    const row = this.db
+      .prepare("SELECT * FROM zbot_assistants WHERE source_server_id = ? AND session_id = ?")
+      .get(sourceServerId, sessionId);
+    return row ? toAssistant(row as Row) : undefined;
+  }
+
+  saveCore(input: { workspacePath: string; projectId: string; now: number }): ZbotAssistantRow {
+    this.db
+      .prepare(
+        `INSERT INTO zbot_assistants (id, kind, name, workspace_path, project_id, created_at, updated_at)
+         VALUES ('core', 'core', 'Zbot', @workspace, @project, @now, @now)
+         ON CONFLICT(id) DO UPDATE SET workspace_path = @workspace, project_id = @project, updated_at = @now`,
+      )
+      .run({ workspace: input.workspacePath, project: input.projectId, now: input.now });
+    return this.getAssistant("core")!;
+  }
+
+  /** 修订号与当前一致才写入并加一；返回是否写入与最新资料。 */
+  saveProfile(
+    assistantId: string,
+    input: { name: string; role: string; memory: string; revision: number },
+    now: number,
+  ): { saved: boolean; profile: ZbotProfile } | undefined {
+    const result = this.db
+      .prepare(
+        `UPDATE zbot_assistants SET profile_name = @name, profile_role = @role, profile_memory = @memory,
+           profile_revision = profile_revision + 1, updated_at = @now
+         WHERE id = @id AND profile_revision = @revision`,
+      )
+      .run({ id: assistantId, ...input, now });
+    const current = this.getAssistant(assistantId);
+    return current ? { saved: result.changes === 1, profile: current.profile } : undefined;
+  }
+
+  /** 只在尚未记录会话时写入，返回最终记录的会话。 */
+  adoptSession(assistantId: string, session: ZbotSessionRef, now: number): ZbotAssistantRow {
+    this.db
+      .prepare(
+        `UPDATE zbot_assistants SET source_server_id = @source, session_workspace_path = @workspace,
+           session_workspace_identity = @identity, session_id = @session, updated_at = @now
+         WHERE id = @id AND session_id IS NULL`,
+      )
+      .run({
+        id: assistantId,
+        source: session.sourceServerId,
+        workspace: session.workspacePath,
+        identity: session.workspaceIdentity ?? null,
+        session: session.sessionId,
+        now,
+      });
+    return this.getAssistant(assistantId)!;
+  }
+
+  /** 原会话确认已删除后清除绑定，下一条会话重新成为核心会话。 */
+  releaseSession(assistantId: string, sessionId: string, now: number): void {
+    this.db
+      .prepare(
+        `UPDATE zbot_assistants SET source_server_id = NULL, session_workspace_path = NULL,
+           session_workspace_identity = NULL, session_id = NULL, updated_at = ?
+         WHERE id = ? AND session_id = ?`,
+      )
+      .run(now, assistantId, sessionId);
+  }
+
+  /** 已存在同一命令的委托时不重复写入，返回 false。 */
+  insertDelegation(input: NewDelegation): { id: string; inserted: boolean } {
+    const id = delegationId(input.target, input.commandId);
+    const result = this.db
+      .prepare(
+        `INSERT OR IGNORE INTO zbot_delegations
+           (id, assistant_id, source_server_id, workspace_path, workspace_identity, session_id,
+            command_id, kind, title, status, revision_of, created_at)
+         VALUES (@id, @assistant, @source, @workspace, @identity, @session, @command, @kind, @title,
+                 'pending', @revision, @created)`,
+      )
+      .run({
+        id,
+        assistant: input.assistantId,
+        source: input.target.sourceServerId,
+        workspace: input.target.workspacePath,
+        identity: input.target.workspaceIdentity ?? null,
+        session: input.target.sessionId,
+        command: input.commandId,
+        kind: input.kind,
+        title: input.title,
+        revision: input.revisionOf ?? null,
+        created: input.createdAt,
+      });
+    return { id, inserted: result.changes === 1 };
+  }
+
+  getDelegation(id: string): ZbotDelegation | undefined {
+    const row = this.db.prepare("SELECT * FROM zbot_delegations WHERE id = ?").get(id);
+    return row ? toDelegation(row as Row) : undefined;
+  }
+
+  /** 已结束的委托不再改变状态，只允许补写预览。 */
+  updateDelegation(id: string, patch: DelegationPatch): boolean {
+    const current = this.getDelegation(id);
+    if (!current) return false;
+    const settled = current.settledAt !== undefined;
+    const next = {
+      status: settled ? current.status : (patch.status ?? current.status),
+      attention:
+        settled || patch.attention === null ? undefined : (patch.attention ?? current.attention),
+      title: patch.title ?? current.title,
+      preview:
+        patch.preview !== undefined ? patch.preview.slice(0, PREVIEW_LIMIT) : current.preview,
+      settledAt: settled ? current.settledAt : patch.settledAt,
+    };
+    const result = this.db
+      .prepare(
+        `UPDATE zbot_delegations SET status = @status, attention_kind = @kind, attention_message = @message,
+           title = @title, preview = @preview, settled_at = @settled
+         WHERE id = @id`,
+      )
+      .run({
+        id,
+        status: next.status,
+        kind: next.attention?.kind ?? null,
+        message: next.attention?.message ?? null,
+        title: next.title,
+        preview: next.preview ?? null,
+        settled: next.settledAt ?? null,
+      });
+    return result.changes === 1;
+  }
+
+  openDelegations(): ZbotDelegation[] {
+    return this.db
+      .prepare("SELECT * FROM zbot_delegations WHERE settled_at IS NULL ORDER BY created_at")
+      .all()
+      .map((row) => toDelegation(row as Row));
+  }
+
+  recentSettled(limit: number): ZbotDelegation[] {
+    return this.db
+      .prepare(
+        "SELECT * FROM zbot_delegations WHERE settled_at IS NOT NULL ORDER BY settled_at DESC LIMIT ?",
+      )
+      .all(limit)
+      .map((row) => toDelegation(row as Row));
+  }
+
+  /** 已结束的委托只保留最近 SETTLED_DELEGATION_LIMIT 条。 */
+  pruneSettled(): void {
+    this.db
+      .prepare(
+        `DELETE FROM zbot_delegations WHERE settled_at IS NOT NULL AND id NOT IN (
+           SELECT id FROM zbot_delegations WHERE settled_at IS NOT NULL
+           ORDER BY settled_at DESC LIMIT ?)`,
+      )
+      .run(SETTLED_DELEGATION_LIMIT);
+  }
+}

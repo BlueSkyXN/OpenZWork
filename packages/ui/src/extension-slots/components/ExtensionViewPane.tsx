@@ -71,8 +71,6 @@ export function ExtensionViewPane({
   }, [appScoped, sessionId, target.workspaceIdentity, target.workspacePath]);
   const scopeKind = appScoped ? "app" : sessionId ? "session" : "workspace";
   // file.viewer 的打开对象（§16.5）同样按值做依赖：标签对象换了引用不重建实例。
-  // OpenZWork(OZ-F015)：连续两条通知可定位同一事项，再次打开时仍需要聚焦。
-  const notificationOpen = tab.input?.kind === "notification" ? tab.openedAt : undefined;
   const inputKey = tab.input ? JSON.stringify(tab.input) : null;
   const localeRef = useRef(locale);
   localeRef.current = locale;
@@ -96,7 +94,7 @@ export function ExtensionViewPane({
       setPage((current) => (current === created ? null : current));
       void created.dispose();
     };
-  }, [declared, gen, inputKey, notificationOpen, sandbox, scopeKey, tab.viewId, viewsService]);
+  }, [declared, gen, inputKey, sandbox, scopeKey, tab.viewId, viewsService]);
 
   useEffect(() => {
     page?.setLocale(locale);
@@ -144,7 +142,7 @@ export function ExtensionViewPane({
       data-extension-view-instance={snapshot.instanceId ?? ""}
       data-extension-view-sandbox={snapshot.sandboxId ?? ""}
       data-extension-view-scope={scopeKind}
-      data-extension-view-input-path={tab.input?.kind === "file" ? tab.input.path : ""}
+      data-extension-view-input-path={tab.input?.path ?? ""}
       className="relative h-full min-h-0 w-full overflow-hidden"
     >
       {message ? (

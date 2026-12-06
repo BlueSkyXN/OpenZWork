@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { notificationAnchorSchema } from "#src/extension-host/notifications.js";
 import type { CapabilityDisposable } from "#src/extension-host/capabilities.js";
 import {
   resolvedScopeSchema,
@@ -39,8 +38,6 @@ const paramsSchema = z.record(z.string(), z.unknown());
  * posix 路径，绝对路径是 workspace.workspacePath 加上它。从启动页、导航或 views.open 打开时没有。
  */
 export const extensionViewInputSchema = z.discriminatedUnion("kind", [
-  // OpenZWork(OZ-F015)：通知点击只将标记交还给已声明该视图的插件。
-  z.strictObject({ kind: z.literal("notification"), anchor: notificationAnchorSchema }),
   z.strictObject({
     kind: z.literal("file"),
     path: z.string().min(1).max(4096),

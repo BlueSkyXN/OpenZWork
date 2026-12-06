@@ -27,7 +27,6 @@ import { Buffer } from "node:buffer";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { checkZbotPrivateMirror, createDesktopPrivateRelay, isZbotWorkspace, readZbotChannelModel, type ZbotDataDirectory, type ZbotPrivateTarget } from "./zbot-private-mirror/index.js"; // OpenZWork(OZ-F015)
 import type { IDisposable } from "@zcode/rpc";
 import { completeNewModelSelection } from "@zcode/provider";
 import {
@@ -318,9 +317,6 @@ function validateBotConfig(config: BotsConfigFile, candidate: BotConfig): void {
 }
 
 interface BotsServiceDeps {
-  onZbotRecoveryReady?: (recover: () => void) => void;
-  enableDesktopZbotRelay?: boolean; // OpenZWork(OZ-F015)：只有桌面本机 Host 接受已配对的渠道转交。
-  resolveZbotDataDirectory?: ZbotDataDirectory; // OpenZWork(OZ-F015)：核对随包助理的真实数据目录。
   credentialService: ICredentialService;
   zcodeTaskService: IZCodeTaskService;
   projectService: Pick<IProjectService, "readProjects" | "readTree" | "prepareSession">;
@@ -860,15 +856,6 @@ export function createBotsService(
     disposeAll(): void;
     disposeAllAndWait(): Promise<void>;
   };
-  const zbotTarget = Symbol("zbot-private-target"); // OpenZWork(OZ-F015)：只由桌面本机转交端口附加。
-  const zbotRelay = deps.enableDesktopZbotRelay && deps.resolveZbotDataDirectory
-    ? createDesktopPrivateRelay({
-        directory: deps.resolveZbotDataDirectory,
-        getBot: async (id) => findBot(await repo.readConfig(), id) ?? undefined,
-        getState: () => repo.readState(),
-        parse: (provider, payload) => providers[provider]?.parseCallback(payload) ?? [],
-      }, (provider, payload, target) => processProviderCallback(provider, payload, target))
-    : undefined;
   let shutdownPromise: Promise<void> | null = null;
 
   function onDeliveryResult(bot: BotConfig, deliveryError: string | undefined): void {
@@ -1521,8 +1508,7 @@ export function createBotsService(
     };
     const key = taskStreamKey(context, actor);
     await watchTaskStream(bot, actor, context, bot);
-    // OpenZWork(OZ-F015)：授权尚未就绪会跳过订阅，只有已安装的订阅才能挡住下一次恢复。
-    if (streamSubscriptions.has(key)) privateWatches.set(botId, { signature, key });
+    privateWatches.set(botId, { signature, key });
   }
 
   function weixinContextKey(bot: BotConfig, userId: string): string {
@@ -3775,7 +3761,6 @@ export function createBotsService(
   async function processProviderCallback(
     provider: BotProvider,
     payload: unknown,
-    target?: ZbotPrivateTarget,
   ): Promise<BotProviderCallbackResult> {
     const adapter = providers[provider];
     if (!adapter) {
@@ -3958,7 +3943,6 @@ export function createBotsService(
           );
         }
       }
-      if (target) Object.assign(inboundMessage, { [zbotTarget]: target });
       if (!markInboundDelivery(inboundMessage)) {
         botsLogger.debug(
           undefined,
@@ -5003,10 +4987,6 @@ export function createBotsService(
     watchStarts.set(key, pending);
     try {
       await pending;
-      if (zbotRelay && isZbotWorkspace(context.workspacePath) && streamSubscriptions.has(key)) {
-        const root = await deps.resolveZbotDataDirectory?.(context.workspacePath);
-        if (root) await zbotRelay.listen(root);
-      }
     } finally {
       if (watchStarts.get(key) === pending) watchStarts.delete(key);
     }
@@ -5021,11 +5001,6 @@ export function createBotsService(
   ): Promise<void> {
     if (!context.activeTaskId) {
       return;
-    }
-    // OpenZWork(OZ-F015)：每个新订阅（包括恢复与换绑）都须属于桌面确认的接收人。
-    const privateAssistant = isZbotWorkspace(context.workspacePath);
-    if (privateAssistant) {
-      if (await checkZbotPrivateMirror(context, bot, actor, deps.resolveZbotDataDirectory) !== "allowed") return;
     }
     for (const [inputId, input] of Object.entries(context.group?.inputs ?? {})) {
       if (
@@ -5069,12 +5044,6 @@ export function createBotsService(
     let privateDeliveryFailed = false;
     let privateCardDeliveryUnknown = false;
     const isPrivateAuthorized = async (): Promise<boolean> => {
-      // OpenZWork(OZ-F015)：排队发送时重新核对收件人和应用，旧订阅不能沿用已经失效的凭据。
-      if (privateAssistant) {
-        const current = findBot(await repo.readConfig(), bot.id);
-        if (!current || current.credentialRef !== bot.credentialRef ||
-          await checkZbotPrivateMirror(context, current, actor, deps.resolveZbotDataDirectory) !== "allowed") return false;
-      }
       if (!persistentPrivate) {
         if (context.group) return true;
         const currentBot = findBot(await repo.readConfig(), bot.id);
@@ -6328,7 +6297,7 @@ export function createBotsService(
   }
 
   async function withAuthorizedContext(
-    message: BotInboundMessage & { [zbotTarget]?: ZbotPrivateTarget },
+    message: BotInboundMessage,
     requestedCommand: BotAuthorizedCommand,
   ): Promise<
     | {
@@ -6484,9 +6453,6 @@ export function createBotsService(
       }
     }
     const context = groupContext ?? (await readContext(message.actor, bot));
-    // OpenZWork(OZ-F015)：平台材料读取和串行排队期间也可能切换任务，仅接纳原绑定。
-    const target = message[zbotTarget];
-    if (target && (!context || context.activeTaskId !== target.brainId || context.privateBindingId !== target.binding || bot.feishuAppId !== target.appId)) return { ok: false, reply: [] };
     if (!context) {
       return {
         ok: false,
@@ -6525,13 +6491,6 @@ export function createBotsService(
           ),
         ],
       };
-    }
-    // OpenZWork(OZ-F015)：只有选任务时能申请桌面配对，未经核准的绑定不能输入或操作原会话。
-    if (isZbotWorkspace(context.workspacePath) && !["task", "workspace", "help"].includes(requestedCommand)) {
-      const verdict = await checkZbotPrivateMirror(context, bot, message.actor, deps.resolveZbotDataDirectory);
-      if (verdict !== "allowed") {
-        return { ok: false, reply: [createOutbound(message.actor, msg(locale, verdict === "confirm" ? "zbotPrivatePair" : "zbotPrivateUnavailable"))] };
-      }
     }
     const remoteDisconnectedReply = await blockDisconnectedRemoteWorkspace({
       message,
@@ -8005,12 +7964,8 @@ export function createBotsService(
     const originalSelection = await zcodeTaskService.getTaskModelSelection({
       taskId: auth.context.activeTaskId,
     });
-    // OpenZWork(OZ-F015)：私聊和桌面按同一份助理设定选择本次模型；空值沿用会话配置。
-    const requestedSelection = isZbotWorkspace(auth.context.workspacePath)
-      ? (await readZbotChannelModel(deps.resolveZbotDataDirectory, auth.context.workspacePath, auth.context.activeTaskId)) ?? originalSelection
-      : originalSelection;
-    const selectionView = requestedSelection
-      ? await readModelSelectionView(auth.context, requestedSelection)
+    const selectionView = originalSelection
+      ? await readModelSelectionView(auth.context, originalSelection)
       : null;
     const effectiveSelection = selectionView?.effectiveSelection;
     if (!effectiveSelection || selectionView?.selectionIssue) {
@@ -8073,15 +8028,14 @@ export function createBotsService(
     const selection: SelectionPrompt = {
       id: `task-${Date.now()}`,
       title: msg(auth.locale, "taskSelectTitle", {
-        task: activeTask ? `${isZbotWorkspace(auth.context.workspacePath) ? "Zbot" : activeTask.title} (${activeTask.taskId})` : "draft",
+        task: activeTask ? `${activeTask.title} (${activeTask.taskId})` : "draft",
       }),
       currentId: auth.context.activeTaskId ?? undefined,
       action: "task.set",
       options: taskEntries.map((entry) => ({
         id: entry.task.taskId,
-        // OpenZWork(OZ-F015)：确认收件人前仅在选择列表显示助理名。
-        label: isZbotWorkspace(entry.workspacePath) ? "Zbot" : entry.task.title,
-        description: isZbotWorkspace(entry.workspacePath) ? undefined : taskStatus(entry.task),
+        label: entry.task.title,
+        description: taskStatus(entry.task),
       })),
     };
     if (taskEntries.length > 0) {
@@ -9613,13 +9567,6 @@ export function createBotsService(
             );
             if (!taskEntry) return [createOutbound(message.actor, msg(auth.locale, "taskMissing"))];
             const { task } = taskEntry;
-            // OpenZWork(OZ-F015)：先核对实际任务目录，获准后才写入绑定并建立订阅。
-            if (isZbotWorkspace(taskEntry.workspacePath) || isZbotWorkspace(auth.context.workspacePath)) {
-              const verdict = taskEntry.workspacePath === auth.context.workspacePath
-                ? await checkZbotPrivateMirror({ ...auth.context, activeTaskId: task.taskId }, auth.bot, message.actor, deps.resolveZbotDataDirectory, true)
-                : "unavailable";
-              if (verdict !== "allowed") return [createOutbound(message.actor, msg(auth.locale, verdict === "confirm" ? "zbotPrivatePair" : "zbotPrivateUnavailable"))];
-            }
             const blockReason =
               auth.context.activeTaskId !== task.taskId
                 ? await getContextTaskBlockReason(auth.context)
@@ -10015,7 +9962,6 @@ export function createBotsService(
       // 只执行一次，并在返回前等三类 Provider runtime 的请求、WebSocket 和跨进程锁全部收口。
       shutdownPromise = Promise.allSettled([
         cancelUploads,
-        zbotRelay?.close(),
         telegramRuntime.dispose(),
         weixinRuntime.dispose(),
         feishuRuntime.dispose(),
@@ -10025,7 +9971,7 @@ export function createBotsService(
   };
   if (runStartupBackgroundTasks) {
     // 远端连接没有 Bot 专属事件源；只检查已存在的连接，不建立额外连接或重放历史。
-    const recoverPrivateSubscriptions = () => {
+    privateRecoveryTimer = setInterval(() => {
       if (shutdownPromise || privateRecoveryPending) return;
       privateRecoveryPending = true;
       void repo
@@ -10038,9 +9984,7 @@ export function createBotsService(
         .finally(() => {
           privateRecoveryPending = false;
         });
-    };
-    deps.onZbotRecoveryReady?.(recoverPrivateSubscriptions);
-    privateRecoveryTimer = setInterval(recoverPrivateSubscriptions, 10_000);
+    }, 10_000);
     privateRecoveryTimer.unref();
     void telegramRuntime.refresh();
     void weixinRuntime.refresh();
