@@ -105,3 +105,30 @@ it("明确的权限与入参前置拒绝关闭委托，传输错误保持未知"
   );
   expect(readDispatch(createRejected, "sess_brain")?.status).toBe("rejected");
 });
+
+it("E2E 范围计算同时兼容单份与多份 spec 声明", async () => {
+  const { resolveZbotE2ePaths } = await import("../scripts/e2e-scope.mjs");
+  const modules = [{ id: "zbot-plugin", roots: ["apps/zcode-cli/packages/zbot-plugin/src"] }];
+  const base = {
+    modules: ["zbot-plugin"],
+    paths: ["packages/services/src/extensions/zbot-*-openzwork.ts"],
+    hooks: ["packages/desktop/src/host/index.ts"],
+    tests: ["apps/zcode-cli/packages/zbot-plugin/tests/operations.test.ts"],
+  };
+  expect(resolveZbotE2ePaths({ ...base, spec: "docs/specs/zbot-openzwork.md" }, modules)).toContain(
+    "docs/specs/zbot-openzwork.md",
+  );
+  const multi = resolveZbotE2ePaths(
+    { ...base, spec: ["docs/specs/zbot-openzwork.md", "docs/specs/zbot-extra-openzwork.md"] },
+    modules,
+  );
+  expect(multi).toEqual(
+    expect.arrayContaining([
+      "apps/zcode-cli/packages/zbot-plugin/src",
+      "docs/specs/zbot-openzwork.md",
+      "docs/specs/zbot-extra-openzwork.md",
+      ".github/workflows/ci.yml",
+    ]),
+  );
+  expect(resolveZbotE2ePaths({ ...base, spec: undefined }, modules)).not.toContain(undefined);
+});

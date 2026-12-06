@@ -27,4 +27,4 @@ export function sessionControlForRuntime(
 export type SessionControlBinding =
   | { kind: "cli"; control: CliSessionControl; context(): CliTrustedContext }
   // 模型工具只构造会话类调用方（有根会话）；客户端类调用方只由 App Host 构造。
-  | { kind: "app"; control: AppSessionControl; authorizeDispatch?(tool: string, input: unknown, callId: string, turnId?: string, signal?: AbortSignal): Promise<string | null>; context(): AppSessionTrustedContext };
+  | { kind: "app"; control: AppSessionControl; authorizeDispatch?(tool: string, input: unknown, callId: string, turnId?: string, signal?: AbortSignal): Promise<string | null>; context(): AppSessionTrustedContext }; // OpenZWork(OZ-F015)：携带原生派工授权预检能力。

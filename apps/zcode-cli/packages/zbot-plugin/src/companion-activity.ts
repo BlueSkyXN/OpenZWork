@@ -6,6 +6,7 @@ import { inputDigest } from "./requests.js";
 
 type Activity = Awaited<ReturnType<ExtensionContext["sessions"]["zbotCompanionActivity"]>>;
 type Run = Activity["runs"][number] & { delivery?: ReportEvent["delivery"] };
+export const COMPANION_RUN_ID_LIMIT = 200;
 
 export function followCompanions(ctx: ExtensionContext, state: AssistantState, ports: {
   changed(): void; save(indexChanged?: boolean): Promise<void>; automatic(): boolean; report(): void; locale(): string; error(e: unknown): void;
@@ -53,11 +54,36 @@ export function followCompanions(ctx: ExtensionContext, state: AssistantState, p
       const waiting = value.bots.filter((b) => b.waiting && !state.items.some((i) => !isClosed(i.status) && i.operation?.sessionId === b.session));
       const arrivals = waiting.filter((b) => !state.companionWaiting?.includes(b.session));
       const ids = waiting.map((b) => b.session);
-      if (completed.length || initialize || JSON.stringify(ids) !== JSON.stringify(state.companionWaiting ?? [])) {
-        if (completed.length) {
-          for (const r of completed.toReversed()) seen.add(r.id);
-          state.companionRunIds = [...seen];
-          receiptsChanged = true;
+      const waitingChanged = JSON.stringify(ids) !== JSON.stringify(state.companionWaiting ?? []);
+      const needsCompact = seen.size > COMPANION_RUN_ID_LIMIT && runs.length > 0;
+      if (completed.length || needsCompact || initialize || waitingChanged) {
+        if (completed.length || needsCompact) {
+          for (const r of completed.toReversed()) {
+            seen.delete(r.id);
+            seen.add(r.id);
+          }
+          let evicted = false;
+          if (seen.size > COMPANION_RUN_ID_LIMIT && runs.length > 0) {
+            const activePageIds = new Set(runs.map((r) => r.id));
+            for (const id of seen) {
+              if (seen.size <= COMPANION_RUN_ID_LIMIT) break;
+              if (!activePageIds.has(id)) {
+                seen.delete(id);
+                evicted = true;
+              }
+            }
+          }
+          if (evicted && runs.length > 0) {
+            // 仅淘汰已离开当前可见页的旧身份，并将历史下界单调推进到本页最早记录，防止删记录后旧运行重报。
+            const tail = runs.reduce((a, b) => (newer(a, b) ? b : a));
+            if (!state.companionHistoryFloor || newer(tail, state.companionHistoryFloor)) {
+              state.companionHistoryFloor = { at: tail.at, id: tail.id };
+            }
+          }
+          if (completed.length || evicted) {
+            state.companionRunIds = [...seen];
+            receiptsChanged = true;
+          }
         }
         state.companionWaiting = ids;
         if (ports.automatic()) {
@@ -68,7 +94,9 @@ export function followCompanions(ctx: ExtensionContext, state: AssistantState, p
         }
         for (const item of arrivals) notices.set("waiting/" + item.session, { title: item.name, waiting: true });
         for (const run of completed) notices.set("run/" + run.id, { title: run.name, waiting: false });
-        checkpointPending = true;
+        if (completed.length || receiptsChanged || initialize || waitingChanged) {
+          checkpointPending = true;
+        }
       }
       if (!checkpointPending) continue;
       await ports.save(receiptsChanged || initialize);

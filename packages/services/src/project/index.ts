@@ -193,7 +193,7 @@ export function createProjectService(options: {
       });
       return { ...tree, projects: await projectPrimaryRootStatuses(tree.projects) };
     },
-    async saveProject(input, soleTask) {
+    async saveProject(input, soleTask) { // OpenZWork(OZ-F015)：透传独立小 bot 专属容器守护条件。
       input = saveProjectSchema.parse(input);
       if (input.reuseExistingRoot && options.ownerHostId && options.ownerHostId !== "local")
         throw new Error("project.invalid-directory-open");

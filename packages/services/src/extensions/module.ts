@@ -9,7 +9,7 @@ export const extensionsServiceModule = {
     "shared",
     "rpc",
     "extension-host-protocol",
-    "credential-security",
+    "credential-security", // OpenZWork(OZ-F015)：Zbot 凭据封装、小 bot 数据目录与定时仓储依赖。
     "data-directory",
     "session",
     "mcp-apps-protocol",
