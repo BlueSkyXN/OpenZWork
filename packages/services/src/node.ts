@@ -1176,6 +1176,8 @@ export function createLocalServices(options: {
               totalTokensReminderEnabled: settings.totalTokensReminderEnabled === true,
               agentAlwaysBackgroundEnabled: settings.agentAlwaysBackgroundEnabled !== false,
               memoryEnabled: settings.memoryEnabled === true,
+              // OpenZWork(OZ-F016)：后台记忆与上下文压缩的全局模型，未设置时为 null（用会话模型）。
+              ...(scope === "runtime-materialization" ? { auxiliaryModels: { memory: settings.memoryModelSelection ?? null, compaction: settings.compactionModelSelection ?? null } } : {}),
               ...(scope === "runtime-materialization" && settings.systemPromptSettings
                 ? { systemPromptSettings: settings.systemPromptSettings }
                 : {}),

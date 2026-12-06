@@ -149,6 +149,7 @@ async function executeProjectMemoryDream(
         registry: runtime.registry,
         renderRequest: (entries) => renderProjectMemoryAgentRequest(context, entries),
         model: context.model,
+        ...(context.reasoningLevel ? { reasoningLevel: context.reasoningLevel } : {}), // OpenZWork(OZ-F016)
         rootDir: context.memoryRoot,
         workingDirectory: context.workingDirectory,
         workspaceRoot: context.workspaceRoot,

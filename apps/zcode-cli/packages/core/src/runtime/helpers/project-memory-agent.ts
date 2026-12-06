@@ -1,3 +1,4 @@
+import { configuredAuxiliaryModel } from "./auxiliary-models-openzwork.js"; // OpenZWork(OZ-F016)
 import type {
   ExecutableToolCall,
   ExecutionShellSelection,
@@ -32,6 +33,8 @@ export interface ProjectMemoryAgentContext {
   providerEntries: readonly RuntimeMessageEntry[];
   midConversationSystem: AgentRuntimeInternal["config"]["midConversationSystem"];
   model: Model;
+  /** OpenZWork(OZ-F016)：用户为后台记忆选定的思考强度。 */
+  reasoningLevel?: string;
   operation: ModelApiOperation;
   readFileState: ReadFileStateMap;
   tools: readonly ModelToolContract[];
@@ -50,7 +53,10 @@ export function captureProjectMemoryAgentContext(
     traceContext: TraceContext;
   },
 ): ProjectMemoryAgentContext {
+  // OpenZWork(OZ-F016)：Host 指定了记忆模型时优先使用；否则沿用本轮或会话模型。
+  const configured = configuredAuxiliaryModel(runtime, "memory");
   const baseModel =
+    configured?.model ??
     input.model ??
     createRuntimeModel(runtime, {
       selection: runtime.getSessionModelSelection(),
@@ -80,6 +86,7 @@ export function captureProjectMemoryAgentContext(
     providerEntries: [...runtime.messageHistory.borrowReadOnlyRuntimeEntries()],
     midConversationSystem: runtime.config.midConversationSystem,
     model,
+    ...(configured?.reasoningLevel ? { reasoningLevel: configured.reasoningLevel } : {}),
     operation: input.operation,
     readFileState: new Map(runtime.readFileState),
     // Memory 的既有执行策略不允许 ToolSearch；历史引用只在此请求投影中降级。

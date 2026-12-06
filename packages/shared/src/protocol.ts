@@ -3,6 +3,7 @@ import type { RemoteResourcePackageSelection } from "./remoteResourcePackages.js
 import type { ZCodeProvider } from "./zcode-task-types-core.js";
 import type { WorkspacePurpose } from "./workspacePurpose.js";
 import type { DynamicWorkflowMode } from "./dynamic-workflow-feature.js";
+import type { ModelSelection } from "./model-selection.js"; // OpenZWork(OZ-F016)
 import type { EmbeddedBrowserViewportPreference } from "./browser-use/command-metadata.js";
 import type { AppToolSearchMode } from "./app-runtime-preferences.js";
 
@@ -361,6 +362,10 @@ export interface AppSettings {
   agentAlwaysBackgroundEnabled?: boolean;
   /** 新建或冷恢复 Session 是否启用 Memory；默认关闭。 */
   memoryEnabled?: boolean;
+  /** OpenZWork(OZ-F016)：后台记忆提取、召回与整理的模型；未设置时用会话模型。新建或冷恢复时读取。 */
+  memoryModelSelection?: ModelSelection | null;
+  /** OpenZWork(OZ-F016)：上下文压缩总结的模型；未设置时用会话模型。新建或冷恢复时读取。 */
+  compactionModelSelection?: ModelSelection | null;
   /** Agent 回复语言（自由文本，未设置时跟随对话语言）；只由 Main 写入，见 docs/i18n/agent-reply-language.md。 */
   replyLanguage?: string;
   onboardingOccupation?:
