@@ -2189,6 +2189,25 @@ modules:
       adapters: .
     owner: bots
 
+  # zbot-native：OpenZWork(OZ-F015) Host 内的 Zbot 状态所有者
+  - id: zbot-native
+    roots:
+      - packages/services/src/zbot-openzwork
+    managed: true
+    requires:
+      - app-control
+      - project
+      - rpc
+      - services
+      - session-control
+      - sqlite-migrations
+    publicEntrypoints:
+      - packages/services/src/zbot-openzwork/index.ts
+      - packages/services/src/zbot-openzwork/contract.ts
+    layers:
+      adapters: .
+    owner: conversation
+
 global:
   # 临时时间戳（2026-09-10）：unmanaged-new-file 只约束此日期之后首次入库的文件。
   # 基于领先 staging 很多的分支开工时，merge-base 之前的"新增"文件不应被追溯。

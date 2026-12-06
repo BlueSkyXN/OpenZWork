@@ -1,0 +1,100 @@
+import type { Event } from "@zcode/rpc";
+import { createServiceDescriptor } from "#src/descriptors.js";
+
+/** 随包 Zbot 插件：只作启用开关与岗位模板的载体。全仓只在这里写这个 ID。 */
+export const ZBOT_PLUGIN_ID = "zbot@zcode-plugins-official";
+
+/** 本机 Host 上的一条会话。身份键沿用 `workspaceIdentity?.trim() || workspacePath`。 */
+export interface ZbotSessionRef {
+  sourceServerId: string;
+  workspacePath: string;
+  workspaceIdentity?: string;
+  sessionId: string;
+}
+
+/**
+ * 委托的状态只来自目标命令的执行事实：
+ * pending 是已接纳或接纳未知、尚未观察到执行；其余与 session-control 的操作状态一致。
+ */
+export type ZbotDelegationStatus =
+  | "pending"
+  | "running"
+  | "needs_attention"
+  | "completed"
+  | "failed"
+  | "interrupted";
+
+export const ZBOT_OPEN_STATUSES: readonly ZbotDelegationStatus[] = [
+  "pending",
+  "running",
+  "needs_attention",
+];
+
+export interface ZbotAttention {
+  kind: "approval" | "question";
+  message?: string;
+}
+
+export interface ZbotDelegation {
+  id: string;
+  assistantId: string;
+  target: ZbotSessionRef;
+  title: string;
+  commandId: string;
+  kind: "create" | "send";
+  status: ZbotDelegationStatus;
+  attention?: ZbotAttention;
+  /** 返工时引用的原委托。 */
+  revisionOf?: string;
+  createdAt: number;
+  settledAt?: number;
+  /** 完成时该会话最新答复的预览，长度有上限。 */
+  preview?: string;
+}
+
+/** 待本人处理：委托目标的审批或提问，以及其他需要处理的本机会话。 */
+export interface ZbotAttentionItem {
+  session: ZbotSessionRef;
+  title: string;
+  delegationId?: string;
+  attention?: ZbotAttention;
+}
+
+export interface ZbotCore {
+  workspacePath: string;
+  projectId: string;
+  session?: ZbotSessionRef;
+}
+
+export interface ZbotOverview {
+  enabled: boolean;
+  /** 未启用时为 null。 */
+  core: ZbotCore | null;
+  /** 未结束的委托在前，其后是最近结束的委托。 */
+  delegations: ZbotDelegation[];
+  attention: ZbotAttentionItem[];
+}
+
+export interface ZbotRevisionInput {
+  delegationId: string;
+  text: string;
+  requestId: string;
+}
+
+export interface ZbotRevisionResult {
+  admission: "accepted" | "rejected" | "unknown";
+  delegationId?: string;
+  reason?: string;
+}
+
+export interface IZbotService {
+  getOverview(): Promise<ZbotOverview>;
+  /** 启用时确保核心助理的专属工作区与项目存在；已有核心会话时一并返回，供标准会话界面打开。 */
+  openCore(): Promise<ZbotCore>;
+  /** 引用某次交付要求返工：向原会话提交，记为新的委托。 */
+  requestRevision(input: ZbotRevisionInput): Promise<ZbotRevisionResult>;
+  /** 委托、待处理事项或启用状态变化。 */
+  readonly onDidChange: Event<void>;
+}
+
+export const IZbotService = createServiceDescriptor<IZbotService>("zbot");
