@@ -9,7 +9,12 @@ import {
   type WorkStatus,
 } from "./contract.js";
 import { inputDigest } from "./requests.js";
-import { inspectReport, needsReportDecision } from "./report-recovery.js";
+import {
+  inspectReport,
+  isAdmissionRejection,
+  needsReportDecision,
+  reportCommandId,
+} from "./report-recovery.js";
 import { readDelivery } from "./delivery.js";
 import {
   isClosed,
@@ -183,7 +188,37 @@ export class OperationTracker {
     return { accepted: true };
   }
   isReportCommand(id?: string): boolean {
-    return id !== undefined && this.reportCommands.has(id);
+    return (
+      id !== undefined &&
+      (this.reportCommands.has(id) ||
+        this.state.reports.some(
+          (report) => reportCommandId(this.ctx.extension?.id, report.requestId) === id,
+        ))
+    );
+  }
+  private rememberReportCommand(command: string): boolean {
+    if (this.reportCommands.has(command)) return false;
+    this.reportCommands.add(command);
+    this.state.autoCommands.push(command);
+    return true;
+  }
+  confirmReports(rows: readonly SessionRow[]): boolean {
+    if (!this.state.reports.length) return false;
+    const started = new Set<string>();
+    for (const row of rows) {
+      if (row.kind === "turnHeader" && row.sourceCommandId) started.add(row.sourceCommandId);
+    }
+    if (!started.size) return false;
+    let changed = false;
+    for (let i = this.state.reports.length - 1; i >= 0; i--) {
+      const batch = this.state.reports[i]!;
+      const commandId = reportCommandId(this.ctx.extension?.id, batch.requestId);
+      if (!started.has(commandId)) continue;
+      this.rememberReportCommand(commandId);
+      this.state.reports.splice(i, 1);
+      changed = true;
+    }
+    return changed;
   }
   private indexRecent(item: WorkItem) {
     const id = sortRow(item);
@@ -230,7 +265,7 @@ export class OperationTracker {
     return !this.closed && this.ports.enabled();
   }
   ingest(rows: readonly SessionRow[], brain: string, automaticTurns: ReadonlySet<string>): boolean {
-    let changed = false;
+    let changed = this.confirmReports(rows);
     for (const row of rows) {
       if (automaticTurns.has(row.turnId)) continue;
       const parsed = readDispatch(row, brain);
@@ -556,7 +591,7 @@ export class OperationTracker {
       this.scheduleReport();
     }
   }
-  private async submitReport(report: ReportBatch) {
+  private async submitReport(report: ReportBatch, allowRestartRetry = true) {
     if (!this.active() || !this.ports.autoReport() || report.brainId !== this.state.brainId) return;
     const firstAttempt = report.attempt === "not-sent";
     const previouslyRejected =
@@ -612,6 +647,28 @@ export class OperationTracker {
         report.requestId = randomUUID();
         report.rejected = true;
         await this.ports.save();
+        this.ports.changed();
+        return;
+      }
+      // 修复原因：汇报在忙碌会话排队（turn_steer_queued）期间若退出应用，CLI 冷启动恢复会将该排队输入标为
+      // fault.command.inputDiscardedOnRestart（未进对话记录）；此时更换请求 ID 补发，避免静默丢失或无限重试旧 ID。
+      if (isAdmissionRejection(result.reason)) {
+        this.prepareReportRetry(report);
+        await this.ports.save();
+        this.ports.changed();
+        if (allowRestartRetry && result.reason === "fault.command.inputDiscardedOnRestart") {
+          await this.submitReport(report, false);
+        }
+        return;
+      }
+      this.ports.changed();
+      return;
+    }
+    // 仅排入内存等待队列（delivery === "queued"）时尚未产生回合记录，若随即退出应用会被冷恢复丢弃；
+    // 先登记自动回合命令并保留批次，待对应 turnHeader 落盘后再结案。
+    if (result.delivery === "queued") {
+      if (this.rememberReportCommand(result.operation.commandId)) {
+        await this.ports.save(true);
       }
       this.ports.changed();
       return;
@@ -656,6 +713,11 @@ export class OperationTracker {
         await this.finishReport(report, receipt.commandId);
         return;
       }
+      if (receipt?.admission === "queued") {
+        if (this.rememberReportCommand(receipt.commandId)) await this.ports.save(true);
+        this.ports.changed();
+        return;
+      }
       if (receipt?.admission === "rejected") {
         this.prepareReportRetry(report);
         await this.ports.save();
@@ -669,11 +731,9 @@ export class OperationTracker {
     this.ports.changed();
   }
   private async finishReport(report: ReportBatch, command: string) {
-    if (!this.reportCommands.has(command)) {
-      this.reportCommands.add(command);
-      this.state.autoCommands.push(command);
-    }
-    this.state.reports.splice(this.state.reports.indexOf(report), 1);
+    this.rememberReportCommand(command);
+    const index = this.state.reports.indexOf(report);
+    if (index >= 0) this.state.reports.splice(index, 1);
     await this.ports.save(true);
     this.ports.changed();
   }

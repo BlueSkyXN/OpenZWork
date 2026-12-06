@@ -296,7 +296,7 @@ it("新建会话在许可失效或项目已删时进入明确拒绝且不产生�
   expect(prepareCreation).not.toHaveBeenCalled();
   expect(send).not.toHaveBeenCalled();
 
-  // 2. prepareCreation 期间项目刚被删除：返回 forbidden 错误，不退化为 unavailable/unknown。
+  // 2. prepareCreation 期间项目刚被删除或主目录缺失：分别返回 forbidden / invalid_input，不退化为 unavailable/unknown。
   projectDeleted = true;
   expect(await sendRequest("call-project-deleted")).toEqual({
     ok: false,
@@ -304,6 +304,13 @@ it("新建会话在许可失效或项目已删时进入明确拒绝且不产生�
   });
   expect(send).not.toHaveBeenCalled();
   projectDeleted = false;
+
+  prepareCreation.mockRejectedValueOnce(new Error("project.primaryRootMissing"));
+  expect(await sendRequest("call-primary-missing")).toEqual({
+    ok: false,
+    error: { code: "invalid_input", message: "Project primary directory is unavailable" },
+  });
+  expect(send).not.toHaveBeenCalled();
 
   // 3. 创建前验权通过，但发命令前一刻许可被撤回：仍在 command 入口拦截并返回结构化 rejected。
   let checks = 0;

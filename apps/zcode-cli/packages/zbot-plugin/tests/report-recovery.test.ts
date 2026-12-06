@@ -182,4 +182,58 @@ describe("断线后汇报的原模型失效", () => {
     f.disable();
     expect(f.state.reports).toHaveLength(0);
   });
+  it("汇报排入等待队列期间保留待核对批次，落入回合记录结案或重启丢弃后更换身份补发", async () => {
+    const f = fixture("queued");
+    f.state.reports[0]!.model = "p/current";
+    f.state.reports[0]!.attempt = "not-sent";
+    f.send.mockResolvedValueOnce({
+      admission: "accepted",
+      delivery: "queued",
+      operation: { session, sessionId: session.sessionId, commandId },
+    });
+    await f.tracker.flushReport();
+    // 排队期间不提前删批次，但已登记为自动汇报命令。
+    expect(f.state.reports).toHaveLength(1);
+    expect(f.tracker.isReportCommand(commandId)).toBe(true);
+
+    // 情况 A：正常未退出，对应 turnHeader 进入对话记录后立即结案。
+    expect(
+      f.tracker.ingest(
+        [{ rowId: 10, turnId: "turn-report", kind: "turnHeader", state: "running", sourceCommandId: commandId } as never],
+        session.sessionId,
+        new Set(["turn-report"]),
+      ),
+    ).toBe(true);
+    expect(f.state.reports).toHaveLength(0);
+
+    // 情况 B：排队期间退出进程，冷启动恢复后原排队输入被标为 fault.command.inputDiscardedOnRestart，立即换新请求身份补发一次。
+    f.state.reports.push({
+      version: 2,
+      attempt: "unconfirmed",
+      model: "p/current",
+      requestId: original,
+      brainId: session.sessionId,
+      events: [
+        { key: "work-2", sessionId: "sess_work", commandId: "work-2", status: "completed", sequence: 1 },
+      ],
+    });
+    f.send
+      .mockResolvedValueOnce({
+        admission: "rejected",
+        delivery: "none",
+        reason: "fault.command.inputDiscardedOnRestart",
+        operation: { session, sessionId: session.sessionId, commandId },
+      })
+      .mockResolvedValueOnce({
+        admission: "accepted",
+        delivery: "start_now",
+        operation: { session, sessionId: session.sessionId, commandId: "cmd-resent" },
+      });
+    await f.tracker.flushReport();
+    expect(f.send).toHaveBeenCalledTimes(3);
+    expect(f.send.mock.calls[1]?.[0].requestId).toBe(original);
+    expect(f.send.mock.calls[2]?.[0].requestId).not.toBe(original);
+    expect(f.state.reports).toHaveLength(0);
+    expect(f.state.autoCommands).toContain("cmd-resent");
+  });
 });

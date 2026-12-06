@@ -477,7 +477,7 @@ export async function executeTurnCommand(
         const userPromptHookResult = {...originalHooks};
         const botScope=await this.config.resolveZbotScope?.(); // OpenZWork(OZ-F015)：资料与限制归当前会话，在每轮使用最新归属。
         if(botScope?.kind==="companion") this.config.additionalDirectories=botScope.bindings.map(b=>b.path);
-        if(!this.config.parentSessionId && (!this.config.taskType || this.config.taskType==="interactive" || this.config.taskType==="fork" || this.config.taskType==="workflow_parent") && !options?.skipUserPromptSubmitHooks && botScope?.instruction) userPromptHookResult.additionalContexts = [...userPromptHookResult.additionalContexts,botScope.instruction];
+        if((this.config.taskType==="fork" || (!this.config.parentSessionId && (!this.config.taskType || this.config.taskType==="interactive" || this.config.taskType==="workflow_parent"))) && !options?.skipUserPromptSubmitHooks && botScope?.instruction) userPromptHookResult.additionalContexts = [...userPromptHookResult.additionalContexts,botScope.instruction];
         if(botScope?.kind==="companion" && !botScope.active){userPromptHookResult.preventContinuation=true;userPromptHookResult.stopReason=zbotInactiveMessage(botScope.inactiveReason);}
         completeTurnPhase("user_prompt_hooks", phaseStartedAt);
         if (userPromptHookResult.preventContinuation) {

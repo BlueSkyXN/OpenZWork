@@ -291,7 +291,7 @@ function createEntry(kind: "cli" | "app", definition: Definition): ToolEntry {
             throw createCoreError(CoreErrorType.InvalidInput, error.message, { recoverable: true });
           if (error instanceof schemas.SessionControlError && error.code === "forbidden")
             throw createCoreError(CoreErrorType.PermissionDenied, error.message, { recoverable: true });
-          if (error instanceof schemas.SessionControlError && error.code === "invalid_input")
+          if (error instanceof schemas.SessionControlError && (error.code === "invalid_input" || error.code === "conflict"))
             throw createCoreError(CoreErrorType.InvalidInput, error.message, { recoverable: true });
         }
         throw error;

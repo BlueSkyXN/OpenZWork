@@ -1,4 +1,4 @@
-import { lstat, readlink, realpath } from "node:fs/promises";
+import { lstat, readdir, readlink, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
@@ -41,6 +41,72 @@ const opaqueWriters = new Set([
 function inside(root: string, path: string) {
   const diff = relative(root, path);
   return !isAbsolute(diff) && diff !== ".." && !diff.startsWith(".." + sep);
+}
+
+function toggleLetterCase(name: string): string | null {
+  for (let i = name.length - 1; i >= 0; i--) {
+    const ch = name[i]!;
+    const lower = ch.toLowerCase();
+    const upper = ch.toUpperCase();
+    if (lower !== upper) {
+      return name.slice(0, i) + (ch === lower ? upper : lower) + name.slice(i + 1);
+    }
+  }
+  return null;
+}
+
+// 修复原因：在 macOS 默认 APFS / Windows NTFS 等大小写不敏感卷上，当目标子目录尚不存在（ENOENT 回退逐级拼接）
+// 或盘符/路径段大小写不同，纯字符串 relative 比较会将 /proj/DOCS/a.md 判为不在只读绑定 /proj/docs 内。
+// 修复依据：仅在大小写折合命中时，对最深现存祖先目录用同目录项或同挂载卷目录名的 (dev, ino) 实测大小写敏感性。
+async function isCaseInsensitiveAt(target: string): Promise<boolean> {
+  let dir: string | null = target;
+  while (dir) {
+    const info = await stat(dir).catch(() => null);
+    if (info) {
+      dir = info.isDirectory() ? dir : dirname(dir);
+      break;
+    }
+    const parent = dirname(dir);
+    dir = parent === dir ? null : parent;
+  }
+  if (!dir) return process.platform === "darwin" || process.platform === "win32";
+  const entries = await readdir(dir).catch(() => [] as string[]);
+  for (const entry of entries) {
+    const toggled = toggleLetterCase(entry);
+    if (!toggled || toggled === entry || entries.includes(toggled)) continue;
+    const [a, b] = await Promise.all([
+      lstat(join(dir, entry)).catch(() => null),
+      lstat(join(dir, toggled)).catch(() => null),
+    ]);
+    if (!a) continue;
+    return Boolean(b && a.dev === b.dev && a.ino === b.ino);
+  }
+  const parent = dirname(dir);
+  const toggledBase = parent !== dir ? toggleLetterCase(basename(dir)) : null;
+  if (toggledBase && toggledBase !== basename(dir)) {
+    const [dirStat, parentStat, toggledStat] = await Promise.all([
+      stat(dir).catch(() => null),
+      stat(parent).catch(() => null),
+      stat(join(parent, toggledBase)).catch(() => null),
+    ]);
+    if (dirStat && parentStat && dirStat.dev === parentStat.dev) {
+      return Boolean(
+        toggledStat && dirStat.dev === toggledStat.dev && dirStat.ino === toggledStat.ino,
+      );
+    }
+  }
+  return process.platform === "darwin" || process.platform === "win32";
+}
+
+async function insideRoot(
+  root: string,
+  target: string,
+  memo: { caseInsensitive?: boolean },
+): Promise<boolean> {
+  if (inside(root, target)) return true;
+  if (!inside(root.toLowerCase(), target.toLowerCase())) return false;
+  memo.caseInsensitive ??= await isCaseInsensitiveAt(target);
+  return memo.caseInsensitive;
 }
 
 async function physical(path: string, links = 0): Promise<string> {
@@ -111,11 +177,21 @@ export async function companionToolAccess(
   if (resolved === undefined) return "normal";
   if (resolved === null) return "deny";
   const target = await physical(resolved);
-  if (readonly.some((b) => inside(b.path, target))) return "deny";
+  const memo: { caseInsensitive?: boolean } = {};
+  for (const binding of readonly) {
+    const root = await physical(binding.path).catch(() => null);
+    if (!root || (await insideRoot(root, target, memo))) return "deny";
+  }
+  const writableRoots = await Promise.all(
+    scope.bindings.filter((b) => b.access === "write").map((b) => physical(b.path).catch(() => null)),
+  );
   const allowed = [
     await physical(workspace),
-    ...scope.bindings.filter((b) => b.access === "write").map((b) => b.path),
+    ...writableRoots.filter((root): root is string => root !== null),
   ];
   if (memory) allowed.push(await physical(memory));
-  return allowed.some((root) => inside(root, target)) ? "normal" : "deny";
+  for (const root of allowed) {
+    if (await insideRoot(root, target, memo)) return "normal";
+  }
+  return "deny";
 }
