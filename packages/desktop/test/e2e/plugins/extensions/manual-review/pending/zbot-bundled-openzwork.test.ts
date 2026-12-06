@@ -59,7 +59,9 @@ async function waitForCreatedCompanion(name: string) {
       const panel = await $("[data-zbot-companions]");
       const status = await panel.$('[role="status"]');
       message = (await status.isExisting()) ? await status.getText() : "";
-      const names = await panel.$$("strong").map((label) => label.getText());
+      const names = await panel
+        .$$("[data-zbot-bot-name]")
+        .map((row) => row.getAttribute("data-zbot-bot-name"));
       return Boolean(message) || names.includes(name);
     },
     { timeout: 30000, timeoutMsg: "等待桌面名册显示 " + name },
@@ -81,22 +83,30 @@ async function verifyCompanionPlanReassignment(
   await openPluginManagementSettings();
   await openInstalledPluginSettingsDetail(pluginId);
   const panel = await $("[data-zbot-companions]");
-  const botRow = await panel.$("strong=" + bot.name).parentElement();
+  const botRow = await panel.$(`[data-zbot-bot-name="${bot.name}"]`);
+  // 名册计划在其管理入口启停，普通运行设置不能再展示一个无法操作的开关。
+  await panel.$(`[data-zbot-plan="${planId}"]`).waitForDisplayed({ timeout: 20000 });
+  expect((await $$(`[data-zbot-plan="${planId}"]`)).length).toBe(1);
   await botRow.$("button=删除").click();
-  await panel.$("button=确认删除").click();
+  // 删除在确认对话框里完成，默认保留本体资料。
+  const removal = await $("[data-zbot-remove-dialog]");
+  await removal.waitForDisplayed({ timeout: 20000 });
+  await removal.$("button=删除").click();
+  await removal.waitForDisplayed({ reverse: true, timeout: 20000 });
 
-  const planRow = await panel.$("strong=资料助手的定时").parentElement();
-  const owner = planRow.$('select[name="to"]');
+  const planRow = await panel.$('[data-zbot-plan-title="资料助手的定时"]');
+  const owner = planRow.$('button[name="zbotPlanOwner"]');
   await owner.waitForDisplayed({ timeout: 20000 });
   expect(await planRow.getText()).toContain("未归属");
   expect(await planRow.getText()).toContain(bot.session);
   expect(await repo.get(planId)).toMatchObject({ enabled: false, targetTaskId: bot.session });
-  await owner.selectByAttribute("value", "core");
+  await owner.click();
+  await $('[role="option"][data-value="core"]').click();
   await planRow.$('button[type="submit"]').click();
 
-  const enabled = planRow.$('input[type="checkbox"]');
+  const enabled = planRow.$('button[role="switch"]');
   await enabled.waitForDisplayed({ timeout: 20000 });
-  expect(await enabled.isSelected()).toBe(false);
+  expect(await enabled.getAttribute("aria-checked")).toBe("false");
   expect(await repo.get(planId)).toMatchObject({ enabled: false, targetTaskId: coreSession });
   await enabled.click();
   await browser.waitUntil(async () => (await repo.get(planId))?.enabled === true);
@@ -419,9 +429,11 @@ describe("Zbot 随包桌面助理", () => {
     if (!delegatedId) throw new Error("缺少首笔派工的目标会话");
     await openPluginManagementSettings();
     await openInstalledPluginSettingsDetail(pluginId);
-    const targetChoice = await $('select[name="zbotDispatchSession"]');
+    const targetChoice = await $('button[name="zbotDispatchSession"]');
     await targetChoice.waitForDisplayed({ timeout: 20000 });
-    await targetChoice.selectByAttribute("value", delegatedId);
+    await targetChoice.waitForEnabled({ timeout: 20000 });
+    await targetChoice.click();
+    await $(`[role="option"][data-value="${delegatedId}"]`).click();
     await $('button[name="saveZbotDispatch"]').click();
     await browser.waitUntil(async () =>
       (await $("[data-zbot-dispatch-status]").getText()).includes("已保存"),
@@ -658,11 +670,11 @@ describe("Zbot 随包桌面助理", () => {
     }, projectRoot);
     await openPluginManagementSettings();
     await openInstalledPluginSettingsDetail(pluginId);
-    const experimental = await $('input[name="zbotCompanionsEnabled"]');
+    const experimental = await $("[data-zbot-companions-enabled]");
     await experimental.waitForDisplayed({ timeout: 20000 });
     // 名册尚在加载时，桌面已显示禁用的开关。此时 WebDriver 点击会返回成功，却没有变更。
     await experimental.waitForEnabled({ timeout: 20000 });
-    expect(await experimental.isSelected()).toBe(false);
+    expect(await experimental.getAttribute("aria-checked")).toBe("false");
     await experimental.click();
     const companionName = $('input[name="zbotCompanionName"]');
     await companionName.waitForDisplayed({ timeout: 20000 });
@@ -670,8 +682,8 @@ describe("Zbot 随包桌面助理", () => {
     await $('textarea[name="zbotCompanionRole"]').setValue("整理会议资料。");
     await $('button[name="createZbotCompanion"]').click();
     await waitForCreatedCompanion("资料助手");
-    const projectChoice = await $('select[name="zbotCompanionProject"]');
-    await projectChoice.selectByAttribute("value", projectId);
+    await $('button[name="zbotCompanionProject"]').click();
+    await $(`[role="option"][data-value="${projectId}"]`).click();
     expect(await $("[data-zbot-companions]").getText()).toContain("共用项目记忆");
     await $('input[name="zbotCompanionName"]').setValue("项目搭档");
     await $('textarea[name="zbotCompanionRole"]').setValue("整理本项目的约定。");

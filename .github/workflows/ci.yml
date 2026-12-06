@@ -372,7 +372,7 @@ jobs:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          if ! git diff --quiet "$PR_BASE...$PR_HEAD" -- apps/zcode-cli/packages/zbot-plugin packages/services/src/extensions/zbot-schedule-openzwork.ts packages/desktop/test/e2e/plugins/extensions/manual-review/pending/zbot-bundled-openzwork.test.ts; then
+          if ! git diff --quiet "$PR_BASE...$PR_HEAD" -- apps/zcode-cli/packages/zbot-plugin packages/services/src/extensions/zbot-schedule-openzwork.ts 'packages/ui/src/extension-slots/components/Zbot*-openzwork.tsx' packages/desktop/test/e2e/plugins/extensions/manual-review/pending/zbot-bundled-openzwork.test.ts; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 

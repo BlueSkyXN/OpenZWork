@@ -506,6 +506,8 @@ entries:
       - packages/ui/src/extension-slots/components/ZbotDispatchSettings-openzwork.tsx
       - packages/shared/src/extension-host/zbot-automation-openzwork.ts
       - packages/ui/src/extension-slots/components/ZbotRunSettings-openzwork.tsx
+      - packages/ui/src/extension-slots/components/ZbotSettings-openzwork.tsx
+      - packages/ui/src/extension-slots/components/ZbotSettingsParts-openzwork.tsx
       - apps/zcode-cli/packages/zbot-plugin/templates/**
       - apps/zcode-cli/packages/zbot-plugin/tsconfig.json
       - apps/zcode-cli/packages/adapters/src/plugins/zbot-hooks-openzwork.ts
