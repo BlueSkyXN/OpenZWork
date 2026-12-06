@@ -43,7 +43,7 @@ export interface IProjectService {
     hostId?: string;
   }): Promise<ProjectTree>;
   /** 提交前校验目录存在；root 改动不触碰既有任务 cwd。恢复必须明确给出 ID。 */
-  saveProject(input: SaveProjectInput, soleTask?: ProjectTaskRef): Promise<VirtualProject>;
+  saveProject(input: SaveProjectInput, soleTask?: ProjectTaskRef): Promise<VirtualProject>; // OpenZWork(OZ-F015)：透传独立小 bot 专属容器守护条件。
   /** 幂等软删除容器，保留任务归属与 roots。 */
   deleteProject(id: string, hostId?: string, soleTask?: ProjectTaskRef): Promise<void>;
   /** 撤销软删除：roots、主要目录、置顶与顺序原样，重名加序号；不校验目录存在（主目录状态仍由读取派生）。 */

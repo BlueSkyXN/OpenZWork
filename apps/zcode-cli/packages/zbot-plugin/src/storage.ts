@@ -159,6 +159,15 @@ export async function loadState(root: string): Promise<AssistantState> {
     throw new Error("Invalid Zbot retired session record");
   if (data.companionRunIds !== undefined && (!Array.isArray(data.companionRunIds) || !data.companionRunIds.every(id=>typeof id==="string")))
     throw new Error("Invalid Zbot run receipt index");
+  if (
+    data.companionHistoryFloor !== undefined &&
+    data.companionHistoryFloor !== null &&
+    (!record(data.companionHistoryFloor) ||
+      typeof data.companionHistoryFloor.at !== "number" ||
+      !Number.isFinite(data.companionHistoryFloor.at) ||
+      typeof data.companionHistoryFloor.id !== "string")
+  )
+    delete data.companionHistoryFloor;
   const state = data as unknown as AssistantState;
   if (legacy) {
     migratedIndexes.add(state);
@@ -185,12 +194,13 @@ export async function saveState(
   const rewrite = indexChanged || migratedIndexes.has(state) || state.indexRevision === undefined;
   const revision = rewrite ? (state.indexRevision ?? 0) + 1 : state.indexRevision!;
   // 先固定同一时刻的两份数据。写入备用槽，再原子切换指针，中途退出时旧槽仍完整。
-  const metadata = JSON.stringify({ ...control, companionRunIds: companionRunIds?.slice(-100), version: 3, indexRevision: revision });
+  const boundedRunIds = companionRunIds?.slice(-200);
+  const metadata = JSON.stringify({ ...control, companionRunIds: boundedRunIds?.slice(-100), version: 3, indexRevision: revision });
   if (rewrite)
     await writePrivateText(
       root,
       indexFile(revision),
-      JSON.stringify({ revision, items, autoCommands, companionRunIds }),
+      JSON.stringify({ revision, items, autoCommands, companionRunIds: boundedRunIds }),
     );
   await writePrivateText(root, "state.json", metadata);
   state.indexRevision = revision;

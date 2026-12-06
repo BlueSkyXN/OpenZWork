@@ -17,7 +17,7 @@ export interface CronRunResultPayload {
   taskId?: string;
   sessionId?: string;
   error?: string;
-  failureKind?: "transient" | "permanent" | "skipped";
+  failureKind?: "transient" | "permanent" | "skipped"; // OpenZWork(OZ-F015)：区分 Zbot 停用或超额时的跳过结算。
 }
 
 interface CronSchedulerDeps {

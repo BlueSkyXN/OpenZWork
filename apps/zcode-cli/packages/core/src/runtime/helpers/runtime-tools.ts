@@ -82,7 +82,7 @@ function registerRuntimeBuiltInTools(runtime: AgentRuntimeInternal, deps: AgentR
     includeWorkflow: Boolean(deps.workflowPort),
     sessionControlKind: runtime.sessionControlKind,
     includeAutomation: Boolean(deps.automationPort) && runtime.config.taskType !== "subagent_child",
-      // 话题资源只在 App 托管运行时可读；CLI 不知道会话是否为机器人会话，授权在调用时按可信输入校验。
+    // 话题资源只在 App 托管运行时可读；CLI 不知道会话是否为机器人会话，授权在调用时按可信输入校验。
     includeTopicResource: Boolean(deps.topicResourcePort),
     // 动态工作流灰度门：与已裁剪的灰度域不同，
     // 这里不能用端口在场做判据——十个工具的端口在任何 CLI 里都装配齐全，灰度是 Host 的决定。

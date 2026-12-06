@@ -3,7 +3,7 @@ export {
   IExtensionsService,
   type ExtensionsContributionsMessage,
 } from "#src/extensions/contract.js";
-export { IZbotDesktopService } from "./zbot-desktop-contract-openzwork.js";
+export { IZbotDesktopService } from "./zbot-desktop-contract-openzwork.js"; // OpenZWork(OZ-F015)：暴露桌面 Zbot 原生设置服务契约。
 export { IExtensionGrantsService } from "#src/extensions/grants/contract.js";
 export {
   IExtensionViewsService,

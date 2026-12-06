@@ -25,7 +25,7 @@ export interface PluginProjectSource {
   dataPath?: string;
 }
 
-export function extensionPluginProjectSource(pluginId: string, table: {plugins: readonly {pluginId:string; name:string}[]}, declarations: {plugins: readonly {pluginId:string; dataPath?:string}[]}|null): PluginProjectSource|null {
+export function extensionPluginProjectSource(pluginId: string, table: {plugins: readonly {pluginId:string; name:string}[]}, declarations: {plugins: readonly {pluginId:string; dataPath?:string}[]}|null): PluginProjectSource|null { // OpenZWork(OZ-F015)：复用静态表与扩展声明读取插件数据目录。
   const entry = table.plugins.find((plugin) => plugin.pluginId === pluginId);
   if (!entry) return null;
   const dataPath = declarations?.plugins.find((plugin) => plugin.pluginId === pluginId)?.dataPath;

@@ -26,7 +26,7 @@ export type MainToSchedulerMessage =
       taskId?: string;
       sessionId?: string;
       error?: string;
-      failureKind?: "transient" | "permanent" | "skipped";
+      failureKind?: "transient" | "permanent" | "skipped"; // OpenZWork(OZ-F015)：同步调度协议类型声明。
     }
   | {
       type: "scheduler-dispose";

@@ -37,7 +37,7 @@ import {
   appNavigationResultMessageSchema,
 } from "#src/app-control-navigation/host.js";
 import { materializeBrowserRecordingArtifact } from "./browserRecordingArtifactMaterializer.js";
-import { grantsCover, mainToExtensionWindowMessageSchema } from "@zcode/shared/extension-host";
+import { mainToExtensionWindowMessageSchema } from "@zcode/shared/extension-host";
 import {
   ServiceCollection,
   // OpenZWork(OZ-F014): 本机桌面端口持有自己的配置包预览。
@@ -93,8 +93,8 @@ import {
   // data-sync 域（本机配置推送远端设备）保留；上游同处的闲时任务错误类型属闲时任务净化域，不随入。
   createDeviceSyncStateService,
   createHostProviderProvisioningStatus,
-  createWindowHostExtensions, createNativeZbotDispatch, createZbotCompanionManager, // OpenZWork(OZ-F015)
-  authorizeZbotSchedule, reserveZbotSchedule, ZbotScheduleSkipped, // OpenZWork(OZ-F015)
+  createWindowHostExtensions, createZbotCompanionManager, // OpenZWork(OZ-F015)
+  checkZbotCronDispatch, createWindowZbotHostHolder, reserveZbotSchedule, ZbotScheduleSkipped, // OpenZWork(OZ-F015)
   getPluginUserOptionsReader,
   type AppControlServiceHandle,
   type WindowHostExtensions,
@@ -648,16 +648,7 @@ async function dispatchCronRun(request: CronRunDispatchRequest): Promise<{
 }
 
 async function dispatchPreparedCronRun(request: CronRunDispatchRequest, targetServices: ServiceCollection, companionConfig: boolean): Promise<{taskId: string; sessionId: string}> {
-  const checkZbot = async () => {
-    if (targetServices !== activeServices || !request.targetTaskId) return;
-    const scope=await desktopZbotCompanions?.scope({workspacePath:request.workspacePath,sessionId:request.targetTaskId});
-    const ownership=(await cronAutomationRepo.zbotRoster()).plans().find(p=>p.id===request.automationId);
-    if(ownership && (!ownership.ownerId || ownership.session!==request.targetTaskId))throw new ZbotScheduleSkipped("定时计划未归属或已更换承接者。");
-    return authorizeZbotSchedule(request, {
-      dataPath: join(getZCodeDataRootDir(), "cli", "plugins", "data", "zbot@zcode-plugins-official"),
-      grantFile: join(getAppConfigDir(), "extensions", "grants.json"),
-    }, () => targetServices.get(IPluginManagementService).listPlugins({workspacePath: request.workspacePath, configScope: "user"}), scope?.kind==="companion"?scope:undefined);
-  };
+  const checkZbot = () => checkZbotCronDispatch({ enabled: targetServices === activeServices, request, companions: desktopZbotCompanions, repo: cronAutomationRepo, listPlugins: () => targetServices.get(IPluginManagementService).listPlugins({ workspacePath: request.workspacePath, configScope: "user" }) }); // OpenZWork(OZ-F015)
   const enrolled = await checkZbot(); // OpenZWork(OZ-F015)：撤权时在恢复会话、配置模型前返回跳过。
   const zcodeTaskService = targetServices.getOptional(IZCodeTaskService);
   if (!zcodeTaskService) {
@@ -3574,10 +3565,7 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
         // createLocalServices 交出的会话控制 facade：只交给扩展网关（docs/plugins/extension-host.md §17.2），
         // 不注册进 ServiceCollection，不在任何 RPC 频道上。
         let appControlForExtensions: AppControlServiceHandle | undefined;
-        let hasCurrentZbotGrant = async () => false;
-        let companions:ReturnType<typeof createZbotCompanionManager> | undefined; // OpenZWork(OZ-F015)
-        let zbotDispatch: ReturnType<typeof createNativeZbotDispatch> | undefined; // OpenZWork(OZ-F015)
-        let recoverZbotSubscriptions: (() => void) | undefined;
+        const zbotHost = createWindowZbotHostHolder(); // OpenZWork(OZ-F015)
         const services = await initializeHostApiNetworkTransportOwner({
           transport: hostApiNetworkTransport,
           log: (message, details) => logger.warn(message, details),
@@ -3806,11 +3794,7 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
                 runtimeSurface: "desktop_local_host",
               },
               serviceAuthorityMode: "desktop-local",
-              reserveZbotHandoff:async (binding,target,id)=>companions?.reserveHandoff(binding,target,id), // OpenZWork(OZ-F015)
-              readZbotScope:async target=> companions?.scope(target), // OpenZWork(OZ-F015)
-              nativeDispatchPermit: async (binding, job) => await zbotDispatch?.permit(binding, job) ?? null, // OpenZWork(OZ-F015)
-              hasZbotSessionGrant: () => hasCurrentZbotGrant(), // OpenZWork(OZ-F015)
-              onZbotRecoveryReady: (recover) => { recoverZbotSubscriptions = recover; },
+              ...zbotHost.localServicesOptions, // OpenZWork(OZ-F015)
               zcodeAgentSpawnFallbackCwd: msg.agentSpawnFallbackCwd,
               zcodeBuiltinProviderConfigFilePath: msg.zcodeBuiltinProviderConfigFilePath,
               // OW-P024：本地 Desktop 才可能共享查询载体；自定义命令/未固定绝对 DB 时
@@ -3950,7 +3934,7 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
         // 必须在 base attachment 之前注册，否则这条端口上看不到该频道。
         windowHostExtensions?.dispose();
         windowHostExtensions = createWindowHostExtensions({
-          zbotProjection: async ()=>await companions?.projection(windowHostControllerRuntime.readTaskRows()) ?? {plans:[],activity:{bots:[],runs:[]}}, // OpenZWork(OZ-F015)
+          zbotProjection: () => zbotHost.projection(windowHostControllerRuntime.readTaskRows()), // OpenZWork(OZ-F015)
           pluginManagement: services.get(IPluginManagementService),
           // context 组成与生成速率的数据泵（docs/plugins/extension-host.md §9、§10），也是会话读连接的底座（§17.5）。
           agent: services.get(IZCodeAgentService),
@@ -3976,28 +3960,8 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
         services.register(IExtensionsService, windowHostExtensions.service);
         services.register(IExtensionViewsService, windowHostExtensions.viewsService);
         services.register(IExtensionGrantsService, windowHostExtensions.grantsService);
-        const nativeProjects = services.get(IProjectService);
-        const zbotDataDirectory = async () => windowHostExtensions?.readGrantedZbotDirectory();
-        hasCurrentZbotGrant = async () => !!(await zbotDataDirectory());
-        companions=createZbotCompanionManager({budgetFile:join(getAppConfigDir(),"extensions","zbot-automatic.sqlite"),repo:cronAutomationRepo,projects:nativeProjects,agent:services.get(IZCodeAgentService),tasks:services.get(IZCodeTaskService),models:services.get(IModelSelectionService),
-          cipher:credentialCipherBridge.cipher,cliStorageRoot:join(getZCodeDataRootDir(),"cli"),appControl:()=>appControlForExtensions,
-          granted:hasCurrentZbotGrant,dataDirectory:zbotDataDirectory});
-        desktopZbotCompanions=companions;
-        zbotDispatch = createNativeZbotDispatch({ // OpenZWork(OZ-F015)
-          file:join(getAppConfigDir(), "extensions", "zbot-dispatch.sealed"), cipher:credentialCipherBridge.cipher,
-          readTree:() => nativeProjects.readTree(), sourceServerId:() => appControlForExtensions?.sourceServerId,
-          granted:hasCurrentZbotGrant,
-          dataDirectory:zbotDataDirectory, handoff:companions.handoff,
-          companionSessions:async () => (await cronAutomationRepo.zbotRoster()).sessionIds(),
-        });
-        services.register(IZbotDesktopService,{dispatchSettings:zbotDispatch.settings,companions:companions.manage});
-        // OpenZWork(OZ-F015)：使用本窗口既有的授权事件，窗口退出时授权服务一并解除监听。
-        let zbotGranted = false;
-        windowHostExtensions.grantsService.onDynamicGrants()((snapshot) => {
-          const granted = grantsCover(snapshot.plugins.find(p=>p.pluginId==="zbot@zcode-plugins-official")?.granted ?? [], "sessions.write");
-          if (granted && !zbotGranted) recoverZbotSubscriptions?.();
-          zbotGranted = granted;
-        });
+        desktopZbotCompanions = zbotHost.attach({ repo: cronAutomationRepo, projects: services.get(IProjectService), agent: services.get(IZCodeAgentService), tasks: services.get(IZCodeTaskService), models: services.get(IModelSelectionService), cipher: credentialCipherBridge.cipher, appControl: () => appControlForExtensions, extensions: windowHostExtensions }); // OpenZWork(OZ-F015)
+        services.register(IZbotDesktopService, zbotHost.desktopService()); // OpenZWork(OZ-F015)
         hasDisposedHostResources = false;
         disposeHostResourcesInFlight = null;
         const agentWarmupTargets =

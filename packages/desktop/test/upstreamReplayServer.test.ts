@@ -41,7 +41,7 @@ describe("Upstream replay server", () => {
                 input: {
                   session: "{{appControlResult:toolu_sct04_create.session}}",
                   sessionId: "{{appControlResult:toolu_sct04_create.session.sessionId}}",
-                  listedSessionId: "{{appControlResult:toolu_sct15_zbot_companions.sessions.0.session.sessionId}}",
+                  listedSessionId: "{{appControlResult:toolu_sct15_zbot_companions.sessions.0.session.sessionId}}", // OpenZWork(OZ-F015)：验证列表结果数组下标占位替换。
                   operation: "{{appControlResult:toolu_sct04_create.operation}}",
                   commandId: "{{appControlResult:toolu_sct04_create.operation.commandId}}",
                   atMessage: "{{appControlResult:toolu_sct04_page.messages.firstAssistant.id}}",

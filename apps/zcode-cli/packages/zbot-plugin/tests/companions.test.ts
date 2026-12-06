@@ -324,3 +324,93 @@ it("子代理与动态工作流子任务保留自己的提示，父岗位停用�
     expect(modelCalls).toHaveLength(2);
   } finally { await wfChild.close(); await port.close?.(); await runtime.closeBrowserSession(); }
 });
+
+it("运行回执有界保留二百条并单调推进历史水位，删去近期记录不重报且待补交付可恢复", async () => {
+  const { followCompanions, COMPANION_RUN_ID_LIMIT } = await import("../src/companion-activity.js");
+  const { newState } = await import("../src/contract.js");
+  const { loadState, saveState } = await import("../src/storage.js");
+  const { tmp } = await fixture();
+  const state = newState();
+  const runs: Array<{ id: string; at: number; session: string; name: string; status: "failed" | "completed" }> = [];
+  let canReadDelivery = false;
+  const show = vi.fn(async () => {});
+  const start = (targetState = state) =>
+    followCompanions(
+      {
+        sessions: {
+          zbotCompanionActivity: async () => ({ bots: [], runs: runs.slice(0, 100) }),
+          readSession: async () => ({}),
+          readRows: async () => {
+            if (!canReadDelivery) throw new Error("transcript unavailable");
+            return {
+              hasMore: false,
+              logEpoch: "log",
+              rows: [
+                { rowId: 1, kind: "turnHeader", turnId: "turn-205", state: "completedSuccess", sourceCommandId: "r205" },
+                { rowId: 2, kind: "assistantText", turnId: "turn-205", state: "complete", text: "已补齐交付摘要" },
+              ],
+            };
+          },
+        },
+        notifications: { show },
+      } as never,
+      targetState,
+      {
+        changed() {},
+        save: (indexChanged) => saveState(tmp, targetState, indexChanged),
+        automatic: () => true,
+        report() {},
+        locale: () => "zh",
+        error(e) {
+          throw e;
+        },
+      },
+    );
+  let tracker = start();
+  try {
+    // 累计产生 240 条小 bot 运行（第 205 条为 completed 但初次暂不可读交付，其余为 failed）。
+    for (let i = 1; i <= 240; i++) {
+      runs.unshift({
+        id: "r" + i,
+        at: i * 10,
+        session: "sess_peer",
+        name: "巡检助手",
+        status: i === 205 ? "completed" : "failed",
+      });
+      await tracker.changed();
+    }
+    expect(state.companionRunIds?.length).toBeLessThanOrEqual(COMPANION_RUN_ID_LIMIT);
+    expect(state.companionHistoryFloor).toBeTruthy();
+    expect(state.events.some((e) => e.commandId === "r205")).toBe(false);
+
+    // 交付恢复可读后，仍在可见窗口内的 r205 正常补报一次。
+    canReadDelivery = true;
+    await tracker.changed();
+    expect(state.events.filter((e) => e.commandId === "r205")).toHaveLength(1);
+
+    // 删去最近 180 条运行，使早已从 companionRunIds 淘汰的 r1..r60 重新进入 LIMIT 100 可见页，不重发汇报或通知。
+    const eventsBeforeDelete = state.events.length;
+    const noticesBeforeDelete = show.mock.calls.length;
+    runs.splice(0, 180);
+    await tracker.changed();
+    expect(state.events).toHaveLength(eventsBeforeDelete);
+    expect(show).toHaveBeenCalledTimes(noticesBeforeDelete);
+
+    // 落盘与重开后仍维持 <= 200 条回执与历史水位；损坏的 floor 会被清理而不阻塞加载。
+    tracker.dispose();
+    const reloaded = await loadState(tmp);
+    expect(reloaded.companionRunIds?.length).toBeLessThanOrEqual(COMPANION_RUN_ID_LIMIT);
+    expect(reloaded.companionHistoryFloor).toEqual(state.companionHistoryFloor);
+    tracker = start(reloaded);
+    await tracker.changed();
+    expect(reloaded.events).toHaveLength(eventsBeforeDelete);
+
+    const rawState = JSON.parse(await readFile(join(tmp, "state.json"), "utf8")) as Record<string, unknown>;
+    rawState.companionHistoryFloor = { at: "corrupted", id: 123 };
+    await writeFile(join(tmp, "state.json"), JSON.stringify(rawState));
+    const sanitized = await loadState(tmp);
+    expect(sanitized.companionHistoryFloor).toBeUndefined();
+  } finally {
+    tracker.dispose();
+  }
+});

@@ -34,7 +34,7 @@ export type MainToSchedulerMessage =
       taskId?: string;
       sessionId?: string;
       error?: string;
-      failureKind?: "transient" | "permanent" | "skipped";
+      failureKind?: "transient" | "permanent" | "skipped"; // OpenZWork(OZ-F015)：传递 Zbot 定时跳过分类以推进周期计划。
     }
   | {
       // main 在退出前通知 scheduler 优雅收尾（释放认领、关库）。
