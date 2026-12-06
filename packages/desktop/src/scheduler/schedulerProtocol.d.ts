@@ -26,7 +26,7 @@ export type MainToSchedulerMessage =
       taskId?: string;
       sessionId?: string;
       error?: string;
-      failureKind?: "transient" | "permanent";
+      failureKind?: "transient" | "permanent" | "skipped";
     }
   | {
       type: "scheduler-dispose";

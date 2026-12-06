@@ -94,6 +94,7 @@ import {
   createDeviceSyncStateService,
   createHostProviderProvisioningStatus,
   createWindowHostExtensions,
+  authorizeZbotSchedule, ZbotScheduleSkipped, // OpenZWork(OZ-F015)
   getPluginUserOptionsReader,
   type AppControlServiceHandle,
   type WindowHostExtensions,
@@ -639,6 +640,14 @@ async function dispatchCronRun(request: CronRunDispatchRequest): Promise<{
   sessionId: string;
 }> {
   const targetServices = resolveAutomationTargetServices(request);
+  const checkZbot = async () => {
+    if (targetServices !== activeServices || !request.targetTaskId) return;
+    await authorizeZbotSchedule(request, {
+      dataPath: join(getZCodeDataRootDir(), "cli", "plugins", "data", "zbot@zcode-plugins-official"),
+      grantFile: join(getAppConfigDir(), "extensions", "grants.json"),
+    }, () => targetServices.get(IPluginManagementService).listPlugins({workspacePath: request.workspacePath, configScope: "user"}));
+  };
+  await checkZbot(); // OpenZWork(OZ-F015)：撤权时在恢复会话、配置模型前返回跳过。
   const zcodeTaskService = targetServices.getOptional(IZCodeTaskService);
   if (!zcodeTaskService) {
     throw new Error("ZCode task service is not initialized.");
@@ -728,6 +737,7 @@ async function dispatchCronRun(request: CronRunDispatchRequest): Promise<{
         );
       }
     }
+    await checkZbot(); // 恢复会话期间也可能撤权，提交输入前再核对。
     trackedKey = cronRunSubscriptionKey(task.taskId, promptTraceId);
     trackCronRunOutcome({
       zcodeTaskService,
@@ -753,6 +763,7 @@ async function dispatchCronRun(request: CronRunDispatchRequest): Promise<{
     return { taskId: task.taskId, sessionId: task.taskId };
   } catch (error) {
     if (trackedKey) disposeCronRunSubscription(trackedKey);
+    if (error instanceof ZbotScheduleSkipped) throw error;
     markCronRunOutcome({
       runId: request.runId,
       automationId: request.automationId,
@@ -789,6 +800,10 @@ async function dispatchManualAutomationRun(params: {
       additionalDirectories: params.automation.additionalDirectories,
     });
   } catch (error) {
+    if (error instanceof ZbotScheduleSkipped) {
+      await cronAutomationRepo.skipClaimedZbotRun(params.run.runId, error.message);
+      throw error;
+    }
     logger.warn(
       `direct manual automation dispatch failed automation=${params.automation.automationId} runId=${params.run.runId}:`,
       error,
@@ -2936,7 +2951,7 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
           runId: msg.runId,
           ok: false,
           error: error instanceof Error ? error.message : String(error),
-          failureKind: "transient",
+          failureKind: error instanceof ZbotScheduleSkipped ? "skipped" : "transient", // OpenZWork(OZ-F015)
         });
       }
     })();

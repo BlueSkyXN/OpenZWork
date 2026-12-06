@@ -217,7 +217,7 @@ jobs:
         run: |
           pnpm --filter @openzwork/zbot-plugin build
           pnpm --filter @openzwork/zbot-plugin typecheck
-          pnpm --filter @openzwork/zbot-plugin exec vitest run --config scripts/vitest.config.ts tests/operations.test.ts tests/assistant.test.ts tests/runtime.test.ts tests/report-recovery.test.ts tests/hook.test.ts tests/mirror-route.test.ts tests/mirror-delivery.test.ts tests/local-channel.test.ts tests/workspace-capabilities.test.ts
+          pnpm --filter @openzwork/zbot-plugin exec vitest run --config scripts/vitest.config.ts tests/operations.test.ts tests/assistant.test.ts tests/runtime.test.ts tests/report-recovery.test.ts tests/hook.test.ts tests/mirror-route.test.ts tests/mirror-delivery.test.ts tests/local-channel.test.ts tests/workspace-capabilities.test.ts tests/scheduled-access.test.ts
           pnpm --filter @zcode/core exec vitest run tests/zbot-text-only-openzwork.test.ts
           pnpm --filter @zcode/bootstrap exec vitest run tests/v4-extension-input-source.test.ts
 
@@ -403,6 +403,30 @@ jobs:
           node scripts/verify-e2e-summary.mjs
           --summary packages/desktop/.e2e-artifacts/desktop-e2e-restarts/summary.json
           --require-file tests/ci/desktop-restart-cases.json
+
+      - name: Detect changes to the bundled Zbot
+        if: github.event_name == 'pull_request'
+        id: zbot_scope
+        shell: bash
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if ! git diff --quiet "$PR_BASE...$PR_HEAD" -- apps/zcode-cli/packages/zbot-plugin packages/services/src/extensions/zbot-schedule-openzwork.ts packages/desktop/test/e2e/plugins/extensions/manual-review/pending/zbot-bundled-openzwork.test.ts; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Replay Zbot scheduling and permissions on macOS
+        if: steps.zbot_scope.outputs.changed == 'true'
+        env:
+          ZCODE_E2E_MANUAL_REVIEW: "1"
+          E2E_PROVIDER_HTTP_MODE: replay
+          E2E_PROVIDER_REPLAY_FIXTURE_PATH: packages/desktop/test/e2e/fixtures/upstream/plugin-management/zbot-bundled-openzwork.json
+          ZCODE_E2E_HOME_DIR: ${{ runner.temp }}/.e2e-home-zbot
+          ZCODE_E2E_ARTIFACT_DIR: ${{ github.workspace }}/packages/desktop/.e2e-artifacts/desktop-e2e-zbot
+        run: |
+          pnpm --filter @zcode/desktop test:e2e:serial --spec ./test/e2e/plugins/extensions/manual-review/pending/zbot-bundled-openzwork.test.ts
+          node scripts/verify-e2e-summary.mjs --summary packages/desktop/.e2e-artifacts/desktop-e2e-zbot/summary.json --require './test/e2e/plugins/extensions/manual-review/pending/zbot-bundled-openzwork.test.ts=启用授权，交办和续办同一任务，重启后恢复大脑和两个独立操作'
 
       - name: Upload E2E artifacts
         if: always() && steps.hub_e2e.outcome != 'skipped'

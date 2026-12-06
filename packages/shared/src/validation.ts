@@ -1587,7 +1587,7 @@ export const hostCronRunResultResponseSchema = z.object({
   taskId: z.string().optional(),
   sessionId: z.string().optional(),
   error: z.string().optional(),
-  failureKind: z.enum(["transient", "permanent"]).optional(),
+  failureKind: z.enum(["transient", "permanent", "skipped"]).optional(), // OpenZWork(OZ-F015)
 });
 
 // host → main：manual run 落库后的 scheduler 唤醒请求；业务数据仍由 scheduler 从 sqlite 读取。

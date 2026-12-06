@@ -116,6 +116,21 @@ function okExtension(plugin: StaticPlugin | undefined) {
   return plugin?.extension?.state === "ok" ? plugin.extension : null;
 }
 
+/** OpenZWork(OZ-F015)：定时派发可以由另一窗口承接，按用户刚提交的授权和本次读取的清单核对。 */
+export async function coversPersistedGrant(filePath: string, plugin: StaticPlugin, grant: ExtensionGrant): Promise<boolean> {
+  const declared = okExtension(plugin)?.grants;
+  if (!declared || !grantsCover(declared, grant)) return false;
+  try {
+    const file = grantsFileSchema.parse(JSON.parse(await readFile(filePath, "utf8")));
+    const record = file.plugins[plugin.pluginId];
+    return !!record && !file.activations?.[plugin.pluginId] && grantsCoverAll(record.grants, declared) &&
+      !needsSessionReconsent(declared, record.consentRevision);
+  } catch (error) {
+    if (error instanceof SyntaxError || error instanceof z.ZodError || (error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+}
+
 export function createGrantsStore(deps: GrantsStoreDeps): GrantsStore {
   const now = deps.now ?? Date.now;
   const records = new Map<string, GrantRecord>();

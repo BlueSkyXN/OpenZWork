@@ -31,6 +31,8 @@ import {
 import { getTasksIndexDatabasePath } from "#src/paths.js";
 import { runTasksDatabaseMigrations } from "#src/session/tasksDatabase/migrations.js";
 
+import { computeAutomationNextRunAt, isOneShotAutomation } from "#src/session/automationCron.js"; // OpenZWork(OZ-F015)
+
 const require = createRequire(import.meta.url);
 const { DatabaseSync } = require("node:sqlite") as typeof import("node:sqlite");
 type DatabaseSyncInstance = InstanceType<typeof DatabaseSync>;
@@ -1219,6 +1221,34 @@ export class AutomationRepo {
               updated_at = @now
           WHERE automation_id = @id`,
         ).run({ id: params.automationId, next_run_at: params.nextRunAt, now });
+      }
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  /** OpenZWork(OZ-F015)：按原 run 结算权限或额度跳过，迟到回执不能再次推进或释放新认领。 */
+  async skipClaimedZbotRun(runId: string, reason: string, now = Date.now()): Promise<void> {
+    await this.ensureReady();
+    const db = this.getDatabase();
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const run = db.prepare("SELECT * FROM automation_runs WHERE run_id=? AND dispatch_status='claimed'").get(runId) as unknown as AutomationRunRow | undefined;
+      if (run) {
+        db.prepare("UPDATE automation_runs SET dispatch_status='skipped', error=?, updated_at=? WHERE run_id=?").run(reason, now, runId);
+        const row = db.prepare("SELECT * FROM automations WHERE automation_id=? AND workspace_key=? AND running=1").get(run.automation_id, run.workspace_key) as unknown as AutomationRow | undefined;
+        if (row && run.trigger === "manual") {
+          db.prepare("UPDATE automations SET running=0, claimed_at=NULL, updated_at=? WHERE automation_id=?").run(now, row.automation_id);
+        } else if (row && row.next_run_at === run.scheduled_at && row.dispatch_status === "claimed") {
+          const plan = rowToAutomation(row);
+          const finish = plan.enabled && isOneShotAutomation(plan);
+          const next = plan.enabled && !finish ? computeAutomationNextRunAt(plan, now) : null;
+          db.prepare(`UPDATE automations SET running=0, claimed_at=NULL, dispatch_status='idle', dispatch_attempts=0,
+            retry_at=NULL, updated_at=?, next_run_at=?, enabled=?, lifecycle_status=? WHERE automation_id=?`)
+            .run(now, next, finish ? 0 : row.enabled, finish ? "completed" : row.lifecycle_status, row.automation_id);
+        }
       }
       db.exec("COMMIT");
     } catch (error) {
