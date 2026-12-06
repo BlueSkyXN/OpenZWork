@@ -2,31 +2,15 @@ import {followCompanions} from "./companion-activity.js";
 import { watch, type FSWatcher } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { assistantPresence, submitAssistantInput } from "./assistant-session.js";
-import type {
-  Disposable,
-  ExtensionContext,
-  ExtensionModel,
-  ViewInstance,
-} from "@zcode-dev/plugin-api";
-import type {
-  SessionInteractionsEvent,
-  SessionRow,
-  SessionRowsEvent,
-} from "@zcode-dev/plugin-api/sessions";
+import type { Disposable, ExtensionContext, ExtensionModel, ViewInstance } from "@zcode-dev/plugin-api";
+import type { SessionInteractionsEvent, SessionRow, SessionRowsEvent } from "@zcode-dev/plugin-api/sessions";
 import { resetBrainState, type AssistantState, type SendIntent, type WorkItem } from "./contract.js";
 import { record, sessionId } from "./operations.js";
 import { acceptMirror, readMirrorRequest } from "./private-mirror.js";
 import { saveState } from "./storage.js";
 import { createCheckpointWriter } from "./checkpoint.js";
-import {
-  inputDigest,
-  readReceipt,
-  requestIdentity,
-  storeReceipt,
-  type InputReceipt,
-} from "./requests.js";
+import { inputDigest, readReceipt, requestIdentity, storeReceipt, type InputReceipt } from "./requests.js";
 import { OperationTracker } from "./tracker.js";
-
 import { ConversationPreview } from "./preview.js";
 import { readProfile, saveProfile } from "./profile.js";
 
@@ -403,6 +387,7 @@ export class Assistant {
               first ??= { logEpoch: page.logEpoch, revision: page.revision };
               const checkpoint = this.state.history;
               if (
+                !this.state.reports.length &&
                 before === undefined &&
                 checkpoint?.brainId === id &&
                 checkpoint.logEpoch === page.logEpoch &&

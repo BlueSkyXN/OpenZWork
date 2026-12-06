@@ -28,7 +28,7 @@ pnpm --filter @zcode/desktop test:e2e:serial --spec ./test/e2e/plugins/extension
 
 `pnpm --filter @openzwork/zbot-plugin test` 检查历史分页、未知接纳的原请求重试、同目标多次委托、岗位 hook 和飞书接收人。其中 Hook 回归覆盖项目根的软链、会话内切换目录、独立子项目、CLI 插件宿主、联网工具放行和旧缓存升级。飞书场景使用 BotsService 和本地记录器，检查实际投递的收件人及换绑后的迟到回复。
 
-ZB-13 由核心运行时用例 `zbot-text-only-openzwork.test.ts` 在流式和非流式响应期间送入 guide，核对下一轮的工具执行。ZB-14 的 `report-recovery.test.ts` 覆盖原命令的接纳、拒绝和未知，以及重发、放弃和写盘失败。插件 `runtime.test.ts` 从已保存的批次启动扩展，通过真实 CLI 处理并回读检查点。`v4-extension-input-source.test.ts` 通过真实队列、SQLite 和冷恢复核对本次限制。桌面回放还要求汇报请求携带已更新的助理记忆，工具列表为空或省略。
+ZB-13 由核心运行时用例 `zbot-text-only-openzwork.test.ts` 在流式和非流式响应期间送入 guide，核对下一轮的工具执行。ZB-14 的 `report-recovery.test.ts` 覆盖原命令的接纳、排队期间重启丢弃补发、拒绝和未知，以及重发、放弃和写盘失败。插件 `runtime.test.ts` 从已保存的批次启动扩展，通过真实 CLI 处理并回读检查点。`v4-extension-input-source.test.ts` 通过真实队列、SQLite 和冷恢复核对本次限制。桌面回放还要求汇报请求携带已更新的助理记忆，工具列表为空或省略。
 
 ### 定时与记忆的宿主回归
 
@@ -62,9 +62,9 @@ ZB-27 在隔离环境通过项目服务准备本机项目，再用桌面原生�
 
 ## 定时、名册与权限的专项回归
 
-| 用例              | 运行入口与观察                                                                                                                                                                                                                                                                        |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| ZB-15、17、18     | 固定核心套件的 `zbotScheduledAccess-openzwork.test.ts` 检查周期、暂停后的再次认领、授权落盘和旧数据库升级。桌面回放检查实际到期及撤权跳过。                                                                                                                                           |
-| ZB-16、22、28     | `zbotNativeDispatch-openzwork.test.ts`、`operations.test.ts` 与 `zbot-text-only-openzwork.test.ts` 核对新建与续办派工许可、前置拒绝结案与失联待核对；`automatic-limits.test.ts` 核对额度、明确拒绝和失联回执。                                                                        |
-| ZB-19、20、21、25 | `zbotCompanions-openzwork.test.ts` 通过真实 `TaskIndexRepo`、项目服务和 SQLite 检查名册、权限收紧、已删或未建出会话的移除收敛与专属项目生命周期；插件 `companions.test.ts` 通过 CLI 检查根会话与工作流/子代理会话的岗位隔离、工作流修订补全确认、工作流保存路径边界、只读范围和记忆。 |
-| ZB-23、24、26     | `companions.test.ts` 核对历史窗口滑动、二百条运行回执有界淘汰与水位推进、待处理事项和定时交付；`zbotCompanionPlans-openzwork.test.tsx` 核对实验关闭时的计划操作。桌面回放从历史运行打开原归档会话。                                                                                   |
+| 用例              | 运行入口与观察                                                                                                                                                                                                                                                                          |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ZB-15、17、18     | 固定核心套件的 `zbotScheduledAccess-openzwork.test.ts` 检查周期、暂停后的再次认领、授权落盘和旧数据库升级。桌面回放检查实际到期及撤权跳过。                                                                                                                                             |
+| ZB-16、22、28     | `zbotNativeDispatch-openzwork.test.ts`、`operations.test.ts` 与 `zbot-text-only-openzwork.test.ts` 核对新建与续办派工许可、主目录缺失或请求冲突等前置拒绝结案与失联待核对；`automatic-limits.test.ts` 核对额度、明确拒绝和失联回执。                                                    |
+| ZB-19、20、21、25 | `zbotCompanions-openzwork.test.ts` 通过真实 `TaskIndexRepo`、项目服务和 SQLite 检查名册、权限收紧、已删会话或已清理专属项目的移除收敛与资料删除；插件 `companions.test.ts` 通过 CLI 检查根会话与工作流/子代理会话的岗位隔离、工作流修订补全确认、保存路径与大小写不敏感只读范围和记忆。 |
+| ZB-23、24、26     | `companions.test.ts` 核对历史窗口滑动、二百条运行回执有界淘汰与水位推进、待处理事项和定时交付；`zbotCompanionPlans-openzwork.test.tsx` 核对实验关闭时的计划操作。桌面回放从历史运行打开原归档会话。                                                                                     |

@@ -211,12 +211,20 @@ it("CreateSession 与 SendToSession 的前置拒绝映射为终态错误码，�
     message: "Target is outside the trusted scope",
   });
 
-  // 3. 宿主明确输入拒绝（如模型不唯一 invalid_input）→ invalid_input
+  // 3. 宿主明确输入拒绝或请求身份冲突（invalid_input / conflict）→ invalid_input
   createSession.mockRejectedValueOnce(
     new SessionControlError("invalid_input", "Model selection is missing or ambiguous"),
   );
   await expect(
     createTool.handler({ project, prompt: "建会话", model: "ambiguous" }, context),
+  ).rejects.toMatchObject({
+    type: CoreErrorType.InvalidInput,
+  });
+  createSession.mockRejectedValueOnce(
+    new SessionControlError("conflict", "Creation request now belongs to a different project"),
+  );
+  await expect(
+    createTool.handler({ project, prompt: "建会话", retryOf: "call_other_project" }, context),
   ).rejects.toMatchObject({
     type: CoreErrorType.InvalidInput,
   });

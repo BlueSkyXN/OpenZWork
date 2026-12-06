@@ -293,7 +293,9 @@ export function createAppExecutionPorts(
           deps.sourceServerId,
           await deps.prepareCreation({ projectId: input.project.projectId }).catch((error: unknown) => {
             if (error instanceof Error && (error.message === "project.not-found" || error.message === "project.deleted"))
-              throw new SessionControlError("forbidden", "Project is unavailable"); // OpenZWork(OZ-F015)：已删或缺失项目在发命令前按明确权限拒绝结案。
+              throw new SessionControlError("forbidden", "Project is unavailable"); // OpenZWork(OZ-F015)：已删、缺失或主目录不可用项目在发命令前按明确拒绝结案。
+            if (error instanceof Error && /^project\.(?:primary-root-missing|primaryRoot(?:Missing|Unavailable)|remote-)/.test(error.message))
+              throw new SessionControlError("invalid_input", "Project primary directory is unavailable");
             throw error;
           }),
           deps.resolveWorkspaceIdentity,
@@ -314,7 +316,11 @@ export function createAppExecutionPorts(
       if (input.mode && context.caller !== "client")
         throw new SessionControlError("invalid_input", "Only client callers can choose a mode");
       const submission = {
-        modelSelection: await resolveModelSelection(deps.models, input.model),
+        modelSelection: await resolveModelSelection(deps.models, input.model).catch((error: unknown) => {
+          if (!receipt && error instanceof SessionControlError && error.code === "unavailable")
+            throw new SessionControlError("invalid_input", error.message); // OpenZWork(OZ-F015)：尚无预留回执且未发命令前模型不可执行，按确定性输入拒绝结案。
+          throw error;
+        }),
         mode: input.mode ?? ("build" as const),
         planEnabled: false,
       };

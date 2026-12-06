@@ -375,15 +375,27 @@ export function createZbotCompanionManager(deps: {
       }
       if (item.form.name !== form.name) {
         if (!item.form.projectId)
-          await deps.projects.saveProject(
-            { id: item.project, name: form.name },
-            { workspacePath: item.workspace, taskId: item.session },
-          );
-        await deps.tasks.renameTask({
-          workspacePath: item.workspace,
-          taskId: item.session,
-          title: form.name,
-        });
+          await deps.projects
+            .saveProject(
+              { id: item.project, name: form.name },
+              { workspacePath: item.workspace, taskId: item.session },
+            )
+            .catch((error: unknown) => {
+              if (!(error instanceof Error) || error.message !== "project.not-found") throw error;
+            });
+        await deps.tasks
+          .renameTask({
+            workspacePath: item.workspace,
+            taskId: item.session,
+            title: form.name,
+          })
+          .catch((error: unknown) => {
+            if (
+              !(error instanceof Error) ||
+              !error.message.includes(`task index 中不存在 task: ${item.session}`)
+            )
+              throw error;
+          });
       }
       await writeProfile(base, { ...item, form });
       records.edit(
@@ -403,13 +415,20 @@ export function createZbotCompanionManager(deps: {
       if (cmd.eraseName !== undefined && cmd.eraseName !== item.form.name)
         throw zbotSettingsError("eraseName", "请输入小 bot 的完整名称以删除资料。");
       const eraseIndependent = cmd.eraseName !== undefined && !item.form.projectId;
+      // 修复原因：若专属侧栏项目已被删除并因无引用被 purgeProjectIfUnreferenced 物理清理，project 为 undefined；
+      // 原先用 project?.roots.length !== 1 误报 keepFiles，且 safe 只认仍留在表内的 p.deleted，导致无法删除或漏清本体区。
       if (eraseIndependent) {
         const tree = await deps.projects.readTree({ includeDeleted: true });
         const project = tree.projects.find((p) => p.id === item.project);
         if (
-          project?.roots.length !== 1 ||
-          project.roots[0]?.rootPath !== item.workspace ||
-          tree.tasks.some((t) => t.projectId === item.project && t.taskId !== item.session)
+          (project &&
+            (project.roots.length !== 1 || project.roots[0]?.rootPath !== item.workspace)) ||
+          tree.tasks.some(
+            (t) =>
+              (t.projectId === item.project || t.workspacePath === item.workspace) &&
+              t.taskId !== item.session,
+          ) ||
+          records.list().some((b) => b.id !== item.id && b.workspace === item.workspace)
         )
           throw zbotSettingsError("keepFiles", "此项目已被其他会话或目录使用，请选择保留资料。");
       }
@@ -435,12 +454,16 @@ export function createZbotCompanionManager(deps: {
             if (!(error instanceof Error) || error.message !== "project.not-found") throw error;
           });
       if (cmd.eraseName !== undefined) {
-        // 仓储的写事务已核对全部任务，包括尚未进侧栏的预留会话。共享容器仍在时保留目录。
+        // 仓储的写事务已核对全部任务；专属容器已软删或已物理清理且无其他小 bot 共用本体目录时删除本体区。
+        const remaining = eraseIndependent
+          ? (await deps.projects.readProjects({ includeDeleted: true })).find(
+              (p) => p.id === item.project,
+            )
+          : undefined;
         const safe =
           !eraseIndependent ||
-          (await deps.projects.readProjects({ includeDeleted: true })).some(
-            (p) => p.id === item.project && p.deleted,
-          );
+          ((!remaining || remaining.deleted) &&
+            !records.list().some((b) => b.id !== item.id && b.workspace === item.workspace));
         if (safe) await eraseBody(base, item);
       }
       records.archived(item.id);

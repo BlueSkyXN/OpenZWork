@@ -1,4 +1,4 @@
-import {mkdir,readFile,symlink,writeFile} from "node:fs/promises";
+import {lstat,mkdir,readFile,rm,symlink,writeFile} from "node:fs/promises";
 import {join} from "node:path";
 import {randomUUID} from "node:crypto";
 import {expect,it,vi} from "vitest";
@@ -68,6 +68,25 @@ it("只读绑定对子路径和别名生效，可写目录沿用模式，有只�
   await mkdir(join(f.base, ".zcode"), { recursive: true });
   await symlink(f.project, join(f.base, ".zcode", "workflows"), process.platform === "win32" ? "junction" : "dir");
   expect(await companionToolAccess(scope, "SaveWorkflow", saveInput({}), f.base, f.base)).toBe("deny");
+
+  // 绑定保存后路径变为软链，或大小写不敏感卷上只读子目录尚不存在（ENOENT 回退）时传入大写变体，仍须拒绝写入。
+  expect(await companionToolAccess({ ...scope, bindings: [{ path: alias, access: "read" }] }, "Write", { file_path: join(f.project, "via-real.md") }, f.base, f.base)).toBe("deny");
+  const roLower = join(f.base, "readonly_docs");
+  await mkdir(roLower, { recursive: true });
+  await writeFile(join(f.base, "case_probe.txt"), "1");
+  const caseInsensitive = await lstat(join(f.base, "CASE_PROBE.TXT")).then(
+    async (b) => {
+      const a = await lstat(join(f.base, "case_probe.txt"));
+      return a.dev === b.dev && a.ino === b.ino;
+    },
+    () => false,
+  );
+  const roReal = await import("node:fs/promises").then((fs) => fs.realpath(roLower));
+  await rm(roLower, { recursive: true, force: true });
+  const nestedScope = { kind: "companion" as const, active: true, instruction: "", bindings: [{ path: roReal, access: "read" as const }] };
+  if (caseInsensitive) {
+    expect(await companionToolAccess(nestedScope, "Write", { file_path: join(f.base, "READONLY_DOCS", "bypass.md") }, f.base, f.base)).toBe("deny");
+  }
 
   // 真实 PermissionService + resolveToolPermission：本会话已有 run 命中 workflowOwner 免确认时，只读绑定仍强制逐次确认。
   const registry = createToolRegistry();
@@ -318,10 +337,22 @@ it("子代理与动态工作流子任务保留自己的提示，父岗位停用�
     await wfChild.executeTurn("Actor work");
     expect(modelCalls).toHaveLength(2);
     expect(modelCalls[1]).not.toContain("PARENT_ROLE_ONLY");
+    const forkRoot = createTestAgentRuntime(
+      createSessionId("sess_fork_root"),
+      { ...runtimeConfig, parentSessionId: runtime.sessionId, taskType: "fork" },
+      { eventStore: createTestSessionEventStore(), modelFactory },
+    );
+    try {
+      await forkRoot.executeTurn("Fork root work");
+      expect(modelCalls).toHaveLength(3);
+      expect(modelCalls[2]).toContain("PARENT_ROLE_ONLY");
+    } finally {
+      await forkRoot.closeBrowserSession();
+    }
     active = false;
     await port.run(request);
     await wfChild.executeTurn("Actor work after pause");
-    expect(modelCalls).toHaveLength(2);
+    expect(modelCalls).toHaveLength(3);
   } finally { await wfChild.close(); await port.close?.(); await runtime.closeBrowserSession(); }
 });
 

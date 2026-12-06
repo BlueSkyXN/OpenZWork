@@ -338,4 +338,43 @@ it("会话已在侧栏删除或创建中途停在 creating 时，移除小 bot �
   const retried = (await f.manager.manage()).bots.find((b) => b.id === normal.id)!;
   await f.manager.manage({ kind: "remove", id: normal.id, revision: retried.revision });
   expect((await f.manager.manage()).bots).toHaveLength(0);
+
+  // 4. 专属侧栏项目已被软删并物理清理（projects 表无该行）时，改名与勾选同时删除数据仍正常收敛并清理本体目录。
+  const purgedBot = (await f.create("待清理项目")).bots[0]!;
+  const purgedProject = (await f.projects.readProjects()).find((p) => p.name === "待清理项目")!;
+  const repo = await f.projectIndex.getProjectRepository();
+  repo.purgeTasks([{ workspacePath: purgedBot.workspace, taskId: purgedBot.session }]);
+  await f.projects.deleteProject(purgedProject.id);
+  expect(repo.purgeProjectIfUnreferenced(purgedProject.id)).toBe(true);
+  expect(
+    (await f.projects.readProjects({ includeDeleted: true })).find(
+      (p) => p.id === purgedProject.id,
+    ),
+  ).toBeUndefined();
+  const renamedPurged = (
+    await f.manager.manage({
+      kind: "edit",
+      id: purgedBot.id,
+      revision: purgedBot.revision,
+      form: {
+        name: "项目已清仍可改名",
+        projectId: null,
+        bindings: [],
+        model: purgedBot.model,
+        mode: purgedBot.mode,
+        role: purgedBot.role,
+      },
+    })
+  ).bots.find((b) => b.id === purgedBot.id)!;
+  expect(renamedPurged.name).toBe("项目已清仍可改名");
+  const afterPurgedRemove = await f.manager.manage({
+    kind: "remove",
+    id: renamedPurged.id,
+    revision: renamedPurged.revision,
+    eraseName: "项目已清仍可改名",
+  });
+  expect(afterPurgedRemove.bots.some((b) => b.id === purgedBot.id)).toBe(false);
+  await expect(readFile(join(f.base, "bots", purgedBot.id))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
 });
