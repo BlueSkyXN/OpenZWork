@@ -699,17 +699,19 @@ export class AutomationRepo {
         return null;
       }
 
+      const runId = `${automationId}:manual:${randomUUID()}`;
       const claimed = db
         .prepare(
           `UPDATE automations
-          SET running = 1, claimed_at = @now, updated_at = @now
+          SET running = 1, claimed_at = @now, manual_claim_run_id = @run_id, updated_at = @now
           WHERE automation_id = @id
             AND running = 0
             AND (@workspace_key IS NULL OR workspace_key = @workspace_key)`,
-        )
+        ) // OW-P064：记录持有锁的运行
         .run({
           id: automationId,
           now: options.now,
+          run_id: runId,
           workspace_key: workspaceKey ?? null,
         });
       if (claimed.changes !== 1) {
@@ -717,7 +719,6 @@ export class AutomationRepo {
         return null;
       }
 
-      const runId = `${automationId}:manual:${randomUUID()}`;
       db.prepare(
         `INSERT INTO automation_runs (
           run_id, automation_id, workspace_key, scheduled_at, trigger,
@@ -807,8 +808,8 @@ export class AutomationRepo {
       const claimed: ZCodeAutomation[] = [];
       const claim = db.prepare(
         `UPDATE automations
-        SET running = 1, claimed_at = @now, dispatch_status = 'claimed', updated_at = @now
-        WHERE automation_id = @id AND running = 0`,
+        SET running = 1, claimed_at = @now, manual_claim_run_id = NULL, dispatch_status = 'claimed', updated_at = @now
+        WHERE automation_id = @id AND running = 0`, // OW-P064
       );
       for (const row of dueRows) {
         const res = claim.run({ id: row.automation_id, now });
@@ -913,8 +914,8 @@ export class AutomationRepo {
       const claimed: ClaimedManualAutomationRun[] = [];
       const claimAutomation = db.prepare(
         `UPDATE automations
-        SET running = 1, claimed_at = @now, updated_at = @now
-        WHERE automation_id = @id AND running = 0`,
+        SET running = 1, claimed_at = @now, manual_claim_run_id = @run_id, updated_at = @now
+        WHERE automation_id = @id AND running = 0`, // OW-P064
       );
       const claimRun = db.prepare(
         `UPDATE automation_runs
@@ -925,7 +926,7 @@ export class AutomationRepo {
       for (const row of rows) {
         const automationId = row["a_automation_id"] as string;
         const runId = row["r_run_id"] as string;
-        const res = claimAutomation.run({ id: automationId, now });
+        const res = claimAutomation.run({ id: automationId, now, run_id: runId });
         if (res.changes !== 1) continue;
         claimRun.run({ run_id: runId, now });
         claimed.push({
@@ -1137,21 +1138,23 @@ export class AutomationRepo {
   }
 
   /** manual run 结束后只释放 single-flight 锁，不修改 automation 的调度状态。 */
-  async releaseManualClaim(automationId: string, workspaceKey: string): Promise<void> {
+  // OW-P064：认领超时后同一计划可能已被重新认领；只释放 runId 自己持有的锁，迟到的回执不能放开新一轮。
+  async releaseManualClaim(automationId: string, workspaceKey: string, runId: string): Promise<void> {
     await this.ensureReady();
     this.getDatabase()
       .prepare(
         `UPDATE automations
-        SET running = 0, claimed_at = NULL, updated_at = @now
+        SET running = 0, claimed_at = NULL, manual_claim_run_id = NULL, updated_at = @now
         WHERE automation_id = @id
           AND workspace_key = @workspace_key
-          AND running = 1`,
+          AND running = 1 AND manual_claim_run_id = @run_id`,
       )
-      .run({ id: automationId, workspace_key: workspaceKey, now: Date.now() });
+      .run({ id: automationId, workspace_key: workspaceKey, run_id: runId, now: Date.now() });
   }
 
   /** host 仍持有 queued/running manual run 时续租，避免长任务被 scheduler 当作僵尸认领回收。 */
-  async touchManualClaim(automationId: string, workspaceKey: string): Promise<void> {
+  // OW-P064：旧运行的心跳不能给后来的认领续租。
+  async touchManualClaim(automationId: string, workspaceKey: string, runId: string): Promise<void> {
     await this.ensureReady();
     this.getDatabase()
       .prepare(
@@ -1159,9 +1162,9 @@ export class AutomationRepo {
         SET claimed_at = @now, updated_at = @now
         WHERE automation_id = @id
           AND workspace_key = @workspace_key
-          AND running = 1`,
+          AND running = 1 AND manual_claim_run_id = @run_id`,
       )
-      .run({ id: automationId, workspace_key: workspaceKey, now: Date.now() });
+      .run({ id: automationId, workspace_key: workspaceKey, run_id: runId, now: Date.now() });
   }
 
   /**

@@ -262,10 +262,10 @@ async function dispose(): Promise<void> {
   if (pollTimer) clearInterval(pollTimer);
   pollTimer = null;
   // 释放本进程仍在途的认领，避免下次启动等到 CLAIM_STALE 才回收。
-  for (const [, context] of inFlight) {
+  for (const [runId, context] of inFlight) {
     try {
       if (context.trigger === "manual") {
-        await repo.releaseManualClaim(context.automationId, context.workspaceKey);
+        await repo.releaseManualClaim(context.automationId, context.workspaceKey, runId); // OW-P064
       } else {
         await repo.releaseClaim(context.automationId);
       }

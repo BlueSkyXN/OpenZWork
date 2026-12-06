@@ -271,6 +271,10 @@
     {
       "capability": "feature-boundary-graph-visualization",
       "files": ["apps/dev-docs/test/featureBoundaryGraph.test.ts"]
+    },
+    {
+      "capability": "automation-manual-claim-owner",
+      "files": ["packages/services/test/automationManualClaimOwner-openzwork.test.ts"]
     }
   ]
 }
