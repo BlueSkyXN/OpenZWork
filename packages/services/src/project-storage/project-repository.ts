@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isSoleTaskProject } from "./zbot-project-ownership-openzwork.js"; // OpenZWork(OZ-F015)
 import { createHash, randomUUID } from "node:crypto";
 import { basename, isAbsolute, relative } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -284,12 +285,13 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
     return this.db.isTransaction ? read() : transaction(this.db, read, false);
   }
 
-  saveProject(input: SaveProjectInput): VirtualProject {
+  saveProject(input: SaveProjectInput, soleTask?: ProjectTaskRef): VirtualProject {
     return transaction(this.db, () => {
       const old =
-        input.id || input.restoreProjectId
-          ? requireProject(this.db, input.id ?? input.restoreProjectId!)
+        input.id || input.restoreProjectId || soleTask
+          ? requireProject(this.db, input.id ?? input.restoreProjectId ?? "")
           : undefined;
+      if (soleTask && old && !isSoleTaskProject(this.db, old, soleTask, this.ownerHostId)) return old;
       if (input.id && old?.deleted) throw new Error("project.deleted");
       const hostId = this.ownerHostId ?? "local";
       if (old && old.hostId !== hostId) throw new Error("project.cross-host-move");
@@ -390,12 +392,13 @@ export class ProjectRepository implements ProjectRepositoryContract, ProjectData
     });
   }
 
-  deleteProject(id: string): void {
-    this.db
-      .prepare(
+  deleteProject(id: string, soleTask?: ProjectTaskRef): void {
+    transaction(this.db, () => {
+      if (soleTask && !isSoleTaskProject(this.db, requireProject(this.db, id), soleTask, this.ownerHostId)) return;
+      this.db.prepare(
         "UPDATE projects SET deleted=1,deleted_at=?,updated_at=? WHERE project_id=? AND deleted=0 AND host_id=?",
-      )
-      .run(Date.now(), Date.now(), id, this.ownerHostId ?? "local");
+      ).run(Date.now(), Date.now(), id, this.ownerHostId ?? "local");
+    });
   }
 
   readProjectTaskRefs(id: string): Array<ProjectTaskRef & { cwd: string }> {

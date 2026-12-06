@@ -318,6 +318,11 @@ export function createDefaultSubagentPort(
             toolset: builtInExplore ? "explore" : "main",
             toolAllowlist: childToolAllowlist,
             toolDisallowlist: this.config.toolDisallowlist,
+            // OpenZWork(OZ-F015)：所有子轮共享最新的执行边界，岗位指令仍由子任务自己提供。
+            resolveZbotScope: this.config.resolveZbotScope && (async () => {
+              const scope = await this.config.resolveZbotScope?.();
+              return scope?.kind === "companion" ? { ...scope, instruction: "" } : undefined;
+            }),
             embeddedSearchBackend: this.config.embeddedSearchBackend,
             nativeSearchEnhancementsEnabled: this.config.nativeSearchEnhancementsEnabled,
             subagents: {

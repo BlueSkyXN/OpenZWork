@@ -95,6 +95,10 @@ async function verifyCompanionPlanReassignment(
   await removal.waitForDisplayed({ reverse: true, timeout: 20000 });
 
   const planRow = await panel.$('[data-zbot-plan-title="资料助手的定时"]');
+  const experiment = panel.$("[data-zbot-companions-enabled]");
+  await experiment.click();
+  await browser.waitUntil(async () => (await experiment.getAttribute("aria-checked")) === "false");
+  expect(await planRow.getText()).toContain(bot.name);
   const owner = planRow.$('button[name="zbotPlanOwner"]');
   await owner.waitForDisplayed({ timeout: 20000 });
   expect(await planRow.getText()).toContain("未归属");
@@ -107,6 +111,7 @@ async function verifyCompanionPlanReassignment(
   const enabled = planRow.$('button[role="switch"]');
   await enabled.waitForDisplayed({ timeout: 20000 });
   expect(await enabled.getAttribute("aria-checked")).toBe("false");
+  expect(await planRow.getText()).toContain("Zbot");
   expect(await repo.get(planId)).toMatchObject({ enabled: false, targetTaskId: coreSession });
   await enabled.click();
   await browser.waitUntil(async () => (await repo.get(planId))?.enabled === true);
@@ -120,6 +125,30 @@ async function verifyCompanionPlanReassignment(
     },
     { timeout: 90000, timeoutMsg: "重新归属后核心未完成原计划" },
   );
+  await experiment.click();
+  await browser.waitUntil(async () => (await experiment.getAttribute("aria-checked")) === "true");
+  await clickTestIdByDom(TID_SETTINGS_BACK_BUTTON);
+  const sandbox = await openView();
+  const key = "run/" + original!.id;
+  await evaluateInViewPage(sandbox, 'document.getElementById("companions").open=true;true');
+  await waitForViewPage(
+    viewId,
+    (page) => page.text.includes("ZBOT_PEER_SCHEDULE_RESULT"),
+    "归档后的定时交付仍可读取",
+    60000,
+  );
+  await evaluateInViewPage(
+    sandbox,
+    'document.getElementById("companions").open=true;document.querySelector(' +
+      JSON.stringify('[data-companion-key="' + key + '"]') +
+      ").click();true",
+  );
+  await browser.waitUntil(async () => (await getV4ConversationState()).sessionId === bot.session, {
+    timeout: 30000,
+    timeoutMsg: "从原运行打开已归档会话",
+  });
+  await openPluginManagementSettings();
+  await openInstalledPluginSettingsDetail(pluginId);
   expect(records.recentRuns().find((run) => run.id === original!.id)).toMatchObject({
     bot: bot.id,
     session: bot.session,

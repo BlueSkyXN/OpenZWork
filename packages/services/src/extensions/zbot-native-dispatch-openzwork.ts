@@ -21,7 +21,8 @@ export function createNativeZbotDispatch(deps: {
   cipher: CredentialCipher;
   readTree: IProjectService["readTree"];
   dataDirectory(): Promise<string | undefined>;
-  granted(): boolean;
+  granted(): boolean | Promise<boolean>;
+  companionSessions?(): Promise<ReadonlySet<string>>;
   sourceServerId(): string | undefined;
   handoff?(source: string, target: string): Promise<string | null>;
 }) {
@@ -29,19 +30,20 @@ export function createNativeZbotDispatch(deps: {
   const authority = createZbotDispatchAuthority();
   async function data() {
     const dir = await deps.dataDirectory();
-    if (!dir || !deps.granted())
+    if (!dir || !(await deps.granted()))
       throw new ExtensionError("not-granted", "请在桌面启用 Zbot 并授予会话权限。");
     return dir;
   }
   async function inventory() {
     const dir = await data();
     const workspacePath = join(dir, "workspace");
-    const [tree, state] = await Promise.all([
+    const [tree, state, companions] = await Promise.all([
       deps.readTree(),
       readFile(join(dir, "state.json"), "utf8").catch((error) => {
         if ((error as NodeJS.ErrnoException).code === "ENOENT") return "{}";
         throw error;
       }),
+      deps.companionSessions?.(),
     ]);
     const id: unknown = JSON.parse(state).brainId;
     const host = deps.sourceServerId();
@@ -53,7 +55,7 @@ export function createNativeZbotDispatch(deps: {
       workspacePath,
       sourceId: source?.taskId ?? null,
       sessions: local
-        .filter((task) => task !== source)
+        .filter((task) => task !== source && !companions?.has(task.taskId))
         .map((task) => ({ id: task.taskId, name: task.title || task.taskId })),
       projects: tree.projects
         .filter((project) => project.hostId === host && !project.deleted)
@@ -101,7 +103,7 @@ export function createNativeZbotDispatch(deps: {
     return change ? withFileLock(deps.file, read) : read();
   }
   async function permit(binding: AppControlBinding, job: ZbotDispatchJob) {
-    if (!deps.granted()) return null;
+    if (!(await deps.granted())) return null;
     const dir = await deps.dataDirectory();
     if (
       !dir ||
@@ -109,7 +111,7 @@ export function createNativeZbotDispatch(deps: {
       binding.remoteSessionId ||
       binding.sourceServerId !== deps.sourceServerId() ||
       !binding.callId ||
-      !deps.granted()
+      !(await deps.granted())
     )
       return null;
     const [policy, state] = await Promise.all([
@@ -118,13 +120,20 @@ export function createNativeZbotDispatch(deps: {
     ]);
     if (JSON.parse(state).brainId !== binding.callerSessionId) return null;
     binding.assertCurrent();
-    if (!deps.granted()) return null;
+    if (!(await deps.granted())) return null;
     const handoff =
       job.action === "sendToSession"
         ? await deps.handoff?.(binding.callerSessionId, job.target)
         : null;
+    // 名册目标只有有效的岗位转交权限可用，撤销或暂停后不复用历史普通派工授权。
+    if (
+      !handoff &&
+      job.action === "sendToSession" &&
+      (await deps.companionSessions?.())?.has(job.target)
+    )
+      return null;
+    if (!(await deps.granted())) return null;
     binding.assertCurrent();
-    if (!deps.granted()) return null;
     authority.load(
       handoff
         ? {

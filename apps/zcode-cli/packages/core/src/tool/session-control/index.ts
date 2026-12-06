@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CoreErrorType, createCoreError } from "@zcode/contracts"; // OpenZWork(OZ-F015)
 export {companionToolAccess,COMPANION_SESSION_WRITES} from "./companion-policy-openzwork.js"; // OpenZWork(OZ-F015)
 import * as schemas from "@zcode/session-control/contracts";
 import type { ToolEntry, ToolExecutionContext } from "../types.js";
@@ -278,7 +279,14 @@ function createEntry(kind: "cli" | "app", definition: Definition): ToolEntry {
           "unavailable",
           "Session control capability is unavailable.",
         );
-      return definition.output.parse(await method(trusted, parsed));
+      try {
+        return definition.output.parse(await method(trusted, parsed));
+      } catch (error) {
+        // OpenZWork(OZ-F015)：宿主的明确拒绝要进入委托终态，连接中断仍交给原回执核对。
+        if (kind === "app" && definition.method === "sendToSession" && error instanceof schemas.SessionControlError && error.code === "forbidden")
+          throw createCoreError(CoreErrorType.PermissionDenied, error.message, { recoverable: true });
+        throw error;
+      }
     },
   };
 }

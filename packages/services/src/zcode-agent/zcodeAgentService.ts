@@ -5,7 +5,7 @@ import {
   v4SessionDeletionResultSchema,
   type V4SessionDeletionPreviewBatchItem,
 } from "@zcode/shared/zcode-protocol-v4";
-import { sessionLifecycleSnapshotSchema, type SessionLifecycleSnapshot } from "@zcode/shared";
+import { ZbotInputRejected, zbotInactiveMessage, sessionLifecycleSnapshotSchema, type SessionLifecycleSnapshot } from "@zcode/shared";
 import { credentialCipherRequestSchema } from "@zcode/shared";
 import {
   executeCredentialCipherRequest,
@@ -3722,7 +3722,7 @@ const pluginUiToolResultEmitter = new Emitter<
     }
     if (!params.remoteSessionId && !isRemoteWorkspaceIdentity(params.workspaceIdentity ?? "") && envelope.sessionId && ["sendText","editUserQuery","sendQueuedNow","retryTurn"].some(type => type === envelope.type)) {
       const scope = await options?.readZbotScope?.({workspacePath:params.workspacePath,sessionId:envelope.sessionId});
-      if (scope?.kind === "companion" && !scope.active) throw new Error("小 bot 已暂停，请在桌面恢复后发送。");
+      if (scope?.kind === "companion" && !scope.active) throw new ZbotInputRejected(zbotInactiveMessage(scope.inactiveReason));
     } // OpenZWork(OZ-F015)
     if (envelope.type !== "sendText") return envelope;
 

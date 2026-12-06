@@ -3,7 +3,11 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import type { ZbotRuntimeScope } from "@zcode/shared";
 
 export const COMPANION_SESSION_WRITES=["CreateSession","SendToSession","ForkSession","InterruptSession","RenameSession","OpenSession","SetSessionArchived","SetSessionPinned"];
-const opaqueWriters = new Set(["Bash","PowerShell","NodeREPL","node_repl","Agent","CreateWorkflow","ResumeWorkflowRun"]);
+// 这些入口可以启动通用执行或委派后续工作，无法从当前参数证明只读。
+const opaqueWriters = new Set([
+  "Bash", "PowerShell", "js", "NodeREPL", "node_repl", "Agent", "Task", "SendMessage",
+  "Workflow", "CreateWorkflow", "ResumeWorkflowRun", "EvalWorkflowSnippet",
+]);
 function inside(root:string,path:string){
   const diff=relative(root,path);
   return !isAbsolute(diff) && diff!==".." && !diff.startsWith(".."+sep);
@@ -17,11 +21,11 @@ async function physical(path:string,links=0):Promise<string>{
   if(parent===path)throw new Error("目录不可用。");
   return join(await physical(parent,links),basename(path));
 }
-export async function companionToolAccess(scope:ZbotRuntimeScope,tool:string,input:unknown,cwd:string,workspace:string,memory?:string):Promise<"normal"|"deny"|"ask">{
+export async function companionToolAccess(scope:ZbotRuntimeScope,tool:string,input:unknown,cwd:string,workspace:string,memory?:string,externalMcp=false):Promise<"normal"|"deny"|"ask">{
   if(scope.kind!=="companion") return "normal";
   if(!scope.active || COMPANION_SESSION_WRITES.includes(tool)) return "deny";
   const readonly=scope.bindings.filter(b=>b.access==="read");
-  if(readonly.length && (opaqueWriters.has(tool) || /(?:^|__)node_repl$/.test(tool)))return "ask";
+  if(readonly.length && (externalMcp || tool.startsWith("mcp__") || opaqueWriters.has(tool) || /(?:^|__)node_repl$/.test(tool)))return "ask";
   if(!["Write","Edit","MultiEdit","NotebookEdit"].includes(tool))return "normal";
   const args=input as {file_path?:string;notebook_path?:string}|null;
   const path=args?.file_path ?? args?.notebook_path;

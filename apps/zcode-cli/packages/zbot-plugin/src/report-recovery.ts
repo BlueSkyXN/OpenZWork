@@ -46,9 +46,18 @@ export async function inspectReport(ctx: ExtensionContext, report: ReportBatch) 
         if (observation.reason && admissionRejections.has(observation.reason))
           return { admission: "rejected" as const, commandId };
         // failed 也可能来自已执行的回合。只有该命令的回合记录才能证明汇报确实送达。
-        const page = await ctx.sessions.readRows({ sessionId: report.brainId, limit: 200 });
-        if (page.rows.some((row) => row.kind === "turnHeader" && row.sourceCommandId === commandId))
-          return { admission: "accepted" as const, commandId };
+        let beforeRowId: number | undefined;
+        let epoch: string | undefined;
+        while (true) {
+          const page = await ctx.sessions.readRows({ sessionId: report.brainId, limit: 200, beforeRowId });
+          if (epoch !== undefined && page.logEpoch !== epoch) break;
+          epoch = page.logEpoch;
+          if (page.rows.some((row) => row.kind === "turnHeader" && row.sourceCommandId === commandId))
+            return { admission: "accepted" as const, commandId };
+          const next = page.rows[0]?.rowId;
+          if (!page.hasMore || next === undefined || (beforeRowId !== undefined && next >= beforeRowId)) break;
+          beforeRowId = next;
+        }
     }
   }
   return { admission: "unknown" as const, commandId };

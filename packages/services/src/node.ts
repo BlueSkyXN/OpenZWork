@@ -271,7 +271,7 @@ export { createDeviceSyncStateService, createUserConfigSyncService } from "./dat
 export { createHostProviderProvisioningStatus } from "./provider-provisioning-status/node.js";
 import { ExtensionError } from "@zcode/shared/extension-host";
 import { authorizeZbotSchedule, normalizeZbotSchedule, ZbotRunBudget } from "./extensions/node.js";
-export { createWindowHostExtensions, createNativeZbotDispatch, createZbotCompanionManager, type WindowHostExtensions, authorizeZbotSchedule, reserveZbotSchedule, ZbotScheduleSkipped } from "./extensions/node.js"; // OpenZWork(OZ-F015)
+export { createWindowHostExtensions, createNativeZbotDispatch, createZbotCompanionManager, type WindowHostExtensions, authorizeZbotSchedule, hasPersistedZbotGrant, reserveZbotSchedule, ZbotScheduleSkipped } from "./extensions/node.js"; // OpenZWork(OZ-F015)
 export { createMcpSyncService } from "./mcp-sync/mcpSyncService.js";
 export { createPluginSyncService } from "./plugin-sync/pluginSyncService.js";
 export { createPluginsService } from "./plugins/pluginsService.js";
@@ -640,7 +640,7 @@ export function createLocalServices(options: {
   readZbotScope?: NonNullable<Parameters<typeof createZCodeAgentService>[0]>["readZbotScope"]; // OpenZWork(OZ-F015)
   reserveZbotHandoff?: import("#src/app-control/contract.js").AppControlServiceDependencies["reserveHandoff"];
   nativeDispatchPermit?: import("#src/app-control/contract.js").NativeDispatchPermit;
-  hasZbotSessionGrant?: () => boolean; // OpenZWork(OZ-F015)
+  hasZbotSessionGrant?: () => boolean | Promise<boolean>; // OpenZWork(OZ-F015)
   onZbotRecoveryReady?: (recover: () => void) => void;
   /** 可信 Server Core 注入，区分物理持库 Host 与历史 workspace canonical route。 */
   projectStorageHostId?: string;
@@ -1449,7 +1449,7 @@ export function createLocalServices(options: {
         enableDesktopZbotRelay: options?.serviceAuthorityMode === "desktop-local",
         onZbotRecoveryReady: options?.onZbotRecoveryReady,
         resolveZbotDataDirectory: async (workspacePath) => {
-          if (!options?.hasZbotSessionGrant?.()) return undefined;
+          if (!(await options?.hasZbotSessionGrant?.())) return undefined;
           const inventory = await zcodeAgentService.listPlugins({ workspacePath, configScope: "user" });
           return inventory.plugins.find((plugin) => plugin.id === "zbot@zcode-plugins-official" && plugin.enabled &&
             plugin.enabledSource !== "workspace" && plugin.packageStatus !== "missing")?.dataPath;

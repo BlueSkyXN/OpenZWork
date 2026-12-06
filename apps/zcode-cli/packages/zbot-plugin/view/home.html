@@ -660,7 +660,8 @@
           $("companionForm").hidden=true;
           $("companionMessages").replaceChildren();
         }
-        const peerContent = JSON.stringify([peers.bots, peers.runs, s.items.filter(i=>i.status==="needs_attention").map(i=>i.sessionId), document.documentElement.lang]);
+        const pendingSessions = new Set(s.items.filter(i=>!["completed","failed","interrupted","rejected"].includes(i.status)).map(i=>i.sessionId));
+        const peerContent = JSON.stringify([peers.bots, peers.runs, [...pendingSessions], document.documentElement.lang]);
         if (peerContent !== companionContent) {
           companionContent = peerContent;
           const openPeer = b => document.body.classList.contains("standalone") ? openCompanion(b.id) : openBot(b.session);
@@ -683,7 +684,7 @@
               for (const file of r.delivery?.files ?? []) card.append(node("span", file, "secondary"));
               return card;
             }));
-          $("companionAttention").replaceChildren(...peers.bots.filter(b=>b.waiting && !s.items.some(i=>i.sessionId===b.session && i.status==="needs_attention"))
+          $("companionAttention").replaceChildren(...peers.bots.filter(b=>b.waiting && !pendingSessions.has(b.session))
             .map(b=>targetButton(lang.needs_attention+" · "+b.name, "waiting/"+b.session, ()=>openBot(b.session))));
           $("companionAttention").hidden=!$("companionAttention").childElementCount;
         }
@@ -901,7 +902,11 @@
           if(!plans.length) target.append(node("p",lang.noSchedules,"secondary"));
           for(const plan of plans) {
             const card=node("div",undefined,"card");
-            card.append(node("strong",plan.title),node("p",[plan.owner,plan.frequency,
+            const frequency = plan.oneShot ? (lang === zh ? "一次性" : "Once")
+              : plan.cadence ? (lang === zh ? "每 " : "Every ") + new Intl.NumberFormat(lang === zh ? "zh-CN" : "en-US", {
+                style: "unit", unit: plan.cadence.unit, unitDisplay: "long"
+              }).format(plan.cadence.interval) : plan.frequency;
+            card.append(node("strong",plan.title),node("p",[plan.owner || (lang === zh ? "未归属" : "Unassigned"),frequency,
               plan.enabled && plan.next ? formatTime(plan.next) : (lang[plan.status]??lang.paused)].join(" · "), "secondary"));
             target.append(card);
           }

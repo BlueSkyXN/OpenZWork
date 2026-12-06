@@ -11,6 +11,7 @@ import {
   commitPendingSessionStartContext,
   stageSessionStartContext,
 } from "./hooks.js";
+import { zbotInactiveMessage } from "@zcode/shared"; // OpenZWork(OZ-F015)
 import { refreshWorkspaceTrustAdmission } from "./mcp.js";
 import { withConversationQuotes } from "../helpers/conversation-quotes.js";
 import {
@@ -477,7 +478,7 @@ export async function executeTurnCommand(
         const botScope=await this.config.resolveZbotScope?.(); // OpenZWork(OZ-F015)：资料与限制归当前会话，在每轮使用最新归属。
         if(botScope?.kind==="companion") this.config.additionalDirectories=botScope.bindings.map(b=>b.path);
         if(botScope?.instruction) userPromptHookResult.additionalContexts = [...userPromptHookResult.additionalContexts,botScope.instruction];
-        if(botScope?.kind==="companion" && !botScope.active){userPromptHookResult.preventContinuation=true;userPromptHookResult.stopReason="小 bot 已暂停。";}
+        if(botScope?.kind==="companion" && !botScope.active){userPromptHookResult.preventContinuation=true;userPromptHookResult.stopReason=zbotInactiveMessage(botScope.inactiveReason);}
         completeTurnPhase("user_prompt_hooks", phaseStartedAt);
         if (userPromptHookResult.preventContinuation) {
           const response =

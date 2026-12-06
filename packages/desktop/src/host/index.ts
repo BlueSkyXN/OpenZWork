@@ -94,7 +94,7 @@ import {
   createDeviceSyncStateService,
   createHostProviderProvisioningStatus,
   createWindowHostExtensions, createNativeZbotDispatch, createZbotCompanionManager, // OpenZWork(OZ-F015)
-  authorizeZbotSchedule, reserveZbotSchedule, ZbotScheduleSkipped, // OpenZWork(OZ-F015)
+  authorizeZbotSchedule, hasPersistedZbotGrant, reserveZbotSchedule, ZbotScheduleSkipped, // OpenZWork(OZ-F015)
   getPluginUserOptionsReader,
   type AppControlServiceHandle,
   type WindowHostExtensions,
@@ -641,6 +641,13 @@ async function dispatchCronRun(request: CronRunDispatchRequest): Promise<{
   sessionId: string;
 }> {
   const targetServices = resolveAutomationTargetServices(request);
+  const companions = targetServices === activeServices ? desktopZbotCompanions : undefined;
+  return companions
+    ? companions.withScheduleConfig(request, config => dispatchPreparedCronRun({ ...request, ...config }, targetServices, !!config))
+    : dispatchPreparedCronRun(request, targetServices, false);
+}
+
+async function dispatchPreparedCronRun(request: CronRunDispatchRequest, targetServices: ServiceCollection, companionConfig: boolean): Promise<{taskId: string; sessionId: string}> {
   const checkZbot = async () => {
     if (targetServices !== activeServices || !request.targetTaskId) return;
     const scope=await desktopZbotCompanions?.scope({workspacePath:request.workspacePath,sessionId:request.targetTaskId});
@@ -669,7 +676,7 @@ async function dispatchCronRun(request: CronRunDispatchRequest): Promise<{
     modelSelectionService,
     // Repo 已在读取前完成离线导入；不再为迁移绕行 Agent/账号服务。
     // 未迁入或损坏的新值仍由此入口明确拒绝，不能当成跟随 Workspace。
-    readSelection: () =>
+    readSelection: companionConfig ? undefined : () =>
       cronAutomationRepo.getModelSelectionForDispatch(
         request.automationId,
         resolveWorkspaceKey(request),
@@ -3567,6 +3574,7 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
         // createLocalServices 交出的会话控制 facade：只交给扩展网关（docs/plugins/extension-host.md §17.2），
         // 不注册进 ServiceCollection，不在任何 RPC 频道上。
         let appControlForExtensions: AppControlServiceHandle | undefined;
+        let hasCurrentZbotGrant = async () => false;
         let companions:ReturnType<typeof createZbotCompanionManager> | undefined; // OpenZWork(OZ-F015)
         let zbotDispatch: ReturnType<typeof createNativeZbotDispatch> | undefined; // OpenZWork(OZ-F015)
         let recoverZbotSubscriptions: (() => void) | undefined;
@@ -3801,7 +3809,7 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
               reserveZbotHandoff:async (binding,target,id)=>companions?.reserveHandoff(binding,target,id), // OpenZWork(OZ-F015)
               readZbotScope:async target=> companions?.scope(target), // OpenZWork(OZ-F015)
               nativeDispatchPermit: async (binding, job) => await zbotDispatch?.permit(binding, job) ?? null, // OpenZWork(OZ-F015)
-              hasZbotSessionGrant: () => windowHostExtensions?.hasSessionWriteGrant("zbot@zcode-plugins-official") === true, // OpenZWork(OZ-F015)
+              hasZbotSessionGrant: () => hasCurrentZbotGrant(), // OpenZWork(OZ-F015)
               onZbotRecoveryReady: (recover) => { recoverZbotSubscriptions = recover; },
               zcodeAgentSpawnFallbackCwd: msg.agentSpawnFallbackCwd,
               zcodeBuiltinProviderConfigFilePath: msg.zcodeBuiltinProviderConfigFilePath,
@@ -3970,17 +3978,20 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
         services.register(IExtensionGrantsService, windowHostExtensions.grantsService);
         const nativeProjects = services.get(IProjectService);
         const nativeZbotId = "zbot@zcode-plugins-official";
-        const zbotDataDirectory=async () => (await services.get(IPluginManagementService).listPlugins({workspacePath:msg.agentSpawnFallbackCwd ?? process.cwd(),configScope:"user"}))
-          .plugins.find(p=>p.id===nativeZbotId && p.enabled && p.enabledSource!=="workspace" && p.packageStatus!=="missing")?.dataPath;
+        const currentZbotPlugin=async () => (await services.get(IPluginManagementService).listPlugins({workspacePath:msg.agentSpawnFallbackCwd ?? process.cwd(),configScope:"user"}))
+          .plugins.find(p=>p.id===nativeZbotId && p.enabled && p.enabledSource!=="workspace" && p.packageStatus!=="missing");
+        const zbotDataDirectory = async () => (await currentZbotPlugin())?.dataPath;
+        hasCurrentZbotGrant = async () => hasPersistedZbotGrant(await currentZbotPlugin(), join(getAppConfigDir(), "extensions", "grants.json"));
         companions=createZbotCompanionManager({budgetFile:join(getAppConfigDir(),"extensions","zbot-automatic.sqlite"),repo:cronAutomationRepo,projects:nativeProjects,agent:services.get(IZCodeAgentService),tasks:services.get(IZCodeTaskService),models:services.get(IModelSelectionService),
           cipher:credentialCipherBridge.cipher,cliStorageRoot:join(getZCodeDataRootDir(),"cli"),appControl:()=>appControlForExtensions,
-          granted:()=>windowHostExtensions?.hasSessionWriteGrant(nativeZbotId)===true,dataDirectory:zbotDataDirectory});
+          granted:hasCurrentZbotGrant,dataDirectory:zbotDataDirectory});
         desktopZbotCompanions=companions;
         zbotDispatch = createNativeZbotDispatch({ // OpenZWork(OZ-F015)
           file:join(getAppConfigDir(), "extensions", "zbot-dispatch.sealed"), cipher:credentialCipherBridge.cipher,
           readTree:() => nativeProjects.readTree(), sourceServerId:() => appControlForExtensions?.sourceServerId,
-          granted:() => windowHostExtensions?.hasSessionWriteGrant(nativeZbotId) === true,
+          granted:hasCurrentZbotGrant,
           dataDirectory:zbotDataDirectory, handoff:companions.handoff,
+          companionSessions:async () => (await cronAutomationRepo.zbotRoster()).sessionIds(),
         });
         services.register(IZbotDesktopService,{dispatchSettings:zbotDispatch.settings,companions:companions.manage});
         // OpenZWork(OZ-F015)：使用本窗口既有的授权事件，窗口退出时授权服务一并解除监听。

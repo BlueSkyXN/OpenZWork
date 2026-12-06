@@ -13,7 +13,7 @@ import type {
   SessionRow,
   SessionRowsEvent,
 } from "@zcode-dev/plugin-api/sessions";
-import { newState, type AssistantState, type SendIntent, type WorkItem } from "./contract.js";
+import { resetBrainState, type AssistantState, type SendIntent, type WorkItem } from "./contract.js";
 import { record, sessionId } from "./operations.js";
 import { acceptMirror, readMirrorRequest } from "./private-mirror.js";
 import { saveState } from "./storage.js";
@@ -205,7 +205,7 @@ export class Assistant {
           notify: (item) => this.notify(item),
           error: this.problem,
         });
-        this.companions=followCompanions(this.ctx,this.state,{changed:this.changed,save:()=>this.save(),automatic:()=>this.automatic,report:()=>this.tracker?.scheduleReport(),locale:()=>this.locale,error:this.problem});
+        this.companions=followCompanions(this.ctx,this.state,{changed:this.changed,save:this.save,automatic:()=>this.automatic,report:()=>this.tracker?.scheduleReport(),locale:()=>this.locale,error:this.problem});
         this.listSubscription = this.ctx.sessions.onDidChangeList((event) => {
           this.companions?.changed();
           this.tracker?.refresh();
@@ -269,8 +269,7 @@ export class Assistant {
     this.stopBrain();
     this.rows.clear();
     this.interactions = [];
-    Object.assign(this.state, newState());
-    delete this.state.history;
+    resetBrainState(this.state);
     this.tracker?.rebuildIndex();
     await this.save(true);
     this.changed();

@@ -1,3 +1,4 @@
+import { zbotSettingsError } from "@zcode/shared";
 import { mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname } from "node:path";
@@ -56,7 +57,7 @@ export class ZbotRunBudget {
       limits.minutes < 1 ||
       limits.minutes > 200
     )
-      throw new Error("每日轮次应为正整数，最短间隔应为 1 至 200 分钟。");
+      throw zbotSettingsError("limits", "每日轮次应为正整数，最短间隔应为 1 至 200 分钟。");
     return this.transaction((db) => {
       db.prepare(
         "INSERT INTO limits VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET daily=excluded.daily, minutes=excluded.minutes",

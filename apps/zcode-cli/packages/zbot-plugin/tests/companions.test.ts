@@ -1,66 +1,18 @@
-import {mkdtemp,mkdir,readFile,rm,symlink,writeFile} from "node:fs/promises";
+import {mkdir,readFile,symlink,writeFile} from "node:fs/promises";
 import {join} from "node:path";
-import {tmpdir} from "node:os";
 import {randomUUID} from "node:crypto";
-import {afterEach,expect,it,vi} from "vitest";
+import {expect,it,vi} from "vitest";
 import { createConfig } from "@zcode/adapters/config";
 import { resolveAppRuntimeConfig } from "../../bootstrap/src/app/runtime-config.js";
 import { createTestAgentRuntime } from "../../core/tests/test-agent-runtime.js";
 import { createTestSessionEventStore } from "../../core/tests/test-event-store.js";
 import { createTestModelFactory } from "../../core/tests/test-runtime-model.js";
 import { createSessionId } from "@zcode/contracts";
-import { TaskIndexRepo } from "../../../../../packages/services/src/session/taskIndexRepo.js";
-import { createProjectService } from "../../../../../packages/services/src/project/index.js";
-import {AutomationRepo} from "../../../../../packages/services/src/session/automationRepo.js";
-import {createZbotCompanionManager} from "../../../../../packages/services/src/extensions/zbot-companion-manager-openzwork.js";
-import {ZbotRunBudget} from "../../../../../packages/services/src/extensions/zbot-budget-openzwork.js";
 import {companionToolAccess} from "../../core/src/tool/session-control/companion-policy-openzwork.js";
 import {resolveProjectMemoryRoot} from "../../core/src/memory/project-root.js";
-import type {ZbotCompanionForm} from "@zcode/shared/extension-host";
 
-const cleanups:(()=>Promise<void>)[]=[];
-afterEach(async()=>{for(const fn of cleanups.splice(0))await fn();});
-async function fixture(){
-  const tmp=await mkdtemp(join(tmpdir(),"companion-system-"));
-  const base=join(tmp,"zbot@zcode-plugins-official"), project=join(tmp,"project");
-  await Promise.all([mkdir(join(base,"workspace"),{recursive:true}),mkdir(project)]);
-  const brain="sess_core";
-  await writeFile(join(base,"state.json"),JSON.stringify({brainId:brain}));
-  const budgetFile=join(tmp,"budget.sqlite");
-  const database=join(tmp,"tasks-index.sqlite");
-  const repo=new AutomationRepo(database);
-  const projectIndex = new TaskIndexRepo(undefined, "local", database);
-  cleanups.push(async () => { projectIndex.close(); repo.close(); await rm(tmp, {recursive:true,force:true}); });
-  const projects = createProjectService({ repository: () => projectIndex.getProjectRepository(),
-    workspaceDirectory: tmp, ownerHostId: "local" });
-  const localProject = await projects.saveProject({ name:"演示项目", roots:[project], primaryRoot:project });
-  const sessions:string[]=[];
-  const owner={
-    async sendConversationCommandV4({workspacePath, projectId, envelope}: {
-      workspacePath: string; projectId: string;
-      envelope: { clientId:string; commandId:string; payload:{sessionId:string;firstInput?:unknown;additionalDirectories?:string[]} }
-    }){
-      expect(envelope.payload.firstInput).toBeUndefined();
-      const placement = (await projectIndex.getProjectRepository()).reserveCreatedTask({
-        task: {workspacePath, taskId: envelope.payload.sessionId}, projectId,
-        creationCommand: {clientId:envelope.clientId, commandId:envelope.commandId},
-        additionalDirectories: envelope.payload.additionalDirectories,
-      });
-      sessions.push(placement.taskId);
-      return {result:{type:"createSession",sessionId:placement.taskId}};
-    },
-    supportsZbotCompanionScope:async()=>true,
-    listSessions:async()=>[{sessionId:brain,model:{modelId:"base",providerId:"local"}}],
-  };
-  const tasks={renameTask:vi.fn(async()=>({})),archiveTask:vi.fn(async()=>({})),resumeTask:async()=>({traceId:"trace"}),setAutomationSessionConfig:vi.fn(async()=>[])};
-  let granted=true;
-  const args={repo,models:{getView:async()=>({providers:[],preferredSelection:{providerId:"local",modelId:"base"}})},
-    projects,
-    agent:owner,tasks,cipher:{encrypt:(v:string)=>"sealed/"+v,decrypt:(v:string)=>v.slice(7)},dataDirectory:async()=>base,granted:()=>granted,appControl:()=>({sourceServerId:"local"}),budgetFile,cliStorageRoot:tmp};
-  const manager=createZbotCompanionManager(args as never);
-  const create=(name:string,projectId:string|null=null,bindings:ZbotCompanionForm["bindings"]=[])=>manager.manage({kind:"create",id:randomUUID(),form:{name,projectId,bindings,model:"",mode:"build",role:"负责"+name}});
-  return {tmp,base,project,projectId:localProject.id,projects,brain,budgetFile,repo,manager,create,sessions,tasks,revoke:()=>{granted=false;}};
-}
+import { fixture } from "../../../../../packages/services/test/fixtures/zbotCompanions-openzwork.js";
+
 it("本人创建两个独立助理，岗位、工具与记忆按会话归属",async()=>{
   const f=await fixture();
   expect((await f.manager.manage()).enabled).toBe(false);
@@ -85,51 +37,6 @@ it("本人创建两个独立助理，岗位、工具与记忆按会话归属",as
   f.revoke();
   expect((await f.manager.scope({sessionId:projectAssistant.session,workspacePath:projectAssistant.workspace}))?.active).toBe(false);
 });
-it("定时暂停保留归属，删除后不能启用；重新指定承接者只改变将来的目标",async()=>{
-  const f=await fixture();
-  await f.manager.manage({kind:"experiment",enabled:true});
-  const [who]=(await f.create("写作")).bots;
-  const other=(await f.create("项目资料")).bots[1]!;
-  const bound={workspacePath:who!.workspace,targetTaskId:who!.session,title:"跟进",prompt:"检查",cronExpr:"0 * * * *",recurring:true};
-  const p=await f.repo.create(bound,{nextRunAt:Date.now()+3600000});
-  expect((await f.manager.projection([])).plans).toMatchObject([{id:p.automationId,managedByRoster:true}]);
-  await f.repo.ensureRunClaimed({runId:"first",automationId:p.automationId,workspaceKey:who!.workspace,trigger:"schedule",scheduledAt:Date.now()});
-  await f.repo.markRunOutcome("first","succeeded");
-  await f.manager.manage({kind:"experiment",enabled:false});
-  expect(await f.repo.get(p.automationId)).toMatchObject({enabled:false,targetTaskId:who!.session});
-  await f.manager.manage({kind:"experiment",enabled:true});
-  expect((await f.repo.get(p.automationId))?.enabled).toBe(true);
-  const paused=(await f.manager.manage({kind:"pause",id:who!.id,revision:who!.revision})).bots[0]!;
-  expect((await f.manager.manage()).plans[0]?.ownerId).toBe(who!.id);
-  const removed=await f.manager.manage({kind:"remove",id:paused.id,revision:paused.revision});
-  expect(removed.plans[0]).toMatchObject({ownerId:null,enabled:false,originalSession:who!.session});
-  expect(f.tasks.archiveTask).toHaveBeenCalledWith({workspacePath:who!.workspace,taskId:who!.session});
-  await expect(f.repo.setEnabled(p.automationId,true)).rejects.toThrow("承接者");
-  await f.manager.manage({kind:"reassign",plan:p.automationId,to:other.id});
-  expect(await f.repo.get(p.automationId)).toMatchObject({enabled:false,targetTaskId:other.session,workspacePath:other.workspace});
-  await f.manager.manage({kind:"plan",plan:p.automationId,enabled:true});
-  await expect(f.repo.getModelSelectionForDispatch(p.automationId, other.workspace)).resolves.toBeUndefined();
-  const reopened=await f.repo.zbotRoster();
-  expect(reopened.recentRuns()[0]).toMatchObject({bot:who!.id,session:who!.session,name:"写作"});
-  expect(await readFile(join(who!.workspace,"profile.json"),"utf8")).toContain("写作");
-});
-it("核心定时转交在发送前共计两轮，同一目标命令重试复用，手动立即运行不占额度",async()=>{
-  const f=await fixture();await f.manager.manage({kind:"experiment",enabled:true});
-  const [bot]=(await f.create("写作")).bots;
-  const workspacePath=join(f.base,"workspace");
-  const p=await f.repo.create({workspacePath,targetTaskId:f.brain,title:"每小时",prompt:"核对",cronExpr:"0 * * * *",recurring:true},{nextRunAt:Date.now()+3600000});
-  const budget=new ZbotRunBudget(f.budgetFile);await budget.update({daily:2,minutes:15});
-  await f.repo.ensureRunClaimed({runId:"r",automationId:p.automationId,workspaceKey:workspacePath,trigger:"schedule",scheduledAt:Date.now()});
-  await budget.reserve("schedule/r","schedule",p.title,p.automationId);
-  const binding={workspacePath,callerSessionId:f.brain,automationRunId:"r"};
-  const target={sessionId:bot!.session};
-  await f.manager.reserveHandoff(binding as never,target,"work");
-  await f.manager.reserveHandoff(binding as never,target,"work");
-  expect((await budget.snapshot()).count).toBe(2);
-  await expect(f.manager.reserveHandoff(binding as never,target,"second")).rejects.toThrow("上限");
-  await f.repo.ensureRunClaimed({runId:"manual",automationId:p.automationId,workspaceKey:workspacePath,trigger:"manual",scheduledAt:null});
-  expect(await f.manager.reserveHandoff({...binding,automationRunId:"manual"} as never,target,"manual-work")).toBeUndefined();
-});
 it("只读绑定对子路径和别名生效，可写目录沿用模式，有只读绑定时 Shell 逐次确认",async()=>{
   const f=await fixture();const write=join(f.tmp,"output"),alias=join(f.tmp,"alias");
   await mkdir(write);await symlink(f.project,alias,process.platform==="win32"?"junction":"dir");
@@ -138,7 +45,11 @@ it("只读绑定对子路径和别名生效，可写目录沿用模式，有只�
   expect(await check("Read",{file_path:join(alias,"notes")})).toBe("normal");
   expect(await check("Write",{file_path:join(alias,"new","notes")})).toBe("deny");
   expect(await check("Edit",{file_path:join(write,"notes")})).toBe("normal");
-  expect(await check("Bash",{command:"pwd"})).toBe("ask");
+  // 只断言权限判定，不执行通用工具，也不连接外部 MCP。
+  for (const tool of ["Bash", "PowerShell", "js", "EvalWorkflowSnippet", "Task", "Agent", "SendMessage", "mcp__fixture__lookup"])
+    expect(await check(tool, {})).toBe("ask");
+  expect(await companionToolAccess(scope, "catalogAlias", {}, f.tmp, f.base, undefined, true)).toBe("ask");
+  expect(await companionToolAccess({...scope,active:false}, "Read", {}, f.tmp, f.base)).toBe("deny");
   expect(await check("SendToSession",{sessionId:"sess_any",prompt:"其他项目"})).toBe("deny");
 });
 
@@ -266,23 +177,6 @@ it("同项目助理共享项目记忆，岗位和资料故障只作用于指定�
   expect(await readFile(join(f.base,"bots",b.id,"workspace","profile.json"),"utf8")).toContain("负责校对");
 });
 
-it("名册满时不创建独立项目和目录", async () => {
-  const f = await fixture();
-  await f.manager.manage({ kind: "experiment", enabled: true });
-  for (let i = 0; i < 10; i++) await f.create("助理" + i);
-  const projects = await f.projects.readProjects({ hostId: "local" });
-  const id = randomUUID();
-  await expect(
-    f.manager.manage({
-      kind: "create",
-      id,
-      form: { name: "第十一位", role: "", model: "", mode: "build", projectId: null, bindings: [] },
-    }),
-  ).rejects.toThrow("10");
-  expect(await f.projects.readProjects({ hostId: "local" })).toEqual(projects);
-  await expect(readFile(join(f.base, "bots", id))).rejects.toMatchObject({ code: "ENOENT" });
-});
-
 it("浏览器与 CLI 向本人选定的小 bot 发送，重复提交只接纳一次",async()=>{
   const {companionChats}=await import("../src/companion-chat.js");
   const f=await fixture();
@@ -303,4 +197,55 @@ it("浏览器与 CLI 向本人选定的小 bot 发送，重复提交只接纳一
   await expect(chat.send(id,"另一份资料",request)).rejects.toThrow("其他工作");
   active=false;
   await expect(chat.send(id,"再整理一次",randomUUID())).rejects.toThrow("已启用");
+});
+
+it("历史窗口滑动和重启不会重报旧运行，新运行仍通知一次", async () => {
+  const {followCompanions} = await import("../src/companion-activity.js");
+  const {newState} = await import("../src/contract.js");
+  const state = newState();
+  const records = Array.from({ length: 105 }, (_, i) => ({ id: "r"+(105-i),at:105-i,session:"peer",name:"资料",status:"failed" }));
+  state.companionRunIds = records.slice(0,100).map(r => r.id).reverse();
+  const show = vi.fn(async () => {});
+  const start = () => followCompanions({sessions:{zbotCompanionActivity:async()=>({bots:[],runs:records.slice(0,100)})},notifications:{show}} as never, state,
+    {changed(){},save:async()=>{},automatic:()=>true,report(){},locale:()=>"zh",error(e){ throw e; }});
+  let tracker = start();
+  try {
+    await tracker.changed();
+    records.shift();
+    for (let n=0;n<4;n++) await tracker.changed();
+    tracker.dispose();
+    tracker=start();
+    await tracker.changed();
+    expect(show).not.toHaveBeenCalled();
+    expect(state.events).toEqual([]);
+    records.unshift({ ...records[0]!, id:"next", at:106 });
+    await tracker.changed();
+    await tracker.changed();
+    expect(state.events.map(e=>e.commandId)).toEqual(["next"]);
+    expect(show).toHaveBeenCalledTimes(1);
+  } finally { tracker.dispose(); }
+});
+
+it("只读子任务保留自己的提示，父岗位停用后不再启动模型", async () => {
+  const {tmp} = await fixture();
+  let active = true;
+  const modelCalls: string[] = [];
+  const runtime = createTestAgentRuntime(createSessionId("sess_parent"), {
+    workingDirectory:tmp,workspaceRoot:tmp,modelStreaming:"off",mode:"build",
+    subagents:{enabled:true},titleGeneration:{enabled:false},
+    resolveZbotScope:async()=>({kind:"companion", active, bindings:[], instruction:"PARENT_ROLE_ONLY"}),
+  }, {eventStore:createTestSessionEventStore(), modelFactory:createTestModelFactory({
+    async generateText(request) { modelCalls.push(JSON.stringify(request.messages)); return {text:"done",finishReason:"stop",usage:{}}; },
+  })});
+  const port = (runtime as unknown as import("../../core/src/runtime/internal.js").AgentRuntimeInternal).subagentPort!;
+  const request = {agentType:"Explore",description:"review",prompt:"Return done",sessionId:runtime.sessionId,
+    turnId:"turn" as never,trace:runtime.rootTraceContext,workingDirectory:tmp,workspaceRoot:tmp};
+  try {
+    await port.run(request);
+    expect(modelCalls).toHaveLength(1);
+    expect(modelCalls[0]).not.toContain("PARENT_ROLE_ONLY");
+    active = false;
+    await port.run(request);
+    expect(modelCalls).toHaveLength(1);
+  } finally { await port.close?.(); await runtime.closeBrowserSession(); }
 });

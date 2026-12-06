@@ -1,5 +1,7 @@
+import { zbotSettingsError } from "@zcode/shared";
 import { realpath } from "node:fs/promises";
 import { isAbsolute, relative, sep } from "node:path";
+import { canonicalZbotPath } from "./zbot-path-openzwork.js";
 import type { IProjectService } from "#src/project/contract.js";
 
 export async function companionProjects(
@@ -9,7 +11,8 @@ export async function companionProjects(
 ) {
   if (!hostId) return [];
   const local = await projects.readProjects({ hostId });
-  const privateRoot = await realpath(base);
+  // 首次打开设置时资料目录可能尚未建立，检查规范路径本身不应创建目录。
+  const privateRoot = await canonicalZbotPath(base);
   const candidates = await Promise.all(
     local.map(async (project) => {
       const primary = project.roots.find((root) => root.isPrimary);
@@ -36,9 +39,9 @@ export async function prepareCompanionProject(
   const selected = (await companionProjects(projects, hostId, base)).find(
     (p) => p.id === projectId,
   );
-  if (!selected) throw new Error("请选择有主目录的本机项目。");
+  if (!selected) throw zbotSettingsError("project", "请选择有主目录的本机项目。");
   const { workspacePath } = await projects.prepareSession({ projectId, hostId });
   if (relative(selected.root, await realpath(workspacePath)) !== "")
-    throw new Error("项目主目录已变化，请重新选择。");
+    throw zbotSettingsError("project", "项目主目录已变化，请重新选择。");
   return { projectId, workspacePath };
 }

@@ -40,7 +40,7 @@ function fixture(status: string, reason?: string) {
     return { admission: "accepted", operation: { ...operation, commandId: "new-command" } };
   });
   const wait = vi.fn(async () => ({ operations: [{ operation, status, reason }] }));
-  const readRows = vi.fn(async () => ({ rows: [] as { kind: string; sourceCommandId: string }[] }));
+  const readRows = vi.fn(async (_input: { beforeRowId?: number }): Promise<{rows: {kind:string;sourceCommandId?:string;rowId?:number}[]; hasMore?:boolean; logEpoch?:string}> => ({ rows: [] }));
   const models = vi.fn(async () => [{ id: "p/current" }]);
   let automatic = true;
   const save = vi.fn(async () => {});
@@ -119,6 +119,14 @@ describe("断线后汇报的原模型失效", () => {
       rows: [{ kind: "turnHeader", sourceCommandId: commandId }],
     });
     await f.tracker.flushReport();
+    expect(f.state.autoCommands).toEqual([commandId]);
+    expect(f.send).toHaveBeenCalledTimes(1);
+  });
+  it("失败回执跨页查到同一日志的原轮次后确认送达", async () => {
+    const f = fixture("failed");
+    f.readRows.mockResolvedValueOnce({hasMore:true,logEpoch:"a",rows:[{kind:"assistantText",rowId:201}]}).mockResolvedValueOnce({logEpoch:"a",rows:[{kind:"turnHeader",sourceCommandId:commandId,rowId:1}]});
+    await f.tracker.flushReport();
+    expect(f.readRows.mock.calls[1]?.[0]).toMatchObject({beforeRowId:201});
     expect(f.state.autoCommands).toEqual([commandId]);
     expect(f.send).toHaveBeenCalledTimes(1);
   });

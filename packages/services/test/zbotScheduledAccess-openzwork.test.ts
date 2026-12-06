@@ -5,14 +5,11 @@ import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { resolvePluginManifest } from "@zcode/shared/extension-host";
-import {
-  createGrantsStore,
-  coversPersistedGrant,
-} from "../../../../../packages/services/src/extensions/grantsStore.js";
-import { checkZbotScheduleAccess } from "../../../../../packages/services/src/extensions/zbot-schedule-openzwork.js";
-import { AutomationRepo, CLAIM_STALE_MS } from "../../../../../packages/services/src/session/automationRepo.js";
-import { AutomationService } from "../../../../../packages/services/src/session/automationService.js";
-import { runTasksDatabaseMigrations } from "../../../../../packages/services/src/session/tasksDatabase/migrations.js";
+import { createGrantsStore, coversPersistedGrant } from "../src/extensions/grantsStore.js";
+import { checkZbotScheduleAccess } from "../src/extensions/zbot-schedule-openzwork.js";
+import { AutomationRepo, CLAIM_STALE_MS } from "../src/session/automationRepo.js";
+import { AutomationService } from "../src/session/automationService.js";
+import { runTasksDatabaseMigrations } from "../src/session/tasksDatabase/migrations.js";
 
 let root: string;
 let data: string;
@@ -33,6 +30,12 @@ it("只检查核心会话的定时，撤权、停用、身份未就绪都不能�
   const workspace = join(data, "workspace");
   await check(root, "sess_core");
   await check(workspace, "sess_other");
+  await writeFile(
+    join(data, "state.json"),
+    JSON.stringify({ brainId: "sess_core", retiredBrainIds: ["sess_retired"] }),
+  );
+  await expect(check(workspace, "sess_retired")).rejects.toThrow("原核心");
+  expect(await check(workspace, "sess_ordinary")).toBe(false);
   await check(workspace);
   expect(current).not.toHaveBeenCalled();
   await check(workspace, "sess_core");

@@ -11584,7 +11584,7 @@
     },
     {
       "name": "hachure-fill",
-      "version": "0.5.2",
+      "version": "0.5.3",
       "license": "MIT",
       "repository": "git+https://github.com/pshihn/hachure-fill.git",
       "notices": [

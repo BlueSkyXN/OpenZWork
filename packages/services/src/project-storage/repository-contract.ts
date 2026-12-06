@@ -81,8 +81,8 @@ export interface ProjectRepositoryContract {
     includeDeletedTasks?: boolean;
     includeTasks?: boolean;
   }): ProjectTree;
-  saveProject(input: SaveProjectInput): VirtualProject;
-  deleteProject(id: string): void;
+  saveProject(input: SaveProjectInput, soleTask?: ProjectTaskRef): VirtualProject;
+  deleteProject(id: string, soleTask?: ProjectTaskRef): void;
   /** 在写事务内只为空项目初始化 root；并发编辑已添加的目录优先。 */
   initializeProjectRoot(id: string, path: string): VirtualProject;
   moveTask(input: { task: ProjectTaskRef; projectId: string; addMissingRoot?: boolean }): void;

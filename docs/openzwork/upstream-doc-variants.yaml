@@ -282,3 +282,10 @@ variants:
     role: maintained
     kind: content
     upstreamBlob: 73de8c191549cbcff3fe5a4b1a1c7ae683f351c5
+  - upstream: apps/zcode-cli/docs/design/v2/tool/00-tool-change-chain.md
+    variant: apps/zcode-cli/docs/design/v2/tool/00-tool-change-chain-openzwork.md
+    role: rule
+    usedBy:
+      - apps/zcode-cli/docs/design/v2/zbot-openzwork.md
+    kind: content
+    upstreamBlob: 6ba81f7a25f4ee7da58cb4eea6098eb466f0b482

@@ -133,6 +133,7 @@ export function ZbotCompanionSettings() {
   const [removing, setRemoving] = useState<string | null>(null);
   const [erase, setErase] = useState(false);
   const [nameCheck, setNameCheck] = useState("");
+  const [showPausedPlans, setShowPausedPlans] = useState(false);
   const [owners, setOwners] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<ZbotStatusMessage | null>(null);
@@ -155,6 +156,7 @@ export function ZbotCompanionSettings() {
     setBusy(true);
     try {
       setValue(await service.companions(command));
+      if (command.kind === "experiment") setShowPausedPlans(false);
       setMessage(null);
       if (command.kind === "create" || command.kind === "edit") {
         setEditing(null);
@@ -176,7 +178,11 @@ export function ZbotCompanionSettings() {
     setErase(false);
     setNameCheck("");
   }
-  const botName = (botId: string) => value?.bots.find((b) => b.id === botId)?.name ?? botId;
+  const plans = value?.plans ?? [];
+  const isPausedOwner = (plan: ZbotCompanions["plans"][number]) =>
+    !value?.enabled && !!plan.ownerId && plan.ownerId !== "core";
+  const collapsedCount = plans.filter(isPausedOwner).length;
+  const visiblePlans = plans.filter((p) => showPausedPlans || !isPausedOwner(p));
   const updateBinding = (index: number, patch: Partial<ZbotCompanionForm["bindings"][number]>) =>
     setDraft({
       ...draft,
@@ -539,81 +545,109 @@ export function ZbotCompanionSettings() {
           <h4 className="text-ui-sm font-medium text-foreground-subtle">
             {t("zbot.settings.companions.plans.title")}
           </h4>
-          <ZbotCard>
-            {value.plans.map((p) => (
-              <ZbotRow key={p.id} data-zbot-plan={p.id} data-zbot-plan-title={p.title}>
-                <ZbotRowText
-                  title={p.title}
-                  meta={
-                    p.ownerId ? (
-                      t("zbot.settings.companions.plans.owner", { name: botName(p.ownerId) })
-                    ) : (
-                      <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                        <ZbotTag>{t("zbot.settings.companions.plans.unassigned")}</ZbotTag>
-                        <span className="min-w-0 break-all">
-                          {t("zbot.settings.companions.plans.original")}{" "}
-                          <span className="font-mono">{p.originalSession}</span>
+          {collapsedCount > 0 && (
+            <Button
+              variant="outline"
+              type="button"
+              aria-expanded={showPausedPlans}
+              onClick={() => setShowPausedPlans(!showPausedPlans)}
+            >
+              {t("zbot.settings.companions.plans.paused", { count: collapsedCount })}
+            </Button>
+          )}
+          {visiblePlans.length > 0 && (
+            <ZbotCard>
+              {visiblePlans.map((p) => (
+                <ZbotRow key={p.id} data-zbot-plan={p.id} data-zbot-plan-title={p.title}>
+                  <ZbotRowText
+                    title={p.title}
+                    meta={
+                      p.ownerId ? (
+                        t("zbot.settings.companions.plans.owner", {
+                          name:
+                            p.ownerId === "core"
+                              ? "Zbot"
+                              : (p.ownerName ??
+                                value.bots.find((b) => b.id === p.ownerId)?.name ??
+                                t("zbot.settings.companions.plans.unknown")),
+                        })
+                      ) : (
+                        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                          <ZbotTag>{t("zbot.settings.companions.plans.unassigned")}</ZbotTag>
+                          {p.originalName && (
+                            <span>
+                              {t("zbot.settings.companions.plans.previous", {
+                                name: p.originalName,
+                              })}
+                            </span>
+                          )}
+                          <span className="min-w-0 break-all">
+                            {t("zbot.settings.companions.plans.original")}{" "}
+                            <span className="font-mono">{p.originalSession}</span>
+                          </span>
                         </span>
-                      </span>
-                    )
-                  }
-                />
-                {p.ownerId ? (
-                  <Switch
-                    aria-label={t("zbot.settings.planToggle", { title: p.title })}
-                    checked={p.enabled}
-                    disabled={
-                      busy ||
-                      !["paused", "active"].includes(p.status) ||
-                      (p.ownerId !== "core" &&
-                        !value.bots.some((b) => b.id === p.ownerId && b.state === "active"))
+                      )
                     }
-                    onCheckedChange={(enabled) => void apply({ kind: "plan", plan: p.id, enabled })}
                   />
-                ) : (
-                  <form
-                    className="flex flex-wrap items-center gap-2"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      const to = owners[p.id];
-                      if (to) void apply({ kind: "reassign", plan: p.id, to });
-                    }}
-                  >
-                    <Select
-                      value={owners[p.id] ?? ""}
-                      onValueChange={(to) => setOwners({ ...owners, [p.id]: to })}
+                  {p.ownerId ? (
+                    <Switch
+                      aria-label={t("zbot.settings.planToggle", { title: p.title })}
+                      checked={p.enabled}
+                      disabled={
+                        busy ||
+                        !["paused", "active"].includes(p.status) ||
+                        (p.ownerId !== "core" &&
+                          !value.bots.some((b) => b.id === p.ownerId && b.state === "active"))
+                      }
+                      onCheckedChange={(enabled) =>
+                        void apply({ kind: "plan", plan: p.id, enabled })
+                      }
+                    />
+                  ) : (
+                    <form
+                      className="flex flex-wrap items-center gap-2"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const to = owners[p.id];
+                        if (to) void apply({ kind: "reassign", plan: p.id, to });
+                      }}
                     >
-                      <SelectTrigger
-                        name="zbotPlanOwner"
-                        size="lg"
-                        className="w-40"
-                        aria-label={t("zbot.settings.companions.plans.chooseOwner")}
+                      <Select
+                        value={owners[p.id] ?? ""}
+                        onValueChange={(to) => setOwners({ ...owners, [p.id]: to })}
                       >
-                        <SelectValue
-                          placeholder={t("zbot.settings.companions.plans.chooseOwner")}
-                        />
-                      </SelectTrigger>
-                      <SelectContent position="popper">
-                        <SelectItem value="core" data-value="core">
-                          Zbot
-                        </SelectItem>
-                        {value.bots
-                          .filter((b) => b.state === "active")
-                          .map((b) => (
-                            <SelectItem value={b.id} key={b.id} data-value={b.id}>
-                              {b.name}
-                            </SelectItem>
-                          ))}
-                      </SelectContent>
-                    </Select>
-                    <Button type="submit" variant="outline" disabled={busy || !owners[p.id]}>
-                      {t("zbot.settings.companions.plans.assign")}
-                    </Button>
-                  </form>
-                )}
-              </ZbotRow>
-            ))}
-          </ZbotCard>
+                        <SelectTrigger
+                          name="zbotPlanOwner"
+                          size="lg"
+                          className="w-40"
+                          aria-label={t("zbot.settings.companions.plans.chooseOwner")}
+                        >
+                          <SelectValue
+                            placeholder={t("zbot.settings.companions.plans.chooseOwner")}
+                          />
+                        </SelectTrigger>
+                        <SelectContent position="popper">
+                          <SelectItem value="core" data-value="core">
+                            Zbot
+                          </SelectItem>
+                          {value.bots
+                            .filter((b) => b.state === "active")
+                            .map((b) => (
+                              <SelectItem value={b.id} key={b.id} data-value={b.id}>
+                                {b.name}
+                              </SelectItem>
+                            ))}
+                        </SelectContent>
+                      </Select>
+                      <Button type="submit" variant="outline" disabled={busy || !owners[p.id]}>
+                        {t("zbot.settings.companions.plans.assign")}
+                      </Button>
+                    </form>
+                  )}
+                </ZbotRow>
+              ))}
+            </ZbotCard>
+          )}
           {value.plans.some((p) => !p.ownerId) ? (
             <p className="text-ui-sm text-foreground-subtle">
               {t("zbot.settings.companions.plans.assignHint")}

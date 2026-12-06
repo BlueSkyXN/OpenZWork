@@ -2,6 +2,16 @@
   "version": 1,
   "suites": [
     {
+      "capability": "zbot-scheduling-and-companions",
+      "files": [
+        "packages/services/test/zbotScheduledAccess-openzwork.test.ts",
+        "packages/services/test/zbotNativeDispatch-openzwork.test.ts",
+        "packages/services/test/zbotCompanions-openzwork.test.ts",
+        "packages/ui/test/zbotCompanionPlans-openzwork.test.tsx",
+        "packages/desktop/test/upstreamReplayServer.test.ts"
+      ]
+    },
+    {
       "capability": "config-package",
       "files": [
         "packages/services/test/configPackageRoundTrip.test.ts",

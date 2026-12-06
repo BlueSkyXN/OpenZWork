@@ -1,5 +1,7 @@
+import { zbotSettingsError } from "@zcode/shared";
 import type { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
+import type { ModelSelection } from "@zcode/shared";
 
 export interface CompanionRow {
   id: string;
@@ -33,7 +35,7 @@ export function zbotRosterRecords(db: DatabaseSync) {
     const count = db
       .prepare("SELECT COUNT(*) AS n FROM zbot_companions WHERE state<>'removed'")
       .get();
-    if (Number(count?.n) >= 10) throw new Error("最多可创建 10 个小 bot。");
+    if (Number(count?.n) >= 10) throw zbotSettingsError("capacity", "最多可创建 10 个小 bot。");
   }
   function refreshPlans() {
     db.exec(`
@@ -55,6 +57,14 @@ export function zbotRosterRecords(db: DatabaseSync) {
         | CompanionRow
         | undefined;
     },
+    sessionIds() {
+      return new Set(
+        db
+          .prepare("SELECT session FROM zbot_companions")
+          .all()
+          .map((r) => String(r.session)),
+      );
+    },
     list() {
       return db
         .prepare("SELECT * FROM zbot_companions WHERE state<>'removed' ORDER BY rowid")
@@ -68,7 +78,7 @@ export function zbotRosterRecords(db: DatabaseSync) {
     },
     reserve(bot: Omit<CompanionRow, "state" | "revision">) {
       return transaction(() => {
-        if (!enabled()) throw new Error("请先启用小 bot。");
+        if (!enabled()) throw zbotSettingsError("enable", "请先启用小 bot。");
         const existing = row(bot.id);
         if (existing) return existing;
         assertCapacity();
@@ -88,15 +98,31 @@ export function zbotRosterRecords(db: DatabaseSync) {
         "UPDATE zbot_companions SET state='active',revision=? WHERE id=? AND state='creating'",
       ).run(randomUUID(), id);
     },
-    edit(id: string, revision: string, name: string, config: string) {
-      if (
-        !db
-          .prepare(
-            "UPDATE zbot_companions SET name=?,config=?,revision=? WHERE id=? AND revision=? AND state IN ('active','paused')",
-          )
-          .run(name, config, randomUUID(), id, revision).changes
-      )
-        throw new Error("小 bot 已变化，请重新选择。");
+    edit(
+      id: string,
+      revision: string,
+      name: string,
+      config: string,
+      schedule?: { mode: string; model: ModelSelection | undefined; bindings: string[] },
+    ) {
+      transaction(() => {
+        if (
+          !db
+            .prepare(
+              "UPDATE zbot_companions SET name=?,config=?,revision=? WHERE id=? AND revision=? AND state IN ('active','paused')",
+            )
+            .run(name, config, randomUUID(), id, revision).changes
+        )
+          throw zbotSettingsError("changed", "小 bot 已变化，请重新选择。");
+        if (schedule)
+          db.prepare(`UPDATE automations SET mode=?,model_selection=?,additional_directories=?
+          WHERE automation_id IN (SELECT plan FROM zbot_plan_owners WHERE bot=?)`).run(
+            schedule.mode,
+            JSON.stringify(schedule.model ?? null),
+            JSON.stringify(schedule.bindings),
+            id,
+          );
+      });
     },
     lifecycle(id: string, revision: string, action: "pause" | "resume" | "remove") {
       transaction(() => {
@@ -106,7 +132,7 @@ export function zbotRosterRecords(db: DatabaseSync) {
           current.revision !== revision ||
           !["active", "paused", "creating"].includes(current.state)
         )
-          throw new Error("小 bot 已变化，请重新选择。");
+          throw zbotSettingsError("changed", "小 bot 已变化，请重新选择。");
         if (action === "remove") {
           db.prepare("UPDATE zbot_plan_owners SET bot=NULL,resume=0 WHERE bot=?").run(id);
           db.prepare(
@@ -130,7 +156,9 @@ export function zbotRosterRecords(db: DatabaseSync) {
     plans() {
       return db
         .prepare(`SELECT p.plan AS id,p.bot AS ownerId,p.original_bot AS originalBot,p.original_session AS originalSession,p.session,
-      a.title,a.enabled,a.lifecycle_status AS status,a.next_run_at AS next,a.cron_expr AS frequency FROM zbot_plan_owners p JOIN automations a ON a.automation_id=p.plan ORDER BY a.created_at DESC`)
+      b.name AS ownerName, original.name AS originalName, a.title,a.enabled,a.lifecycle_status AS status,a.next_run_at AS next,a.cron_expr AS frequency,a.schedule_rule AS scheduleRule,a.recurring,a.max_runs AS maxRuns
+      FROM zbot_plan_owners p JOIN automations a ON a.automation_id=p.plan
+      LEFT JOIN zbot_companions b ON b.id=p.bot LEFT JOIN zbot_companions original ON original.id=p.original_bot ORDER BY a.created_at DESC`)
         .all() as unknown as {
         id: string;
         ownerId: string | null;
@@ -142,6 +170,11 @@ export function zbotRosterRecords(db: DatabaseSync) {
         status: string;
         next: number | null;
         frequency: string;
+        scheduleRule: string | null;
+        recurring: number;
+        maxRuns: number | null;
+        ownerName: string | null;
+        originalName: string | null;
       }[];
     },
     reassign(
@@ -152,15 +185,18 @@ export function zbotRosterRecords(db: DatabaseSync) {
         workspace: string;
         project: string | null;
         bindings: string[];
+        mode?: string;
+        model?: ModelSelection;
       },
     ) {
       transaction(() => {
         if (to.id !== "core" && (!enabled() || row(to.id)?.state !== "active"))
-          throw new Error("请选择已启用的小 bot。");
+          throw zbotSettingsError("chooseBot", "请选择已启用的小 bot。");
         const current = db.prepare("SELECT bot FROM zbot_plan_owners WHERE plan=?").get(plan);
-        if (!current || current.bot !== null) throw new Error("请选择未归属的定时计划。");
+        if (!current || current.bot !== null)
+          throw zbotSettingsError("unassigned", "请选择未归属的定时计划。");
         if (db.prepare("SELECT running FROM automations WHERE automation_id=?").get(plan)?.running)
-          throw new Error("请等待上一次运行结束后再重新归属。");
+          throw zbotSettingsError("busy", "请等待上一次运行结束后再重新归属。");
         db.prepare("UPDATE zbot_plan_owners SET bot=?,session=?,resume=0 WHERE plan=?").run(
           to.id,
           to.session,
@@ -168,13 +204,15 @@ export function zbotRosterRecords(db: DatabaseSync) {
         );
         // 与创建计划相同，JSON null 表示跟随工作区模型；SQL NULL 是无效配置。
         db.prepare(
-          `UPDATE automations SET target_task_id=?,workspace_path=?,workspace_key=?,workspace_identity=NULL,project_id=?,additional_directories=?,bot_delivery_target=NULL,mode=NULL,model_selection='null' WHERE automation_id=?`,
+          `UPDATE automations SET target_task_id=?,workspace_path=?,workspace_key=?,workspace_identity=NULL,project_id=?,additional_directories=?,bot_delivery_target=NULL,mode=?,model_selection=? WHERE automation_id=?`,
         ).run(
           to.session,
           to.workspace,
           to.workspace,
           to.project,
           JSON.stringify(to.bindings),
+          to.mode ?? null,
+          JSON.stringify(to.model ?? null),
           plan,
         );
       });
@@ -182,7 +220,7 @@ export function zbotRosterRecords(db: DatabaseSync) {
     recentRuns() {
       return db
         .prepare(`SELECT r.run_id AS id,r.automation_id AS plan,o.bot,o.name,o.session,r.outcome,r.dispatch_status AS status,r.updated_at AS at
-      FROM automation_runs r JOIN zbot_run_owners o ON o.run=r.run_id ORDER BY r.updated_at DESC LIMIT 100`)
+      FROM automation_runs r JOIN zbot_run_owners o ON o.run=r.run_id ORDER BY r.updated_at DESC,r.run_id DESC LIMIT 100`)
         .all() as unknown as {
         id: string;
         plan: string;

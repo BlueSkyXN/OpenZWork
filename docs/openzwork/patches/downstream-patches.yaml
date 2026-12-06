@@ -1340,5 +1340,5 @@ patches:
     files:
       - packages/services/src/session/automationRepo.ts
     regression:
-      - apps/zcode-cli/packages/zbot-plugin/tests/scheduled-access.test.ts
+      - packages/services/test/zbotScheduledAccess-openzwork.test.ts
     retire: 上游能够在超时重领后隔离旧运行的续租与释放操作。

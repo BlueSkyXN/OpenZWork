@@ -45,6 +45,8 @@ export interface ZbotCompanions {
     title: string;
     ownerId: string | null;
     originalBot: string;
+    ownerName?: string | null;
+    originalName?: string | null;
     originalSession: string;
     enabled: boolean;
     status: string;

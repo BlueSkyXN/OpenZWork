@@ -6,6 +6,7 @@ import {
   type ZbotRunLimits,
   type ZbotOverview,
 } from "@zcode/shared/extension-host";
+import { zbotScheduleSummary } from "./zbot-schedule-summary-openzwork.js";
 import { ZbotRunBudget } from "./zbot-budget-openzwork.js";
 import type { IZCodeAgentService } from "#src/zcode-agent/zcodeAgent.js";
 import type { GrantsStore } from "./grantsStore.js";
@@ -75,10 +76,7 @@ export function createZbotAutomationManager(
         enabled: plan.enabled,
         status: plan.lifecycleStatus,
         next: plan.nextRunAt ?? null,
-        frequency:
-          plan.scheduleRule?.unit === "minute"
-            ? plan.scheduleRule.interval + " min"
-            : plan.cronExpr,
+        ...zbotScheduleSummary(plan.cronExpr, plan.scheduleRule, plan.recurring, plan.maxRuns),
       }));
     authorize();
     return {
