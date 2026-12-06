@@ -123,6 +123,7 @@
 
 ### CI 与测试基础设施
 
+- [Colab 远程 E2E 旁路](ci/colab-e2e.md)
 - [CI job 编排与并发预算](ci/ci-job-orchestration.md)
 - [CI Linux 矩阵接入](ci/ci-linux-matrix.md)
 - [Extended 测试按平台与分组并行](ci/extended-ci-parallel.md)
