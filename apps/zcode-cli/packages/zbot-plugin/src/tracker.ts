@@ -9,6 +9,7 @@ import {
   type WorkStatus,
 } from "./contract.js";
 import { inputDigest } from "./requests.js";
+import { inspectReport, needsReportDecision } from "./report-recovery.js";
 import { readDelivery } from "./delivery.js";
 import {
   isClosed,
@@ -41,6 +42,7 @@ export class OperationTracker {
   private reportTimer?: ReturnType<typeof setTimeout>;
   private retryTimer?: ReturnType<typeof setTimeout>;
   private sending = false;
+  private decisionWrites = 0;
   private readonly byAnchor = new Map<string, WorkItem>();
   private readonly byCall = new Map<string, WorkItem>();
   private readonly byOperation = new Map<string, WorkItem>();
@@ -428,6 +430,67 @@ export class OperationTracker {
       void this.ports.save().catch(this.ports.error);
     } else this.scheduleReport();
   }
+  pendingReports() {
+    return this.state.reports.filter(needsReportDecision).map((report) => ({
+      requestId: report.requestId,
+      model: report.model,
+      reason: "原模型不可用，汇报可能已送达。",
+      assignments: [
+        ...new Set(
+          report.events.map((event) => this.byOperation.get(event.key)?.title || event.sessionId),
+        ),
+      ],
+    }));
+  }
+  async resolveReport(requestId: string, action: "resend" | "discard") {
+    const model = this.ports.model();
+    if (
+      action === "resend" &&
+      model &&
+      !(await this.ctx.models.list()).some((entry) => entry.id === model)
+    )
+      throw new Error("请先在助理设置中选择可用模型。");
+    const report = this.state.reports.find(
+      (item) => item.requestId === requestId && needsReportDecision(item),
+    );
+    if (
+      !this.active() ||
+      !this.ports.autoReport() ||
+      !report ||
+      report.brainId !== this.state.brainId
+    )
+      throw new Error("这批汇报已处理，请刷新。");
+    const reports = this.state.reports;
+    const index = reports.indexOf(report);
+    const replacement = action === "resend" ? { ...report } : undefined;
+    if (replacement) this.prepareReportRetry(replacement, model);
+    reports.splice(index, 1, ...(replacement ? [replacement] : []));
+    this.decisionWrites++;
+    try {
+      await this.ports.save();
+    } catch (error) {
+      // 决定写盘失败时仍可按原批次重试；关闭汇报或解绑已替换整份队列。
+      if (this.state.reports === reports) {
+        if (!replacement) reports.splice(index, 0, report);
+        else {
+          const current = reports.indexOf(replacement);
+          if (current >= 0) reports.splice(current, 1, report);
+        }
+      }
+      this.scheduleReport();
+      throw error;
+    } finally {
+      this.decisionWrites--;
+    }
+    this.ports.changed();
+    await this.flushReport();
+  }
+  private prepareReportRetry(report: ReportBatch, model = this.ports.model()) {
+    report.requestId = randomUUID();
+    report.model = model;
+    report.attempt = "not-sent";
+    delete report.rejected;
+  }
   scheduleReport() {
     if (
       !this.active() ||
@@ -437,6 +500,12 @@ export class OperationTracker {
       (!this.state.events.length && !this.state.reports.length)
     )
       return;
+    if (this.state.reports.length && this.state.reports.every(needsReportDecision)) {
+      const blocked = new Set(
+        this.state.reports.flatMap((batch) => batch.events.map((event) => event.key)),
+      );
+      if (this.state.events.every((event) => blocked.has(event.key))) return;
+    }
     this.reportTimer = setTimeout(() => {
       this.reportTimer = undefined;
       void this.flushReport().catch(this.ports.error);
@@ -445,10 +514,11 @@ export class OperationTracker {
   }
   async flushReport() {
     const brain = this.state.brainId;
-    if (this.sending || !this.active() || !brain || !this.ports.autoReport()) return;
+    if (this.sending || this.decisionWrites || !this.active() || !brain || !this.ports.autoReport())
+      return;
     this.sending = true;
     try {
-      const outstanding = this.state.reports[0];
+      const outstanding = this.state.reports.find((batch) => !needsReportDecision(batch));
       const blocked = new Set(
         this.state.reports.flatMap((batch) => batch.events.map((event) => event.key)),
       );
@@ -473,12 +543,9 @@ export class OperationTracker {
       }
       if (outstanding && this.state.reports.includes(outstanding)) {
         await this.submitReport(outstanding).catch(this.ports.error);
-        if (
-          this.active() &&
-          this.state.reports.length > 1 &&
-          this.state.reports[0] === outstanding
-        ) {
-          this.state.reports.push(this.state.reports.shift()!);
+        if (this.active() && this.state.reports.length > 1 && !needsReportDecision(outstanding)) {
+          this.state.reports.splice(this.state.reports.indexOf(outstanding), 1);
+          this.state.reports.push(outstanding);
           await this.ports.save();
         }
       }
@@ -490,17 +557,21 @@ export class OperationTracker {
   private async submitReport(report: ReportBatch) {
     if (!this.active() || !this.ports.autoReport() || report.brainId !== this.state.brainId) return;
     const firstAttempt = report.attempt === "not-sent";
+    const previouslyRejected =
+      firstAttempt && report.rejected && report.model === this.ports.model();
     if (firstAttempt && report.model !== this.ports.model()) {
       report.model = this.ports.model();
-      delete report.rejected;
       report.requestId = randomUUID();
     }
+    // 新的发送尝试只能保留未知接纳状态。旧的首次拒绝标记会使正在提交的批次被误当作待人工处理。
+    if (firstAttempt) delete report.rejected;
     // 发出前先记不确定。崩溃或超时重试须沿用同一正文、模型及请求 ID。
     report.attempt = "unconfirmed";
     try {
       await this.ports.save();
     } catch (error) {
       if (firstAttempt) report.attempt = "not-sent";
+      if (previouslyRejected) report.rejected = true;
       throw error;
     }
     if (!this.active() || !this.ports.autoReport() || !this.state.reports.includes(report)) return;
@@ -529,25 +600,7 @@ export class OperationTracker {
         textOnly: true,
         ...(model ? { model } : {}),
       })
-      .catch(async (error: unknown) => {
-        // 参数校验在接纳之前；已有不确定尝试的批次即使本次校验失败，仍保留原身份。
-        if (
-          firstAttempt &&
-          this.active() &&
-          this.state.reports.includes(report) &&
-          typeof error === "object" &&
-          error !== null &&
-          "code" in error &&
-          error.code === "invalid-input"
-        ) {
-          report.attempt = "not-sent";
-          report.rejected = true;
-          await this.ports.save();
-          this.ports.changed();
-          return;
-        }
-        throw error;
-      });
+      .catch((error: unknown) => this.reportSubmissionFailed(report, firstAttempt, model, error));
     if (!result || !this.active() || !this.state.reports.includes(report)) return;
     if (result.admission === "unknown") return;
     if (result.admission === "rejected") {
@@ -561,7 +614,53 @@ export class OperationTracker {
       this.ports.changed();
       return;
     }
-    const command = result.operation.commandId;
+    await this.finishReport(report, result.operation.commandId);
+  }
+  private async reportSubmissionFailed(
+    report: ReportBatch,
+    firstAttempt: boolean,
+    model: string,
+    error: unknown,
+  ) {
+    // 参数校验在接纳之前；已有不确定尝试的批次即使本次校验失败，仍保留原身份。
+    if (!this.active() || !this.state.reports.includes(report)) return;
+    if (
+      !model ||
+      !error ||
+      typeof error !== "object" ||
+      !("code" in error) ||
+      (error.code !== "invalid-input" && error.code !== "unavailable")
+    )
+      throw error;
+    const models = await this.ctx.models.list();
+    if (models.some((entry) => entry.id === model)) throw error;
+    if (!this.active() || !this.state.reports.includes(report)) return;
+    if (firstAttempt) {
+      report.attempt = "not-sent";
+    } else {
+      // 未知回执遇到旧模型失效时，重提原请求已无法进入 owner，只读核对此前的命令。
+      const receipt = await inspectReport(this.ctx, report).catch((cause: unknown) => {
+        this.readFailed(cause);
+        return undefined;
+      });
+      if (!this.active() || !this.state.reports.includes(report)) return;
+      if (receipt?.admission === "accepted") {
+        await this.finishReport(report, receipt.commandId);
+        return;
+      }
+      if (receipt?.admission === "rejected") {
+        this.prepareReportRetry(report);
+        await this.ports.save();
+        this.ports.changed();
+        return;
+      }
+    }
+    report.model ??= model;
+    report.rejected = true;
+    await this.ports.save();
+    this.ports.changed();
+  }
+  private async finishReport(report: ReportBatch, command: string) {
     if (!this.reportCommands.has(command)) {
       this.reportCommands.add(command);
       this.state.autoCommands.push(command);
