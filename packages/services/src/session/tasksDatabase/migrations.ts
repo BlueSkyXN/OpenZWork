@@ -1,3 +1,4 @@
+import { AUTOMATION_MANUAL_CLAIM_OWNER_SQL } from "./automation-manual-claim-owner-openzwork.js"; // OW-P064
 import { TASK_GROUP_ADMISSIONS_SQL } from "#src/task-groups/migration-v6.js";
 import { basename, dirname, join } from "node:path";
 import { createHash } from "node:crypto";
@@ -136,6 +137,13 @@ const definitions = [
       WHEN EXISTS(SELECT 1 FROM task_purge WHERE workspace_key=new.workspace_key AND task_id=new.task_id AND state='deleted')
       BEGIN SELECT RAISE(ABORT, 'task.permanently-deleted'); END;
     `),
+  },
+  {
+    // OW-P064：手动认领保存持有锁的运行 ID。
+    id: "0008_automation_manual_claim_owner",
+    touchedTables: ["automations"],
+    checksumInput: [AUTOMATION_MANUAL_CLAIM_OWNER_SQL],
+    apply: (db: DatabaseSync) => db.exec(AUTOMATION_MANUAL_CLAIM_OWNER_SQL),
   },
 ] as const;
 
