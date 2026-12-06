@@ -82,35 +82,56 @@ const skillPort: SkillPort = {
 };
 
 describe("main session prompt customization", () => {
-  it.each(["sections", "replace"] as const)("filters owned announcements at the %s request boundary", (mode) => {
-    const settings = createDefaultSystemPromptSettings();
-    settings.mode = mode;
-    if (mode === "replace") settings.replacement = "PERSONA";
-    for (const key of ["env_info", "system_context", "current_date"] as const)
-      settings.sections[key] = { mode: "disabled", content: "" };
-    const config = { ...base, systemPromptSettings: settings };
-    const runtime = createTestAgentRuntime(createSessionId(), config, {
-      eventStore: createTestSessionEventStore(), modelFactory: createTestModelFactory({}),
-    });
-    const model = createTestRuntimeModel({ async generateText() { throw new Error("unexpected model request"); } });
-    const current = buildRuntimeContextAnnouncements(runtime as never, [], {
-      contextResult: createContextBuilder(config).build(), environment: undefined, model,
-      outputStyle: { name: "Style", prompt: "LIVE_STYLE" }, replyLanguage: "Chinese",
-    });
-    expect(current.map((entry) => entry.metadata.source)).toEqual(["output_style_instructions", "language"]);
-    const projected = buildRuntimeProviderRequestMessages(runtime as never, { model, entries: [
-      systemReminderAttachmentEntry("environment", "OLD_ENV"),
-      systemReminderAttachmentEntry("model", "OLD_MODEL"),
-      systemReminderAttachmentEntry("session_context", "OLD_GIT"),
-      systemReminderAttachmentEntry("date", "OLD_DATE"),
-      { message: { role: "user", content: "USER_DATE" } }, ...current,
-    ] });
-    const sent = projected.messages.map((message) => modelMessageContentToText(message.content)).join("\n");
-    for (const removed of ["OLD_ENV", "OLD_MODEL", "OLD_GIT", "OLD_DATE"]) expect(sent).not.toContain(removed);
-    expect(sent).toContain("USER_DATE");
-    expect(sent).toContain("LIVE_STYLE");
-    expect(sent).toContain("Chinese");
-  });
+  it.each(["sections", "replace"] as const)(
+    "filters owned announcements at the %s request boundary",
+    (mode) => {
+      const settings = createDefaultSystemPromptSettings();
+      settings.mode = mode;
+      if (mode === "replace") settings.replacement = "PERSONA";
+      for (const key of ["env_info", "system_context", "current_date"] as const)
+        settings.sections[key] = { mode: "disabled", content: "" };
+      const config = { ...base, systemPromptSettings: settings };
+      const runtime = createTestAgentRuntime(createSessionId(), config, {
+        eventStore: createTestSessionEventStore(),
+        modelFactory: createTestModelFactory({}),
+      });
+      const model = createTestRuntimeModel({
+        async generateText() {
+          throw new Error("unexpected model request");
+        },
+      });
+      const current = buildRuntimeContextAnnouncements(runtime as never, [], {
+        contextResult: createContextBuilder(config).build(),
+        environment: undefined,
+        model,
+        outputStyle: { name: "Style", prompt: "LIVE_STYLE" },
+        replyLanguage: "Chinese",
+      });
+      expect(current.map((entry) => entry.metadata.source)).toEqual([
+        "output_style_instructions",
+        "language",
+      ]);
+      const projected = buildRuntimeProviderRequestMessages(runtime as never, {
+        model,
+        entries: [
+          systemReminderAttachmentEntry("environment", "OLD_ENV"),
+          systemReminderAttachmentEntry("model", "OLD_MODEL"),
+          systemReminderAttachmentEntry("session_context", "OLD_GIT"),
+          systemReminderAttachmentEntry("date", "OLD_DATE"),
+          { message: { role: "user", content: "USER_DATE" } },
+          ...current,
+        ],
+      });
+      const sent = projected.messages
+        .map((message) => modelMessageContentToText(message.content))
+        .join("\n");
+      for (const removed of ["OLD_ENV", "OLD_MODEL", "OLD_GIT", "OLD_DATE"])
+        expect(sent).not.toContain(removed);
+      expect(sent).toContain("USER_DATE");
+      expect(sent).toContain("LIVE_STYLE");
+      expect(sent).toContain("Chinese");
+    },
+  );
   it("leaves the entire default result byte-identical", () => {
     expect(
       createContextBuilder({
@@ -388,7 +409,9 @@ describe("main session prompt customization", () => {
         customSections: [{ id: "tail-check", title: "Tail Rule", content: "CUSTOM_BEFORE_BUDGET" }],
       },
     }).build();
-    const dynamicTail = modelMessageContentToText(withCustomAndTokens.systemMessages.at(-1)!.content);
+    const dynamicTail = modelMessageContentToText(
+      withCustomAndTokens.systemMessages.at(-1)!.content,
+    );
     expect(dynamicTail).toContain("# Tail Rule\n\nCUSTOM_BEFORE_BUDGET");
     expect(
       dynamicTail.endsWith(
@@ -407,7 +430,9 @@ describe("main session prompt customization", () => {
       }).build(),
     );
     expect(wholeWithTokens).toContain("WHOLE_WITH_BUDGET");
-    expect(wholeWithTokens.endsWith("<total_tokens>15000000 tokens left</total_tokens>")).toBe(true);
+    expect(wholeWithTokens.endsWith("<total_tokens>15000000 tokens left</total_tokens>")).toBe(
+      true,
+    );
 
     // Backward compatibility: legacy sparse setting.json and Profile JSON keep default finishing_work & memory_notes.
     const legacyParsed = systemPromptSettingsSchema.parse({
@@ -577,9 +602,7 @@ describe("main session prompt customization", () => {
         ...createDefaultSystemPromptSettings(),
         mode,
         ...(mode === "replace" ? { replacement: "CUSTOM_WHOLE_PROMPT" } : {}),
-        sections: skillsDisabled
-          ? { skills: { mode: "disabled" as const, content: "" } }
-          : {},
+        sections: skillsDisabled ? { skills: { mode: "disabled" as const, content: "" } } : {},
       };
       const requests: ModelRequest[] = [];
       const runtime = createTestAgentRuntime(
@@ -709,8 +732,12 @@ describe("main session prompt customization", () => {
             row.parts.some((part) => part.type === "text" && part.text === "original user message"),
           );
           await firstStore.savePart({
-            id: createPartId(), messageID: original!.info.id, sessionID: sessionId,
-            type: "text", synthetic: true, text: "<system-reminder>LEGACY_GIT_ANNOUNCEMENT</system-reminder>",
+            id: createPartId(),
+            messageID: original!.info.id,
+            sessionID: sessionId,
+            type: "text",
+            synthetic: true,
+            text: "<system-reminder>LEGACY_GIT_ANNOUNCEMENT</system-reminder>",
             metadata: { runtimeMessage: { source: "session_context" } },
           });
           await firstStore.savePart({

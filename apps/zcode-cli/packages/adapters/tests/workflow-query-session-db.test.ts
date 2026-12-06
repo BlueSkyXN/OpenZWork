@@ -59,9 +59,9 @@ describe("workflow-query 固定数据库优先级（OW-P024）", () => {
   it("旧别名 ZCODE_SESSION_DB 单独存在时仍被解析（兼容非 Desktop 宿主），但与 PATH 同时给时以 PATH 为准", () => {
     // parseEnvConfig 是纯函数层：两个键都映射 storage.sessionDbPath，后写入者胜；
     // 产品的 Desktop 路径不会同时出现两个键（Main 删除旧别名）。
-    expect(
-      parseEnvConfig({ ZCODE_SESSION_DB: "/tmp/legacy.sqlite" }).storage?.sessionDbPath,
-    ).toBe("/tmp/legacy.sqlite");
+    expect(parseEnvConfig({ ZCODE_SESSION_DB: "/tmp/legacy.sqlite" }).storage?.sessionDbPath).toBe(
+      "/tmp/legacy.sqlite",
+    );
     const both = parseEnvConfig({
       ZCODE_SESSION_DB: "/tmp/legacy.sqlite",
       ZCODE_SESSION_DB_PATH: "/tmp/new.sqlite",

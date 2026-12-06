@@ -106,11 +106,25 @@ describe("OpenAI Responses WebSearch wire (WSR-01/04/08/09)", () => {
   it("emits the SDK URL citation even when the answer contains no links", async () => {
     const { events, requests } = await streamFromFixture({ nativeSearch: true });
     expect(requests).toEqual([
-      expect.objectContaining({ stream: true, tools: [{ type: "web_search", filters: { allowed_domains: ["example.test"] } }] }),
+      expect.objectContaining({
+        stream: true,
+        tools: [{ type: "web_search", filters: { allowed_domains: ["example.test"] } }],
+      }),
     ]);
-    expect(events.filter((event) => event.type === "text_delta").map((event) => event.text).join("")).toBe(SUMMARY);
+    expect(
+      events
+        .filter((event) => event.type === "text_delta")
+        .map((event) => event.text)
+        .join(""),
+    ).toBe(SUMMARY);
     expect(events.filter((event) => event.type === "source")).toEqual([
-      expect.objectContaining({ source: expect.objectContaining({ sourceType: "url", title: "Fixture citation", url: CITATION_URL }) }),
+      expect.objectContaining({
+        source: expect.objectContaining({
+          sourceType: "url",
+          title: "Fixture citation",
+          url: CITATION_URL,
+        }),
+      }),
     ]);
     expect(events.at(-1)?.type).toBe("finish");
   });
@@ -138,14 +152,19 @@ describe("OpenAI Responses WebSearch wire (WSR-01/04/08/09)", () => {
 
   it("never calls transport for a non-empty block list", async () => {
     const requests: unknown[] = [];
-    await expect(streamFromFixture({ nativeSearch: true, blockedDomains: ["example.test"] }, requests))
-      .rejects.toThrow(/does not support blocked_domains/u);
+    await expect(
+      streamFromFixture({ nativeSearch: true, blockedDomains: ["example.test"] }, requests),
+    ).rejects.toThrow(/does not support blocked_domains/u);
     expect(requests).toHaveLength(0);
   });
 });
 
 async function streamFromFixture(
-  { nativeSearch, blockedDomains, firstResponse }: {
+  {
+    nativeSearch,
+    blockedDomains,
+    firstResponse,
+  }: {
     nativeSearch: boolean;
     blockedDomains?: string[];
     firstResponse?: Response;
@@ -162,7 +181,13 @@ async function streamFromFixture(
   const adapter = new TestAiSdkModelAdapter({
     registry: new TestProviderConfigFixture({
       env: {},
-      providers: { fixture: { kind: "openai", apiKey: "fixture-key", baseURL: "https://provider.example.test/v1" } },
+      providers: {
+        fixture: {
+          kind: "openai",
+          apiKey: "fixture-key",
+          baseURL: "https://provider.example.test/v1",
+        },
+      },
     }),
     retry: { maxAttempts: firstResponse ? 2 : 1, baseDelayMs: 0, jitter: false },
   });
@@ -172,12 +197,18 @@ async function streamFromFixture(
     modelId: createModelId("search-model"),
     messages: [{ role: "user", content: "Find the synthetic result" }],
     properties: createTestModelProperties({}, { supportsNativeWebSearch: true }),
-    ...(nativeSearch ? {
-      modelCall: { operation: "web_search" },
-      tools: [createInternalProviderNativeWebSearchContract(blockedDomains
-        ? { blockedDomains }
-        : { allowedDomains: ["example.test"], maxUses: 8 })],
-    } : {}),
+    ...(nativeSearch
+      ? {
+          modelCall: { operation: "web_search" },
+          tools: [
+            createInternalProviderNativeWebSearchContract(
+              blockedDomains
+                ? { blockedDomains }
+                : { allowedDomains: ["example.test"], maxUses: 8 },
+            ),
+          ],
+        }
+      : {}),
   })) {
     events.push(event);
   }
@@ -194,7 +225,13 @@ function interruptedCitationResponse(): Response {
     {
       type: "response.output_item.added",
       output_index: 0,
-      item: { id: messageId, type: "message", role: "assistant", status: "in_progress", content: [] },
+      item: {
+        id: messageId,
+        type: "message",
+        role: "assistant",
+        status: "in_progress",
+        content: [],
+      },
     },
     {
       type: "response.output_text.annotation.added",
@@ -231,18 +268,53 @@ function interruptedCitationResponse(): Response {
 
 function citationResponse(): Response {
   const message = { id: "msg_fixture", type: "message", role: "assistant", status: "completed" };
-  const annotation = { type: "url_citation", start_index: 0, end_index: 3, url: CITATION_URL, title: "Fixture citation" };
+  const annotation = {
+    type: "url_citation",
+    start_index: 0,
+    end_index: 3,
+    url: CITATION_URL,
+    title: "Fixture citation",
+  };
   const frames = [
-    { type: "response.created", response: { id: "resp_fixture", created_at: 1, model: "search-model" } },
+    {
+      type: "response.created",
+      response: { id: "resp_fixture", created_at: 1, model: "search-model" },
+    },
     { type: "response.output_item.added", output_index: 0, item: { ...message, content: [] } },
-    { type: "response.output_text.delta", item_id: message.id, output_index: 0, content_index: 0, delta: SUMMARY, logprobs: [] },
+    {
+      type: "response.output_text.delta",
+      item_id: message.id,
+      output_index: 0,
+      content_index: 0,
+      delta: SUMMARY,
+      logprobs: [],
+    },
     ...[
       annotation,
       { ...annotation, url: "javascript:fixture" },
       { type: "file_citation", file_id: "file_fixture", filename: "fixture.txt", index: 0 },
-    ].map((item) => ({ type: "response.output_text.annotation.added", item_id: message.id, output_index: 0, content_index: 0, annotation: item })),
-    { type: "response.output_item.done", output_index: 0, item: { ...message, content: [{ type: "output_text", text: SUMMARY, annotations: [annotation] }] } },
-    { type: "response.completed", response: { id: "resp_fixture", usage: { input_tokens: 5, output_tokens: 7, total_tokens: 12 } } },
+    ].map((item) => ({
+      type: "response.output_text.annotation.added",
+      item_id: message.id,
+      output_index: 0,
+      content_index: 0,
+      annotation: item,
+    })),
+    {
+      type: "response.output_item.done",
+      output_index: 0,
+      item: {
+        ...message,
+        content: [{ type: "output_text", text: SUMMARY, annotations: [annotation] }],
+      },
+    },
+    {
+      type: "response.completed",
+      response: {
+        id: "resp_fixture",
+        usage: { input_tokens: 5, output_tokens: 7, total_tokens: 12 },
+      },
+    },
   ];
   return new Response(frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join(""), {
     headers: { "content-type": "text/event-stream" },

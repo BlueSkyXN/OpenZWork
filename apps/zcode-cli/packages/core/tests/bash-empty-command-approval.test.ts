@@ -44,7 +44,9 @@ function setup() {
     workingDirectory: process.cwd(),
     workspaceRoot: process.cwd(),
     sessionId,
-    emitEvent: async (event) => { events.push(event); },
+    emitEvent: async (event) => {
+      events.push(event);
+    },
   });
   return { events, executor, grantSessionPermission, requestPermission, run, store };
 }
@@ -58,20 +60,25 @@ function execute(executor: ReturnType<typeof createToolExecutor>, command: strin
 }
 
 describe("Bash empty command approval", () => {
-  it.each(["", " \t "])("returns an empty result without asking or writing rules for %j", async (command) => {
-    const { events, executor, grantSessionPermission, requestPermission, run, store } = setup();
-    const result = await execute(executor, command);
+  it.each(["", " \t "])(
+    "returns an empty result without asking or writing rules for %j",
+    async (command) => {
+      const { events, executor, grantSessionPermission, requestPermission, run, store } = setup();
+      const result = await execute(executor, command);
 
-    // OW-P040：空命令不会到达投影「始终允许」选项或写回授权规则的路径。
-    expect(requestPermission).not.toHaveBeenCalled();
-    expect(events.some((event) => event.type === SessionEventType.PermissionRequested)).toBe(false);
-    expect(store.saveProjectPermission).not.toHaveBeenCalled();
-    expect(store.updateSession).not.toHaveBeenCalled();
-    expect(grantSessionPermission).not.toHaveBeenCalled();
-    expect(run).not.toHaveBeenCalled();
-    expect(result.success).toBe(true);
-    expect(result.output).toMatchObject({ stdout: "", stderr: "", status: "completed" });
-  });
+      // OW-P040：空命令不会到达投影「始终允许」选项或写回授权规则的路径。
+      expect(requestPermission).not.toHaveBeenCalled();
+      expect(events.some((event) => event.type === SessionEventType.PermissionRequested)).toBe(
+        false,
+      );
+      expect(store.saveProjectPermission).not.toHaveBeenCalled();
+      expect(store.updateSession).not.toHaveBeenCalled();
+      expect(grantSessionPermission).not.toHaveBeenCalled();
+      expect(run).not.toHaveBeenCalled();
+      expect(result.success).toBe(true);
+      expect(result.output).toMatchObject({ stdout: "", stderr: "", status: "completed" });
+    },
+  );
 
   it("still asks for a non-empty command and does not run it when denied", async () => {
     const { executor, requestPermission, run } = setup();
@@ -81,14 +88,19 @@ describe("Bash empty command approval", () => {
   });
 
   it("leaves the permission service's build-mode verdict unchanged", () => {
-    expect(new PermissionService().checkPermission({
-      input: { command: "" },
-      mode: "build",
-      riskLevel: bashToolEntry.metadata.riskLevel,
-      toolName: "Bash",
-    }, {
-      ...bashToolEntry.metadata,
-      permission: bashToolEntry.permission,
-    })).toMatchObject({ decision: "ask", ruleId: "mode.build.highRisk" });
+    expect(
+      new PermissionService().checkPermission(
+        {
+          input: { command: "" },
+          mode: "build",
+          riskLevel: bashToolEntry.metadata.riskLevel,
+          toolName: "Bash",
+        },
+        {
+          ...bashToolEntry.metadata,
+          permission: bashToolEntry.permission,
+        },
+      ),
+    ).toMatchObject({ decision: "ask", ruleId: "mode.build.highRisk" });
   });
 });

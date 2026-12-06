@@ -125,23 +125,31 @@ export function buildSystemPromptPreview(
     }
     const document = promptDocumentFromBuild(builder.build(), value);
     const style = resolveAnnouncedOutputStyleInstructions(value, config.outputStyle);
-    if (style) document.blocks.push({
-      id: "output_style_instructions:0", source: "output_style_instructions",
-      title: "Output style", target: "meta_user", content: style,
-    });
+    if (style)
+      document.blocks.push({
+        id: "output_style_instructions:0",
+        source: "output_style_instructions",
+        title: "Output style",
+        target: "meta_user",
+        content: style,
+      });
     return systemPromptPreviewDocumentSchema.parse(document);
   };
   return { after: build(settings), ...(baseline ? { before: build(baseline) } : {}) };
 }
 
 export const SYSTEM_PROMPT_OBSERVED_SOURCES: ReadonlySet<string> = new Set([
-  ...Object.keys(PROMPT_ANNOUNCEMENT_SECTIONS), "language", "output_style", "output_style_instructions",
+  ...Object.keys(PROMPT_ANNOUNCEMENT_SECTIONS),
+  "language",
+  "output_style",
+  "output_style_instructions",
 ]);
 
 function editableStyleRule(settings: SystemPromptSettings | undefined): string | undefined {
   const rule = settings?.mode === "replace" ? undefined : settings?.sections.output_style;
   return rule && (rule.mode === "append" || rule.mode === "replace") && rule.content.trim()
-    ? JSON.stringify([rule.mode, rule.content.trim()]) : undefined;
+    ? JSON.stringify([rule.mode, rule.content.trim()])
+    : undefined;
 }
 
 type Observation = {
@@ -238,7 +246,11 @@ export class SystemPromptObservation {
     );
     if (changed.some((id) => disabled(saved.settings, id))) return null;
     const styleChanged = editableStyleRule(saved.settings) !== editableStyleRule(settings);
-    if ((changed.length || styleChanged) && actual.some((block) => block.source === "runtime_context")) return null;
+    if (
+      (changed.length || styleChanged) &&
+      actual.some((block) => block.source === "runtime_context")
+    )
+      return null;
     const output: SystemPromptPreviewBlock[] = [];
     const replacement = next.systemMessages.map((message, index) => ({
       id: actual[ownedIndices[index] ?? -1]?.id ?? `system:new:${index}`,
@@ -261,8 +273,13 @@ export class SystemPromptObservation {
         const after = resolveAnnouncedOutputStyleInstructions(settings, saved.outputStyle);
         if (sources.length !== 1 || !before || !after) return null;
         if (block.content === before) output.push({ ...block, content: after });
-        else if (block.content === wrapSystemReminderForSource("output_style_instructions", before)) {
-          output.push({ ...block, content: wrapSystemReminderForSource("output_style_instructions", after) });
+        else if (
+          block.content === wrapSystemReminderForSource("output_style_instructions", before)
+        ) {
+          output.push({
+            ...block,
+            content: wrapSystemReminderForSource("output_style_instructions", after),
+          });
         } else return null;
         continue;
       }
