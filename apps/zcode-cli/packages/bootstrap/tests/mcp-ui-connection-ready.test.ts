@@ -11,6 +11,11 @@ const binding = {
   resourceUri: "ui://app",
   ownerWebContentsId: 1,
 };
+// OW-P070：4.2.0 的生命周期在连接前校验会话。夹具使用与被测面板绑定的会话身份。
+async function validateActivation(sessionId: string): Promise<void> {
+  expect(sessionId).toBe(binding.sessionId);
+}
+
 describe("MCP App connection readiness", () => {
   it.each(["ready", "session-closed", "session-replaced", "connection-replaced", "failed"])(
     "waits for startup and validates ownership before opening: %s",
@@ -19,6 +24,7 @@ describe("MCP App connection readiness", () => {
       let current: typeof source | null = null;
       const gate = Promise.withResolvers<typeof source | null>();
       const connecting = Promise.withResolvers<void>();
+      const reconnect = vi.fn(async () => {});
       const record = {
         app: {
           getMcpAppConnectionSnapshot: () => current,
@@ -26,6 +32,7 @@ describe("MCP App connection readiness", () => {
             connecting.resolve();
             return gate.promise;
           },
+          reconnectMcpAppConnection: reconnect,
           onMcpAppConnectionInvalidated: () => () => {},
           unsubscribeMcpResourcesForUi: async () => {},
         },
@@ -33,6 +40,7 @@ describe("MCP App connection readiness", () => {
       const sessions = new Map([[binding.sessionId, record]]);
       const sessionLifecycle = new SessionLifecycleController({
         exists: async (id) => sessions.has(id),
+        validateActivation,
         hasRuntime: (id) => sessions.has(id),
         activate: async () => {},
         assertCanStop: () => {},
@@ -48,7 +56,7 @@ describe("MCP App connection readiness", () => {
       const settled = vi.fn();
       const opening = openMcpUiInstance(context, params);
       void opening.then(settled, settled);
-      await connecting.promise;
+      await Promise.race([connecting.promise, opening]);
       expect(settled).not.toHaveBeenCalled();
       current = source;
       if (outcome === "session-closed") sessions.clear();
@@ -61,8 +69,9 @@ describe("MCP App connection readiness", () => {
         expect(mcpUiInstances.validate(lease, params, source).lease).toEqual(lease);
         mcpUiInstances.close(lease);
       } else {
-        await expect(opening).rejects.toThrow();
+        await expect(opening).rejects.toThrow("MCP App connection is unavailable");
       }
+      expect(reconnect).toHaveBeenCalledTimes(outcome === "failed" ? 1 : 0);
     },
   );
 
@@ -88,6 +97,7 @@ describe("MCP App connection readiness", () => {
       });
       const sessionLifecycle = new SessionLifecycleController({
         exists: async () => outcome !== "missing",
+        validateActivation,
         hasRuntime: (id) => sessions.has(id),
         activate,
         assertCanStop: () => {},
@@ -114,7 +124,7 @@ describe("MCP App connection readiness", () => {
         expect(activate).not.toHaveBeenCalled();
         return;
       }
-      await activating.promise;
+      await Promise.race([activating.promise, ...openings]);
       expect(settled).not.toHaveBeenCalled();
       expect(record.app.waitForMcpAppConnection).not.toHaveBeenCalled();
       if (outcome === "failed") {

@@ -739,7 +739,11 @@ test("includes bundled official plugin assets", async () => {
     assert.equal(typeof assets[seaOfficialPluginManifestAssetKey], "string");
     assert.equal(iosPlugin?.marketplace, "zcode-plugins-official");
     assert.equal(androidPlugin?.marketplace, "zcode-plugins-official");
-    assert.equal(androidPlugin?.version, "0.1.2");
+    // OW-P071：使用插件发布清单核对实际装包的版本，避免在验收用例里维护另一份版本号。
+    const androidManifest = JSON.parse(
+      await readFile(join(root, "packages/android-emulator-plugin/.zcode-plugin/plugin.json"), "utf8"),
+    );
+    assert.equal(androidPlugin?.version, androidManifest.version);
     assert.equal(browserUsePlugin?.marketplace, "zcode-plugins-official");
     assert.equal(documentPlugin?.marketplace, "zcode-plugins-official");
     assert.equal(restorePlugin?.marketplace, "zcode-plugins-official");
