@@ -479,11 +479,11 @@ jobs:
           # 不依赖模型回复；回放 fixture 显式点名 browser 领域两份，满足 replay 模式入口
           # 要求。逐 spec 一条矩阵：--spec 单文件（WDIO 实际支持形态，折叠多行字符串会被
           # 当成单个带引号参数而 0 匹配），required-cases 按 spec 归属、与其 it() 标题
-          # 逐字核对（5 spec 共 12 case，含 design-mode 的退出点选用例）。
+          # 逐字核对（5 spec 共 13 case，含设计模式的只读路径边界）。
           - spec-group: bd-design-mode
             specs: ./test/e2e/browser/design/browser-design-mode.test.ts
             replay-fixtures: packages/desktop/test/e2e/fixtures/upstream/browser/browser-local-html-preview.json,packages/desktop/test/e2e/fixtures/upstream/browser/browser-download-navigation-address.json
-            required-cases: '["设计工具随页面出现；点选元素进输入框成引用（Shift 多选、普通点击替换），翻页，首发带引用与截图", "截图在途时换了选中：不加已取消选中的元素，只引用最后选中的", "属性面板改数值直接写回本机 HTML，页面不刷新；Cmd/Ctrl + Z 撤销、Shift 重做；页面变量写 :root；脚本生成的元素只读", "写回的边界：非 UTF-8 文件只读且字节不变；带内联子元素的文字不能双击改；写回失败时页面撤回到源码的样子", "自写之后一起改了 CSS 照常刷新；带 text-transform 的元素改字按源码大小写写回", "输入框不收元素引用时，每轮点选只提示一次：写回重读选中不再弹，退出点选后再选会再提示", "再点一次「选择元素」退出点选：页面点击不再被拦截、引用留在输入框；普通网页也是同一套点选，调整面板只读"]'
+            required-cases: '["设计工具随页面出现；点选元素进输入框成引用（Shift 多选、普通点击替换），翻页，首发带引用与截图", "截图在途时换了选中：不加已取消选中的元素，只引用最后选中的", "属性面板改数值直接写回本机 HTML，页面不刷新；Cmd/Ctrl + Z 撤销、Shift 重做；页面变量写 :root；脚本生成的元素只读", "写回的边界：非 UTF-8 文件只读且字节不变；带内联子元素的文字不能双击改；写回失败时页面撤回到源码的样子", "页面改写预览地址到目录外后面板只读，目录外同名文件不变", "自写之后一起改了 CSS 照常刷新；带 text-transform 的元素改字按源码大小写写回", "输入框不收元素引用时，每轮点选只提示一次：写回重读选中不再弹，退出点选后再选会再提示", "再点一次「选择元素」退出点选：页面点击不再被拦截、引用留在输入框；普通网页也是同一套点选，调整面板只读"]'
           - spec-group: bd-design-page-tools
             specs: ./test/e2e/browser/design/browser-design-page-tools.test.ts
             replay-fixtures: packages/desktop/test/e2e/fixtures/upstream/browser/browser-local-html-preview.json,packages/desktop/test/e2e/fixtures/upstream/browser/browser-download-navigation-address.json
@@ -530,7 +530,7 @@ jobs:
           - spec-group: ui-file-summary-cold-start
             specs: ./test/e2e/conversation-session/history/conversation-session-file-summary-cold-start.test.ts
             replay-fixtures: packages/desktop/test/e2e/fixtures/upstream/common.json,packages/desktop/test/e2e/fixtures/upstream/conversation-session/conversation-session-file-summary-cold-start.json
-            required-cases: '["单次 Write 完成后完整冷启动仍显示相同摘要并可展开文件"]'
+            required-cases: '["运行中替换、空轮保留，完整冷启动恢复摘要并可展开文件"]'
     runs-on: macos-15
     timeout-minutes: 45
     steps:

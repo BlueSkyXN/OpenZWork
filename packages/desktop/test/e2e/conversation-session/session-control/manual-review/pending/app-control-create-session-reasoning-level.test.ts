@@ -301,7 +301,7 @@ describe(`${CASE}: App CreateSession with an explicit reasoning level`, () => {
     // 发起会话自己用的就是 Host 的偏好选择：省略 model 时新会话应当按照它创建。
     const preferred = await readModelConfig();
 
-    const projectsRequest = await act("projects", "Call ListProjects with query=ZCodeProject.");
+    const projectsRequest = await act("projects", "Call ListProjects with query=OpenZWorkProject.");
     const projects = readAppControlToolResult<{ projects: Array<{ project: Project }> }>(
       projectsRequest,
       toolId("projects"),

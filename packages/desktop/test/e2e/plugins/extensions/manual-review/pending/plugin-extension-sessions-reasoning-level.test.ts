@@ -308,7 +308,7 @@ describe("PLM-EXT-H10L 扩展 sendToSession 的 model 带档位后缀", () => {
     );
 
     const [projects] = await runStep("projects", [
-      { name: "listProjects", input: { query: "ZCodeProject" } },
+      { name: "listProjects", input: { query: "OpenZWorkProject" } },
     ]);
     const project = (
       projects!.ok as { projects: Array<{ project: NonNullable<SessionRef["project"]> }> }

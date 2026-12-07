@@ -45,7 +45,10 @@ describe("installer.nsh cross-name control flow", () => {
 
   it("reads ownership manifest with the legacy name fallback", () => {
     const select = nsh.indexOf('StrCpy $ZCodeOwnedManifestName "${ZCODE_INSTALL_MANIFEST_NAME}"');
-    const fallback = nsh.indexOf('StrCpy $ZCodeOwnedManifestName "${ZCODE_LEGACY_INSTALL_MANIFEST_NAME}"', select);
+    const fallback = nsh.indexOf(
+      'StrCpy $ZCodeOwnedManifestName "${ZCODE_LEGACY_INSTALL_MANIFEST_NAME}"',
+      select,
+    );
     const opened = nsh.indexOf("kernel32::CreateFileW", fallback);
     expect(select).toBeGreaterThan(-1);
     expect(fallback).toBeGreaterThan(select);

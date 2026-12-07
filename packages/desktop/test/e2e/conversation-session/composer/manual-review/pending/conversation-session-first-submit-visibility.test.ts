@@ -149,7 +149,7 @@ describe("草稿首发列表与详情同步", () => {
     }
     const section = $('[data-purpose-section-drag-trigger="projects"]');
     if ((await section.getAttribute("aria-expanded")) === "false") await section.click();
-    const project = $('[data-project-name="ZCodeProject"]');
+    const project = $('[data-project-name="OpenZWorkProject"]');
     const trigger = project.$('[data-testid="virtual-project-toggle"]');
     await trigger.waitForDisplayed();
     if ((await trigger.getAttribute("aria-expanded")) === "true") await trigger.click();
@@ -157,7 +157,7 @@ describe("草稿首发列表与详情同步", () => {
     const targetBelowViewport = () =>
       browser.execute(() => {
         const header = document.querySelector(
-          '[data-project-name="ZCodeProject"] [data-testid="virtual-project-toggle"]',
+          '[data-project-name="OpenZWorkProject"] [data-testid="virtual-project-toggle"]',
         );
         const viewport = header?.closest("[data-scroll-mask]");
         return Boolean(
@@ -187,8 +187,8 @@ describe("草稿首发列表与详情同步", () => {
       await browser.waitUntil(async () => (await menuTrigger.getText()).includes(otherProject));
     }
     await menuTrigger.click();
-    await $('[data-testid="composer-project-menu"] [data-project-name="ZCodeProject"]').click();
-    await browser.waitUntil(async () => (await menuTrigger.getText()).includes("ZCodeProject"));
+    await $('[data-testid="composer-project-menu"] [data-project-name="OpenZWorkProject"]').click();
+    await browser.waitUntil(async () => (await menuTrigger.getText()).includes("OpenZWorkProject"));
     expect(await section.getAttribute("aria-expanded")).toBe("false");
     await sendV4Prompt('E2E_FIRST_SUBMIT_VISIBILITY_reveal: Reply with exactly "deepseek-e2e-ok".');
     const pane = $(`[data-testid="${testId(TID_V4_SESSION_PANE, V4_MAIN_PANE_ID)}"]`);
@@ -197,7 +197,7 @@ describe("草稿首发列表与详情同步", () => {
         const id = await pane.getAttribute("data-session-id");
         if (!id || id === "draft") return false;
         return browser.execute((sessionId) => {
-          const project = document.querySelector('[data-project-name="ZCodeProject"]');
+          const project = document.querySelector('[data-project-name="OpenZWorkProject"]');
           const header = project?.querySelector('[data-testid="virtual-project-toggle"]');
           const row = project?.querySelector(`[data-testid="task-item-${sessionId}"]`);
           const viewport = project?.closest("[data-scroll-mask]");

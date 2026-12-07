@@ -95,26 +95,29 @@ describe("OW-P019：Windows 锁目录创建的 EPERM", () => {
     await expect(fs.stat(lockPath)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
-  it.each(["EPERM", "EACCES"])("持续 %s 按原预算结束，不读取、回收锁或调用配置操作，并保留原错误", async (code) => {
-    const denied = error(code);
-    failLockCreation([], denied);
-    const startedAt = clock.now;
-    const operation = vi.fn();
-    await expect(
-      withFileLock(filePath, operation, { lockRetryDelaysMs: [10], lockMaxWaitMs: 25 }),
-    ).rejects.toBe(denied);
-    expect(clock.now - startedAt).toBe(25);
-    expect(vi.mocked(sleep).mock.calls.map(([delay]) => delay)).toEqual([10, 10, 5]);
-    expect(lockAttempts()).toBe(3);
-    expect(operation).not.toHaveBeenCalled();
-    for (const call of [stat, readdir, rm, rmdir, writeFile]) expect(call).not.toHaveBeenCalled();
-    // 失败释放原进程 FIFO；权限恢复后的调用必须能正常取得锁。
-    failLockCreation([]);
-    await withFileLock(filePath, async () => {
-      operation();
-    });
-    expect(operation).toHaveBeenCalledOnce();
-  });
+  it.each(["EPERM", "EACCES"])(
+    "持续 %s 按原预算结束，不读取、回收锁或调用配置操作，并保留原错误",
+    async (code) => {
+      const denied = error(code);
+      failLockCreation([], denied);
+      const startedAt = clock.now;
+      const operation = vi.fn();
+      await expect(
+        withFileLock(filePath, operation, { lockRetryDelaysMs: [10], lockMaxWaitMs: 25 }),
+      ).rejects.toBe(denied);
+      expect(clock.now - startedAt).toBe(25);
+      expect(vi.mocked(sleep).mock.calls.map(([delay]) => delay)).toEqual([10, 10, 5]);
+      expect(lockAttempts()).toBe(3);
+      expect(operation).not.toHaveBeenCalled();
+      for (const call of [stat, readdir, rm, rmdir, writeFile]) expect(call).not.toHaveBeenCalled();
+      // 失败释放原进程 FIFO；权限恢复后的调用必须能正常取得锁。
+      failLockCreation([]);
+      await withFileLock(filePath, async () => {
+        operation();
+      });
+      expect(operation).toHaveBeenCalledOnce();
+    },
+  );
 
   it.each([
     { delays: [] as number[], budget: 100 },

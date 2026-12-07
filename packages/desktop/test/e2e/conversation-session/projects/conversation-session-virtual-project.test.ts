@@ -255,7 +255,7 @@ describe("虚拟项目", () => {
   });
   it("VP20：单 workspace 查看文件显示完整路径并适配窄屏", async function () {
     this.timeout(60_000);
-    const original = $('[data-project-name="ZCodeProject"]');
+    const original = $('[data-project-name="OpenZWorkProject"]');
     await original.waitForDisplayed();
     const appearance = await browser.execute(() => ({
       width: innerWidth,
@@ -282,7 +282,7 @@ describe("虚拟项目", () => {
     try {
       const openMenu = async () => {
         const rowSelector =
-          '[data-project-name="ZCodeProject"] [data-testid="virtual-project-row"]';
+          '[data-project-name="OpenZWorkProject"] [data-testid="virtual-project-row"]';
         await waitForProjectClickTarget(rowSelector);
         await $(rowSelector).click({ button: "right" });
         await files.waitForDisplayed();
@@ -355,7 +355,7 @@ describe("虚拟项目", () => {
     );
     await Promise.all(paths.map((path) => mkdir(path, { recursive: true })));
     const cases = [
-      { name: "ZCodeProject", paths: [DEFAULT_WORKSPACE] },
+      { name: "OpenZWorkProject", paths: [DEFAULT_WORKSPACE] },
       { name: "E2E_PROJECT_HOVER_MULTI", paths },
       { name: "E2E_PROJECT_HOVER_EMPTY", paths: [] },
     ];
