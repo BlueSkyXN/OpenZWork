@@ -663,6 +663,7 @@ entries:
       - scripts/zcode-distribution/runner.mjs
       - packages/desktop/build/installer.nsh
       - packages/desktop/test/fixtures/installer-preserve-files.nsi
+      - packages/desktop/scripts/test-installer-preserve-files.mjs
       - packages/services/src/paths.ts
       - packages/zcode-server-cli/src/runtime/paths.ts
       - scripts/zcode-distribution/installer.mjs

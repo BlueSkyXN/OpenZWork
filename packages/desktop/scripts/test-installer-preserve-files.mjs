@@ -475,8 +475,12 @@ if (process.platform !== "win32") {
         `/DZCODE_INSTALLER_DEFAULT_LOG_PATH=${installerLogPath}`,
         `/DOLD_CLEANUP_EXE=${malformed ? updateUninstaller : installSucceeds ? legacySelfUninstaller : failureOutputPath}`,
       );
-      // 成功路径运行历史卸载器，自引用恢复还须核对旧名清单的原始字节。
-      if (installSucceeds || scenario === "self-manifest-recovery") recoveryArgs.push("/DLEGACY_MANIFEST");
+      // OpenZWork(OZ-C001): 夹具的编译参数和字节断言必须使用同一代清单名。
+      const usesLegacyManifest = installSucceeds || scenario === "self-manifest-recovery";
+      const manifestName = usesLegacyManifest
+        ? ".zcode-install-manifest"
+        : ".openzwork-install-manifest";
+      if (usesLegacyManifest) recoveryArgs.push("/DLEGACY_MANIFEST");
       if (scenario.startsWith("self-manifest")) recoveryArgs.push("/DSELF_MANIFEST");
       if (malformed) recoveryArgs.push("/DUNTERMINATED_MANIFEST");
       else if (backupFails) recoveryArgs.push("/DBACKUP_FAILURE");
@@ -561,15 +565,15 @@ if (process.platform !== "win32") {
       }
       if (
         scenario === "self-manifest-recovery" &&
-        readFileSync(join(recoveryInstallDir, ".zcode-install-manifest"), "utf8") !==
-          "ZCode.exe\r\nowned-by-zcode.txt\r\n.zcode-install-manifest\r\n"
+        readFileSync(join(recoveryInstallDir, manifestName), "utf8") !==
+          `ZCode.exe\r\nowned-by-zcode.txt\r\n${manifestName}\r\n`
       ) {
         throw new Error("self-manifest-recovery: original manifest bytes changed");
       }
       if (malformed) {
         assert.equal(
-          readFileSync(join(recoveryInstallDir, ".zcode-install-manifest"), "utf8"),
-          "ZCode.exe\r\nowned-by-zcode.txt\r\n.zcode-install-manifest\r\nfixture.exe\r\nxx",
+          readFileSync(join(recoveryInstallDir, manifestName), "utf8"),
+          `ZCode.exe\r\nowned-by-zcode.txt\r\n${manifestName}\r\nfixture.exe\r\nxx`,
         );
         assert.equal(
           readFileSync(join(recoveryInstallDir, "owned-by-zcode.txt"), "utf8"),

@@ -4510,8 +4510,11 @@ describe("ZCodeProtocolAgentServer", () => {
     });
 
     expect(createdAppOptions[0]?.runtimeConfig?.bashShellSelection).toBeUndefined();
+    // OW-P069：session/send 返回接纳回执时，后台可能仍在探测替代 shell。等首次初始化真正发生再检查快照。
+    await vi.waitFor(() => expect(shellInitializations).toHaveLength(1));
     expect(shellInitializations[0]).toMatchObject({
-      source: expect.not.stringMatching(/^user-config$/u),
+      source: "auto-detected",
+      path: expect.any(String),
     });
     expect((shellInitializations[0] as { path?: string } | undefined)?.path).not.toBe(
       unavailablePath,

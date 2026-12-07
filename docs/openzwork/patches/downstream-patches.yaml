@@ -1428,3 +1428,21 @@ patches:
       - packages/desktop/test/e2e/conversation-session/attachments/manual-review/pending/conversation-session-open-file-attachment.test.ts
       - docs/openzwork/upstream/v4.2.0-integration.md
     retire: 上游将同次打开的文件追加到选定项目的草稿，旧输入框和过期草稿均不接收。
+
+  - id: OW-P069
+    title: 终端回退回归在后台完成 shell 初始化前读取快照
+    kind: test
+    status: fixed
+    upstream:
+      since: 4.2.0
+      checked: 4.2.0
+    trigger: 配置的 Windows Git Bash 路径不可用，首轮输入需要异步发现替代 shell。
+    impact: Linux 核心协议测试读到空的初始化记录，提前断言失败。
+    cause: 测试将 session/send 的接纳回执当成后台执行器已经完成 shell 初始化的信号。
+    evidence: Linux CI 与本机定向回放均在回执后读到 undefined。上游测试与后台启动路径具有相同的事件顺序。
+    fix: 等待首次初始化记录出现，再核对自动发现的来源和实际路径。
+    files:
+      - apps/zcode-cli/packages/bootstrap/tests/zcode-protocol.test.ts
+    regression:
+      - apps/zcode-cli/packages/bootstrap/tests/zcode-protocol.test.ts
+    retire: 上游用例在异步探测完成后校验替代 shell，且拒绝原来不可用的配置路径。
