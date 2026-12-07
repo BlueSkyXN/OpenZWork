@@ -1,5 +1,6 @@
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
+import { E2E_AGENT_WORKSPACE_NAME } from "./e2e-runtime-paths.js";
 
 const PDF_PAGE_LIMIT_SPEC = "conversation-session-pdf-page-limit.test.ts";
 const CASE_RUNTIME_DIR = "conversation-session-pdf-page-limit";
@@ -102,7 +103,7 @@ export async function installPdfPageLimitPdfinfoShim(params: {
   }
 
   const windows = process.platform === "win32";
-  const shimDirectory = join(params.homeDir, "OpenZWorkProject", ".zcode-e2e", CASE_RUNTIME_DIR, "bin");
+  const shimDirectory = join(params.homeDir, E2E_AGENT_WORKSPACE_NAME, ".zcode-e2e", CASE_RUNTIME_DIR, "bin");
   const shimPath = join(shimDirectory, windows ? "pdfinfo.cmd" : "pdfinfo");
   await mkdir(shimDirectory, { recursive: true });
   await writeFile(shimPath, windows ? PDFINFO_SHIM_WINDOWS : PDFINFO_SHIM_UNIX, {

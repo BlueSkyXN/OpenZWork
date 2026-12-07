@@ -234,8 +234,11 @@ async function waitForModelConfig(expected: ModelConfigAnchor, message: string) 
         latest.thought === expected.thought
       );
     },
-    { timeout: 30_000, timeoutMsg: `${message}（当前 ${JSON.stringify(latest)}）` },
-  );
+    { timeout: 30_000, timeoutMsg: message },
+  ).catch((cause) => {
+    // 等待结束后再读取最后一次观察值，避免超时报出初始化时的空对象。
+    throw new Error(`${message}（当前 ${JSON.stringify(latest)}）`, { cause });
+  });
   return latest;
 }
 /** CLI 会话库里的常驻选择：单轮覆盖不得改写它。 */
@@ -265,8 +268,11 @@ async function waitForStoredSelection(
       latest = readStoredSelection(sessionId);
       return JSON.stringify(latest) === JSON.stringify(expected);
     },
-    { timeout: 30_000, timeoutMsg: `${message}（当前 ${JSON.stringify(latest)}）` },
-  );
+    { timeout: 30_000, timeoutMsg: message },
+  ).catch((cause) => {
+    // 等待结束后再读取最后一次观察值，避免超时报出初始化时的空对象。
+    throw new Error(`${message}（当前 ${JSON.stringify(latest)}）`, { cause });
+  });
   return latest;
 }
 async function waitForIdle(sessionId: string, message: string) {
@@ -375,6 +381,11 @@ describe("PLM-EXT-H10L 扩展 sendToSession 的 model 带档位后缀", () => {
     assertUpstreamRequestCapture(queuedRequest, { expectedText: QUEUED_PROMPT, model: MODEL_ID });
     assertUpstreamThoughtLevelCapture(queuedRequest, "low");
 
+
+    evidence.afterQueuedInput = {
+      anchor: await readModelConfig(),
+      stored: readStoredSelection(sessionId),
+    };
     // 单轮 low 没有改写常驻选择：会话面板仍显示 high。
     await waitForModelConfig(residentAnchor, "单轮 low 输入之后，会话的常驻档位变了");
 

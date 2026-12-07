@@ -30,6 +30,15 @@ export function recordPublishedModelSelection(
   publishedSelections.set(runtime, cloneModelSelection(selection));
 }
 
+// OW-P065：扩展 sendToSession 的选型只属于该输入。排队持久化会保留 source，
+// 却不会保留运行中的 modelExecution；接纳与实际开跑须依据同一来源判断常驻选型的归属。
+function updatesSessionModel(
+  intent: TurnInputIntentMetadata | undefined,
+  execution?: Pick<import("../types.js").ModelExecutionContext, "selectionScope">,
+): boolean {
+  return execution?.selectionScope !== "execution" && intent?.source?.kind !== "extension";
+}
+
 /** 串行接纳序号决定续跑选择；队列消费只能执行自己的快照，不能倒写较新的选择。 */
 export function acceptSubmissionModelSelection(
   runtime: AgentRuntimeInternal,
@@ -40,10 +49,7 @@ export function acceptSubmissionModelSelection(
     "selectionScope"
   >,
 ): Promise<void> {
-  const selection =
-    modelExecution?.selectionScope === "execution"
-      ? undefined
-      : intent?.modelSelection;
+  const selection = updatesSessionModel(intent, modelExecution) ? intent?.modelSelection : undefined;
   if (!selection || !intent) return Promise.resolve();
   const previous = selectionAdmissions.get(runtime);
   if (
@@ -114,7 +120,7 @@ export async function applySubmissionExecutionState(
       requestDependencies: modelExecution?.requestDependencies,
     });
     await acceptSubmissionModelSelection(runtime, intent, traceContext, modelExecution);
-    if (modelExecution?.selectionScope !== "execution") {
+    if (updatesSessionModel(intent, modelExecution)) {
       // ModelSelected 展示实际 Loop 的切换；接纳只保存意图，不提前创建可调用 Model。
       const previousSelection = publishedSelections.get(runtime);
       publishedSelections.set(runtime, cloneModelSelection(selection));

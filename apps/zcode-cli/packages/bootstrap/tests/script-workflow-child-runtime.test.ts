@@ -1303,7 +1303,6 @@ describe("script workflow child runtime — 子会话里没有 Agent 工具", ()
 
   async function childRuntimeWith(configOverrides?: ChildConfigOverrides): Promise<AgentRuntime> {
     const deps = {
-      agentTelemetry: createModelTelemetry().agentExecution,
       appOptions: { env: process.env },
       appVersion: "0.0.0-test",
       configResult: {

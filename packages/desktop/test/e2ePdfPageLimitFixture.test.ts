@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { E2E_AGENT_WORKSPACE_NAME } from "./e2e/helpers/e2e-runtime-paths.js";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   buildPdfPageLimitFixturePdf,
@@ -73,7 +74,7 @@ describe("PDF page limit E2E fixture", () => {
 
     const shimDirectory = join(
       homeDir,
-      "ZCodeProject",
+      E2E_AGENT_WORKSPACE_NAME,
       ".zcode-e2e",
       "conversation-session-pdf-page-limit",
       "bin",
@@ -110,7 +111,7 @@ describe("PDF page limit E2E fixture", () => {
 
     const shimDirectory = join(
       homeDir,
-      "ZCodeProject",
+      E2E_AGENT_WORKSPACE_NAME,
       ".zcode-e2e",
       "conversation-session-pdf-page-limit",
       "bin",

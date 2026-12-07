@@ -14,14 +14,17 @@
   !define ZCODE_INSTALLER_IS_ELEVATED_INNER `${UAC_IsInnerInstance}`
 !endif
 
-!ifndef ZCODE_INSTALLER_PROCESS_HELPER
-  ; CR-01 修复原因：普通 NSIS 只有 APP_64/APP_ARM64（压缩包路径），没有 APP_DIR_*；
-  ; 正式构建由 afterPack 落盘按架构的 helper define 文件（见 electron-builder.config.js），
-  ; 编译时按目标架构 include；缺失不在此报错，宏内在真正使用处明确失败。
-  !ifdef APP_ARM64
-    !include /NONFATAL "${__FILEDIR__}\generated\zcode-process-helper-arm64.nsh"
-  !else
-    !include /NONFATAL "${__FILEDIR__}\generated\zcode-process-helper-x64.nsh"
+!ifndef BUILD_UNINSTALLER
+  ; OW-P066：独立卸载器不使用进程清理 helper，严格编译时缺少安装阶段生成的头文件会触发 7000。
+  !ifndef ZCODE_INSTALLER_PROCESS_HELPER
+    ; CR-01 修复原因：普通 NSIS 只有 APP_64/APP_ARM64（压缩包路径），没有 APP_DIR_*；
+    ; 正式构建由 afterPack 落盘按架构的 helper define 文件（见 electron-builder.config.js），
+    ; 编译时按目标架构 include；缺失不在此报错，宏内在真正使用处明确失败。
+    !ifdef APP_ARM64
+      !include /NONFATAL "${__FILEDIR__}\generated\zcode-process-helper-arm64.nsh"
+    !else
+      !include /NONFATAL "${__FILEDIR__}\generated\zcode-process-helper-x64.nsh"
+    !endif
   !endif
 !endif
 

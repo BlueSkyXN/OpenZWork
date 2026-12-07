@@ -20,6 +20,17 @@ function indexOfAll(text: string, needle: string): number[] {
 }
 
 describe("installer.nsh cross-name control flow", () => {
+  it("loads the generated process helper only in the installer stage", () => {
+    // OW-P066：编译卸载器不依赖 afterPack 写入的架构头文件，安装器仍在使用处要求 helper。
+    const declarations = nsh.slice(0, nsh.indexOf("!ifndef ZCODE_INSTALL_MANIFEST_NAME"));
+    expect(declarations).toMatch(
+      /!ifndef BUILD_UNINSTALLER\s+(?:;[^\n]*\s+)?!ifndef ZCODE_INSTALLER_PROCESS_HELPER[\s\S]*?generated\\zcode-process-helper-x64\.nsh"\s+!endif\s+!endif\s+!endif/,
+    );
+    expect(nsh).toContain(
+      '!error "Installer process helper requires ZCODE_INSTALLER_PROCESS_HELPER or generated define"',
+    );
+  });
+
   it("detects both .zcode and .openzwork before descending into children", () => {
     const fnStart = nsh.indexOf("Function ZCodeFindNestedDataDir");
     const fnEnd = nsh.indexOf("FunctionEnd", fnStart);

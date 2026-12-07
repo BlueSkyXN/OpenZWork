@@ -1349,3 +1349,41 @@ patches:
       - packages/services/test/automationManualClaimOwner-openzwork.test.ts
       - packages/services/test/zbotSchedules-openzwork.test.ts
     retire: 上游能够在超时重领后隔离旧运行的续租与释放操作。
+  - id: OW-P065
+    title: 扩展的单轮选型被发布为会话的常驻模型
+    kind: product
+    status: fixed
+    upstream:
+      since: 4.2.0
+      checked: 4.2.0
+    trigger: 扩展向已有会话提交带模型和推理档位的输入，在忙碌时排队或在空闲时开始。
+    impact: 请求按临时档位执行后，打开的会话输入框可跟着切到该档位，影响用户的下一次发送。
+    cause: AppControl 提交了带扩展来源的选择，Core 仅按运行时 modelExecution 判定是否写入并发布常驻选择。排队输入执行时可以只有已保存的 intent。
+    fix: Core 在接纳与开跑时按相同的来源和执行范围判断。扩展的选择用于创建本轮模型，显式会话配置仍由原会话配置入口提交。
+    evidence: 桌面扩展回放中，排队请求使用 low，磁盘常驻选择为 high，但运行时发出 low 的 ModelSelected，已打开的快照和输入框均变成 low。Core 定向用例在修改前于入队后检查常驻模型时失败。
+    files:
+      - apps/zcode-cli/packages/core/src/runtime/methods/turn-model.ts
+    regression:
+      - apps/zcode-cli/packages/core/tests/selection-admission.test.ts
+    retire: 上游在忙碌及空闲扩展输入中均保持会话模型、配置事件与后续普通输入的选择。
+    refs:
+      - packages/desktop/test/e2e/plugins/extensions/manual-review/pending/plugin-extension-sessions-reasoning-level.test.ts
+  - id: OW-P066
+    title: 独立编译 Windows 卸载器时读取安装阶段的进程 helper 定义
+    kind: build
+    status: fixed
+    upstream:
+      since: 4.2.0
+      checked: 4.2.0
+    trigger: 独立编译卸载器并启用 NSIS 告警即失败，工作区没有桌面安装打包生成的架构头文件。
+    impact: 清单所有权和未知文件保留的 Windows 验收在运行前中止。
+    cause: 安装器和卸载器共用脚本，顶部的可选 include 在两个阶段都求值。只有安装阶段使用该 helper。
+    fix: 将架构头文件的读取限定在安装器阶段，保留安装器使用处的强校验。
+    evidence: Windows Extended 的严格编译失败。使用相同头文件对升级树与官方同版源码交叉编译，两者在缺失生成文件时均报 NSIS 7000。
+    files:
+      - packages/desktop/build/installer.nsh
+    regression:
+      - packages/desktop/test/windowsInstallerNshStructure.test.ts
+    retire: 上游独立卸载器在缺少安装器架构头文件时能以严格模式编译，且安装器仍拒绝缺失 helper。
+    refs:
+      - packages/desktop/scripts/test-installer-preserve-files.mjs

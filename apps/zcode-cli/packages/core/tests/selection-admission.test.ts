@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createSessionId, type TurnInputIntentMetadata } from "@zcode/contracts";
+import { createSessionId, SessionEventType, type TurnInputIntentMetadata } from "@zcode/contracts";
 import { createTestAgentRuntime } from "./test-agent-runtime.js";
 import { createTestSessionEventStore } from "./test-event-store.js";
 import { createTestModelFactory } from "./test-runtime-model.js";
@@ -53,6 +53,48 @@ describe("Session selection admission", () => {
     await runtime.executeTurn("consume first", undefined, { intent: first });
     expect(requests[0]).toBe("first");
     expect(runtime.getSessionModelSelection()).toEqual(second.modelSelection);
+  });
+
+  it("扩展排队输入使用自己的模型，后续普通输入沿用常驻选择", async () => {
+    // OW-P065：临时选择不能作为 ModelSelected 广播给正在跟随会话的输入框。
+    const sessionId = createSessionId("extension-selection");
+    const initial = createTestModelSelection("provider/initial");
+    const eventStore = createTestSessionEventStore();
+    const requests: string[] = [];
+    const runtime = createTestAgentRuntime(
+      sessionId,
+      {
+        modelSelection: initial,
+        workingDirectory: "/workspace",
+        titleGeneration: { enabled: false },
+      },
+      {
+        eventStore,
+        modelFactory: createTestModelFactory({
+          async generateText(_request, observation) {
+            requests.push(String(observation.model.modelId));
+            return {
+              finishReason: "stop",
+              text: "done",
+              usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+            };
+          },
+        }),
+      },
+    );
+    const external: TurnInputIntentMetadata = {
+      ...intent(1, "temporary"),
+      source: { kind: "extension", pluginId: "fixture" },
+    };
+    await runtime.enqueueDeferredInput({ input: "queued", intent: external });
+    expect(runtime.getSessionModelSelection()).toEqual(initial);
+    await runtime.executeTurn("consume", undefined, { intent: external });
+    expect(runtime.getSessionModelSelection()).toEqual(initial);
+    expect(await eventStore.getEvents(sessionId)).not.toContainEqual(
+      expect.objectContaining({ type: SessionEventType.ModelSelected }),
+    );
+    await runtime.executeTurn("ordinary");
+    expect(requests).toEqual(["temporary", "initial"]);
   });
 
   it("拒绝的排队输入不接管续跑选择", async () => {
