@@ -137,7 +137,7 @@ export function ZbotDialog({
             <TabsTrigger value="profile">
               {intl.formatMessage({ id: "zbot.tabs.profile" })}
             </TabsTrigger>
-            <TabsTrigger value="models">
+            <TabsTrigger value="models" data-testid="zbot-tab-models">
               {intl.formatMessage({ id: "zbot.tabs.models" })}
             </TabsTrigger>
           </TabsList>

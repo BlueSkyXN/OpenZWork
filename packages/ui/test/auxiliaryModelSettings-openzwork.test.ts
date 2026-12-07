@@ -130,6 +130,10 @@ it("改思考强度与改回继承分别保存", async () => {
   };
   render(createElement(AuxiliaryModelSettings, { services }));
   const compaction = screen.getByLabelText("auxiliaryModels.compaction");
+  // 档位用输入框同一张词条表显示，不显示原始值。
+  expect(compaction.querySelector("select")!.textContent).toContain(
+    "chat.toolbar.thoughtLevel.value.high",
+  );
   fireEvent.change(compaction.querySelector("select")!, { target: { value: "low" } });
   await waitFor(() =>
     expect(state.update).toHaveBeenCalledWith(

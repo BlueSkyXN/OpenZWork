@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 // OZ-F015：原生 Zbot 入口与面板（docs/specs/zbot-openzwork.md「界面」）。
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { IZbotService, ZbotOverview } from "@zcode/services";
+import { usePluginManagementStore } from "@/store/pluginManagementStore.js";
 import { ZbotNavEntry } from "@/zbot-openzwork/index.js";
 
 const host = vi.hoisted(() => ({
@@ -61,6 +62,25 @@ it("未启用或服务不可用时不显示入口", async () => {
   render(createElement(ZbotNavEntry));
   await waitFor(() => expect(host.service?.getOverview).toHaveBeenCalled());
   expect(screen.queryByTestId("zbot-sidebar-open")).toBeNull();
+});
+
+it("在插件设置里启用后，侧栏入口随插件列表变化出现", async () => {
+  const service = zbotService({ enabled: false, core: null, delegations: [], attention: [] });
+  render(createElement(ZbotNavEntry));
+  await waitFor(() => expect(service?.getOverview).toHaveBeenCalled());
+  expect(screen.queryByTestId("zbot-sidebar-open")).toBeNull();
+  vi.mocked(service!.getOverview!).mockResolvedValue({
+    enabled: true,
+    core: { workspacePath: "/zbot/core", projectId: "p" },
+    delegations: [],
+    attention: [],
+  });
+  act(() => {
+    usePluginManagementStore.setState({
+      plugins: [{ id: "zbot@zcode-plugins-official", enabled: true }] as never,
+    });
+  });
+  expect(await screen.findByTestId("zbot-sidebar-open")).toBeTruthy();
 });
 
 it("没有核心会话时用第一条消息创建并打开它", async () => {

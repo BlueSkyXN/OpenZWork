@@ -8,6 +8,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select.js";
+import { thoughtLevelLabelId } from "@/chat-input-toolbar/thoughtLevelLabels.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import {
   buildRegistryModelSelectGroups,
@@ -55,6 +56,11 @@ export function ModelChoiceField(props: ModelChoiceFieldProps) {
           providerId: custom.providerId,
           modelId: custom.modelId,
           currentValue: custom.options?.reasoningLevel,
+          // 与输入框的思考强度菜单用同一张词条表；表里没有的档位显示服务商原名。
+          formatLevelName: (level) => {
+            const id = thoughtLevelLabelId(level);
+            return id ? intl.formatMessage({ id }) : level;
+          },
         })
       : null;
   const footerActions: ModelSelectFooterAction[] = props.inheritOptions.map((option) => ({
@@ -89,6 +95,8 @@ export function ModelChoiceField(props: ModelChoiceFieldProps) {
         isItemLocked={NEVER_LOCKED}
         onValueChange={choose}
         footerActions={footerActions}
+        // 与输入框的模型选择器区分，页面上可能同时存在两者。
+        {...(props.testId ? { triggerTestId: `${props.testId}-model` } : {})}
         manageModelsLabel={intl.formatMessage({ id: "chat.toolbar.model.manageModels" })}
         contentSide="bottom"
         contentAlign="end"
@@ -115,6 +123,7 @@ export function ModelChoiceField(props: ModelChoiceFieldProps) {
         >
           <SelectTrigger
             className="h-8 w-fit min-w-24 rounded-lg px-3 text-ui-base"
+            data-testid={props.testId ? `${props.testId}-reasoning` : undefined}
             aria-label={intl.formatMessage({ id: "auxiliaryModels.reasoning" })}
           >
             <SelectValue placeholder={intl.formatMessage({ id: "auxiliaryModels.reasoning" })} />

@@ -4,6 +4,7 @@ import { ensureTaskNavigationWorkspace } from "@/app-shell/taskNavigationWorkspa
 import { useServices } from "@/hooks/useServices.js";
 import { useWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
 import { logger } from "@/logger.js";
+import { usePluginManagementStore } from "@/store/pluginManagementStore.js";
 import { useTabStoreApi } from "@/store/TabStoreProvider.js";
 import { useZCodeSessionStore } from "@/store/zcodeSessionStore.js";
 
@@ -43,6 +44,12 @@ export function useZbot(target: ZbotEntryProps) {
     const subscription = service.onDidChange(() => void refresh());
     return () => subscription.dispose();
   }, [service, refresh]);
+
+  // 启用或停用插件不经过 Zbot 服务的变化事件；插件列表变化时重新读取，侧栏入口随之出现或消失。
+  const plugins = usePluginManagementStore((state) => state.plugins);
+  useEffect(() => {
+    void refresh();
+  }, [plugins, refresh]);
 
   // 模型候选取自与 Zbot 服务同一个 Host：助理会话运行在那里。
   return { service, overview, refresh, modelSelectionService: accessor.modelSelectionService };

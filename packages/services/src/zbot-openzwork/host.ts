@@ -81,9 +81,10 @@ export function createHostZbot(deps: HostZbotDeps): HostZbot {
         join(getAppConfigDir(), "zbot.sqlite"),
         join(getZCodeDataRootDir(), "backup"),
       )),
-    plugin: () => {
+    plugin: (options) => {
       const at = Date.now();
-      if (!cached || at - cached.at > PLUGIN_STATE_TTL_MS) cached = { at, value: readPlugin() };
+      if (options?.fresh || !cached || at - cached.at > PLUGIN_STATE_TTL_MS)
+        cached = { at, value: readPlugin() };
       return cached.value;
     },
     appControl: () => handle,

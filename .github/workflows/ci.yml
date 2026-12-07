@@ -341,7 +341,8 @@ jobs:
   workflows-hub-e2e:
     name: desktop e2e (macos-arm64)
     runs-on: macos-15
-    timeout-minutes: 25
+    # Zbot 助理模型与网页远控用例单独构建一次（网页远控夹具改变构建期环境），约多 4 分钟。
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -409,6 +410,16 @@ jobs:
           node scripts/verify-e2e-summary.mjs
           --summary packages/desktop/.e2e-artifacts/desktop-e2e-restarts/summary.json
           --require-file tests/ci/desktop-restart-cases.json
+
+      - name: Zbot assistant models and web remote E2E
+        id: zbot_e2e
+        env:
+          E2E_PROVIDER_HTTP_MODE: replay
+          ZCODE_E2E_HOME_DIR: ${{ runner.temp }}/.e2e-home-zbot
+          ZCODE_E2E_ARTIFACT_DIR: ${{ github.workspace }}/packages/desktop/.e2e-artifacts/desktop-e2e-zbot
+        run: >
+          pnpm --filter @zcode/desktop exec wdio run wdio.conf.ts
+          --spec ./test/e2e/conversation-session/zbot/conversation-session-zbot-assistant-models.test.ts
 
       - name: Upload E2E artifacts
         if: always() && steps.hub_e2e.outcome != 'skipped'

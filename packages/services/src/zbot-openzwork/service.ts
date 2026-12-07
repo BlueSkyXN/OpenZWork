@@ -67,7 +67,8 @@ export interface ZbotProjectPort {
 
 export interface ZbotServiceDeps {
   store: () => Promise<ZbotStore>;
-  plugin: () => Promise<ZbotPluginState>;
+  /** fresh 时跳过短期缓存，用于本人打开面板等需要当前启用状态的读取。 */
+  plugin: (options?: { fresh?: boolean }) => Promise<ZbotPluginState>;
   appControl: () => AppControlServiceHandle | undefined;
   workspace: ZbotWorkspacePort;
   projects: ZbotProjectPort;
@@ -191,9 +192,9 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     return { handle, context };
   }
 
-  async function enabled(): Promise<boolean> {
+  async function enabled(fresh = false): Promise<boolean> {
     try {
-      return (await deps.plugin()).enabled;
+      return (await deps.plugin(fresh ? { fresh } : undefined)).enabled;
     } catch (error) {
       deps.logger.warn(undefined, `zbot plugin state unavailable (${(error as Error).name})`);
       return false;
@@ -480,7 +481,9 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     onDidChange: changed.event,
 
     async getOverview(): Promise<ZbotOverview> {
-      if (!(await enabled())) return { enabled: false, core: null, delegations: [], attention: [] };
+      // 刚在插件设置里启用时，短期缓存仍是旧状态；总览按当前状态读取。
+      if (!(await enabled(true)))
+        return { enabled: false, core: null, delegations: [], attention: [] };
       const store = await deps.store();
       const core = await ensureCore(store);
       const open = store.openDelegations();

@@ -499,6 +499,8 @@ entries:
       - apps/zcode-cli/packages/adapters/src/plugins/zbot-hooks-openzwork.ts
       - apps/zcode-cli/packages/bootstrap/src/zcode-protocol/assigned-session-model-openzwork.ts
       - packages/ui/src/v4/composer/sessionModelFollow-openzwork.ts
+      - packages/desktop/test/e2e/fixtures/cases/conversation-session/conversation-session-zbot-assistant-models.json
+      - packages/desktop/test/e2e/fixtures/upstream/conversation-session/conversation-session-zbot-assistant-models.json
       - apps/zcode-cli/docs/design/v2/zbot-openzwork.md
       - docs/testing/zbot-e2e-openzwork.md
     hooks:
@@ -523,6 +525,8 @@ entries:
       - packages/client/src/remoteServiceAccess.ts
       - packages/desktop/scripts/prepare-agent-node-bundle.mjs
       - packages/desktop/src/host/windowHostAttachmentRpcPolicy.ts
+      - packages/desktop/test/e2e/helpers/web-remote-control-auth-gate-fixture.ts
+      - packages/desktop/wdio.conf.ts
       - packages/server/src/remote/zcodeAgentOfficialPluginAssets.ts
       - packages/services/src/accessor.ts
       - packages/services/src/app-control/execution.ts
@@ -546,6 +550,7 @@ entries:
       - packages/ui/test/zbotNavEntry-openzwork.test.ts
       - packages/ui/test/zbotModelForm-openzwork.test.ts
       - packages/ui/test/sessionModelFollow-openzwork.test.ts
+      - packages/desktop/test/e2e/conversation-session/zbot/conversation-session-zbot-assistant-models.test.ts
       - apps/zcode-cli/packages/zbot-plugin/tests/hook.test.ts
       - apps/zcode-cli/packages/core/tests/zbot-text-only-openzwork.test.ts
       - apps/zcode-cli/packages/bootstrap/tests/v4-extension-input-source.test.ts
