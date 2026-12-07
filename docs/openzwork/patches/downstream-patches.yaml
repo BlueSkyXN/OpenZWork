@@ -1482,3 +1482,21 @@ patches:
     regression:
       - apps/zcode-cli/packages/cli/tests/build-sea.test.mjs
     retire: 上游的 SEA 资源验收随插件发布清单更新并检验实际收集的版本。
+
+  - id: OW-P072
+    title: 项目管理桌面回归仍要求归档入口紧贴项目入口
+    kind: test
+    status: fixed
+    upstream:
+      since: 4.2.0
+      checked: 4.2.0
+    trigger: 从桌面侧栏菜单进入项目管理，在 PJM01 检查设置导航顺序。
+    impact: 窗口已正确渲染项目、工作树、归档三个入口，旧的相邻位置断言仍失败。
+    cause: 上游新增桌面工作树设置时保留了旧的项目管理导航断言。
+    evidence: macOS 核心 CI 实际渲染 projects、worktrees、archives。上游的设置配置也将工作树排在项目管理之后，原断言却要求 projects 紧贴 archives。
+    fix: 验证工作树紧跟项目、归档位于之后，并保留两个真实入口的点击与页面断言。
+    files:
+      - packages/desktop/test/e2e/conversation-session/projects/conversation-session-project-management.test.ts
+    regression:
+      - packages/desktop/test/e2e/conversation-session/projects/conversation-session-project-management.test.ts
+    retire: 上游项目管理回归覆盖当前桌面工作树入口，并按设置规范验证三个入口的次序。
