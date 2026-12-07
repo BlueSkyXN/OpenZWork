@@ -6,7 +6,7 @@
 
 根 `pnpm release` 沿用 release-it 的版本与 CHANGELOG 更新、commit/tag/push，按完整发行号选择对应 tag；GitHub Release 仍由 CI/CD 创建。CLI 子包的独立版本入口不变。tag push 的 `before` 为零 SHA，核心工作流不将其传入显式架构基线，沿用检查器的默认分支基线发现。
 
-CI、Extended 和 Installers 在 tag 上各运行一次。Release 工作流由这三者的完成事件触发，只有同一 tag、同一源码 SHA 的三项最新运行全部成功，才调用既有发布器。Extended 的 non-blocking 名称只描述日常核心检查的独立性；它是正式发布的必需门禁，包括完整单测和 Main/E2E 类型审计。
+CI、Extended 和 Installers 在正式 tag 上各运行一次。`Release` 通过 `workflow_run.branches` 筛选三者的完成事件，只有上游运行的 ref 名称匹配发行 tag 的命名规则，才会创建 `Release` 运行。三项最新运行必须来自同一 tag、同一源码 SHA，全部成功后才调用发布器。Extended 的 non-blocking 名称只描述日常核心检查的独立性。正式发布必须通过 Extended 的完整单测和 Main/E2E 类型审计。
 
 Extended 的七组单测按[平台与分片并行规范](../ci/extended-ci-parallel.md)执行。每个平台汇总其全部分片（macOS 两个、Linux 三个、Windows 四个）后仍输出 `extended-tests-<platform>`；发布器继续验证同源码来源、完整七组 summary 和逐组 JSON。缺失、失败或来源不一致的分片会使汇总及工作流失败。
 
@@ -88,7 +88,8 @@ flowchart TD
 - 在 `scripts/test/automatic-release.test.mjs` 模拟创建成功和创建响应丢失后的列表延迟、查询失败及恢复，核对创建次数、回读间隔和草稿 ID。覆盖回读耗尽后的错误与重放提示，以及同 tag 重复时立即终止。
 - 验证正式 tag 在空下载根下构建独立 CLI，macOS arm64、Linux x64 和 Windows x64 均从解包目录启动 TUI。发行前校验缺失的平台附件、根版本或源码不一致、失败的启动报告和摘要错误。
 - 桌面包核验的合成项目清单和包内元数据使用同一套固定夹具版本。
-- YAML 回归检查 tag 触发、production 输入、默认分支执行、只读准备与最小发布权限、并发组及失败传播；执行 actionlint、typecheck、lint、架构检查和提交门禁。
+- YAML 回归核对 `Release` 的完成事件过滤与三项门禁的 `push.tags` 一致。普通 PR 分支和 `main` 的检查完成后，Actions 中新增的 `Release` 运行数应为零。
+- YAML 回归还覆盖 production 输入、默认分支执行、只读准备与最小发布权限、并发组及失败传播。执行 actionlint、typecheck、lint、架构检查和提交门禁。
 - 全量门禁中的本地资源样本 RPC 夹具必须等待服务端实际订阅，再发送一次性样本。固定睡眠 20ms 会在队列延迟超过该时间时丢失事件；使用 Emitter 的首个监听器回调确认就绪，并覆盖即时与 50ms 队列延迟，保持样本字段断言和原测试时限。
 - 完成事件的调度顺序不固定，不要求恰好出现两次 waiting 和一次 ready。验收以门禁未齐不发布、失败可见、全部成功后可发布、重复事件幂等为准。
 - 在 GitHub 对已有正式 tag 执行 `verify_only`，验证工作流装载、只读 API 与已发布幂等路径。全新 tag 的自动构建到公开链路由下一次实际发行验收；不为验收创建虚假正式版本或移动已有 tag。

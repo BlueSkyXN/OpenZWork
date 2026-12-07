@@ -4,6 +4,8 @@ on:
   workflow_run:
     workflows: ["CI", "Extended checks (non-blocking)", "Installers"]
     types: [completed]
+    # 按上游运行的 head_branch 匹配发行标签名，在创建 Release 运行前过滤普通分支。
+    branches: ["v*-openzwork", "v*openzwork.*"]
   workflow_dispatch:
     inputs:
       release_tag:

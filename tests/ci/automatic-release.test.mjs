@@ -51,11 +51,16 @@ test("formal tags run all three existing gates and carry a common release identi
   );
 });
 
-test("automatic release waits for completed workflows and prepares with read-only permissions", () => {
+test("release listens for formal tag completions and supports manual recovery", () => {
+  assert.deepEqual(Object.keys(release.on).sort(), ["workflow_dispatch", "workflow_run"]);
   assert.deepEqual(release.on.workflow_run, {
     workflows: ["CI", "Extended checks (non-blocking)", "Installers"],
     types: ["completed"],
+    branches: ci.on.push.tags,
   });
+});
+
+test("automatic release prepares with read-only permissions", () => {
   assert.deepEqual(release.permissions, { actions: "read", contents: "read" });
   assert.equal(release.jobs.prepare.permissions, undefined);
   assert.match(release.jobs.prepare.if, /head_repository.full_name == github.repository/);
