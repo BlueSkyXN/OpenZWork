@@ -18,6 +18,7 @@ export const zbotModelSettingsSchema = z
   .object({
     chat: z.discriminatedUnion("mode", [
       z.object({ mode: z.literal("inherit-default") }).strict(),
+      z.object({ mode: z.literal("inherit-core") }).strict(),
       z.object({ mode: z.literal("custom"), selection: modelSelectionSchema }).strict(),
     ]),
     memory: auxiliarySchema,
@@ -71,9 +72,11 @@ function usableSelection(
 export function effectiveChatModel(
   settings: ZbotModelSettings,
   view: ModelSelectionView,
+  core?: ZbotModelSettings,
 ): ModelSelection | undefined {
-  if (settings.chat.mode === "custom") {
-    const custom = usableSelection(view, settings.chat.selection);
+  const chat = settings.chat.mode === "inherit-core" ? core?.chat : settings.chat;
+  if (chat?.mode === "custom") {
+    const custom = usableSelection(view, chat.selection);
     if (custom) return custom;
   }
   return view.preferredSelection;

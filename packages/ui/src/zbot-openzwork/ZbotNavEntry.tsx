@@ -41,6 +41,7 @@ export function ZbotNavEntry(props: ZbotEntryProps) {
           service={zbot.service}
           modelSelectionService={zbot.modelSelectionService}
           grantService={zbot.grantService}
+          companionService={zbot.companionService}
           overview={zbot.overview}
           onOpenChange={setOpen}
           onRefresh={zbot.refresh}

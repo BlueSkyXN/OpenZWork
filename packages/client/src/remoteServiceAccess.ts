@@ -54,6 +54,7 @@ import {
   IAppUsageService,
   IZbotService,
   IZbotGrantService, // OpenZWork(OZ-F015)
+  IZbotCompanionService, // OpenZWork(OZ-F015)
   IWindowProjectService,
   IWindowRemoteProjectService,
   IWindowProjectChangesService,
@@ -123,6 +124,7 @@ export class RemoteServiceAccess implements IServiceAccessor {
   readonly appUsageService: IAppUsageService;
   readonly zbotService: IZbotService; // OpenZWork(OZ-F015)
   readonly zbotGrantService: IZbotGrantService; // OpenZWork(OZ-F015)
+  readonly zbotCompanionService: IZbotCompanionService; // OpenZWork(OZ-F015)
 
   constructor(
     channelClient: IChannelClient,
@@ -191,6 +193,7 @@ export class RemoteServiceAccess implements IServiceAccessor {
     );
     this.zbotService = ProxyChannel.toService<IZbotService>(channelClient.getChannel(IZbotService.channelName)); // OpenZWork(OZ-F015)
     this.zbotGrantService = ProxyChannel.toService<IZbotGrantService>(channelClient.getChannel(IZbotGrantService.channelName)); // OpenZWork(OZ-F015)
+    this.zbotCompanionService = ProxyChannel.toService<IZbotCompanionService>(channelClient.getChannel(IZbotCompanionService.channelName)); // OpenZWork(OZ-F015)
     this.remoteProjectService = ProxyChannel.toService<IRemoteProjectService>(
       channelClient.getChannel(IRemoteProjectService.channelName),
     );

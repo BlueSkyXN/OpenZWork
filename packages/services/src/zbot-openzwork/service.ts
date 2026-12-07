@@ -1,6 +1,8 @@
 import type { ModelSelectionView } from "@zcode/provider";
+import { dirname } from "node:path";
+import { lockCompanion } from "#src/zbot-openzwork/companion-workspace.js";
 import { Emitter, type Event } from "@zcode/rpc";
-import type { ModelSelection } from "@zcode/shared";
+import { resolveWorkspaceKey, type ModelSelection } from "@zcode/shared";
 import {
   SessionControlError,
   type AppSessionRef,
@@ -53,7 +55,12 @@ export interface ZbotPluginState {
 
 export interface ZbotWorkspacePort {
   /** 建立专属工作区与助理标记，并在缺少时写入岗位模板；返回规范化后的目录。 */
-  prepare(path: string, templateRoot: string | undefined, assistantId: string): Promise<string>;
+  prepare(
+    path: string,
+    templateRoot: string | undefined,
+    assistantId: string,
+    sessionId?: string,
+  ): Promise<string>;
   /** 写出插件 Hook 读取的资料文件。 */
   writeProfile(
     workspacePath: string,
@@ -63,7 +70,7 @@ export interface ZbotWorkspacePort {
 
 export interface ZbotProjectPort {
   /** 按目录查找或新建项目，返回项目 ID。项目库是唯一事实源。 */
-  ensure(workspacePath: string, name: string): Promise<string>;
+  ensure(workspacePath: string, name: string, dedicated?: boolean): Promise<string>;
 }
 
 export interface ZbotServiceDeps {
@@ -450,7 +457,11 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       const store = await deps.store();
       const assistant = store.getAssistant(assistantId);
       if (!assistant?.session) return;
-      const effective = effectiveChatModel(assistant.models, await deps.models.getView());
+      const effective = effectiveChatModel(
+        assistant.models,
+        await deps.models.getView(),
+        store.getAssistant("core")?.models,
+      );
       if (disposed || !effective || sameSelection(effective, assistant.chatApplied)) return;
       try {
         await deps.applySessionModel(assistant.session, effective);
@@ -480,6 +491,8 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     const store = await deps.store();
     const assistant = store.findAssistantByWorkspace(target.workspacePath);
     if (!assistant) return {};
+    if (assistant.kind === "companion" && assistant.session?.sessionId !== target.sessionId)
+      return {};
     const memory = auxiliaryOverride(assistant.models.memory);
     const compaction = auxiliaryOverride(assistant.models.compaction);
     const auxiliaryModels = {
@@ -487,7 +500,11 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       compaction: compaction === undefined ? global.compaction : compaction,
     };
     if (assistant.session?.sessionId !== target.sessionId) return { auxiliaryModels };
-    const assigned = effectiveChatModel(assistant.models, await deps.models.getView());
+    const assigned = effectiveChatModel(
+      assistant.models,
+      await deps.models.getView(),
+      store.getAssistant("core")?.models,
+    );
     if (!assigned || sameSelection(assigned, assistant.chatApplied)) return { auxiliaryModels };
     // 交出即记为已交出：CLI 恢复后切换，失败时保留原模型并记录，不再反复下发同一值。
     store.setChatApplied(assistant.id, target.sessionId, assigned);
@@ -604,19 +621,24 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     async saveProfile(input: ZbotProfileSaveInput): Promise<ZbotProfileSaveResult> {
       if (!(await enabled())) throw new SessionControlError("unavailable", "Zbot is not enabled");
       const store = await deps.store();
-      const assistant = store.getAssistant(input.assistantId);
-      if (!assistant) throw new SessionControlError("invalid_input", "Assistant not found");
-      const fields = { name: input.name, role: input.role, memory: input.memory };
-      const result = store.saveProfile(
-        input.assistantId,
-        { ...fields, revision: input.revision },
-        now(),
-      );
-      if (!result?.saved)
-        return { status: "conflict", profile: result?.profile ?? assistant.profile };
-      await deps.workspace.writeProfile(assistant.workspacePath, fields);
-      changed.fire();
-      return { status: "saved", profile: result.profile };
+      const save = async (): Promise<ZbotProfileSaveResult> => {
+        const assistant = store.getAssistant(input.assistantId);
+        if (!assistant) throw new SessionControlError("invalid_input", "Assistant not found");
+        const fields = { name: input.name, role: input.role, memory: input.memory };
+        const result = store.saveProfile(
+          input.assistantId,
+          { ...fields, revision: input.revision },
+          now(),
+        );
+        if (!result?.saved)
+          return { status: "conflict", profile: result?.profile ?? assistant.profile };
+        await deps.workspace.writeProfile(assistant.workspacePath, fields);
+        changed.fire();
+        return { status: "saved", profile: result.profile };
+      };
+      return input.assistantId === "core"
+        ? save()
+        : lockCompanion(dirname(deps.coreWorkspacePath), input.assistantId, save);
     },
 
     async getModelSettings(assistantId: string): Promise<ZbotModelSettings> {
@@ -631,7 +653,10 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     async saveModelSettings(input: ZbotModelSettingsSaveInput): Promise<ZbotModelSettings> {
       if (!(await enabled())) throw new SessionControlError("unavailable", "Zbot is not enabled");
       const parsed = zbotModelSettingsSchema.safeParse(input.settings);
-      if (!parsed.success)
+      if (
+        !parsed.success ||
+        (input.assistantId === "core" && parsed.data.chat.mode === "inherit-core")
+      )
         throw new SessionControlError("invalid_input", "Model settings are invalid");
       const store = await deps.store();
       if (input.assistantId === "core") await ensureCore(store);
@@ -639,6 +664,11 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
         throw new SessionControlError("invalid_input", "Assistant not found");
       changed.fire();
       await syncChatModel(input.assistantId);
+      if (input.assistantId === "core") {
+        for (const assistant of store.listAssistants())
+          if (assistant.kind === "companion" && assistant.models.chat.mode === "inherit-core")
+            await syncChatModel(assistant.id);
+      }
       return store.getAssistant(input.assistantId)!.models;
     },
 
@@ -692,7 +722,11 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       if (!hostId) return;
       const store = await deps.store();
       const assistant = store.findAssistantBySession(root.sourceServerId ?? hostId, root.sessionId);
-      if (!assistant) return;
+      if (
+        !assistant?.session ||
+        resolveWorkspaceKey(assistant.session) !== resolveWorkspaceKey(root)
+      )
+        return;
       const { inserted } = store.insertDelegation({
         assistantId: assistant.id,
         target: toRef(operation.session, hostId),

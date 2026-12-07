@@ -21,9 +21,11 @@ const toChoice = (setting: ZbotModelSettings[Key]): ModelChoice =>
 /** 核心助理的对话、后台记忆与上下文压缩模型；每次修改整份保存。 */
 export function ZbotModelForm(props: {
   service: IZbotService;
+  assistantId?: string;
   modelSelectionService: IModelSelectionService | undefined;
 }) {
   const { intl } = useZCodeIntl();
+  const assistantId = props.assistantId ?? "core";
   const catalog = useModelSelectionServiceView(props.modelSelectionService, true);
   const view = catalog.state.status === "ready" ? catalog.state.view : null;
   const [settings, setSettings] = useState<ZbotModelSettings | null>(null);
@@ -32,7 +34,7 @@ export function ZbotModelForm(props: {
   useEffect(() => {
     let active = true;
     props.service
-      .getModelSettings("core")
+      .getModelSettings(assistantId)
       .then((loaded) => {
         if (active) setSettings(loaded);
       })
@@ -40,13 +42,13 @@ export function ZbotModelForm(props: {
     return () => {
       active = false;
     };
-  }, [props.service]);
+  }, [props.service, assistantId]);
 
   if (!settings) return null;
   const save = async (next: ZbotModelSettings) => {
     setSaving(true);
     try {
-      setSettings(await props.service.saveModelSettings({ assistantId: "core", settings: next }));
+      setSettings(await props.service.saveModelSettings({ assistantId, settings: next }));
     } catch (error) {
       logger.warn("[zbot] model settings save failed", error);
       toast(intl.formatMessage({ id: "zbot.models.saveFailed" }), { variant: "warning" });
@@ -88,7 +90,12 @@ export function ZbotModelForm(props: {
             value={toChoice(settings[row.key])}
             inheritOptions={
               row.key === "chat"
-                ? [{ key: "inherit-default", label: label("zbot.models.inheritDefault") }]
+                ? [
+                    ...(assistantId !== "core"
+                      ? [{ key: "inherit-core", label: label("zbot.models.inheritCore") }]
+                      : []),
+                    { key: "inherit-default", label: label("zbot.models.inheritDefault") },
+                  ]
                 : auxiliaryOptions
             }
             modelSelectionView={view}
@@ -102,7 +109,10 @@ export function ZbotModelForm(props: {
                       chat:
                         choice.kind === "custom"
                           ? { mode: "custom", selection: choice.selection }
-                          : { mode: "inherit-default" },
+                          : {
+                              mode:
+                                choice.key === "inherit-core" ? "inherit-core" : "inherit-default",
+                            },
                     }
                   : { ...settings, [row.key]: auxiliary(choice) },
               )

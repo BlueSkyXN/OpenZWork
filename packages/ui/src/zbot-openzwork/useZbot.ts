@@ -54,6 +54,7 @@ export function useZbot(target: ZbotEntryProps) {
   // 模型候选取自与 Zbot 服务同一个 Host：助理会话运行在那里。
   return {
     service,
+    companionService: accessor.zbotCompanionService,
     overview,
     refresh,
     modelSelectionService: accessor.modelSelectionService,

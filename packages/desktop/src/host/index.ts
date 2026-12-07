@@ -641,7 +641,8 @@ async function dispatchCronRun(request: CronRunDispatchRequest): Promise<{
   sessionId: string;
 }> {
   const targetServices = resolveAutomationTargetServices(request);
-  const zbotSchedule = targetServices === activeServices && request.targetTaskId ? await localZbotSchedules?.prepare(request) : undefined; // OpenZWork(OZ-F015)
+  const existingRun = await cronAutomationRepo.getRun(request.runId);
+  const zbotSchedule = targetServices === activeServices && request.targetTaskId ? await localZbotSchedules?.prepare(request, existingRun?.createdAt) : undefined; // OpenZWork(OZ-F015)：移除之前已认领的计划不能在移除后按普通会话提交。
   const workspaceKey = resolveWorkspaceKey(request);
   const trigger = request.runId.includes(":manual:") ? "manual" as const : "schedule" as const;
   const scheduledAt = parseCronRunScheduledAt(request.runId, request.automationId);
@@ -661,7 +662,6 @@ async function dispatchCronRun(request: CronRunDispatchRequest): Promise<{
   }
   // 长期配置是原意图；首次派发在目标 Host 解析后固定。已有 run 必须直接复用，
   // 不能因账号变化或本次 Registry 读取失败重新解释历史执行选择。
-  const existingRun = await cronAutomationRepo.getRun(request.runId);
   const resolvedSubmissionModelSelection = await resolveAutomationSubmissionModelSelection({
     selection: request.modelSelection,
     fixedSelection: existingRun?.modelSelection,

@@ -217,7 +217,9 @@ export class ZbotAutomaticStore {
       if (!row) return undefined;
       const id = String(row.id);
       const recipient = this.db
-        .prepare("SELECT 1 FROM zbot_assistants WHERE id=? AND source_server_id=? AND session_id=?")
+        .prepare(
+          "SELECT 1 FROM zbot_assistants WHERE id=? AND source_server_id=? AND session_id=? AND lifecycle='ready'",
+        )
         .get(String(row.assistant_id), String(row.target_source), String(row.target_session));
       if (!recipient) {
         this.db.prepare("DELETE FROM zbot_reports WHERE id=?").run(id);
@@ -249,7 +251,7 @@ export class ZbotAutomaticStore {
         !settings.reportsEnabled ||
         !this.db
           .prepare(`SELECT 1 FROM zbot_reports r JOIN zbot_assistants a
-        ON a.id=r.assistant_id AND a.source_server_id=r.target_source AND a.session_id=r.target_session
+        ON a.id=r.assistant_id AND a.source_server_id=r.target_source AND a.session_id=r.target_session AND a.lifecycle='ready'
         WHERE r.id=? AND r.owner=? AND r.state='pending' AND r.lease_until>?`)
           .get(batch.id, batch.owner, time)
       )

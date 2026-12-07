@@ -1,3 +1,4 @@
+import type { IZbotCompanionService } from "./zbot-openzwork/companion-contract.js"; // OpenZWork(OZ-F015)
 import type { IRemoteProjectService } from "#src/remote-projects/contract.js";
 import type { ITaskGroupService } from "#src/task-groups/contract.js";
 import type { WindowProjectDirectoryServices } from "#src/window-project-directory/contract.js";
@@ -121,6 +122,7 @@ export interface IServiceAccessor {
   /** OpenZWork(OZ-F015)：只有桌面本机 Host 提供；Web 经远控通道使用同一服务。 */
   readonly zbotService?: IZbotService;
   readonly zbotGrantService?: IZbotGrantService;
+  readonly zbotCompanionService?: IZbotCompanionService;
   readonly subagentsService: ISubagentsService;
   readonly commandsService: ICommandsService;
   readonly hooksService: IHooksService;

@@ -487,7 +487,7 @@ entries:
     kind: feature
     status: active
     title: Zbot 个人工作助理
-    summary: Host 管理助理、委托、模型设置、派工授权、定时放行和自动汇报。两类自动运行共用每日额度。桌面与网页远控共用面板，随包插件提供开关、岗位模板和资料 Hook。
+    summary: Host 管理核心与小 bot 的普通会话、模型、岗位资料、委托、派工授权、定时放行和自动汇报。两类自动运行共用每日额度。桌面与网页远控共用面板，随包插件提供开关、岗位模板和资料 Hook。
     spec: docs/specs/zbot-openzwork.md
     modules: [zbot-native, zbot-ui, zbot-plugin]
     paths:
@@ -573,6 +573,7 @@ entries:
       - packages/ui/src/v4/composer/useDraftConfigControl.ts
       - scripts/build-desktop-agent-cli.mjs
     tests:
+      - packages/services/test/zbotCompanions-openzwork.test.ts
       - packages/services/test/zbotGrants-openzwork.test.ts
       - apps/zcode-cli/packages/core/tests/zbot-dispatch-permission-openzwork.test.ts
       - packages/services/test/zbotNative-openzwork.test.ts

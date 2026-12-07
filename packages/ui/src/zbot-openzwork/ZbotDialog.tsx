@@ -3,6 +3,7 @@ import type {
   IModelSelectionService,
   IZbotService,
   IZbotGrantService,
+  IZbotCompanionService,
   ZbotAttentionItem,
   ZbotOverview,
   ZbotSessionRef,
@@ -24,6 +25,7 @@ import { logger } from "@/logger.js";
 import { ZbotDelegations } from "@/zbot-openzwork/ZbotDelegations.js";
 import { ZbotAutomaticForm } from "@/zbot-openzwork/ZbotAutomaticForm.js";
 import { ZbotGrantForm } from "@/zbot-openzwork/ZbotGrantForm.js";
+import { ZbotCompanions } from "@/zbot-openzwork/ZbotCompanions.js";
 import { ZbotModelForm } from "@/zbot-openzwork/ZbotModelForm.js";
 import { ZbotProfileForm } from "@/zbot-openzwork/ZbotProfileForm.js";
 import { useOpenZbotSession } from "@/zbot-openzwork/useZbot.js";
@@ -32,6 +34,7 @@ export interface ZbotDialogProps {
   service: IZbotService;
   modelSelectionService?: IModelSelectionService;
   grantService?: IZbotGrantService;
+  companionService?: IZbotCompanionService;
   overview: ZbotOverview;
   onOpenChange(open: boolean): void;
   onRefresh(): Promise<void>;
@@ -94,6 +97,7 @@ export function ZbotDialog({
   service,
   modelSelectionService,
   grantService,
+  companionService,
   overview,
   onOpenChange,
   onRefresh,
@@ -133,6 +137,11 @@ export function ZbotDialog({
           className="min-h-0 flex-1"
         >
           <TabsList className="h-auto max-w-full flex-wrap">
+            {companionService && (
+              <TabsTrigger value="companions" data-testid="zbot-tab-companions">
+                {intl.formatMessage({ id: "zbot.tabs.companions" })}
+              </TabsTrigger>
+            )}
             <TabsTrigger value="attention">
               {intl.formatMessage({ id: "zbot.tabs.attention" })}
             </TabsTrigger>
@@ -181,6 +190,17 @@ export function ZbotDialog({
               </p>
             )}
           </TabsContent>
+          {companionService && (
+            <TabsContent value="companions" className="min-h-0 overflow-y-auto">
+              <ZbotCompanions
+                companions={companionService}
+                service={service}
+                modelSelectionService={modelSelectionService}
+                open={open}
+                close={() => onOpenChange(false)}
+              />
+            </TabsContent>
+          )}
           <TabsContent value="delegations" className="min-h-0 overflow-y-auto">
             <ZbotDelegations
               service={service}

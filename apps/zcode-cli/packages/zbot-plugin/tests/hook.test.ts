@@ -193,3 +193,23 @@ it("真实 CLI 插件宿主调用导出的 main，独立执行和导入均只处
     expect(run(args, { ...prompt, workspace_root: dir })).toBe("");
   }
 }, 20000);
+
+it("小 bot 只为自己的会话提供岗位，移除标记后原 Hook 也停止", async () => {
+  const { profileContext } = await import("../src/workspace-hook.js");
+  const dir = await mkdtemp(join(tmpdir(), "companion-profile-"));
+  try {
+    const folder = join(dir, ".zbot");
+    await mkdir(folder);
+    await writeFile(
+      join(folder, "assistant.json"),
+      JSON.stringify({ assistantId: "companion-fixture", sessionId: "sess_worker" }),
+    );
+    await writeFile(join(folder, "profile.md"), "worker role");
+    expect(await profileContext(dir, "sess_worker")).toBe("worker role");
+    expect(await profileContext(dir, "sess_child")).toBeUndefined();
+    await rm(join(folder, "assistant.json"));
+    expect(await profileContext(dir, "sess_worker")).toBeUndefined();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

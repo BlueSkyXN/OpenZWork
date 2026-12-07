@@ -124,6 +124,7 @@ export type ZbotProfileSaveResult =
 /** 对话模型：继承桌面默认模型，或自定义模型与思考强度。 */
 export type ZbotChatModelSetting =
   | { mode: "inherit-default" }
+  | { mode: "inherit-core" }
   | { mode: "custom"; selection: ModelSelection };
 
 /** 后台记忆与上下文压缩：继承全局设置、使用助理的对话模型（即会话模型），或自定义。 */

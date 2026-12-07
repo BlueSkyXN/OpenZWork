@@ -1,6 +1,10 @@
 export type {
   IModelSelectionService,
   IZbotService,
+  IZbotCompanionService,
+  ZbotCompanion,
+  ZbotCompanionCreate,
+  ZbotChatModelSetting,
   IZbotGrantService,
   ZbotGrantOverview,
   ZbotGrantTarget,

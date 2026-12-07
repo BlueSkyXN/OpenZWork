@@ -1,5 +1,6 @@
 import { access, mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import { resolveWorkspaceKey } from "@zcode/shared";
 import { Emitter } from "@zcode/rpc";
 import type { AppControlService, AppControlServiceHandle } from "#src/app-control/contract.js";
 import type { LocalCredentialService } from "#src/credential/credentialService.js";
@@ -9,7 +10,12 @@ import { getAppConfigDir, getZCodeDataRootDir } from "#src/paths.js";
 import type { IProjectService } from "#src/project/contract.js";
 import type { IModelSelectionService } from "#src/model-provider/providerFacadeServices.js";
 import type { IZCodeAgentService } from "#src/zcode-agent/zcodeAgent.js";
-import { sendHostCasCommandV4 } from "#src/zcode-agent/zcodeV4HostCommand.js";
+import {
+  assertV4CommandAckOk,
+  createHostCommandEnvelope,
+  sendHostCasCommandV4,
+} from "#src/zcode-agent/zcodeV4HostCommand.js";
+import { createZbotCompanions } from "#src/zbot-openzwork/companions.js";
 import { ZBOT_PLUGIN_ID, type ZbotSessionRef } from "#src/zbot-openzwork/contract.js";
 import { observeZbotCommands } from "#src/zbot-openzwork/observer.js";
 import {
@@ -19,6 +25,7 @@ import {
 } from "#src/zbot-openzwork/service.js";
 import { ZbotStore } from "#src/zbot-openzwork/store.js";
 import { createZbotSchedulePort, type ZbotSchedulePort } from "#src/zbot-openzwork/schedules.js";
+import { clearCompanionWorkspace } from "#src/zbot-openzwork/companion-workspace.js";
 import { createZbotProjects, createZbotWorkspace } from "#src/zbot-openzwork/workspace.js";
 
 const PLUGIN_STATE_TTL_MS = 2_000;
@@ -26,7 +33,11 @@ const PLUGIN_STATE_TTL_MS = 2_000;
 export interface HostZbotDeps {
   agent: Pick<
     IZCodeAgentService,
-    "listPlugins" | "readSessionMessages" | "sendConversationCommandV4"
+    | "listPlugins"
+    | "readSessionMessages"
+    | "sendConversationCommandV4"
+    | "listAutomations"
+    | "setAutomationEnabled"
   >;
   projects: Pick<IProjectService, "readProjects" | "saveProject" | "readTree">;
   credentials: Pick<LocalCredentialService, "loadMany" | "saveIfAbsent" | "updateMany">;
@@ -37,6 +48,7 @@ export interface HostZbot {
   service: ZbotServiceInstance;
   schedules: ZbotSchedulePort;
   dispatch: ReturnType<typeof createZbotDispatch>;
+  companions: ReturnType<typeof createZbotCompanions>;
   /** 包装 AppControl，使会话写命令的回执交给 Zbot 服务。 */
   observe(service: AppControlService): AppControlService;
   /** AppControl 建好后交给 Zbot 服务（与扩展网关拿到的是同一个）。 */
@@ -85,6 +97,9 @@ export function createHostZbot(deps: HostZbotDeps): HostZbot {
     return undefined;
   };
 
+  const workspace = createZbotWorkspace();
+  const projects = createZbotProjects(deps.projects);
+  const assistantRoot = join(dataRoot, "assistants");
   const service = createZbotService({
     store: openStore,
     scheduleUsageChanged: scheduleChanges.event,
@@ -95,8 +110,8 @@ export function createHostZbot(deps: HostZbotDeps): HostZbot {
       return cached.value;
     },
     appControl: () => handle,
-    workspace: createZbotWorkspace(),
-    projects: createZbotProjects(deps.projects),
+    workspace,
+    projects,
     readLatestReply,
     coreWorkspacePath: join(dataRoot, "assistants", "core"),
     models: deps.models,
@@ -141,6 +156,87 @@ export function createHostZbot(deps: HostZbotDeps): HostZbot {
   };
   return {
     service,
+    companions: createZbotCompanions({
+      root: assistantRoot,
+      store: openStore,
+      plugin: readPlugin,
+      host: control.source,
+      workspace,
+      projects,
+      models: () => deps.models.getView(),
+      changed: control.changed,
+      clearWorkspace: async (root, id, remove) =>
+        clearCompanionWorkspace(root, id, remove, (await readPlugin()).rootPath),
+      directories: async () => {
+        const local = await deps.projects.readProjects({ hostId: control.source() });
+        const own = new Set((await openStore()).companions.list().map((row) => row.projectId));
+        own.add((await openStore()).getAssistant("core")?.projectId ?? null);
+        return [
+          ...new Set(
+            local
+              .filter((p) => p.hostId === control.source() && !p.deleted && !own.has(p.id))
+              .flatMap((p) => p.roots.map((root) => root.rootPath)),
+          ),
+        ];
+      },
+      createSession: async (row, projectId, additionalDirectories, selection) => {
+        const ack = assertV4CommandAckOk(
+          "createSession",
+          await deps.agent.sendConversationCommandV4({
+            projectId,
+            workspacePath: row.workspacePath,
+            envelope: createHostCommandEnvelope({
+              type: "createSession",
+              clientId: "zbot-companions",
+              commandId: "create/" + row.id,
+              sessionId: null,
+              payload: {
+                sessionId: row.reservedSession,
+                workspaceId: row.workspacePath,
+                additionalDirectories,
+                config: {
+                  mode: "build",
+                  ...(selection
+                    ? {
+                        provider: selection.providerId,
+                        model: selection.modelId,
+                        thought: selection.options?.reasoningLevel,
+                      }
+                    : {}),
+                },
+              },
+            }),
+          }),
+          "Zbot companion creation",
+        );
+        if (ack.result?.type !== "createSession" || !ack.result.sessionId)
+          throw new Error("zbot.companion.pending");
+        return {
+          sourceServerId: row.host,
+          workspacePath: row.workspacePath,
+          sessionId: ack.result.sessionId,
+        };
+      },
+      pause: async (session) => {
+        const scope = {
+          workspacePath: session.workspacePath,
+          workspaceIdentity: session.workspaceIdentity,
+        };
+        const plans = await deps.agent.listAutomations(scope);
+        for (const plan of plans) {
+          if (
+            plan.enabled &&
+            plan.targetTaskId === session.sessionId &&
+            resolveWorkspaceKey(plan) === resolveWorkspaceKey(session)
+          )
+            await deps.agent.setAutomationEnabled({
+              ...scope,
+              automationId: plan.automationId,
+              enabled: false,
+            });
+        }
+      },
+    }),
     schedules: createZbotSchedulePort(control),
     dispatch: createZbotDispatch({
       ...control,

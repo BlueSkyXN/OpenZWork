@@ -25,7 +25,10 @@ interface ScheduleRun {
 
 export interface ZbotSchedulePort {
   adjustSchedule: AdjustZbotSchedule;
-  prepare(target: ScheduleTarget): Promise<
+  prepare(
+    target: ScheduleTarget,
+    claimedAt?: number,
+  ): Promise<
     | {
         checkEnabled(run: ScheduleRun): Promise<void>;
         submit(run: ScheduleRun, send: () => Promise<unknown>): Promise<void>;
@@ -51,9 +54,12 @@ export function createZbotSchedulePort(deps: {
       ? assistant.id
       : undefined;
   }
-  async function owner(target: ScheduleTarget) {
+  async function owner(target: ScheduleTarget, claimedAt = deps.now()) {
     if (!target.targetTaskId) return undefined;
     const store = await deps.storeIfPresent();
+    const source = deps.source();
+    if (source && store?.companions.blocksClaim(source, target, claimedAt))
+      throw new ZbotScheduleSkipped("unbound");
     const id = store && member(store, target);
     return store && id ? { store, id } : undefined;
   }
@@ -65,8 +71,8 @@ export function createZbotSchedulePort(deps: {
       if (member(found.store, target) !== found.id) throw new ZbotScheduleSkipped("unbound");
       return normalizeZbotSchedule(input, found.store.automatic.settings().minimumIntervalMinutes);
     },
-    async prepare(target) {
-      const found = await owner(target);
+    async prepare(target, claimedAt) {
+      const found = await owner(target, claimedAt);
       if (!found) return undefined;
       const { store, id } = found;
       async function checkEnabled(run: ScheduleRun) {

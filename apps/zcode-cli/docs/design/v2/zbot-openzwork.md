@@ -15,3 +15,5 @@ Zbot 是 Host 内的原生功能（[规格](../../../../../docs/specs/zbot-openz
 Node 与 Electron 以 argv 启动脚本，Electron 的 Node 模式由宿主设置；SEA 通过 `__zcode-plugin-host` 调用同一入口。
 
 普通 build 权限要求确认本机会话派工时，CLI 就本次工具调用向 Host 查询许可。权限来自桌面用户选定的目标，许可绑定当前连接、调用和实际输入。Host 在发出会话命令前再次复核。项目显式拒绝或询问、Hook 强制询问、逐次审批和 Plan 等规则沿用原流程。
+
+小 bot 使用普通会话权限。资料 Hook 在每次输入时核对小 bot 的会话 ID，其他会话和子会话使用各自上下文。随包的专项助理模板为 `templates/COMPANION.md`。

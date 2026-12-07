@@ -321,3 +321,32 @@ it("反向 RPC 发出许可后，Host 在准备目标期间撤销，sendText 不
     rpc.dispose();
   }
 });
+
+it("名册小 bot 单独授权，移出有效名册后原许可立即失效", async () => {
+  const path = "/worker";
+  const session = { sourceServerId: "local", workspacePath: path, sessionId: "sess_worker" };
+  const form = {
+    requestId: "fixture",
+    name: "资料",
+    role: "整理",
+    directories: [],
+    chat: { mode: "inherit-core" as const },
+  };
+  store.companions.reserve("worker", form, path, "local", "fixture", now);
+  store.companions.project("worker", "q");
+  store.companions.activate("worker", session, now);
+  tree.tasks.push({
+    ...tree.tasks[0]!,
+    workspacePath: path,
+    taskId: session.sessionId,
+    projectId: "q",
+  });
+  const a = dispatch();
+  const job = { ...send, target: session.sessionId };
+  await expect(a.settings.allow({ ...projectGrant, targetId: "q" })).rejects.toThrow();
+  expect(await a.permit(binding, job)).toBeNull();
+  await a.settings.allow({ ...projectGrant, kind: "assistant", targetId: session.sessionId });
+  expect(await a.permit(binding, job)).toBeTruthy();
+  store.companions.retiring("worker", false, now);
+  expect(await a.permit(binding, job)).toBeNull();
+});

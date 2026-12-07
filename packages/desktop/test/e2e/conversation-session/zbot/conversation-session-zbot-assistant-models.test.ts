@@ -298,6 +298,24 @@ describe("Zbot 助理模型 E2E", () => {
     await $(css("zbot-grant-revoke")).click();
     await $(css("zbot-grant-confirm")).click();
     await browser.waitUntil(async () => !(await $(css("zbot-grant-revoke")).isExisting()));
+    await $(css("zbot-tab-companions")).click();
+    await $(css("zbot-companion-name")).setValue("Notes assistant");
+    await $(css("zbot-companion-role")).setValue("Summarize documents.");
+    const directory = $(css("zbot-companion-root"));
+    await directory.waitForDisplayed();
+    const selectedDirectory = await directory.getValue();
+    await directory.click();
+    await $(css("zbot-companion-create")).click();
+    await $(css("zbot-companion-open")).waitForDisplayed({ timeout: 30_000 });
+    await $(css("zbot-companion-open")).click();
+    const workerMarker = `E2E_ZBOT_COMPANION_${Date.now()}`;
+    const workerPrompt = `${workerMarker}: Reply with exactly "${E2E_REPLY_TOKEN}" and no other text.`;
+    await sendV4Prompt(workerPrompt);
+    const worker = await waitForUpstreamNetworkCapture(workerMarker);
+    assertUpstreamRequestCapture(worker, { expectedText: workerPrompt, model: UPSTREAM_MODEL });
+    expect(JSON.stringify(worker.requestJson)).toContain("Summarize documents.");
+    await waitForV4AssistantMessageContaining(E2E_REPLY_TOKEN);
+    await openZbotModels();
     await $(css("zbot-tab-reports")).click();
     const dailyLimit = $(css("zbot-automatic-limit"));
     await dailyLimit.waitForDisplayed();
@@ -367,5 +385,14 @@ describe("Zbot 助理模型 E2E", () => {
     expect(await page.getByTestId("zbot-automatic-limit").inputValue()).toBe("37");
     expect(await page.getByTestId("zbot-minimum-interval").inputValue()).toBe("23");
     expect(await page.getByTestId("zbot-reports-enabled").isChecked()).toBe(true);
+    await page.getByTestId("zbot-tab-companions").click();
+    await page.getByText("Notes assistant", { exact: true }).first().waitFor();
+    await page
+      .getByTestId("zbot-companion-list")
+      .getByText(selectedDirectory, { exact: true })
+      .first()
+      .waitFor();
+    await page.getByTestId("zbot-companion-open").click();
+    await page.getByTestId("zbot-dialog").waitFor({ state: "hidden" });
   });
 });

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { GRANT_SQL, ZbotGrantStore } from "#src/zbot-openzwork/grant-store.js";
+import { COMPANION_SQL, ZbotCompanionStore } from "#src/zbot-openzwork/companion-store.js";
 import { mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname } from "node:path";
@@ -178,9 +179,11 @@ function toDelegation(row: Row): ZbotDelegation {
 export class ZbotStore {
   readonly automatic: ZbotAutomaticStore;
   readonly grants: ZbotGrantStore;
+  readonly companions: ZbotCompanionStore;
   private constructor(private readonly db: DatabaseSyncType) {
     this.automatic = new ZbotAutomaticStore(db);
     this.grants = new ZbotGrantStore(db);
+    this.companions = new ZbotCompanionStore(db);
   }
 
   static async open(path: string, backupDirectory: string): Promise<ZbotStore> {
@@ -219,6 +222,12 @@ export class ZbotStore {
             touchedTables: ["zbot_dispatch_grants"],
             sql: GRANT_SQL,
           },
+          {
+            id: "0005_zbot_companions",
+            appVersion: "4.0.0-openzwork",
+            touchedTables: ["zbot_assistants"],
+            sql: COMPANION_SQL,
+          },
         ],
         { database: "zbot", backupDirectories: [backupDirectory] },
       );
@@ -234,21 +243,25 @@ export class ZbotStore {
   }
 
   getAssistant(id: string): ZbotAssistantRow | undefined {
-    const row = this.db.prepare("SELECT * FROM zbot_assistants WHERE id = ?").get(id);
+    const row = this.db
+      .prepare("SELECT * FROM zbot_assistants WHERE id = ? AND lifecycle='ready'")
+      .get(id);
     return row ? toAssistant(row as Row) : undefined;
   }
 
   /** 名册中会话对应的助理；会话不在名册时返回 undefined。 */
   findAssistantBySession(sourceServerId: string, sessionId: string): ZbotAssistantRow | undefined {
     const row = this.db
-      .prepare("SELECT * FROM zbot_assistants WHERE source_server_id = ? AND session_id = ?")
+      .prepare(
+        "SELECT * FROM zbot_assistants WHERE source_server_id = ? AND session_id = ? AND lifecycle='ready'",
+      )
       .get(sourceServerId, sessionId);
     return row ? toAssistant(row as Row) : undefined;
   }
 
   listAssistants(): ZbotAssistantRow[] {
     return this.db
-      .prepare("SELECT * FROM zbot_assistants ORDER BY created_at")
+      .prepare("SELECT * FROM zbot_assistants WHERE lifecycle='ready' ORDER BY created_at")
       .all()
       .map((row) => toAssistant(row as Row));
   }
@@ -257,7 +270,7 @@ export class ZbotStore {
   findAssistantByWorkspace(workspacePath: string): ZbotAssistantRow | undefined {
     const row = this.db
       .prepare(
-        "SELECT * FROM zbot_assistants WHERE workspace_path = ? OR session_workspace_path = ? LIMIT 1",
+        "SELECT * FROM zbot_assistants WHERE lifecycle='ready' AND (workspace_path = ? OR session_workspace_path = ?) LIMIT 1",
       )
       .get(workspacePath, workspacePath);
     return row ? toAssistant(row as Row) : undefined;
@@ -265,7 +278,9 @@ export class ZbotStore {
 
   saveModelSettings(assistantId: string, settings: ZbotModelSettings, now: number): boolean {
     const result = this.db
-      .prepare("UPDATE zbot_assistants SET model_settings = ?, updated_at = ? WHERE id = ?")
+      .prepare(
+        "UPDATE zbot_assistants SET model_settings = ?, updated_at = ? WHERE id = ? AND lifecycle='ready'",
+      )
       .run(JSON.stringify(settings), now, assistantId);
     return result.changes === 1;
   }
@@ -298,7 +313,7 @@ export class ZbotStore {
       .prepare(
         `UPDATE zbot_assistants SET profile_name = @name, profile_role = @role, profile_memory = @memory,
            profile_revision = profile_revision + 1, updated_at = @now
-         WHERE id = @id AND profile_revision = @revision`,
+         WHERE id = @id AND lifecycle='ready' AND profile_revision = @revision`,
       )
       .run({ id: assistantId, ...input, now });
     const current = this.getAssistant(assistantId);

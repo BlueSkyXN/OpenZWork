@@ -17,6 +17,7 @@ import {
   SETTLED_DELEGATION_LIMIT,
   ZBOT_PLUGIN_ID,
   ZbotStore,
+  type ZbotModelSettings,
   createZbotService,
   createZbotWorkspace,
   type ZbotServiceInstance,
@@ -576,4 +577,100 @@ it("后台记忆与压缩：助理工作区的会话按助理设置覆盖全局�
   ).rejects.toMatchObject({ code: "invalid_input" });
   state.enabled = false;
   expect(await service.runtimePreferences(target, GLOBAL)).toEqual({});
+});
+
+it("ZB-26 继承核心的已打开小 bot 随核心切换，单独指定模型的会话保留自己的设置", async () => {
+  const { service, applySessionModel } = harness();
+  await service.startCore({ prompt: "开始", requestId: "r1" });
+  const add = (id: string, chat: ZbotModelSettings["chat"]) => {
+    const path = join(root, id),
+      session = { workspacePath: path, sourceServerId: HOST, sessionId: "sess_" + id };
+    store.companions.reserve(
+      id,
+      { requestId: id, name: id, role: "资料", directories: [], chat },
+      path,
+      HOST,
+      id,
+      1,
+    );
+    store.companions.activate(id, session, 1);
+    return session;
+  };
+  const follower = add("follow", { mode: "inherit-core" });
+  const independent = add("custom", { mode: "custom", selection: select("fast", "high") });
+  await service.saveModelSettings({
+    assistantId: "core",
+    settings: {
+      chat: { mode: "custom", selection: select("deep", "medium") },
+      memory: { mode: "inherit-global" },
+      compaction: { mode: "inherit-global" },
+    },
+  });
+  expect(applySessionModel).toHaveBeenCalledWith(follower, select("deep", "medium"));
+  expect(
+    applySessionModel.mock.calls.some(([session]) => session.sessionId === independent.sessionId),
+  ).toBe(false);
+  expect(await service.runtimePreferences({ ...follower, sessionId: "another" }, GLOBAL)).toEqual(
+    {},
+  );
+  await expect(
+    service.saveModelSettings({
+      assistantId: "core",
+      settings: {
+        chat: { mode: "inherit-core" },
+        memory: { mode: "inherit-global" },
+        compaction: { mode: "inherit-global" },
+      },
+    }),
+  ).rejects.toThrow();
+});
+
+it("ZB-27 小 bot 的派工按发起会话和工作区归属，核心向小 bot 发送时归核心跟进", async () => {
+  const { service } = harness();
+  const core = await service.openCore();
+  await service.startCore({ prompt: "开始", requestId: "r1" });
+  const path = join(root, "worker"),
+    worker = ref("sess_worker", path);
+  store.companions.reserve(
+    "worker",
+    {
+      requestId: "worker",
+      name: "资料",
+      role: "整理",
+      directories: [],
+      chat: { mode: "inherit-core" },
+    },
+    path,
+    HOST,
+    "test",
+    1,
+  );
+  store.companions.activate(
+    "worker",
+    { sourceServerId: HOST, workspacePath: path, sessionId: worker.sessionId },
+    1,
+  );
+  const send = async (sessionId: string, workspace: string, target: AppSessionRef, id: string) =>
+    service.recordCommand({
+      context: sessionCaller(sessionId, workspace),
+      kind: "send",
+      prompt: "整理",
+      result: {
+        requestId: id,
+        session: target,
+        operation: { session: target, sessionId: target.sessionId, commandId: id },
+        admission: "accepted",
+        delivery: "queued",
+      },
+    });
+  await send("core-r1", core.workspacePath, worker, "transfer");
+  await send(worker.sessionId, path, ref("sess_project"), "project");
+  await send(worker.sessionId, "/other", ref("sess_project"), "wrong");
+  expect(store.openDelegations().map((d) => [d.assistantId, d.commandId])).toEqual(
+    expect.arrayContaining([
+      ["core", "transfer"],
+      ["worker", "project"],
+    ]),
+  );
+  expect(store.openDelegations()).toHaveLength(2);
 });

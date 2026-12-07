@@ -10,8 +10,17 @@ const PROFILE_LIMIT = 8000;
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-export async function profileContext(workspaceRoot: string): Promise<string | undefined> {
+export async function profileContext(
+  workspaceRoot: string,
+  sessionId?: unknown,
+): Promise<string | undefined> {
   try {
+    // 已载入的 Hook 也要复核名册标记。移除后立即停止；岗位只注入该小 bot 自己的会话。
+    const marker: unknown = JSON.parse(
+      await readFile(join(workspaceRoot, ".zbot", "assistant.json"), "utf8"),
+    );
+    if (!record(marker) || (typeof marker.sessionId === "string" && marker.sessionId !== sessionId))
+      return undefined;
     const text = (await readFile(join(workspaceRoot, PROFILE_FILE), "utf8")).trim();
     return text ? text.slice(0, PROFILE_LIMIT) : undefined;
   } catch (error) {
@@ -29,7 +38,7 @@ export async function main() {
   if (event.hook_event_name !== "UserPromptSubmit") return;
   const root = event.workspace_root ?? event.cwd;
   if (typeof root !== "string" || !root) throw new Error("缺少 Hook 的项目根目录");
-  const additionalContext = await profileContext(root);
+  const additionalContext = await profileContext(root, event.session_id ?? event.sessionId);
   if (additionalContext) {
     const output: ZbotHookOutput = {
       hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext },
