@@ -596,7 +596,8 @@ function V4ComposerModelControlsImpl({
           providerSubmenuClassName={providerSubmenuClassName}
         />
       ) : null}
-      {thoughtOption ? (
+      {/* OpenZWork(OZ-D002): 普通模型菜单已支持调档，独立按钮只供模型选择器锁定时使用。 */}
+      {modelLocked && thoughtOption ? (
         <ThoughtLevelCycleControl
           composerCollapsePriority={3}
           labelVisibilityClassName="inline-flex"
