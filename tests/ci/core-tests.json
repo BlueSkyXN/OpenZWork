@@ -124,7 +124,10 @@
     },
     {
       "capability": "project-ui-and-composer",
-      "files": ["packages/ui/test/floatingLayerHitRegions.test.ts"]
+      "files": [
+        "packages/ui/test/composerThoughtControl.test.ts",
+        "packages/ui/test/floatingLayerHitRegions.test.ts"
+      ]
     },
     {
       "capability": "relay-and-source-contracts",
