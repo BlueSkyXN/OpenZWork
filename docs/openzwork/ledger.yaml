@@ -1161,6 +1161,7 @@ entries:
       - apps/zcode-cli/packages/cli/tests/tui-model-selection.test.ts
       - packages/services/src/model-provider/providerProvisioningSource.ts
       - packages/services/src/model-provider/providerProvisioningTarget.ts
+      - packages/ui/src/root/useRootPlatformEffects.ts
       - packages/ui/src/settingsPageHelpers.tsx
       - packages/ui/src/SettingsPage.tsx
       - packages/ui/src/settings-search/settingsSearchIndex.ts
@@ -1183,6 +1184,7 @@ entries:
       - packages/services/test/zcodeAgentService.providerRefreshBarrier.test.ts
       - packages/ui/test/retiredShareSettings.test.ts
       - packages/desktop/test/e2e/settings/general/settings-navigation-search.test.ts
+      - packages/desktop/test/e2e/conversation-session/attachments/manual-review/pending/conversation-session-open-file-attachment.test.ts
   - id: OZ-D004
     kind: drop
     status: active

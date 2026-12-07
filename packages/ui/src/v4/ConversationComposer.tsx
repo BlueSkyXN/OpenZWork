@@ -1006,11 +1006,27 @@ function ConversationComposerImpl({
   const draftFocusVersion = useZCodeSessionStore(
     (state) => state.getWorkspaceState(workspacePath, workspaceIdentity).draftFocusVersion,
   );
+  const { addOpenFilePaths, restoreDraftAttachments } = attachmentsApi;
   useEffect(() => {
     if (!draftScopeId.startsWith(V4_DRAFT_SCOPE_ROOT)) return;
-    const attachments = consumeV4ComposerDraftAttachments(workspaceKey, draftFocusVersion);
-    if (attachments) attachmentsApi.restoreDraftAttachments(attachments);
-  }, [draftFocusVersion, draftScopeId, workspaceKey, attachmentsApi.restoreDraftAttachments]);
+    const attachments = consumeV4ComposerDraftAttachments(
+      workspaceKey,
+      draftFocusVersion,
+      listenAddToChatEvents && !disabled && !runtimeBlocked,
+    );
+    if (!attachments) return;
+    if ("openFilePaths" in attachments) addOpenFilePaths(attachments.openFilePaths);
+    else restoreDraftAttachments(attachments.attachments);
+  }, [
+    draftFocusVersion,
+    draftScopeId,
+    workspaceKey,
+    listenAddToChatEvents,
+    disabled,
+    runtimeBlocked,
+    restoreDraftAttachments,
+    addOpenFilePaths,
+  ]);
   const pendingFocusRef = useRef(false);
   // 本次 focus 是否由程序触发（见 flushPendingFocus），供 send_input_focus 过滤非用户动作。
   const programmaticFocusRef = useRef(false);

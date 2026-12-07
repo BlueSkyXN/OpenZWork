@@ -210,7 +210,7 @@ export function useRootWorkspaceActions({
           workspaceIdentity,
           useZCodeSessionStore.getState().getWorkspaceState(workspacePath, workspaceIdentity)
             .draftFocusVersion,
-          options.initialComposerDraft,
+          { attachments: options.initialComposerDraft.attachments },
         );
       }
       // 项目草稿只由接收目录的 Root 初始化；mention 的尾空格属于编辑内容。
@@ -500,7 +500,7 @@ export function useRootWorkspaceActions({
   ]);
 
   const handleSelectProject = useCallback(
-    async (path: string, activateOtherWindow = true) => {
+    async (path: string, activateOtherWindow = true, attachmentPaths?: string[]) => {
       logger.info("[Root] handleSelectProject called with path:", path);
       const sequence = ++navigationSequence.current;
       const origin = tabStoreApi.getState();
@@ -576,6 +576,13 @@ export function useRootWorkspaceActions({
         // 打开 workspace 是 workspace-only 意图，不是“继续上次会话”。
         // 即使命中已存在 tab，也必须清掉该 workspace 的 activeTaskId 并回到单 pane 草稿。
         startDraftInWorkspace(path, undefined, projectId ? { projectId } : undefined);
+        if (attachmentPaths?.length) {
+          // OW-P068：目标项目确定后，把已授权文件交给这一代草稿，沿用输入框的追加与数量限制。
+          const { draftFocusVersion } = useZCodeSessionStore.getState().getWorkspaceState(path);
+          stageV4ComposerDraftAttachments(path, undefined, draftFocusVersion, {
+            openFilePaths: attachmentPaths,
+          });
+        }
         setWorkspaceActionError(null);
         logger.info("[Root] 已打开目录", { path, projectId });
       } catch (err) {

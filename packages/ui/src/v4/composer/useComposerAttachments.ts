@@ -102,6 +102,7 @@ export interface ComposerAttachmentsApi {
   clearAttachments: (attachmentIds?: readonly string[], targetScopeKey?: string) => void;
   /** 草稿跨工作区时重新准备附件，不能继承旧 session 的上传引用。 */
   restoreDraftAttachments: (attachments: readonly ChatComposerAttachment[]) => void;
+  addOpenFilePaths: (paths: readonly string[]) => void;
   /** 把已由 session 接管的 queue refs 原样恢复为 ready chips；不触发 upload/adopt。 */
   restoreSessionOwnedAttachments: (attachments: readonly AttachmentRef[]) => boolean;
   /** 只返回已 ready ref；任一附件未就绪时返回 null 作 submit 二次门禁。 */
@@ -812,11 +813,8 @@ export function useComposerAttachments(
     });
   }, [listenAddToChatEvents, disabled, addAttachmentFiles, scopeKey]);
 
-  useEffect(() => {
-    if (!listenAddToChatEvents || disabled || !platform.onOpenAttachmentPaths) return;
-    // 系统「用 ZCode 打开」的文件只进聚焦会话的输入框，按本地路径加成附件、不发送
-    // （docs/desktop/open-file-with-zcode.md）。没有聚焦输入框时 preload 先缓存，订阅后回放。
-    return platform.onOpenAttachmentPaths((paths) => {
+  const addOpenFilePaths = useCallback(
+    (paths: readonly string[]) => {
       logger.info("[v4-composer-attachments] 收到系统打开的文件", { count: paths.length });
       addPreparedAttachments(
         paths.map((path) => {
@@ -830,8 +828,14 @@ export function useComposerAttachments(
             : attachment;
         }),
       );
-    });
-  }, [listenAddToChatEvents, disabled, platform, addPreparedAttachments]);
+    },
+    [platform, addPreparedAttachments],
+  );
+
+  useEffect(() => {
+    if (!listenAddToChatEvents || disabled || !platform.onOpenAttachmentPaths) return;
+    return platform.onOpenAttachmentPaths(addOpenFilePaths);
+  }, [listenAddToChatEvents, disabled, platform, addOpenFilePaths]);
 
   const openAttachmentPicker = useCallback(() => {
     if (readComposerAttachmentScope(scopeKey).length >= MAX_CHAT_ATTACHMENTS) {
@@ -1212,6 +1216,7 @@ export function useComposerAttachments(
       retryAttachment,
       clearAttachments,
       restoreDraftAttachments,
+      addOpenFilePaths,
       restoreSessionOwnedAttachments,
       prepareForSend,
       adoptSentAttachments,
@@ -1226,6 +1231,7 @@ export function useComposerAttachments(
       composerDragKind,
       clearAttachments,
       restoreDraftAttachments,
+      addOpenFilePaths,
       restoreSessionOwnedAttachments,
       handleAttachmentInputChange,
       handleDragLeaveComposer,

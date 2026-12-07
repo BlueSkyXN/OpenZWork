@@ -6,9 +6,8 @@
 import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PlatformChannels } from "@zcode/shared";
 import { TID_ATTACHMENT_PREVIEW_PANE } from "@zcode/shared/test-ids";
-import { DEFAULT_WORKSPACE, clearAppData } from "#e2e/helpers/desktop-app";
+import { DEFAULT_WORKSPACE, clearAppData, waitForWorkspaceApp } from "#e2e/helpers/desktop-app";
 import { prepareV4ConversationE2E } from "#e2e/helpers/v4-conversation";
 
 const CASE_ROOT = join(DEFAULT_WORKSPACE, ".zcode-e2e", "conversation-session-open-file");
@@ -296,27 +295,39 @@ describe("OFA：系统打开文件放进当前会话输入框", () => {
   it("OFA05：附件和 deep link 在同一次启动参数里，两样都处理", async () => {
     await clearComposerAttachments();
     await waitForCards(0);
-    await browser.electron.execute(
-      (electron, args) => {
-        const sent: string[] = [];
-        (globalThis as { __ofa05Sent?: string[] }).__ofa05Sent = sent;
-        for (const win of electron.BrowserWindow.getAllWindows()) {
-          const original = win.webContents.send.bind(win.webContents);
-          win.webContents.send = (channel: string, ...rest: unknown[]) => {
-            sent.push(channel);
-            original(channel, ...rest);
-          };
-        }
-        electron.app.emit("second-instance", {}, ["ZCode.exe", ...args], "", {});
-      },
-      [PDF, `openzwork://workspace/open?path=${encodeURIComponent(DEFAULT_WORKSPACE)}`],
-    );
-    const cards = await waitForCards(1);
-    expect(cards[0]?.kind).toBe("pdf");
-    const sent = await browser.electron.execute(
-      () => (globalThis as { __ofa05Sent?: string[] }).__ofa05Sent ?? [],
-    );
-    expect(sent).toContain(PlatformChannels.OpenWorkspacePath);
-    expect(sent).toContain(PlatformChannels.OpenAttachmentPaths);
+    const workspace = join(CASE_ROOT, "linked-project");
+    await mkdir(workspace, { recursive: true });
+    // 桌面保留外部目录确认，模拟本人点击「打开文件夹」，随后检查目标项目里的真实草稿。
+    const confirmation = await browser.electron.mock("dialog", "showMessageBoxSync");
+    try {
+      await confirmation.mockReturnValueOnce(0);
+      await emitSecondInstance([
+        PDF,
+        `openzwork://workspace/open?path=${encodeURIComponent(workspace)}`,
+      ]);
+      await expect(confirmation).toHaveBeenCalledTimes(1);
+    } finally {
+      await confirmation.mockRestore();
+    }
+    await waitForWorkspaceApp(workspace);
+    const [card] = await waitForCards(1);
+    expect(card?.kind).toBe("pdf");
+    expect(card?.text).toContain("E2E 打开 文件.pdf");
+    const cancel = await browser.electron.mock("dialog", "showMessageBoxSync");
+    try {
+      await cancel.mockReturnValueOnce(1);
+      await emitSecondInstance([
+        MD,
+        `openzwork://workspace/open?path=${encodeURIComponent(DEFAULT_WORKSPACE)}`,
+      ]);
+      await expect(cancel).toHaveBeenCalledTimes(1);
+    } finally {
+      await cancel.mockRestore();
+    }
+    await waitForWorkspaceApp(workspace);
+    const cards = await waitForCards(2);
+    expect(cards.map((item) => item.kind).sort()).toEqual(["file", "pdf"]);
+    expect(cards.find((item) => item.kind === "file")?.text).toContain("e2e-open-file.md");
+    expect(await countUserRows()).toBe(0);
   });
 });

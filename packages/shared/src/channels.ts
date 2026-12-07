@@ -738,6 +738,8 @@ export const HostResponseTypes = {
 // 平台频道类型映射 —— request/response 类型安全
 // ============================================================================
 
+export type OpenWorkspacePathRequest = string | { path: string; attachmentPaths: string[] };
+
 /** 平台频道的请求/响应类型映射 */
 export interface PlatformChannelMap {
   [PlatformChannels.SelectDirectory]: {
@@ -817,7 +819,7 @@ export interface PlatformChannelMap {
     response: { activated: boolean };
   };
   [PlatformChannels.OpenWorkspacePath]: {
-    request: string;
+    request: OpenWorkspacePathRequest;
     response: void;
   };
   [PlatformChannels.OpenAttachmentPaths]: {

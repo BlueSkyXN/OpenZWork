@@ -1387,3 +1387,44 @@ patches:
     retire: 上游独立卸载器在缺少安装器架构头文件时能以严格模式编译，且安装器仍拒绝缺失 helper。
     refs:
       - packages/desktop/scripts/test-installer-preserve-files.mjs
+
+  - id: OW-P067
+    title: Chromium 扩展验收入口导入未声明的图像依赖
+    kind: test
+    status: fixed
+    upstream:
+      since: 4.2.0
+      checked: 4.2.0
+    trigger: 按锁文件安装依赖后运行桌面扩展桥接验收。
+    impact: Node 在创建浏览器前因找不到 sharp 退出。
+    cause: 上游脚本静态导入 sharp，桌面包和工作区锁文件均未声明该包。
+    fix: 使用验收已启动的 Chromium 在空白页按 CSS 像素尺寸缩放 PNG。
+    evidence: 原入口报 ERR_MODULE_NOT_FOUND。修复后临时 Chromium 完成截图尺寸校验、扩展重连和标签页回收。
+    files:
+      - packages/desktop/scripts/chrome-extension-bridge-smoke.ts
+    regression:
+      - scripts/test/desktop-e2e-case-config.test.mjs
+    retire: 上游脚本在按锁文件安装的工作区中能独立启动并验证截图尺寸。
+
+  - id: OW-P068
+    title: 同时打开工作区和文件时附件留在原输入框
+    kind: product
+    status: fixed
+    upstream:
+      since: 4.2.0
+      checked: 4.2.0
+    trigger: 运行中的桌面应用通过同一次启动参数收到工作区链接和本地文件，用户确认打开目录。
+    impact: 窗口打开了项目，新草稿却没有该文件。
+    cause: Main 分别投递目录和文件。Root 仍在等待项目服务时，旧输入框已接收文件。
+    evidence: macOS Electron 记录到两次 IPC 均已送达，但目标输入框为空。上游同版也将两项分开发送，并在项目服务返回后创建草稿。
+    fix: Main 将已确认的工作区与已授权文件一起路由到目标窗口。Root 按工作区和草稿代次交接，输入框沿用原附件追加逻辑。
+    files:
+      - packages/desktop/src/main/desktopOAuthDeepLink.ts
+      - packages/ui/src/root/useRootWorkspaceActions.ts
+      - packages/ui/src/v4/composer/composerDraftWorkspaceTransfer.ts
+    regression:
+      - packages/ui/test/composerWorkspaceOpenFiles.test.ts
+    refs:
+      - packages/desktop/test/e2e/conversation-session/attachments/manual-review/pending/conversation-session-open-file-attachment.test.ts
+      - docs/openzwork/upstream/v4.2.0-integration.md
+    retire: 上游将同次打开的文件追加到选定项目的草稿，旧输入框和过期草稿均不接收。

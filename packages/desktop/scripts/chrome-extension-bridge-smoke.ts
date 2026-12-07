@@ -15,8 +15,7 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium, type BrowserContext } from "playwright-core";
-import sharp from "sharp";
+import { chromium, type BrowserContext, type Page } from "playwright-core";
 import { WebSocket } from "ws";
 import type { BrowserCommand, BrowserCommandResult } from "@zcode/shared";
 import { ChromeExtensionBridgeServer } from "../src/main/browserView/chromeExtension/chromeExtensionBridgeServer.js";
@@ -109,16 +108,26 @@ async function main(): Promise<void> {
   process.env.ZCODE_E2E_RUNTIME_LOG_DIR ??= join(userDataDir, "logs");
   const { ChromeExtensionBrowserBackend } =
     await import("../src/main/browserView/chromeExtension/chromeExtensionBrowserBackend.js");
+  let imagePage: Page;
   const backend = new ChromeExtensionBrowserBackend({
     logger: { info: (m) => log(m), warn: (m) => log(m), debug: () => undefined },
-    // 生产装配用 Electron nativeImage；验收在纯 Node 里运行，用等价的 sharp 实现验证 CSS 像素归一化。
-    resizeScreenshotToCssPixels: async (base64Png, target) =>
-      (
-        await sharp(Buffer.from(base64Png, "base64"))
-          .resize(target.width, target.height)
-          .png()
-          .toBuffer()
-      ).toString("base64"),
+    // OW-P067：上游脚本导入了未声明的 sharp。验收复用临时 Chromium 调整 PNG 尺寸。
+    resizeScreenshotToCssPixels: (base64Png, target) =>
+      imagePage.evaluate(
+        async ({ png, width, height }) => {
+          const image = new Image();
+          image.src = "data:image/png;base64," + png;
+          await image.decode();
+          const canvas = document.createElement("canvas");
+          canvas.width = width;
+          canvas.height = height;
+          const painter = canvas.getContext("2d");
+          if (!painter) throw new Error("Cannot initialize a canvas for the screenshot fixture");
+          painter.drawImage(image, 0, 0, width, height);
+          return canvas.toDataURL("image/png").slice("data:image/png;base64,".length);
+        },
+        { png: base64Png, ...target },
+      ),
   });
   const connections: ChromeExtensionConnection[] = [];
   const bridge = new ChromeExtensionBridgeServer({
@@ -159,6 +168,7 @@ async function main(): Promise<void> {
       viewport: null,
       args: [`--disable-extensions-except=${extensionDir}`, `--load-extension=${extensionDir}`],
     });
+    imagePage = context.pages()[0] ?? (await context.newPage());
     // Playwright 在没有 dialog 监听时会自动关闭弹窗；挂一个空监听，让弹窗留给扩展链路处理。
     context.on("page", (page) => page.on("dialog", () => undefined));
     const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
@@ -386,7 +396,9 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((error: unknown) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+if (import.meta.main) {
+  main().catch((error: unknown) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}

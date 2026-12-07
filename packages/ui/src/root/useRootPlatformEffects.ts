@@ -73,7 +73,11 @@ export function useRootPlatformEffects({
   ) => void;
   startNewTaskFromActiveWorkspace: (source: string) => void;
   openWorkspace: () => void;
-  openWorkspacePath: (workspacePath: string, activateOtherWindow?: boolean) => void | Promise<void>;
+  openWorkspacePath: (
+    workspacePath: string,
+    activateOtherWindow?: boolean,
+    attachmentPaths?: string[],
+  ) => void | Promise<void>;
   setWorkspaceActionError: (message: string | null) => void;
   allowOpenWorkspace?: boolean;
   isDesktop?: boolean;
@@ -202,7 +206,7 @@ export function useRootPlatformEffects({
       openWorkspace();
     });
     const disposeOpenWorkspacePath = platform.onOpenWorkspacePath
-      ? platform.onOpenWorkspacePath((path: string) => {
+      ? platform.onOpenWorkspacePath((path, attachmentPaths) => {
           if (!allowOpenWorkspace) {
             logger.info("[Root] 当前模式不支持通过 deep link 打开文件夹，已忽略请求");
             return;
@@ -212,7 +216,8 @@ export function useRootPlatformEffects({
           // 系统服务 deep link 对应输入框上方 Open folder 语义。
           // 这里复用 handleSelectProject，而不是把路径作为聊天附件，才能保留 tab 去重、
           // 跨窗口激活和 recentProjects 更新这些手动打开文件夹的既有行为。
-          openWorkspacePath(path);
+          // 附件随目录到达时，Main 已根据项目选择了目标窗口。
+          openWorkspacePath(path, attachmentPaths === undefined, attachmentPaths);
         })
       : () => {};
     const disposeNotificationClick = platform.onTaskNotificationClick((taskId: string) => {
@@ -247,9 +252,15 @@ export function useRootPlatformEffects({
       disposeOpenWorkspacePath();
       disposeNotificationClick();
     };
-    // 采用上游 deps（onNewTask 回调依赖 startNewTaskFromActiveWorkspace）；上游紧随其后的
-    // conversationShare Deep Link 导入 effect 属 share 净化域，整段不并入。
-  }, [platform, startNewTaskFromActiveWorkspace, tabs]);
+  }, [
+    platform, startNewTaskFromActiveWorkspace, openWorkspacePath, openWorkspace,
+    allowOpenWorkspace, activateTabByPath, setWorkspaceActionError,
+  ]);
+
+  useEffect(() => {
+    // OpenZWork(OZ-D003): 上游在登录回调中报告窗口就绪。此处在平台监听器注册后通知 Main 交付待打开的文件。
+    if (isDesktop) platform.notifyRendererReady();
+  }, [isDesktop, platform]);
 
   useEffect(() => {
     if (!isDesktop || !shouldPublishCompleteWorkspaceSnapshot(hasCompletedFullTabRestore)) {

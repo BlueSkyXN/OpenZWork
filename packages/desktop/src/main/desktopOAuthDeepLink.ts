@@ -8,6 +8,7 @@ import { extractWorkspaceOpenPath, isWorkspaceOpenUrl } from "./desktopDeepLinkU
 import { registerLinuxDeepLinkProtocol } from "./desktopLinuxDeepLinkRegistration.js";
 
 interface DeepLinkWorkspaceGateOptions {
+  onValidatedWorkspace?: (path: string) => void;
   canOpenWorkspace?: (workspacePath: string) => boolean;
   confirmationCopy?: ExternalWorkspaceOpenDialogCopy;
   onWorkspaceOpenBlocked?: (workspacePath: string) => void;
@@ -29,7 +30,11 @@ let pendingOpenWorkspaceRequest: {
 } | null = null;
 // 「用 ZCode 打开」的附件：目标窗口 renderer 未就绪时先存着，ready 后投递。
 // 按目标窗口分开存：多个打开请求各自绑定事件到达时的窗口，不能合并成一个目标。
-const pendingOpenAttachmentRequests: { paths: string[]; targetWebContentsId?: number }[] = [];
+const pendingOpenAttachmentRequests: {
+  paths: string[];
+  targetWebContentsId?: number;
+  workspacePath?: string;
+}[] = [];
 
 function focusDeepLinkTargetWindow(targetWindow: BrowserWindow): void {
   // macOS 的 open-url 回调只会把 URL 投递给当前实例，不会自动把窗口带回前台。
@@ -124,11 +129,17 @@ export function handleOpenWorkspacePath(
   options: {
     allowWithoutReadyWindow?: boolean;
     resolveApplicationWindow?: () => BrowserWindow | null;
+    onValidatedWorkspace?: (path: string) => void;
   } = {},
 ): boolean {
   if (!isValidLocalWorkspaceDirectory(path)) {
     logger.warn("[deep-link] 打开工作区路径无效，已忽略", { path });
     return false;
+  }
+
+  if (options.onValidatedWorkspace) {
+    options.onValidatedWorkspace(path);
+    return true;
   }
 
   const targetWindow = options.resolveApplicationWindow
@@ -171,16 +182,33 @@ export function handleOpenWorkspacePath(
   return false;
 }
 
-function queueOpenAttachmentPaths(paths: string[], targetWebContentsId?: number): void {
+function queueOpenAttachmentPaths(
+  paths: string[],
+  targetWebContentsId?: number,
+  workspacePath?: string,
+): void {
   const existing = pendingOpenAttachmentRequests.find(
-    (request) => request.targetWebContentsId === targetWebContentsId,
+    (request) =>
+      request.targetWebContentsId === targetWebContentsId && request.workspacePath === workspacePath,
   );
   if (!existing) {
-    pendingOpenAttachmentRequests.push({ paths: [...paths], targetWebContentsId });
+    pendingOpenAttachmentRequests.push({ paths: [...paths], targetWebContentsId, workspacePath });
     return;
   }
   for (const path of paths) {
     if (!existing.paths.includes(path)) existing.paths.push(path);
+  }
+}
+
+function sendOpenFiles(webContents: WebContents, paths: string[], workspacePath?: string): void {
+  // OW-P068：目录和文件分两次投递，会在异步切换项目时将文件写入旧输入框。
+  if (workspacePath) {
+    webContents.send(PlatformChannels.OpenWorkspacePath, {
+      path: workspacePath,
+      attachmentPaths: paths,
+    });
+  } else {
+    webContents.send(PlatformChannels.OpenAttachmentPaths, paths);
   }
 }
 
@@ -193,6 +221,7 @@ export async function handleOpenAttachmentPaths(
   logger: { info: (...args: unknown[]) => void; warn: (...args: unknown[]) => void },
   options: {
     resolveApplicationWindow: () => BrowserWindow | null;
+    workspacePath?: string;
     /** 授权本地预览协议读这个文件，返回规范路径（realpath）。 */
     authorizePreviewPath: (path: string) => Promise<string>;
   },
@@ -220,18 +249,18 @@ export async function handleOpenAttachmentPaths(
       logger.warn("[open-file] 附件不是可读的本机文件，已忽略", { ext: extname(path) });
     }
   }
-  if (files.length === 0) return;
+  if (files.length === 0 && !options.workspacePath) return;
 
   // 校验期间目标窗口被关掉时，交给下一个 ready 的窗口，不丢用户打开的文件。
   const liveTarget = targetWindow && !targetWindow.isDestroyed() ? targetWindow : null;
   if (!liveTarget || !rendererReadyWebContentsIds.has(liveTarget.webContents.id)) {
     // 冷启动时文件比窗口先到（macOS open-file 甚至早于 ready）；直接 send 会丢，等 renderer ready 再投递。
-    queueOpenAttachmentPaths(files, liveTarget?.webContents.id);
+    queueOpenAttachmentPaths(files, liveTarget?.webContents.id, options.workspacePath);
     if (liveTarget) focusDeepLinkTargetWindow(liveTarget);
     logger.info("[open-file] 窗口未就绪，附件先缓存", { count: files.length });
     return;
   }
-  liveTarget.webContents.send(PlatformChannels.OpenAttachmentPaths, files);
+  sendOpenFiles(liveTarget.webContents, files, options.workspacePath);
   focusDeepLinkTargetWindow(liveTarget);
   logger.info("[open-file] 附件已投递到窗口", {
     windowId: liveTarget.webContents.id,
@@ -289,6 +318,7 @@ export function handleDeepLink(
     return handleOpenWorkspacePath(workspacePath, logger, {
       allowWithoutReadyWindow: true,
       resolveApplicationWindow: options.resolveApplicationWindow,
+      onValidatedWorkspace: options.onValidatedWorkspace,
     });
   }
 
@@ -365,7 +395,7 @@ export function deliverPendingDeepLink(webContents: WebContents): void {
   for (let index = 0; index < pendingOpenAttachmentRequests.length; ) {
     const request = pendingOpenAttachmentRequests[index]!;
     if (request.targetWebContentsId == null || request.targetWebContentsId === webContents.id) {
-      webContents.send(PlatformChannels.OpenAttachmentPaths, request.paths);
+      sendOpenFiles(webContents, request.paths, request.workspacePath);
       pendingOpenAttachmentRequests.splice(index, 1);
     } else {
       index += 1;

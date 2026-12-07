@@ -126,6 +126,7 @@
       "capability": "project-ui-and-composer",
       "files": [
         "packages/ui/test/composerThoughtControl.test.ts",
+        "packages/ui/test/composerWorkspaceOpenFiles.test.ts",
         "packages/ui/test/floatingLayerHitRegions.test.ts"
       ]
     },

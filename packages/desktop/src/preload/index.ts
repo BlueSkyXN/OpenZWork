@@ -40,6 +40,7 @@ contextBridge.exposeInMainWorld("__ZCODE_DEVICE_ID__", parseDeviceIdFromArgs());
 
 import type {
   AppSettings,
+  OpenWorkspacePathRequest,
   ApplicationIconRequest,
   BindRemoteWorkspaceSessionContextIpcResult,
   BrowserViewOperationPayload,
@@ -108,8 +109,9 @@ import {
   scopedServicePortPayloadSchema,
 } from "@zcode/shared";
 
-const openWorkspacePathCallbacks = new Set<(path: string) => void>();
-const pendingOpenWorkspacePaths: string[] = [];
+type OpenWorkspacePathCallback = (path: string, attachmentPaths?: string[]) => void;
+const openWorkspacePathCallbacks = new Set<OpenWorkspacePathCallback>();
+const pendingOpenWorkspacePaths: OpenWorkspacePathRequest[] = [];
 const openAttachmentPathsCallbacks = new Set<(paths: string[]) => void>();
 const pendingOpenAttachmentPaths: string[][] = [];
 const MACOS_WINDOW_CONTROLS_BASE_LEFT_PADDING_PX = 96;
@@ -186,17 +188,22 @@ ipcRenderer.on(
   },
 );
 
-ipcRenderer.on(PlatformChannels.OpenWorkspacePath, (_event: unknown, path: string) => {
+function deliverWorkspacePath(callback: OpenWorkspacePathCallback, request: OpenWorkspacePathRequest): void {
+  if (typeof request === "string") callback(request);
+  else callback(request.path, request.attachmentPaths);
+}
+
+ipcRenderer.on(PlatformChannels.OpenWorkspacePath, (_event: unknown, request: OpenWorkspacePathRequest) => {
   if (openWorkspacePathCallbacks.size === 0) {
     // 冷启动 open-workspace 会在 renderer ready 后立刻从 main 进程投递，
     // 但 React 的 platform effect 可能尚未注册 onOpenWorkspacePath。preload 先接住
     // 这条 IPC，等 UI 订阅建立后再回放，避免只打开 App 而不打开目录。
-    pendingOpenWorkspacePaths.push(path);
+    pendingOpenWorkspacePaths.push(request);
     return;
   }
 
   for (const callback of openWorkspacePathCallbacks) {
-    callback(path);
+    deliverWorkspacePath(callback, request);
   }
 });
 
@@ -641,13 +648,11 @@ contextBridge.exposeInMainWorld("zcode", {
     return () => ipcRenderer.removeListener(PlatformChannels.OpenWorkspace, handler);
   },
   /** 注册 deep link 直接打开本地工作区目录回调，返回 disposer */
-  onOpenWorkspacePath: (callback: (path: string) => void): (() => void) => {
+  onOpenWorkspacePath: (callback: OpenWorkspacePathCallback): (() => void) => {
     openWorkspacePathCallbacks.add(callback);
     while (pendingOpenWorkspacePaths.length > 0) {
-      const path = pendingOpenWorkspacePaths.shift();
-      if (path) {
-        callback(path);
-      }
+      const request = pendingOpenWorkspacePaths.shift();
+      if (request) deliverWorkspacePath(callback, request);
     }
     return () => openWorkspacePathCallbacks.delete(callback);
   },

@@ -1717,24 +1717,33 @@ function resolveOpenAttachmentTargetWindow(): BrowserWindow | null {
   }
   return windows[0] ?? null;
 }
-function routeOpenAttachmentPaths(paths: readonly string[], source: string): void {
+function routeOpenAttachmentPaths(paths: readonly string[], workspacePath?: string): void {
   if (paths.length === 0) return;
   if (app.isReady() && getApplicationWindows().length === 0) {
     // macOS 关掉所有窗口后应用仍在运行，要先建窗口，附件等它的 renderer ready 后投递。
     void primaryWindowCoordinator.ensurePrimaryWindow("open-file");
   }
   void handleOpenAttachmentPaths(paths, logger, {
-    resolveApplicationWindow: resolveOpenAttachmentTargetWindow,
+    resolveApplicationWindow: () => {
+      const focused = resolveOpenAttachmentTargetWindow();
+      if (!workspacePath || (focused && windowWorkspaceMap.get(focused.id)?.has(workspacePath))) {
+        return focused;
+      }
+      return getMainApplicationWindows().find((win) =>
+        windowWorkspaceMap.get(win.id)?.has(workspacePath),
+      ) ?? focused;
+    },
+    workspacePath,
     authorizePreviewPath: localMediaPreviewPathRegistry.authorize,
   });
 }
 // macOS 冷启动时 open-file 早于 ready，必须在这里（模块顶层）就注册，否则文件会丢。
 app.on("open-file", (event, path) => {
   event.preventDefault();
-  routeOpenAttachmentPaths(extractOpenAttachmentPathsFromArgs(["", path]), "open-file");
+  routeOpenAttachmentPaths(extractOpenAttachmentPathsFromArgs(["", path]));
 });
 // Windows / Linux 冷启动：文件关联把路径作为启动参数传进来。
-routeOpenAttachmentPaths(extractOpenAttachmentPathsFromArgs(process.argv), "startup-argv");
+routeOpenAttachmentPaths(extractOpenAttachmentPathsFromArgs(process.argv));
 
 app.on("open-url", (event, url) => {
   event.preventDefault();
@@ -1761,16 +1770,23 @@ app.on("second-instance", (_event, argv, _workingDirectory, additionalData) => {
   const openAttachmentPaths =
     extractOpenAttachmentPathsFromSingleInstanceData(additionalData) ??
     extractOpenAttachmentPathsFromArgs(argv);
-  // 附件和 deep link / 打开目录可能在同一次启动里一起来（第二实例数据两样都带），
-  // 早退会把 deep link 丢掉，所以两样都处理：先路由 deep link / 目录，再投递附件。
+  // 仅在目录通过确认和本地校验后才把它与文件一起投递。取消确认仍可打开单独的附件。
+  let workspaceForFiles: string | undefined;
+  const onValidatedWorkspace = openAttachmentPaths.length
+    ? (path: string) => {
+        workspaceForFiles = path;
+      }
+    : undefined;
   const handledWorkspaceRequest = handleSecondInstanceWorkspaceRequest({
     additionalData,
     argv,
-    handleDeepLink: (url, options) => handleDeepLink(url, logger, options),
+    handleDeepLink: (url, options) =>
+      handleDeepLink(url, logger, { ...options, onValidatedWorkspace }),
     handleOpenWorkspacePath: (path, options) =>
       handleOpenWorkspacePath(path, logger, {
         allowWithoutReadyWindow: true,
         ...options,
+        onValidatedWorkspace,
         resolveApplicationWindow:
           options?.resolveApplicationWindow ??
           (() => getApplicationWindows()[0] ?? null),
@@ -1781,7 +1797,7 @@ app.on("second-instance", (_event, argv, _workingDirectory, additionalData) => {
   });
   if (openAttachmentPaths.length > 0) {
     // 附件路由自己负责把目标窗口切到前台。
-    routeOpenAttachmentPaths(openAttachmentPaths, "second-instance");
+    routeOpenAttachmentPaths(openAttachmentPaths, workspaceForFiles);
     return;
   }
   if (handledWorkspaceRequest) return;

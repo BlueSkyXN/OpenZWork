@@ -1163,7 +1163,7 @@ export interface IPlatformService {
   onOpenWorkspace(handler: () => void): () => void;
 
   /** 注册 main 进程通过 deep link 直接打开本地工作区目录的回调，返回 disposer */
-  onOpenWorkspacePath?(handler: (path: string) => void): () => void;
+  onOpenWorkspacePath?(handler: (path: string, attachmentPaths?: string[]) => void): () => void;
 
   /**
    * 注册系统「用 ZCode 打开」文件的回调（仅桌面端），返回 disposer。
