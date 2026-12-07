@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type {
+  IModelSelectionService,
   IZbotService,
   ZbotAttentionItem,
   ZbotOverview,
@@ -20,11 +21,13 @@ import { toast } from "@/components/ui/toast.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { logger } from "@/logger.js";
 import { ZbotDelegations } from "@/zbot-openzwork/ZbotDelegations.js";
+import { ZbotModelForm } from "@/zbot-openzwork/ZbotModelForm.js";
 import { ZbotProfileForm } from "@/zbot-openzwork/ZbotProfileForm.js";
 import { useOpenZbotSession } from "@/zbot-openzwork/useZbot.js";
 
 export interface ZbotDialogProps {
   service: IZbotService;
+  modelSelectionService?: IModelSelectionService;
   overview: ZbotOverview;
   onOpenChange(open: boolean): void;
   onRefresh(): Promise<void>;
@@ -83,7 +86,13 @@ function ZbotStart(props: { service: IZbotService; onStarted(session: ZbotSessio
   );
 }
 
-export function ZbotDialog({ service, overview, onOpenChange, onRefresh }: ZbotDialogProps) {
+export function ZbotDialog({
+  service,
+  modelSelectionService,
+  overview,
+  onOpenChange,
+  onRefresh,
+}: ZbotDialogProps) {
   const { intl } = useZCodeIntl();
   const openSession = useOpenZbotSession();
   const open = (session: ZbotSessionRef) => {
@@ -128,6 +137,9 @@ export function ZbotDialog({ service, overview, onOpenChange, onRefresh }: ZbotD
             <TabsTrigger value="profile">
               {intl.formatMessage({ id: "zbot.tabs.profile" })}
             </TabsTrigger>
+            <TabsTrigger value="models">
+              {intl.formatMessage({ id: "zbot.tabs.models" })}
+            </TabsTrigger>
           </TabsList>
           <TabsContent value="attention" className="min-h-0 overflow-y-auto">
             {overview.attention.length ? (
@@ -166,6 +178,9 @@ export function ZbotDialog({ service, overview, onOpenChange, onRefresh }: ZbotD
           </TabsContent>
           <TabsContent value="profile" className="min-h-0 overflow-y-auto">
             <ZbotProfileForm service={service} />
+          </TabsContent>
+          <TabsContent value="models" className="min-h-0 overflow-y-auto">
+            <ZbotModelForm service={service} modelSelectionService={modelSelectionService} />
           </TabsContent>
         </Tabs>
       </DialogContent>

@@ -103,6 +103,7 @@ import {
   projectSessionSubagents,
 } from "./subagent-session-query.js";
 import { runSessionModelConfigMutation } from "../zcode-protocol-v4/model-config-mutation.js";
+import { applyAssignedSessionModel } from "./assigned-session-model-openzwork.js"; // OpenZWork(OZ-F015)
 import { resolveDynamicWorkflowRuntimeGate } from "./dynamic-workflow-policy.js";
 import {
   runWithSessionResidencyFinalization,
@@ -147,6 +148,7 @@ interface SessionStartupPreferences {
   subagentRuntimeConfigEnabled?: boolean;
   memoryEnabled: boolean;
   auxiliaryModels?: ZCodeSessionRuntimePreferencesResult["auxiliaryModels"]; // OpenZWork(OZ-F016)
+  assignedModel?: ZCodeSessionRuntimePreferencesResult["assignedModel"]; // OpenZWork(OZ-F015)
   modelContextBudgetStrategy: ZCodeModelContextBudgetStrategy;
   nativeSearchEnhancementsEnabled: boolean;
   toolSearchMode: AppToolSearchMode;
@@ -1548,6 +1550,7 @@ export async function activateSessionRuntime(
     record.restoredModelSelection = result.modelSelection;
     return result;
   });
+  await applyAssignedSessionModel(record, context.logger); // OpenZWork(OZ-F015)：恢复出原选择后再切到 Host 交出的模型。
   if (options.reusePersistedMessages && resumeResult.persistedMessagesReloadRequired) {
     persistedMessages = await readPersistedSessionMessages(context, params.sessionId);
   }
@@ -3647,6 +3650,7 @@ async function resolveSessionStartupPreferences(
     subagentRuntimeConfigEnabled: runtimePreferences.subagentRuntimeConfigEnabled,
     memoryEnabled: runtimePreferences.memoryEnabled,
     ...(runtimePreferences.auxiliaryModels ? { auxiliaryModels: runtimePreferences.auxiliaryModels } : {}), // OpenZWork(OZ-F016)
+    ...(runtimePreferences.assignedModel ? { assignedModel: runtimePreferences.assignedModel } : {}), // OpenZWork(OZ-F015)
     systemPromptSettings: runtimePreferences.systemPromptSettings,
     modelContextBudgetStrategy: DEFAULT_ZCODE_MODEL_CONTEXT_BUDGET_STRATEGY,
     nativeSearchEnhancementsEnabled: runtimePreferences.nativeSearchEnhancementsEnabled,
@@ -3896,6 +3900,7 @@ async function createRecord(
     eventStore,
     memoryEnabled: startupPreferences.memoryEnabled,
     ...(startupPreferences.auxiliaryModels ? { auxiliaryModels: startupPreferences.auxiliaryModels } : {}), // OpenZWork(OZ-F016)
+    ...(startupPreferences.assignedModel ? { assignedModel: startupPreferences.assignedModel } : {}), // OpenZWork(OZ-F015)
     systemPromptSettings: startupPreferences.systemPromptSettings,
     subagentRuntimeConfigEnabled: startupPreferences.subagentRuntimeConfigEnabled,
     modelContextBudgetStrategy: startupPreferences.modelContextBudgetStrategy,

@@ -3,6 +3,8 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { ModelSelectionView } from "@zcode/provider";
+import { Emitter } from "@zcode/rpc";
 import {
   SessionControlError,
   type AppSessionRef,
@@ -55,6 +57,13 @@ const snapshot = (
   status,
   ...(attention ? { attention } : {}),
 });
+
+const select = (modelId: string, reasoningLevel: string) => ({
+  providerId: "p",
+  modelId,
+  options: { reasoningLevel },
+});
+const levels = (values: string[]) => ({ config: { optionSpecs: { reasoningLevel: { values } } } });
 
 function harness(options: { enabled?: boolean } = {}) {
   const plugin = join(root, "plugin");
@@ -116,6 +125,25 @@ function harness(options: { enabled?: boolean } = {}) {
     },
   } as unknown as AppControlServiceHandle;
   const projects = { ensure: vi.fn(async () => "project-zbot") };
+  const models = {
+    view: {
+      providers: [
+        {
+          providerId: "p",
+          models: [
+            { modelId: "fast", ...levels(["low", "high"]) },
+            { modelId: "deep", ...levels(["medium", "max"]) },
+          ],
+        },
+      ],
+      preferredSelection: select("fast", "high"),
+    } as unknown as ModelSelectionView,
+    events: new Emitter<ModelSelectionView>(),
+    applyFails: false,
+  };
+  const applySessionModel = vi.fn(async () => {
+    if (models.applyFails) throw new Error("session is not resident");
+  });
   service = createZbotService({
     store: async () => store,
     plugin: async () => ({ ...state, rootPath: plugin }),
@@ -124,10 +152,22 @@ function harness(options: { enabled?: boolean } = {}) {
     projects,
     readLatestReply: async () => "交付：已修复",
     coreWorkspacePath: join(root, "core"),
+    models: { getView: async () => models.view, onDidChange: models.events.event },
+    applySessionModel,
     logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn() },
     pollMs: 5,
   });
-  return { service, control, projects, state, bindings, waitResults, plugin };
+  return {
+    service,
+    control,
+    projects,
+    state,
+    bindings,
+    waitResults,
+    plugin,
+    models,
+    applySessionModel,
+  };
 }
 
 it("未启用时总览为空，委托不记录", async () => {
@@ -352,4 +392,126 @@ it("已结束的委托只保留最近的固定条数", () => {
   const kept = store.recentSettled(1000);
   expect(kept).toHaveLength(SETTLED_DELEGATION_LIMIT);
   expect(kept.at(-1)?.commandId).toBe("c5");
+});
+
+const GLOBAL = { memory: null, compaction: select("fast", "low") };
+
+it("对话模型：自定义时按所选模型与档位创建助理会话，继承时由桌面默认模型创建", async () => {
+  const { service, control } = harness();
+  await service.saveModelSettings({
+    assistantId: "core",
+    settings: {
+      chat: { mode: "custom", selection: select("deep", "medium") },
+      memory: { mode: "inherit-global" },
+      compaction: { mode: "inherit-global" },
+    },
+  });
+  await service.startCore({ prompt: "第一件事", requestId: "r1" });
+  expect(control.createSession).toHaveBeenLastCalledWith(
+    expect.anything(),
+    expect.objectContaining({ model: "p/deep", reasoningLevel: "medium" }),
+  );
+  expect(store.getAssistant("core")?.chatApplied).toEqual(select("deep", "medium"));
+
+  store.releaseSession("core", "core-r1", 1);
+  await service.saveModelSettings({
+    assistantId: "core",
+    settings: {
+      chat: { mode: "inherit-default" },
+      memory: { mode: "inherit-global" },
+      compaction: { mode: "inherit-global" },
+    },
+  });
+  await service.startCore({ prompt: "再来一次", requestId: "r2" });
+  const input = control.createSession.mock.calls.at(-1)?.[1] as Record<string, unknown>;
+  expect(input.model).toBeUndefined();
+  expect(store.getAssistant("core")?.chatApplied).toEqual(select("fast", "high"));
+});
+
+it("对话模型：已加载的会话立即切换且同一值只交一次；未加载时在下次加载交出一次", async () => {
+  const { service, applySessionModel, models } = harness();
+  await service.startCore({ prompt: "第一件事", requestId: "r1" });
+  const custom = {
+    chat: { mode: "custom" as const, selection: select("deep", "max") },
+    memory: { mode: "inherit-global" as const },
+    compaction: { mode: "inherit-global" as const },
+  };
+  await service.saveModelSettings({ assistantId: "core", settings: custom });
+  expect(applySessionModel).toHaveBeenCalledTimes(1);
+  expect(applySessionModel).toHaveBeenLastCalledWith(
+    expect.objectContaining({ sessionId: "core-r1" }),
+    select("deep", "max"),
+  );
+  await service.saveModelSettings({ assistantId: "core", settings: custom });
+  expect(applySessionModel).toHaveBeenCalledTimes(1);
+
+  models.applyFails = true;
+  await service.saveModelSettings({
+    assistantId: "core",
+    settings: { ...custom, chat: { mode: "custom", selection: select("deep", "medium") } },
+  });
+  expect(store.getAssistant("core")?.chatApplied).toEqual(select("deep", "max"));
+  const target = { workspacePath: join(root, "core"), sessionId: "core-r1" };
+  expect((await service.runtimePreferences(target, GLOBAL)).assignedModel).toEqual(
+    select("deep", "medium"),
+  );
+  expect((await service.runtimePreferences(target, GLOBAL)).assignedModel).toBeUndefined();
+  expect(
+    await service.runtimePreferences({ workspacePath: "/work/project", sessionId: "x" }, GLOBAL),
+  ).toEqual({});
+});
+
+it("对话模型：继承桌面默认时随默认模型变化切换；自定义模型被删除时回到默认模型", async () => {
+  const { service, applySessionModel, models } = harness();
+  await service.startCore({ prompt: "第一件事", requestId: "r1" });
+  models.view = { ...models.view, preferredSelection: select("deep", "medium") };
+  models.events.fire(models.view);
+  await vi.waitFor(() =>
+    expect(applySessionModel).toHaveBeenLastCalledWith(expect.anything(), select("deep", "medium")),
+  );
+
+  await service.saveModelSettings({
+    assistantId: "core",
+    settings: {
+      chat: { mode: "custom", selection: select("fast", "extreme") },
+      memory: { mode: "inherit-global" },
+      compaction: { mode: "inherit-global" },
+    },
+  });
+  // 档位不属于该模型：改用它的最高档。
+  expect(applySessionModel).toHaveBeenLastCalledWith(expect.anything(), select("fast", "high"));
+  models.view = {
+    ...models.view,
+    providers: [{ providerId: "p", models: [{ modelId: "deep", ...levels(["medium", "max"]) }] }],
+  } as unknown as ModelSelectionView;
+  models.events.fire(models.view);
+  await vi.waitFor(() =>
+    expect(applySessionModel).toHaveBeenLastCalledWith(expect.anything(), select("deep", "medium")),
+  );
+});
+
+it("后台记忆与压缩：助理工作区的会话按助理设置覆盖全局，未启用或非法设置不生效", async () => {
+  const { service, state } = harness();
+  await service.startCore({ prompt: "第一件事", requestId: "r1" });
+  const target = { workspacePath: join(root, "core"), sessionId: "another" };
+  expect(await service.runtimePreferences(target, GLOBAL)).toEqual({ auxiliaryModels: GLOBAL });
+  await service.saveModelSettings({
+    assistantId: "core",
+    settings: {
+      chat: { mode: "inherit-default" },
+      memory: { mode: "custom", selection: select("deep", "medium") },
+      compaction: { mode: "chat" },
+    },
+  });
+  expect(await service.runtimePreferences(target, GLOBAL)).toEqual({
+    auxiliaryModels: { memory: select("deep", "medium"), compaction: null },
+  });
+  await expect(
+    service.saveModelSettings({
+      assistantId: "core",
+      settings: { chat: { mode: "custom" } } as never,
+    }),
+  ).rejects.toMatchObject({ code: "invalid_input" });
+  state.enabled = false;
+  expect(await service.runtimePreferences(target, GLOBAL)).toEqual({});
 });

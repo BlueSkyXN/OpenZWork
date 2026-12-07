@@ -4,13 +4,16 @@ import { createRequire } from "node:module";
 import { dirname } from "node:path";
 import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
 import { sqliteMigrations } from "@zcode/shared/sqlite-migrations";
+import type { ModelSelection } from "@zcode/shared";
 import type {
   ZbotProfile,
   ZbotAttention,
   ZbotDelegation,
   ZbotDelegationStatus,
+  ZbotModelSettings,
   ZbotSessionRef,
 } from "#src/zbot-openzwork/contract.js";
+import { parseStoredModelSettings, parseStoredSelection } from "#src/zbot-openzwork/models.js";
 
 const require = createRequire(import.meta.url);
 const { DatabaseSync } = require("node:sqlite") as typeof import("node:sqlite");
@@ -35,6 +38,8 @@ CREATE TABLE zbot_assistants (
   profile_role TEXT NOT NULL DEFAULT '',
   profile_memory TEXT NOT NULL DEFAULT '',
   profile_revision INTEGER NOT NULL DEFAULT 0,
+  model_settings TEXT,
+  chat_model_applied TEXT,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
@@ -68,6 +73,9 @@ export interface ZbotAssistantRow {
   projectId?: string;
   session?: ZbotSessionRef;
   profile: ZbotProfile;
+  models: ZbotModelSettings;
+  /** 最近一次交给当前会话的对话模型；没有会话或尚未交出时为 undefined。 */
+  chatApplied?: ModelSelection;
 }
 
 export interface NewDelegation {
@@ -115,6 +123,10 @@ function toAssistant(row: Row): ZbotAssistantRow {
       memory: String(row.profile_memory ?? ""),
       revision: Number(row.profile_revision ?? 0),
     },
+    models: parseStoredModelSettings(row.model_settings),
+    ...(parseStoredSelection(row.chat_model_applied)
+      ? { chatApplied: parseStoredSelection(row.chat_model_applied)! }
+      : {}),
     ...(text(row.project_id) ? { projectId: String(row.project_id) } : {}),
     ...(sessionId && sourceServerId && sessionWorkspace
       ? {
@@ -201,6 +213,37 @@ export class ZbotStore {
     return row ? toAssistant(row as Row) : undefined;
   }
 
+  listAssistants(): ZbotAssistantRow[] {
+    return this.db
+      .prepare("SELECT * FROM zbot_assistants ORDER BY created_at")
+      .all()
+      .map((row) => toAssistant(row as Row));
+  }
+
+  /** 工作区目录属于哪位助理：按准备时的规范化目录或核心会话记录的目录匹配。 */
+  findAssistantByWorkspace(workspacePath: string): ZbotAssistantRow | undefined {
+    const row = this.db
+      .prepare(
+        "SELECT * FROM zbot_assistants WHERE workspace_path = ? OR session_workspace_path = ? LIMIT 1",
+      )
+      .get(workspacePath, workspacePath);
+    return row ? toAssistant(row as Row) : undefined;
+  }
+
+  saveModelSettings(assistantId: string, settings: ZbotModelSettings, now: number): boolean {
+    const result = this.db
+      .prepare("UPDATE zbot_assistants SET model_settings = ?, updated_at = ? WHERE id = ?")
+      .run(JSON.stringify(settings), now, assistantId);
+    return result.changes === 1;
+  }
+
+  /** 记录已交给会话的对话模型；只在会话仍是记录中的那条时写入。 */
+  setChatApplied(assistantId: string, sessionId: string, selection: ModelSelection): void {
+    this.db
+      .prepare("UPDATE zbot_assistants SET chat_model_applied = ? WHERE id = ? AND session_id = ?")
+      .run(JSON.stringify(selection), assistantId, sessionId);
+  }
+
   saveCore(input: { workspacePath: string; projectId: string; now: number }): ZbotAssistantRow {
     this.db
       .prepare(
@@ -253,7 +296,7 @@ export class ZbotStore {
     this.db
       .prepare(
         `UPDATE zbot_assistants SET source_server_id = NULL, session_workspace_path = NULL,
-           session_workspace_identity = NULL, session_id = NULL, updated_at = ?
+           session_workspace_identity = NULL, session_id = NULL, chat_model_applied = NULL, updated_at = ?
          WHERE id = ? AND session_id = ?`,
       )
       .run(now, assistantId, sessionId);

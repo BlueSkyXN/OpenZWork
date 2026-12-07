@@ -276,7 +276,8 @@
       "capability": "zbot-native",
       "files": [
         "packages/services/test/zbotNative-openzwork.test.ts",
-        "packages/ui/test/zbotNavEntry-openzwork.test.ts"
+        "packages/ui/test/zbotNavEntry-openzwork.test.ts",
+        "packages/ui/test/zbotModelForm-openzwork.test.ts"
       ]
     },
     {

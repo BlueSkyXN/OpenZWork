@@ -487,7 +487,7 @@ entries:
     kind: feature
     status: active
     title: Zbot 个人工作助理
-    summary: 原生功能：Host 持有助理、委托与资料，桌面和网页远控共用面板；随包插件只作启用开关，携带岗位模板与资料 Hook。
+    summary: 原生功能：Host 持有助理、委托、资料与模型设置，桌面和网页远控共用面板；随包插件只作启用开关，携带岗位模板与资料 Hook。
     spec: docs/specs/zbot-openzwork.md
     modules: [zbot-native, zbot-ui, zbot-plugin]
     paths:
@@ -497,11 +497,14 @@ entries:
       - apps/zcode-cli/packages/zbot-plugin/templates/**
       - apps/zcode-cli/packages/zbot-plugin/tsconfig.json
       - apps/zcode-cli/packages/adapters/src/plugins/zbot-hooks-openzwork.ts
+      - apps/zcode-cli/packages/bootstrap/src/zcode-protocol/assigned-session-model-openzwork.ts
       - apps/zcode-cli/docs/design/v2/zbot-openzwork.md
       - docs/testing/zbot-e2e-openzwork.md
     hooks:
       - apps/zcode-cli/packages/adapters/src/plugins/index.ts
       - apps/zcode-cli/packages/bootstrap/src/app/official-plugin-definitions.ts
+      - apps/zcode-cli/packages/bootstrap/src/zcode-protocol/server-operations.ts
+      - apps/zcode-cli/packages/bootstrap/src/zcode-protocol/server-types.ts
       - apps/zcode-cli/packages/cli/scripts/sea-official-plugin-assets.mjs
       - apps/zcode-cli/packages/cli/tests/build-sea.test.mjs
       - apps/zcode-cli/packages/contracts/src/hooks/index.ts
@@ -524,7 +527,9 @@ entries:
       - packages/services/src/app-control/execution.ts
       - packages/services/src/index.ts
       - packages/services/src/node.ts
+      - packages/services/src/zcode-agent/zcodeAgentService.ts
       - packages/session-control/src/contract/app.ts
+      - packages/shared/src/zcode-protocol/index.ts
       - packages/shared/src/zcode-protocol-v4/input-intent.ts
       - packages/ui/src/i18n/locales/en-US.ts
       - packages/ui/src/i18n/locales/ja-JP.ts
@@ -537,9 +542,11 @@ entries:
     tests:
       - packages/services/test/zbotNative-openzwork.test.ts
       - packages/ui/test/zbotNavEntry-openzwork.test.ts
+      - packages/ui/test/zbotModelForm-openzwork.test.ts
       - apps/zcode-cli/packages/zbot-plugin/tests/hook.test.ts
       - apps/zcode-cli/packages/core/tests/zbot-text-only-openzwork.test.ts
       - apps/zcode-cli/packages/bootstrap/tests/v4-extension-input-source.test.ts
+      - apps/zcode-cli/packages/bootstrap/tests/assigned-session-model-openzwork.test.ts
       - scripts/test/openzwork-cli-distribution.test.mjs
     source: docs/specs/zbot-openzwork.md
   - id: OZ-F016

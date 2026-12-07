@@ -1,4 +1,5 @@
 import type { Event } from "@zcode/rpc";
+import type { ModelSelection } from "@zcode/shared";
 import { createServiceDescriptor } from "#src/descriptors.js";
 
 /** 随包 Zbot 插件：只作启用开关与岗位模板的载体。全仓只在这里写这个 ID。 */
@@ -120,6 +121,34 @@ export type ZbotProfileSaveResult =
   | { status: "saved"; profile: ZbotProfile }
   | { status: "conflict"; profile: ZbotProfile };
 
+/** 对话模型：继承桌面默认模型，或自定义模型与思考强度。 */
+export type ZbotChatModelSetting =
+  | { mode: "inherit-default" }
+  | { mode: "custom"; selection: ModelSelection };
+
+/** 后台记忆与上下文压缩：继承全局设置、使用助理的对话模型（即会话模型），或自定义。 */
+export type ZbotAuxiliaryModelSetting =
+  | { mode: "inherit-global" }
+  | { mode: "chat" }
+  | { mode: "custom"; selection: ModelSelection };
+
+export interface ZbotModelSettings {
+  chat: ZbotChatModelSetting;
+  memory: ZbotAuxiliaryModelSetting;
+  compaction: ZbotAuxiliaryModelSetting;
+}
+
+export const DEFAULT_ZBOT_MODEL_SETTINGS: ZbotModelSettings = {
+  chat: { mode: "inherit-default" },
+  memory: { mode: "inherit-global" },
+  compaction: { mode: "inherit-global" },
+};
+
+export interface ZbotModelSettingsSaveInput {
+  assistantId: string;
+  settings: ZbotModelSettings;
+}
+
 export interface IZbotService {
   getOverview(): Promise<ZbotOverview>;
   /** 启用时确保核心助理的专属工作区与项目存在；已有核心会话时一并返回，供标准会话界面打开。 */
@@ -130,6 +159,9 @@ export interface IZbotService {
   requestRevision(input: ZbotRevisionInput): Promise<ZbotRevisionResult>;
   getProfile(assistantId: string): Promise<ZbotProfile>;
   saveProfile(input: ZbotProfileSaveInput): Promise<ZbotProfileSaveResult>;
+  getModelSettings(assistantId: string): Promise<ZbotModelSettings>;
+  /** 整份保存；对话模型的变化随即交给助理会话（会话未加载时在下次加载时切换）。 */
+  saveModelSettings(input: ZbotModelSettingsSaveInput): Promise<ZbotModelSettings>;
   /** 委托、待处理事项或启用状态变化。 */
   readonly onDidChange: Event<void>;
 }

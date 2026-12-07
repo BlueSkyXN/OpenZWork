@@ -22,7 +22,7 @@ import type { ModelChoiceFieldProps } from "@/auxiliary-models-openzwork/contrac
 const INHERIT = "inherit";
 const NEVER_LOCKED = () => false;
 
-/** OpenZWork(OZ-F016)：继承或自定义模型；自定义时可选该模型支持的思考强度。 */
+/** OpenZWork(OZ-F016)：继承某个来源或自定义模型；自定义时可选该模型支持的思考强度。 */
 export function ModelChoiceField(props: ModelChoiceFieldProps) {
   const { intl } = useZCodeIntl();
   const view = props.modelSelectionView;
@@ -41,38 +41,39 @@ export function ModelChoiceField(props: ModelChoiceFieldProps) {
         : [],
     [intl, view],
   );
-  const value = props.value
-    ? encodeCustomModelValue(props.value.providerId, props.value.modelId)
-    : INHERIT;
-  const label =
-    value === INHERIT
-      ? props.inheritLabel
-      : (resolveModelDisplayName(groups, value) ?? props.value!.modelId);
+  const custom = props.value.kind === "custom" ? props.value.selection : null;
+  const inheritKey = props.value.kind === "inherit" ? props.value.key : null;
+  const value = custom ? encodeCustomModelValue(custom.providerId, custom.modelId) : INHERIT;
+  const label = custom
+    ? (resolveModelDisplayName(groups, value) ?? custom.modelId)
+    : (props.inheritOptions.find((option) => option.key === inheritKey) ?? props.inheritOptions[0])
+        ?.label;
   const thought =
-    props.value && view
+    custom && view
       ? resolveModelThoughtOption({
           modelSelectionView: view,
-          providerId: props.value.providerId,
-          modelId: props.value.modelId,
-          currentValue: props.value.options?.reasoningLevel,
+          providerId: custom.providerId,
+          modelId: custom.modelId,
+          currentValue: custom.options?.reasoningLevel,
         })
       : null;
-  const footerActions: ModelSelectFooterAction[] = [
-    {
-      key: "model-choice:inherit",
-      label: props.inheritLabel,
-      onSelect: () => props.onChange(null),
-      selected: value === INHERIT,
-    },
-  ];
+  const footerActions: ModelSelectFooterAction[] = props.inheritOptions.map((option) => ({
+    key: `model-choice:inherit:${option.key}`,
+    label: option.label,
+    onSelect: () => props.onChange({ kind: "inherit", key: option.key }),
+    selected: inheritKey === option.key,
+  }));
   const choose = (next: string) => {
-    if (next === INHERIT) return props.onChange(null);
+    if (next === INHERIT) return;
     const base = parseModelPickerValue(next);
     // 新选的模型带上它的默认思考强度，界面显示的档位与保存的一致。
     const completed = view
       ? completeNewModelSelection(view, { providerId: base.providerId, modelId: base.modelId })
       : undefined;
-    props.onChange(completed ?? { providerId: base.providerId, modelId: base.modelId });
+    props.onChange({
+      kind: "custom",
+      selection: completed ?? { providerId: base.providerId, modelId: base.modelId },
+    });
   };
   return (
     <div
@@ -82,7 +83,7 @@ export function ModelChoiceField(props: ModelChoiceFieldProps) {
       <ModelConfigSelect
         modelGroups={groups}
         normalizedValue={value}
-        triggerLabel={label}
+        triggerLabel={label ?? ""}
         showManageModelsAction={false}
         lockReasonMessage=""
         isItemLocked={NEVER_LOCKED}
@@ -97,7 +98,7 @@ export function ModelChoiceField(props: ModelChoiceFieldProps) {
         triggerLabelClassName="inline-flex min-w-0 truncate text-left"
         disabled={props.disabled}
       />
-      {thought && props.value ? (
+      {thought && custom ? (
         <Select
           value={
             typeof thought.currentValue === "string" && thought.currentValue
@@ -107,8 +108,8 @@ export function ModelChoiceField(props: ModelChoiceFieldProps) {
           disabled={props.disabled}
           onValueChange={(reasoningLevel) =>
             props.onChange({
-              ...props.value!,
-              options: { ...props.value!.options, reasoningLevel },
+              kind: "custom",
+              selection: { ...custom, options: { ...custom.options, reasoningLevel } },
             })
           }
         >

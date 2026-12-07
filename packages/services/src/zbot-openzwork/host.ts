@@ -4,7 +4,9 @@ import type { AppControlService, AppControlServiceHandle } from "#src/app-contro
 import { createServiceLogger } from "#src/logger/serviceLogger.js";
 import { getAppConfigDir, getZCodeDataRootDir } from "#src/paths.js";
 import type { IProjectService } from "#src/project/contract.js";
+import type { IModelSelectionService } from "#src/model-provider/providerFacadeServices.js";
 import type { IZCodeAgentService } from "#src/zcode-agent/zcodeAgent.js";
+import { sendHostCasCommandV4 } from "#src/zcode-agent/zcodeV4HostCommand.js";
 import { ZBOT_PLUGIN_ID, type ZbotSessionRef } from "#src/zbot-openzwork/contract.js";
 import { observeZbotCommands } from "#src/zbot-openzwork/observer.js";
 import {
@@ -18,8 +20,12 @@ import { createZbotProjects, createZbotWorkspace } from "#src/zbot-openzwork/wor
 const PLUGIN_STATE_TTL_MS = 2_000;
 
 export interface HostZbotDeps {
-  agent: Pick<IZCodeAgentService, "listPlugins" | "readSessionMessages">;
+  agent: Pick<
+    IZCodeAgentService,
+    "listPlugins" | "readSessionMessages" | "sendConversationCommandV4"
+  >;
   projects: Pick<IProjectService, "readProjects" | "saveProject">;
+  models: Pick<IModelSelectionService, "getView" | "onDidChange">;
 }
 
 export interface HostZbot {
@@ -85,6 +91,26 @@ export function createHostZbot(deps: HostZbotDeps): HostZbot {
     projects: createZbotProjects(deps.projects),
     readLatestReply,
     coreWorkspacePath: join(dataRoot, "assistants", "core"),
+    models: deps.models,
+    // 与桌面工具条同一条 V4 命令：模型与档位一次切换，并在会话里留下模型变化标记。
+    applySessionModel: async (session, selection) => {
+      await sendHostCasCommandV4({
+        send: (envelope) =>
+          deps.agent.sendConversationCommandV4({
+            workspacePath: session.workspacePath,
+            ...(session.workspaceIdentity ? { workspaceIdentity: session.workspaceIdentity } : {}),
+            envelope,
+          }),
+        type: "switchModelConfig",
+        payload: {
+          provider: selection.providerId,
+          model: selection.modelId,
+          thought: selection.options?.reasoningLevel ?? "",
+        },
+        sessionId: session.sessionId,
+        contextMessage: `zbot session=${session.sessionId}`,
+      });
+    },
     logger,
   });
 

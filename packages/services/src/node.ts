@@ -1163,7 +1163,7 @@ export function createLocalServices(options: {
       ? { sessionRuntimePreferencesAuthority: "external" as const }
       : {
           sessionRuntimePreferencesAuthority: "local" as const,
-          resolveSessionRuntimePreferences: async (scope) => {
+          resolveSessionRuntimePreferences: async (scope, target) => {
             // 预算已统一，不能把可选远端配置作为本地/手机 shared-host 建会话的前置条件。
             const settings = await settingService.get();
             const modelContextBudgetStrategy = DEFAULT_ZCODE_MODEL_CONTEXT_BUDGET_STRATEGY;
@@ -1177,6 +1177,7 @@ export function createLocalServices(options: {
               memoryEnabled: settings.memoryEnabled === true,
               // OpenZWork(OZ-F016)：后台记忆与上下文压缩的全局模型，未设置时为 null（用会话模型）。
               ...(scope === "runtime-materialization" ? { auxiliaryModels: { memory: settings.memoryModelSelection ?? null, compaction: settings.compactionModelSelection ?? null } } : {}),
+              ...(scope === "runtime-materialization" && target && zbot ? await zbot.service.runtimePreferences(target, { memory: settings.memoryModelSelection ?? null, compaction: settings.compactionModelSelection ?? null }) : {}), // OpenZWork(OZ-F015)：Zbot 助理的后台模型与待交出的对话模型。
               ...(scope === "runtime-materialization" && settings.systemPromptSettings
                 ? { systemPromptSettings: settings.systemPromptSettings }
                 : {}),
@@ -1305,7 +1306,7 @@ export function createLocalServices(options: {
     settingService,
   });
   // OpenZWork(OZ-F015)：Zbot 只在桌面本机 Host 运行，观察 AppControl 的会话写回执。
-  const zbot = options.agentRuntimeContext?.runtimeSurface === "desktop_local_host" && options.serviceAuthorityMode === "desktop-local" ? createHostZbot({ agent: zcodeAgentService, projects: projectService }) : undefined;
+  const zbot = options.agentRuntimeContext?.runtimeSurface === "desktop_local_host" && options.serviceAuthorityMode === "desktop-local" ? createHostZbot({ agent: zcodeAgentService, projects: projectService, models: providerRuntime.modelSelection }) : undefined;
   appControlService = createAppControlService({
     sourceServerId: options?.projectStorageHostId ?? "local",
     projects: projectService,

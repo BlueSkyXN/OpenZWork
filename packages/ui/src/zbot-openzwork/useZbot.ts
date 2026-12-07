@@ -20,7 +20,8 @@ export function useZbot(target: ZbotEntryProps) {
     target.workspaceRemoteSessionId,
     target.workspaceIdentity,
   );
-  const service: IZbotService | undefined = (target.isWebRemoteControl ? remote : base).zbotService;
+  const accessor = target.isWebRemoteControl ? remote : base;
+  const service: IZbotService | undefined = accessor.zbotService;
   const [overview, setOverview] = useState<ZbotOverview | null>(null);
 
   const refresh = useCallback(async () => {
@@ -43,7 +44,8 @@ export function useZbot(target: ZbotEntryProps) {
     return () => subscription.dispose();
   }, [service, refresh]);
 
-  return { service, overview, refresh };
+  // 模型候选取自与 Zbot 服务同一个 Host：助理会话运行在那里。
+  return { service, overview, refresh, modelSelectionService: accessor.modelSelectionService };
 }
 
 /** 复用自动化页的跨项目导航：激活或打开会话所在工作区，再选中该会话。 */

@@ -4,6 +4,8 @@ export {
   createZbotService,
   delegationStatusOf,
   type ZbotCommandEvent,
+  type ZbotGlobalAuxiliaryModels,
+  type ZbotRuntimePreferences,
   type ZbotPluginState,
   type ZbotServiceDeps,
   type ZbotServiceInstance,

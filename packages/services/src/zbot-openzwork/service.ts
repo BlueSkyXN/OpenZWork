@@ -1,4 +1,6 @@
-import { Emitter } from "@zcode/rpc";
+import type { ModelSelectionView } from "@zcode/provider";
+import { Emitter, type Event } from "@zcode/rpc";
+import type { ModelSelection } from "@zcode/shared";
 import {
   SessionControlError,
   type AppSessionRef,
@@ -17,6 +19,8 @@ import {
   type ZbotCore,
   type ZbotDelegation,
   type ZbotDelegationStatus,
+  type ZbotModelSettings,
+  type ZbotModelSettingsSaveInput,
   type ZbotOverview,
   type ZbotProfile,
   type ZbotProfileSaveInput,
@@ -27,6 +31,12 @@ import {
   type ZbotStartResult,
   type ZbotSessionRef,
 } from "#src/zbot-openzwork/contract.js";
+import {
+  auxiliaryOverride,
+  effectiveChatModel,
+  sameSelection,
+  zbotModelSettingsSchema,
+} from "#src/zbot-openzwork/models.js";
 import type { ZbotStore } from "#src/zbot-openzwork/store.js";
 
 /** 面板一次展示的已结束委托条数；存储另有上限。 */
@@ -64,6 +74,10 @@ export interface ZbotServiceDeps {
   /** 读取会话最新一条助理答复的文字；读不到时返回 undefined。 */
   readLatestReply: (target: ZbotSessionRef) => Promise<string | undefined>;
   coreWorkspacePath: string;
+  /** 模型候选与桌面默认模型（preferredSelection）；变化时重新计算助理的对话模型。 */
+  models: { getView(): Promise<ModelSelectionView>; onDidChange: Event<ModelSelectionView> };
+  /** 切换已加载会话的模型；会话未加载或切换失败时抛错。 */
+  applySessionModel: (session: ZbotSessionRef, selection: ModelSelection) => Promise<void>;
   logger: Pick<ServiceLogger, "info" | "warn" | "debug">;
   now?: () => number;
   pollMs?: number;
@@ -76,9 +90,28 @@ export interface ZbotCommandEvent {
   result: CreateSessionResult<AppSessionRef> | SendToSessionResult<AppSessionRef>;
 }
 
+/** 普通会话使用的全局后台模型；null 表示会话模型。 */
+export interface ZbotGlobalAuxiliaryModels {
+  memory: ModelSelection | null;
+  compaction: ModelSelection | null;
+}
+
+export interface ZbotRuntimePreferences {
+  auxiliaryModels?: ZbotGlobalAuxiliaryModels;
+  assignedModel?: ModelSelection;
+}
+
 export interface ZbotServiceInstance extends IZbotService {
   /** AppControl 接纳会话写命令后调用；只记录名册中会话发出的、已接纳或接纳未知的命令。 */
   recordCommand(event: ZbotCommandEvent): Promise<void>;
+  /**
+   * 会话加载时的运行时偏好：助理工作区的会话叠加助理的后台模型；助理会话还没收到当前对话模型时
+   * 一并交出并记为已交出。不属于助理时返回空对象。
+   */
+  runtimePreferences(
+    target: { workspacePath: string; sessionId: string },
+    global: ZbotGlobalAuxiliaryModels,
+  ): Promise<ZbotRuntimePreferences>;
   dispose(): void;
 }
 
@@ -376,6 +409,73 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     return items;
   }
 
+  /**
+   * 把对话模型的当前生效值交给助理会话。已交出同一值时不动；会话未加载时 Host 无法切换，
+   * 保持待交出，下次加载由运行时偏好带给 CLI。串行执行，避免保存与默认模型变化同时下发。
+   */
+  let modelSync: Promise<void> = Promise.resolve();
+  function syncChatModel(assistantId: string): Promise<void> {
+    const run = modelSync.then(async () => {
+      if (disposed || !(await enabled())) return;
+      const store = await deps.store();
+      const assistant = store.getAssistant(assistantId);
+      if (!assistant?.session) return;
+      const effective = effectiveChatModel(assistant.models, await deps.models.getView());
+      if (disposed || !effective || sameSelection(effective, assistant.chatApplied)) return;
+      try {
+        await deps.applySessionModel(assistant.session, effective);
+      } catch (error) {
+        deps.logger.info(
+          undefined,
+          `zbot chat model waits for the next session load (${(error as Error).name})`,
+        );
+        return;
+      }
+      if (disposed) return;
+      store.setChatApplied(assistantId, assistant.session.sessionId, effective);
+      deps.logger.info(undefined, `zbot chat model applied assistant=${assistantId}`);
+    });
+    // 设置已经保存；交出失败只影响切换时机，不让保存失败。
+    modelSync = run.catch((error) =>
+      deps.logger.warn(undefined, `zbot chat model sync skipped (${(error as Error).name})`),
+    );
+    return modelSync;
+  }
+
+  async function resolveRuntimePreferences(
+    target: { workspacePath: string; sessionId: string },
+    global: ZbotGlobalAuxiliaryModels,
+  ): Promise<ZbotRuntimePreferences> {
+    if (disposed || !(await enabled())) return {};
+    const store = await deps.store();
+    const assistant = store.findAssistantByWorkspace(target.workspacePath);
+    if (!assistant) return {};
+    const memory = auxiliaryOverride(assistant.models.memory);
+    const compaction = auxiliaryOverride(assistant.models.compaction);
+    const auxiliaryModels = {
+      memory: memory === undefined ? global.memory : memory,
+      compaction: compaction === undefined ? global.compaction : compaction,
+    };
+    if (assistant.session?.sessionId !== target.sessionId) return { auxiliaryModels };
+    const assigned = effectiveChatModel(assistant.models, await deps.models.getView());
+    if (!assigned || sameSelection(assigned, assistant.chatApplied)) return { auxiliaryModels };
+    // 交出即记为已交出：CLI 恢复后切换，失败时保留原模型并记录，不再反复下发同一值。
+    store.setChatApplied(assistant.id, target.sessionId, assigned);
+    return { auxiliaryModels, assignedModel: assigned };
+  }
+
+  const modelSubscription = deps.models.onDidChange(() => {
+    if (disposed) return;
+    void (async () => {
+      const store = await deps.store();
+      if (disposed) return;
+      for (const assistant of store.listAssistants())
+        if (assistant.session) await syncChatModel(assistant.id);
+    })().catch((error) =>
+      deps.logger.warn(undefined, `zbot chat model sync skipped (${(error as Error).name})`),
+    );
+  });
+
   return {
     onDidChange: changed.event,
 
@@ -404,11 +504,23 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       const core = await ensureCore(store, true);
       if (core.session) return { creation: "existing", session: core.session };
       const { handle, context } = await client(true);
+      // 自定义对话模型直接用于创建，第一轮就按所选模型与档位执行；继承时由 AppControl 取桌面默认模型。
+      const view = await deps.models.getView();
+      const chat = effectiveChatModel(store.getAssistant("core")!.models, view);
+      const custom = chat && !sameSelection(chat, view.preferredSelection) ? chat : undefined;
       const result = await handle.service.control.createSession(context, {
         project: { kind: "app", projectId: core.projectId, sourceServerId: handle.sourceServerId },
         prompt: input.prompt,
         requestId: input.requestId,
         mode: "build",
+        ...(custom
+          ? {
+              model: `${custom.providerId}/${custom.modelId}`,
+              ...(custom.options?.reasoningLevel
+                ? { reasoningLevel: custom.options.reasoningLevel }
+                : {}),
+            }
+          : {}),
       });
       if (result.creation !== "created" || !result.session)
         return {
@@ -417,6 +529,8 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
         };
       const session = toRef(result.session, handle.sourceServerId);
       const adopted = store.adoptSession("core", session, now());
+      if (chat && adopted.session?.sessionId === session.sessionId)
+        store.setChatApplied("core", session.sessionId, chat);
       deps.logger.info(undefined, `zbot core session created session=${session.sessionId}`);
       changed.fire();
       return { creation: "created", session: adopted.session ?? session };
@@ -447,6 +561,39 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       await deps.workspace.writeProfile(assistant.workspacePath, fields);
       changed.fire();
       return { status: "saved", profile: result.profile };
+    },
+
+    async getModelSettings(assistantId: string): Promise<ZbotModelSettings> {
+      if (!(await enabled())) throw new SessionControlError("unavailable", "Zbot is not enabled");
+      const store = await deps.store();
+      if (assistantId === "core") await ensureCore(store);
+      const assistant = store.getAssistant(assistantId);
+      if (!assistant) throw new SessionControlError("invalid_input", "Assistant not found");
+      return assistant.models;
+    },
+
+    async saveModelSettings(input: ZbotModelSettingsSaveInput): Promise<ZbotModelSettings> {
+      if (!(await enabled())) throw new SessionControlError("unavailable", "Zbot is not enabled");
+      const parsed = zbotModelSettingsSchema.safeParse(input.settings);
+      if (!parsed.success)
+        throw new SessionControlError("invalid_input", "Model settings are invalid");
+      const store = await deps.store();
+      if (input.assistantId === "core") await ensureCore(store);
+      if (!store.saveModelSettings(input.assistantId, parsed.data, now()))
+        throw new SessionControlError("invalid_input", "Assistant not found");
+      changed.fire();
+      await syncChatModel(input.assistantId);
+      return store.getAssistant(input.assistantId)!.models;
+    },
+
+    async runtimePreferences(target, global): Promise<ZbotRuntimePreferences> {
+      try {
+        return await resolveRuntimePreferences(target, global);
+      } catch (error) {
+        // 会话加载不能因 Zbot 失败而中断：读不到时按普通会话处理。
+        deps.logger.warn(undefined, `zbot runtime preferences skipped (${(error as Error).name})`);
+        return {};
+      }
     },
 
     async requestRevision(input: ZbotRevisionInput): Promise<ZbotRevisionResult> {
@@ -510,6 +657,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     dispose() {
       disposed = true;
       generation++;
+      modelSubscription.dispose();
       pumpController?.abort();
       changed.dispose();
     },

@@ -2173,7 +2173,7 @@ modules:
     roots:
       - packages/ui/src/zbot-openzwork
     managed: true
-    requires: [ui, services, shared]
+    requires: [ui, services, shared, auxiliary-models-ui]
     publicEntrypoints:
       - packages/ui/src/zbot-openzwork/index.ts
       - packages/ui/src/zbot-openzwork/contract.ts
@@ -2190,9 +2190,11 @@ modules:
     requires:
       - app-control
       - project
+      - provider
       - rpc
       - services
       - session-control
+      - shared
       - sqlite-migrations
     publicEntrypoints:
       - packages/services/src/zbot-openzwork/index.ts
@@ -2756,6 +2758,10 @@ exceptions:
     rule: unmanaged-new-file
     paths: [apps/zcode-cli/packages/core/src/runtime/helpers/auxiliary-models-openzwork.ts]
     reason: OpenZWork(OZ-F016) 后台记忆与上下文压缩按 Host 指定的模型创建运行时 Model，与现有 runtime helpers 同层，供记忆和压缩两处复用。
+  - id: zbot-assigned-session-model
+    rule: unmanaged-new-file
+    paths: [apps/zcode-cli/packages/bootstrap/src/zcode-protocol/assigned-session-model-openzwork.ts]
+    reason: OpenZWork(OZ-F015) Host 在运行时偏好里交出的会话模型（Zbot 助理的对话模型）须在冷恢复出原选择后切换，与恢复流程同在 zcode-protocol 层。
   - id: zbot-bundled-runtime-adapter
     rule: unmanaged-new-file
     paths: [apps/zcode-cli/packages/adapters/src/plugins/zbot-hooks-openzwork.ts]
