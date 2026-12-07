@@ -95,8 +95,8 @@ describe("OW-P019：Windows 锁目录创建的 EPERM", () => {
     await expect(fs.stat(lockPath)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
-  it("持续 EPERM 按原预算结束，不读取、回收锁或调用配置操作，并保留原错误", async () => {
-    const denied = error("EPERM");
+  it.each(["EPERM", "EACCES"])("持续 %s 按原预算结束，不读取、回收锁或调用配置操作，并保留原错误", async (code) => {
+    const denied = error(code);
     failLockCreation([], denied);
     const startedAt = clock.now;
     const operation = vi.fn();
@@ -127,7 +127,7 @@ describe("OW-P019：Windows 锁目录创建的 EPERM", () => {
     expect(sleep).not.toHaveBeenCalled();
   });
 
-  it.each(["EACCES", "ENOENT", "ENOSPC"])("其他 mkdir 错误 %s 仍立即返回", async (code) => {
+  it.each(["ENOTDIR", "ENOENT", "ENOSPC"])("其他 mkdir 错误 %s 仍立即返回", async (code) => {
     const denied = error(code);
     failLockCreation([], denied);
     await expect(acquireFileLock(filePath, [10], 100, 50)).rejects.toBe(denied);

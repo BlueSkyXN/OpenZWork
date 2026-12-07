@@ -18,7 +18,9 @@ import { parseSkillsListingDelta } from "../skills/listing-metadata.js";
 import { parseEnvironmentAnnouncement } from "../context/sections/env-info.js";
 import { parseInstructionAnnouncement } from "../context/sections/instruction-files.js";
 import { runtimeInputMetadata } from "./runtime-input-presentation.js";
+// ============================================================
 // Session History Hydration - rebuild provider-visible context
+// ============================================================
 
 import {
   STREAM_RECOVERY_DISCARDED_ERROR_NAME,
@@ -491,10 +493,7 @@ function orderedContentBlocksFromParts(parts: MessagePart[]): AssistantHistoryBl
         },
       });
     } else if (part.type === "text" && !part.ignored) {
-      blocks.push({
-        kind: "content",
-        block: textBlockFromPart(part),
-      });
+      blocks.push({ kind: "content", block: textBlockFromPart(part) });
     }
   }
   return blocks;

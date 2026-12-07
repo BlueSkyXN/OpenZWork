@@ -70,6 +70,8 @@ describe("standard provider built-in config", () => {
         [".*", "anthropic-messages"],
         [".*", "openai-chat-completions"],
         [".*", "openai-responses"],
+        [".*", "google-interactions"],
+        [".*", "google-generative-ai"],
       ]);
       expect(rules.providerSiteRules.length).toBeGreaterThan(0);
       expect(rules.templateModelRules).toEqual([]);

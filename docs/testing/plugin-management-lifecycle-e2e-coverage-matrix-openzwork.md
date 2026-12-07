@@ -350,3 +350,7 @@ PLM-UI-001 项目覆盖与市场「打开」（2026-11-13）：右侧市场卡�
 正式桌面入口：`packages/desktop/test/e2e/plugins/extensions/plugin-extension-host-runtime.test.ts`，场景见 [case catalog](../plugin-management-lifecycle-case-catalog.md) 的 PLM-EXT-2A。
 
 启动页在窄屏收起后须按当前系统的真实快捷键展开：macOS 使用 `Meta+Alt+B`，Windows/Linux 使用 `Ctrl+Alt+B`；以可见性判定完成，不能把仍保留的 DOM 当作已展开。2026-11-10 Windows CI `ci-conversation-windows-334899-1114406-1-1` 在重启预算耗尽后的启动页等待失败：用例写死了 macOS 修饰键。修复后 `packages/desktop/.e2e-artifacts/local-docker-20261110120527-2f8651` 中本用例在 macOS 1/1 通过、零跳过，含深浅主题、中英文、窄屏（500px 收起）、崩溃预算与命令中心重新加载；Windows 结果另由 MR CI 验证。
+
+## PLM-EXT-H10L
+
+候选用例 `packages/desktop/test/e2e/plugins/extensions/manual-review/pending/plugin-extension-sessions-reasoning-level.test.ts` 通过扩展向普通会话发送带档位的模型选择，使用声明四个档位的自定义 Provider 夹具。对比会话配置与模型请求，避免只从菜单文字判断。

@@ -1,5 +1,19 @@
 # Conversation Session E2E Coverage Matrix
 
+## ZCode 4.2.0 新增的验收入口
+
+下列用例随上游进入候选目录。实际运行结果记录在[本次整合验证](../openzwork/upstream/v4.2.0-validation.md)。
+
+| 场景 | 当前用例 |
+| --- | --- |
+| SCT09 | `packages/desktop/test/e2e/conversation-session/session-control/manual-review/pending/app-control-create-session-reasoning-level.test.ts` |
+| PLM-EXT-H10L | `packages/desktop/test/e2e/plugins/extensions/manual-review/pending/plugin-extension-sessions-reasoning-level.test.ts` |
+| ERL | `packages/desktop/test/e2e/conversation-session/composer/manual-review/pending/conversation-session-composer-empty-reasoning-level.test.ts` |
+| OFA | `packages/desktop/test/e2e/conversation-session/attachments/manual-review/pending/conversation-session-open-file-attachment.test.ts` |
+| RUF | `packages/desktop/test/e2e/conversation-session/remote/installation/manual-review/pending/conversation-session-remote-upgrade-failure-presentation.test.ts` |
+| WT-08、WT-09、WT-43 | `packages/desktop/test/e2e/git/worktrees/manual-review/pending/git-managed-worktree.test.ts` |
+| WT-47 | `packages/desktop/test/e2e/git/worktrees/manual-review/pending/git-managed-worktree-remote.test.ts` |
+
 ## 系统提示词编辑器扩展（SPE / PP，2026-11-04）
 
 [规格](../specs/system-prompt-editor-openzwork.md)与[验收记录](system-prompt-editor-plan-openzwork.md#8-本次验证记录2026-11-04)定义断言及证据边界。状态均保留 pending-review，不晋升 formal/CI/Docker。

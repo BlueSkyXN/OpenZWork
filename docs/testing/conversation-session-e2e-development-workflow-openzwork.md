@@ -621,3 +621,7 @@ SSH harness  ── terminal-ssh / unread-ssh ── 独立 SSH 目标 + 手机�
 `preinstalled-tools-real-loopback` 使用 runner 持有的独立 App，ChromeDriver 只连接已发布的调试端口。App 启动时轮询配置目录中的 `DevToolsActivePort`：文件还没生成（`ENOENT`），或 Windows 上 Chromium 正在写入、读取报 `EBUSY` 时，都按未就绪继续轮询，直到启动超时；其他读取错误立即失败。资源下载屏障在连接后释放；不能先安装或预热程序后声称首次运行通过。正常退出先删除 WebDriver 会话，再通过既有 Electron bridge 请求 App 退出；真实退出屏障结束后才能启动新 App，并重新绑定会话身份。旧 session 的重复删除不能关闭新 App。其余候选保留默认 ChromeDriver 启动方式。
 
 本机隔离对照只支持此开发验收方式，未确定 dyld 库验证耗时的内核原因。不得删除安全属性、关闭系统验证、修改资源检查时限或据此宣称其他系统的首次运行安全验收完成。
+
+## 候选用例中的 Git 工作区
+
+需要提交或恢复 Git 状态的用例先在隔离的 E2E 工作区初始化仓库，在重启后核对实际 Git 根，再等待提交入口可用。归档、工作区根和个人设置都使用本 worker 的目录。

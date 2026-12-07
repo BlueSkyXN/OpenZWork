@@ -26,7 +26,7 @@ variants:
     variant: docs/builtin-provider-maintenance/README-openzwork.md
     role: maintained
     kind: content
-    upstreamBlob: cc50c1806c71b3c72ec50b3375765e0335e25572
+    upstreamBlob: 11bff84c4fdf88146c329548a88f7e926c97c5c1
   - upstream: docs/context-window-usage-state.md
     variant: docs/context-window-usage-state-openzwork.md
     role: maintained
@@ -38,24 +38,24 @@ variants:
     usedBy:
       - scripts/audit-conversation-session-case-coverage.mjs
     kind: content
-    upstreamBlob: 3b50adbf1699a9b430d3b22b2e63b581ec67f06f
+    upstreamBlob: 542b002e24afb052135f1d4ef1c93fe958bae282
   - upstream: docs/desktop-ci-cd.md
     variant: docs/desktop-ci-cd-openzwork.md
     role: maintained
     kind: content
-    upstreamBlob: 67a3e7e31dc363b5f895e74d12c5bdf2ed8ef8ab
+    upstreamBlob: 67737a7e903f8e42e56a172d16587083249b8a53
   - upstream: docs/desktop/configurable-data-directory.md
     variant: docs/desktop/configurable-data-directory-openzwork.md
     role: rule
     usedBy:
       - docs/specs/identity-and-data-isolation-openzwork.md
     kind: content
-    upstreamBlob: 892f7a3023ee3406b6614051999ab8c41ec840b2
+    upstreamBlob: ead05f0a31a45863653e34f74de959102355928f
   - upstream: docs/desktop/windows-installer-diagnostics.md
     variant: docs/desktop/windows-installer-diagnostics-openzwork.md
     role: maintained
     kind: content
-    upstreamBlob: b1f72aea04c4c9368e5b3f4b92e01b275ecd84c5
+    upstreamBlob: 394b838a5261c9e86f5988e0eae1b5582a86db94
   - upstream: docs/desktop/windows-installer-overhaul-spec.md
     variant: docs/desktop/windows-installer-overhaul-spec-openzwork.md
     role: maintained
@@ -75,12 +75,12 @@ variants:
     variant: docs/feedback-log-export-alignment-openzwork.md
     role: maintained
     kind: content
-    upstreamBlob: e751fd718ebf04ee8f96f05fd0723a7f6b339017
+    upstreamBlob: 8ff5f1c88989b059729fb8bcb4a3d7706045190e
   - upstream: docs/git/release-build-publish-separation.md
     variant: docs/git/release-build-publish-separation-openzwork.md
     role: maintained
     kind: content
-    upstreamBlob: e499cc286ebebd1444db66eacbc07ad5ccab3869
+    upstreamBlob: 5d8cefaa345f8e50087748be14c4c7cb9fe8f4be
   - upstream: docs/mcp-oauth-two-phase.md
     variant: docs/mcp-oauth-two-phase-openzwork.md
     role: maintained
@@ -90,7 +90,7 @@ variants:
     variant: docs/mcp-stateless-node-repl-openzwork.md
     role: maintained
     kind: content
-    upstreamBlob: dff769075eb6133d4e24e72ac3d56ec1f377a72a
+    upstreamBlob: dc177c00d1edfc2e693a537c8fd6a097331249ab
   - upstream: docs/model-provider-presets.md
     variant: docs/model-provider-presets-openzwork.md
     role: maintained
@@ -130,33 +130,33 @@ variants:
     variant: docs/superpowers/specs/2026-09-09-virtual-project-design-openzwork.md
     role: maintained
     kind: content
-    upstreamBlob: 2068e1e7cccae32c10f00d4d5e53cf4c918ac9fa
+    upstreamBlob: 12ec523aceb73c42ec1df1a80246635b569ba799
   - upstream: docs/testing/bots-e2e-coverage-matrix.md
     variant: docs/testing/bots-e2e-coverage-matrix-openzwork.md
     role: maintained
     kind: content
-    upstreamBlob: 2bcc3a5aae5398f741e5d976395ba727d3149d72
+    upstreamBlob: cf5f8245fceca7dcb1a9638a2b11d9a395e1305a
   - upstream: docs/testing/conversation-session-decision-e2e-roadmap.md
     variant: docs/testing/conversation-session-decision-e2e-roadmap-openzwork.md
     role: tool
     usedBy:
       - scripts/audit-conversation-session-case-coverage.mjs
     kind: content
-    upstreamBlob: 2e2430a3a2373e8a6d4f9b46cfdc4352697779d5
+    upstreamBlob: 380b614eacc5fff57707f2d5ec8e6162dbe1b48a
   - upstream: docs/testing/conversation-session-decision-review-queue.md
     variant: docs/testing/conversation-session-decision-review-queue-openzwork.md
     role: tool
     usedBy:
       - scripts/audit-conversation-session-case-coverage.mjs
     kind: content
-    upstreamBlob: 434ade3e8d37fb675b204b30bb1ecc1c3d23458b
+    upstreamBlob: f7a8ba54ebe38b5c84063446fa8d187984123e00
   - upstream: docs/testing/conversation-session-decision-workflow-board.md
     variant: docs/testing/conversation-session-decision-workflow-board-openzwork.md
     role: tool
     usedBy:
       - scripts/audit-conversation-session-case-coverage.mjs
     kind: content
-    upstreamBlob: 43fa80f52e4c2343f72ca954009f2727ff80605f
+    upstreamBlob: 371f3ce685615c5bffdf6c23dbcde022ddaf1d8b
   - upstream: docs/testing/conversation-session-e2e-coverage-matrix.md
     variant: docs/testing/conversation-session-e2e-coverage-matrix-openzwork.md
     role: tool
@@ -166,33 +166,33 @@ variants:
       - scripts/test/conversation-session-formal-admission-audit.test.mjs
       - docs/specs/memory-migration-openzwork.md
     kind: content
-    upstreamBlob: 9517fda47aec324b90114f773946c33ba0050a91
+    upstreamBlob: 078be564897352093c7585ee162250cffec1667b
   - upstream: docs/testing/conversation-session-e2e-development-workflow.md
     variant: docs/testing/conversation-session-e2e-development-workflow-openzwork.md
     role: maintained
     kind: content
-    upstreamBlob: bc0c631c2b266d1ee1f3ba8d023dfecc8f1ba6bd
+    upstreamBlob: 3efbfbef407d2110b59dea474119b3803f6d9cf1
   - upstream: docs/testing/conversation-session-next-decision-answer-template.md
     variant: docs/testing/conversation-session-next-decision-answer-template-openzwork.md
     role: tool
     usedBy:
       - scripts/audit-conversation-session-case-coverage.mjs
     kind: content
-    upstreamBlob: cb8616903b7ace23117aeb62adb456086dbf6fec
+    upstreamBlob: 3ae8927e1291f833bad806a5a775d195f0c32ab3
   - upstream: docs/testing/conversation-session-next-decision-review.md
     variant: docs/testing/conversation-session-next-decision-review-openzwork.md
     role: tool
     usedBy:
       - scripts/audit-conversation-session-case-coverage.mjs
     kind: content
-    upstreamBlob: f2985c39484541cdc86dd761b3aa46042b8d1a84
+    upstreamBlob: e1fc02f6ed3fae614612b6fee04f7d77c4b94845
   - upstream: docs/testing/plugin-management-lifecycle-e2e-coverage-matrix.md
     variant: docs/testing/plugin-management-lifecycle-e2e-coverage-matrix-openzwork.md
     role: tool
     usedBy:
       - packages/desktop/scripts/promote-plugin-e2e.mjs
     kind: content
-    upstreamBlob: fbe7863324221f3e62d0c04e5c0394138a1262fe
+    upstreamBlob: dba4abac334cc5b1fb5f77cdd75e55413c21868c
   - upstream: docs/testing/pre-push-hook.md
     variant: docs/testing/pre-push-hook-openzwork.md
     role: rule
@@ -256,7 +256,7 @@ variants:
     variant: docs/settings-mcp-list-openzwork.md
     role: maintained
     kind: content
-    upstreamBlob: 4062a2a60e8e996a21237c2b7db146648bd838a0
+    upstreamBlob: 353a75c4c996e7c06e1abf32740efdab93613e04
   - upstream: docs/specs/gen-ui-model-context.md
     variant: docs/specs/gen-ui-model-context-openzwork.md
     role: maintained
@@ -276,9 +276,9 @@ variants:
     variant: docs/testing/subagents-built-in-model-overrides-e2e-coverage-matrix-openzwork.md
     role: maintained
     kind: content
-    upstreamBlob: 18f5a24e674e4f3b5fe86ea8409382f58e7d37b9
+    upstreamBlob: 4bf559f0aea70c89a355beed6f04abb16a67ffa7
   - upstream: docs/testing/workspace-file-tree-e2e-coverage.md
     variant: docs/testing/workspace-file-tree-e2e-coverage-openzwork.md
     role: maintained
     kind: content
-    upstreamBlob: 73de8c191549cbcff3fe5a4b1a1c7ae683f351c5
+    upstreamBlob: 4538c5490d40eb419f242cbfd10601591a9c4112

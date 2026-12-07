@@ -1131,6 +1131,7 @@ entries:
     paths:
       - .agents/skills/guide-coding-plan/SKILL.md
       - docs/plans/2026-12-01-coding-plan-credits-pack.md
+      - docs/prototypes/overseas-credits-pack.html
       - scripts/test/builtin-provider-minimax-m4-config.test.mjs
       - scripts/test/builtin-provider-tokenhub-aggregator.test.mjs
       - packages/services/src/coding-plan-subscription/**

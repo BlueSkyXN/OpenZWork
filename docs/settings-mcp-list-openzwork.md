@@ -91,3 +91,7 @@ WMT-02：通过隔离本机 relay 配对的 390px 手机 Web 对同一 Host/work
 `mcp-failure-guidance-final-r5` 中 2/2 通过，覆盖 Configured/Plugin、桌面与 390px 手机、
 中英文、深浅主题、具体 stderr 脱敏及恢复后清除旧诊断。CLI 回归 57/57 通过；精确边界与
 运行证据见[覆盖矩阵](testing/conversation-session-e2e-coverage-matrix-openzwork.md)。
+
+### 同项目会话共用进程
+
+项目 MCP 的共享设置控制同一项目内会话是否复用 MCP 进程。切换后既有会话的实际连接与新会话的启动分别核对。

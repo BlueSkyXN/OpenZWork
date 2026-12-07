@@ -91,3 +91,7 @@
 - Claude 模型的 runtime catalog 验证采用完整矩阵，不以现有 DeepSeek `I20` 代表覆盖；catalog 首次 loading 使用受控 UI 测试，不为 E2E 添加生产测试开关。
 - Settings CRUD E2E 不发送 prompt，不验证冷启动 child、provider request 或 model-io；这些行为继续由 SB/SX 负责，避免 UI 保存回归扩大到 CLI/runtime。
 - SL 是登录后 App provider 快照与 desktop continuous workspace runtime catalog 的双阶段回归门禁：App metadata 保证控件立即可用，后台对账保证 runtime catalog 最终一致；runtime 已有明确能力声明时仍优先。remote workspace、手机 `/remote` replayable、task queue 与 provider request 均剪枝。
+
+### 名称与继承
+
+保存内置子智能体或自定义配置时验证名称；未选择模型时沿用父会话，显式设置按当前模型目录校验。4.2.0 上游面向官方套餐的默认 Flash 选择不适用于本仓的自定义连接。
