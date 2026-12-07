@@ -624,6 +624,14 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       const save = async (): Promise<ZbotProfileSaveResult> => {
         const assistant = store.getAssistant(input.assistantId);
         if (!assistant) throw new SessionControlError("invalid_input", "Assistant not found");
+        if (
+          assistant.kind === "companion" &&
+          (!input.name.trim() ||
+            input.name.length > 120 ||
+            !input.role.trim() ||
+            input.role.length > 12000)
+        )
+          throw new SessionControlError("invalid_input", "Assistant name and role are required");
         const fields = { name: input.name, role: input.role, memory: input.memory };
         const result = store.saveProfile(
           input.assistantId,

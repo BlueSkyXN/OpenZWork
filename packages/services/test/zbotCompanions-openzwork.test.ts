@@ -195,3 +195,15 @@ it("专属目录被替换后拒绝递归删除", async () => {
   expect((await app(a).list()).companions).toEqual([]);
   expect(await access(project)).toBeUndefined();
 });
+
+it("移除期间其他窗口已认领的定时，在清理结束后抵达仍跳过", async () => {
+  const bot = await app(a).create(input());
+  const target = {
+    workspacePath: bot.session!.workspacePath,
+    targetTaskId: bot.session!.sessionId,
+  };
+  a.companions.retiring(bot.id, false, 100);
+  a.companions.removed(bot.id, 200);
+  expect(b.companions.blocksClaim("local", target, 150)).toBe(true);
+  expect(b.companions.blocksClaim("local", target, 201)).toBe(false);
+});

@@ -119,9 +119,9 @@ export class ZbotCompanionStore {
   }
   removed(id: string, time: number) {
     this.db
-      .prepare(`UPDATE zbot_assistants SET lifecycle='removed',updated_at=?,profile_name='',profile_role='',profile_memory='',model_settings=NULL,
+      .prepare(`UPDATE zbot_assistants SET lifecycle='removed',updated_at=?,retired_at=?,name='',profile_name='',profile_role='',profile_memory='',model_settings=NULL,
       additional_dirs='[]' WHERE id=? AND kind='companion' AND lifecycle='removing'`)
-      .run(time, id);
+      .run(time, time, id);
   }
   blocksClaim(
     source: string,

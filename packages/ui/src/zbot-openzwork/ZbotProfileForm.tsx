@@ -92,7 +92,17 @@ export function ZbotProfileForm({
         <Textarea id="zbot-profile-memory" rows={3} {...field("memory")} />
       </div>
       <div className="flex justify-end">
-        <Button type="submit" disabled={saving}>
+        <Button
+          type="submit"
+          disabled={
+            saving ||
+            (assistantId !== "core" &&
+              (!draft.name.trim() ||
+                draft.name.length > 120 ||
+                !draft.role.trim() ||
+                draft.role.length > 12000))
+          }
+        >
           {intl.formatMessage({ id: "zbot.profile.save" })}
         </Button>
       </div>
