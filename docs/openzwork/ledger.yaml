@@ -498,6 +498,7 @@ entries:
       - apps/zcode-cli/packages/zbot-plugin/tsconfig.json
       - apps/zcode-cli/packages/adapters/src/plugins/zbot-hooks-openzwork.ts
       - apps/zcode-cli/packages/bootstrap/src/zcode-protocol/assigned-session-model-openzwork.ts
+      - packages/ui/src/v4/composer/sessionModelFollow-openzwork.ts
       - apps/zcode-cli/docs/design/v2/zbot-openzwork.md
       - docs/testing/zbot-e2e-openzwork.md
     hooks:
@@ -538,11 +539,13 @@ entries:
       - packages/ui/src/i18n/locales/zh-CN.ts
       - packages/ui/src/project-sidebar/ProjectSidebarNavigation.tsx
       - packages/ui/src/project-sidebar/module.ts
+      - packages/ui/src/v4/composer/useDraftConfigControl.ts
       - scripts/build-desktop-agent-cli.mjs
     tests:
       - packages/services/test/zbotNative-openzwork.test.ts
       - packages/ui/test/zbotNavEntry-openzwork.test.ts
       - packages/ui/test/zbotModelForm-openzwork.test.ts
+      - packages/ui/test/sessionModelFollow-openzwork.test.ts
       - apps/zcode-cli/packages/zbot-plugin/tests/hook.test.ts
       - apps/zcode-cli/packages/core/tests/zbot-text-only-openzwork.test.ts
       - apps/zcode-cli/packages/bootstrap/tests/v4-extension-input-source.test.ts

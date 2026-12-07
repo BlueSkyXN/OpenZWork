@@ -2155,7 +2155,7 @@ modules:
       ui: .
     owner: desktop-settings
 
-  # zbot-plugin：由 architecture:adopt 登记
+  # zbot-plugin：OpenZWork(OZ-F015) 随包插件的资料 Hook
   - id: zbot-plugin
     roots:
       - apps/zcode-cli/packages/zbot-plugin/src
@@ -2164,6 +2164,7 @@ modules:
     requires: []
     publicEntrypoints:
       - apps/zcode-cli/packages/zbot-plugin/src/workspace-hook.ts
+      - apps/zcode-cli/packages/zbot-plugin/src/contract.ts
     layers:
       adapters: .
     owner: plugin
@@ -2758,6 +2759,10 @@ exceptions:
     rule: unmanaged-new-file
     paths: [apps/zcode-cli/packages/core/src/runtime/helpers/auxiliary-models-openzwork.ts]
     reason: OpenZWork(OZ-F016) 后台记忆与上下文压缩按 Host 指定的模型创建运行时 Model，与现有 runtime helpers 同层，供记忆和压缩两处复用。
+  - id: composer-session-model-follow
+    rule: unmanaged-new-file
+    paths: [packages/ui/src/v4/composer/sessionModelFollow-openzwork.ts]
+    reason: OpenZWork(OZ-F015) 已打开会话的模型被 Host（Zbot 助理设置）、Bots 或另一客户端切换时，输入框草稿在未另选时跟随；判定逻辑独立成纯函数，由 useDraftConfigControl 调用并单独测试。
   - id: zbot-assigned-session-model
     rule: unmanaged-new-file
     paths: [apps/zcode-cli/packages/bootstrap/src/zcode-protocol/assigned-session-model-openzwork.ts]

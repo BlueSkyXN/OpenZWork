@@ -9,3 +9,4 @@ Host 内的 Zbot 状态所有者。规格见 `docs/specs/zbot-openzwork.md`。
 - 本模块以 client 身份调用 session-control，写操作带 `{ kind: "extension", pluginId: ZBOT_PLUGIN_ID }` 来源。
 - 助理的模型设置只由本模块保存。对话模型的生效值（可用的自定义模型，否则桌面默认模型）由本模块交给助理会话：创建时直接使用；已加载的会话经 V4 `switchModelConfig` 切换；未加载时由 `runtimePreferences` 在下次加载交给 CLI。已交出的值记在名册，同一值只交一次。
 - `runtimePreferences` 只给助理工作区的会话叠加后台记忆与压缩模型；Zbot 未启用或会话不属于助理时返回空对象，Host 沿用全局设置。
+- 会话未加载时 Host 的切换尝试会失败并保持待交出；发送 V4 命令可能先拉起该工作区的 CLI 进程。

@@ -1,6 +1,7 @@
 import { readFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import type { ZbotHookOutput } from "./contract.js";
 
 /** Host 在每位助理的专属工作区写入的资料文件；CLI 只在启动和压缩时重读 AGENTS.md，资料改为每轮注入。 */
 export const PROFILE_FILE = join(".zbot", "profile.md");
@@ -30,11 +31,10 @@ export async function main() {
   if (typeof root !== "string" || !root) throw new Error("缺少 Hook 的项目根目录");
   const additionalContext = await profileContext(root);
   if (additionalContext) {
-    process.stdout.write(
-      JSON.stringify({
-        hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext },
-      }),
-    );
+    const output: ZbotHookOutput = {
+      hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext },
+    };
+    process.stdout.write(JSON.stringify(output));
   }
 }
 
