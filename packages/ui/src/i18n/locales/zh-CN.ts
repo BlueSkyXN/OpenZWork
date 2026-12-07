@@ -7946,6 +7946,14 @@ const zhCN: Record<string, string> = {
     "麦克风无法使用，可能被其他应用占用。请检查 PulseAudio / PipeWire 输入设备。",
   "voiceInput.error.proxy":
     "无法通过 HTTP 代理连接语音识别服务。请确认代理支持 WebSocket，或把服务地址加入「不使用代理的地址」后重启应用。",
+  // OpenZWork(OZ-F016)：后台记忆与上下文压缩的模型
+  "auxiliaryModels.memory": "后台记忆模型",
+  "auxiliaryModels.memoryDescription": "记忆提取、召回与整理使用的模型和思考强度。修改后在会话下次启动或恢复时生效。",
+  "auxiliaryModels.compaction": "上下文压缩总结模型",
+  "auxiliaryModels.compactionDescription": "会话过长时压缩历史使用的模型和思考强度。上下文窗口较小的模型会截短更多历史。修改后在会话下次启动或恢复时生效。",
+  "auxiliaryModels.inheritSession": "继承会话模型",
+  "auxiliaryModels.reasoning": "思考强度",
+  "auxiliaryModels.saveFailed": "没有保存，请重试。",
 };
 
 export default zhCN;

@@ -275,6 +275,10 @@
     {
       "capability": "automation-manual-claim-owner",
       "files": ["packages/services/test/automationManualClaimOwner-openzwork.test.ts"]
+    },
+    {
+      "capability": "auxiliary-models",
+      "files": ["packages/ui/test/auxiliaryModelSettings-openzwork.test.ts"]
     }
   ]
 }

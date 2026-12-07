@@ -146,6 +146,7 @@ interface SessionStartupPreferences {
   additionalDirectories?: readonly string[];
   subagentRuntimeConfigEnabled?: boolean;
   memoryEnabled: boolean;
+  auxiliaryModels?: ZCodeSessionRuntimePreferencesResult["auxiliaryModels"]; // OpenZWork(OZ-F016)
   modelContextBudgetStrategy: ZCodeModelContextBudgetStrategy;
   nativeSearchEnhancementsEnabled: boolean;
   toolSearchMode: AppToolSearchMode;
@@ -3616,6 +3617,7 @@ async function resolveSessionStartupPreferences(
     return {
       appControlEnabled: source.parent.appControlEnabled === true,
       memoryEnabled: source.parent.memoryEnabled,
+      ...(source.parent.auxiliaryModels ? { auxiliaryModels: source.parent.auxiliaryModels } : {}), // OpenZWork(OZ-F016)
       systemPromptSettings: source.parent.systemPromptSettings,
       subagentRuntimeConfigEnabled: source.parent.subagentRuntimeConfigEnabled,
       modelContextBudgetStrategy: DEFAULT_ZCODE_MODEL_CONTEXT_BUDGET_STRATEGY,
@@ -3644,6 +3646,7 @@ async function resolveSessionStartupPreferences(
     additionalDirectories: runtimePreferences.additionalDirectories,
     subagentRuntimeConfigEnabled: runtimePreferences.subagentRuntimeConfigEnabled,
     memoryEnabled: runtimePreferences.memoryEnabled,
+    ...(runtimePreferences.auxiliaryModels ? { auxiliaryModels: runtimePreferences.auxiliaryModels } : {}), // OpenZWork(OZ-F016)
     systemPromptSettings: runtimePreferences.systemPromptSettings,
     modelContextBudgetStrategy: DEFAULT_ZCODE_MODEL_CONTEXT_BUDGET_STRATEGY,
     nativeSearchEnhancementsEnabled: runtimePreferences.nativeSearchEnhancementsEnabled,
@@ -3781,6 +3784,8 @@ async function createRecord(
       // Memory Settings 是现有 CLI features.memory/use 之外的总开关。只在关闭时
       // 写入 override，避免开启值反向覆盖用户已有的 CLI 禁用配置。
       ...(startupPreferences.memoryEnabled ? {} : { memory: { enabled: false } }),
+      // OpenZWork(OZ-F016)：Host 解析好的后台记忆与压缩模型；null 表示用会话模型。
+      ...(startupPreferences.auxiliaryModels ? { auxiliaryModels: toRuntimeAuxiliaryModels(startupPreferences.auxiliaryModels) } : {}),
       // desktop-continuous session/create 由 UI 先解析 ~/.openzwork/.agents 的 enabled MCP，
       // 但 protocol app-server 自己不会读取 UI/main 侧的 MCP store；之前 createRecord 没把
       // params.mcpServers 注入 runtimeConfig，导致日志里 runtimeHasMcpConfig=false，工具永远不启动。
@@ -3890,6 +3895,7 @@ async function createRecord(
     createdAt: now,
     eventStore,
     memoryEnabled: startupPreferences.memoryEnabled,
+    ...(startupPreferences.auxiliaryModels ? { auxiliaryModels: startupPreferences.auxiliaryModels } : {}), // OpenZWork(OZ-F016)
     systemPromptSettings: startupPreferences.systemPromptSettings,
     subagentRuntimeConfigEnabled: startupPreferences.subagentRuntimeConfigEnabled,
     modelContextBudgetStrategy: startupPreferences.modelContextBudgetStrategy,
@@ -3964,6 +3970,18 @@ function isZCodeSessionMode(
     value === "guarded" ||
     value === "auto"
   );
+}
+
+// OpenZWork(OZ-F016)：协议里的辅助模型选择转换为运行时选择，null 保留为「用会话模型」。
+function toRuntimeAuxiliaryModels(
+  value: NonNullable<ZCodeSessionRuntimePreferencesResult["auxiliaryModels"]>,
+): { memory?: ModelSelection | null; compaction?: ModelSelection | null } {
+  const convert = (selection: ZCodeSessionCreateParams["model"] | null | undefined) =>
+    selection === null ? null : toRuntimeModelSelection(selection);
+  return {
+    ...(value.memory !== undefined ? { memory: convert(value.memory) ?? null } : {}),
+    ...(value.compaction !== undefined ? { compaction: convert(value.compaction) ?? null } : {}),
+  };
 }
 
 function toRuntimeModelSelection(

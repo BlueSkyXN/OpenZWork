@@ -4,6 +4,7 @@ import {
 } from "./web-remote-relay/index.js";
 /* oxlint-disable eslint(max-lines) -- AppSettings schema 聚合历史迁移、默认值和 patch 校验，拆分会削弱设置迁移的单一入口。 */
 import { systemPromptSectionIdSchema, systemPromptSettingsSchema } from "./system-prompt/contract.js";
+import { modelSelectionSchema } from "./model-selection.js"; // OpenZWork(OZ-F016)
 import { z } from "zod";
 import {
   appToolSearchModeSchema,
@@ -583,6 +584,9 @@ const appSettingsObjectSchema = z.object({
       .filter(([id]) => systemPromptSectionIdSchema.safeParse(id).success)) };
   }, systemPromptSettingsSchema.optional()).catch(undefined),
   memoryEnabled: z.boolean().default(false),
+  // OpenZWork(OZ-F016)：手改出的非法选择按未设置处理（继承会话模型）。
+  memoryModelSelection: modelSelectionSchema.nullable().optional().catch(undefined),
+  compactionModelSelection: modelSelectionSchema.nullable().optional().catch(undefined),
   // 手改出的非法值（空串、超长）按未设置处理，不能让这一项把整份设置读坏。
   replyLanguage: replyLanguageSchema.optional().catch(undefined),
   lastWorkspaceSession: z.array(appWorkspaceSessionEntrySchema).default([]),
@@ -701,6 +705,8 @@ export const appSettingsPatchSchema = z.object({
   occupationOnboardingDismissed: z.boolean().optional(),
   systemPromptSettings: systemPromptSettingsSchema.optional(),
   memoryEnabled: z.boolean().optional(),
+  memoryModelSelection: modelSelectionSchema.nullable().optional(), // OpenZWork(OZ-F016)
+  compactionModelSelection: modelSelectionSchema.nullable().optional(), // OpenZWork(OZ-F016)
   replyLanguage: replyLanguageSchema.optional(),
   lastWorkspaceSession: z.array(appWorkspaceSessionEntrySchema).optional(),
   lastActiveWorkspace: appWorkspaceSessionEntrySchema.nullable().optional(),

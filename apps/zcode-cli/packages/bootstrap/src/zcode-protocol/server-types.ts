@@ -1,4 +1,4 @@
-import type { SystemPromptSettings } from "@zcode/shared";
+import type { SystemPromptSettings, ZCodeSessionRuntimePreferencesResult } from "@zcode/shared";
 import {
   createRootTraceContext,
   createTraceId,
@@ -93,6 +93,8 @@ export interface ZCodeProtocolSessionRecord {
   appControlEnabled?: boolean;
   subagentRuntimeConfigEnabled?: boolean;
   memoryEnabled: boolean;
+  /** OpenZWork(OZ-F016)：创建或冷恢复时从 Host 读一次；fork 与旁路会话沿用父记录。 */
+  auxiliaryModels?: ZCodeSessionRuntimePreferencesResult["auxiliaryModels"];
   nativeSearchEnhancementsEnabled: boolean;
   toolSearchMode: AppToolSearchMode;
   /** 创建或冷恢复时从 Host 读一次；fork 与旁路会话沿用父记录。 */

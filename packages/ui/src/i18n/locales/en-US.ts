@@ -8358,6 +8358,14 @@ const enUS: Record<string, string> = {
     'Cannot connect to speech recognition through the HTTP proxy. Make sure the proxy supports WebSocket, or add the service address to "No proxy", then restart the app.',
   "voiceInput.error.audio_limit_exceeded":
     "The recording reached the maximum length. The recognized text was kept.",
+  // OpenZWork(OZ-F016)：后台记忆与上下文压缩的模型
+  "auxiliaryModels.memory": "Background memory model",
+  "auxiliaryModels.memoryDescription": "Model and reasoning effort for memory extraction, recall, and consolidation. Takes effect the next time a session starts or resumes.",
+  "auxiliaryModels.compaction": "Context compaction model",
+  "auxiliaryModels.compactionDescription": "Model and reasoning effort for summarizing history when a conversation gets long. A model with a smaller context window trims more history. Takes effect the next time a session starts or resumes.",
+  "auxiliaryModels.inheritSession": "Inherit session model",
+  "auxiliaryModels.reasoning": "Reasoning effort",
+  "auxiliaryModels.saveFailed": "Not saved. Try again.",
 };
 
 export default enUS;

@@ -8517,6 +8517,14 @@ const jaJP: Record<string, string> = {
   "remoteSync.providers.error.sessionUnavailable": "リモート接続は利用できなくなりました",
   "remoteSync.providers.error.hostExecutionFailed": "このデバイスで同期を実行できませんでした",
   "remoteSync.providers.error.unknown": "不明なエラー",
+  // OpenZWork(OZ-F016)：后台记忆与上下文压缩的模型
+  "auxiliaryModels.memory": "バックグラウンドの記憶モデル",
+  "auxiliaryModels.memoryDescription": "記憶の抽出・想起・整理に使うモデルと思考の強さ。次にセッションを開始または再開したときに反映されます。",
+  "auxiliaryModels.compaction": "コンテキスト圧縮のモデル",
+  "auxiliaryModels.compactionDescription": "会話が長くなったときに履歴を要約するモデルと思考の強さ。コンテキストウィンドウが小さいモデルでは履歴がより多く切り詰められます。次にセッションを開始または再開したときに反映されます。",
+  "auxiliaryModels.inheritSession": "セッションのモデルを継承",
+  "auxiliaryModels.reasoning": "思考の強さ",
+  "auxiliaryModels.saveFailed": "保存できませんでした。もう一度お試しください。",
 };
 
 export default jaJP;

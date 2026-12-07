@@ -84,6 +84,7 @@ import {
   warnCompactSummaryOutputLimit,
 } from "./compact-active-helpers.js";
 import { runCompactSummaryModelRequest } from "./compact-summary-model-request.js";
+import { configuredAuxiliaryModel } from "../helpers/auxiliary-models-openzwork.js"; // OpenZWork(OZ-F016)
 import { resolveAutoCompactPolicyConfig } from "./model-token-limits.js";
 import { createRefreshRuntimeHeadersBeforeModelAttempt } from "./model-runtime-headers.js";
 import { recordModelUsageFact } from "./usage-observability.js";
@@ -178,6 +179,7 @@ async function compactActiveConversationImpl(
   const compactReason = options.compactReason ?? defaultCompactReasonForTrigger(trigger);
   const compactModel =
     options.model ??
+    configuredAuxiliaryModel(this, "compaction")?.model ?? // OpenZWork(OZ-F016)：Host 指定的压缩总结模型
     createRuntimeModel(this, {
       selection: this.getSessionModelSelection(),
     });

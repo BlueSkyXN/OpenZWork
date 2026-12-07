@@ -92,6 +92,8 @@ export function buildMemorySelectorRequest(input: {
 
 export async function runMemorySelector(input: {
   model: Model;
+  /** OpenZWork(OZ-F016)：用户为后台记忆选定的思考强度；缺省用最低档。 */
+  reasoningLevel?: string;
   query: string;
   state: MemoryRecallState;
   abortSignal?: AbortSignal;
@@ -106,7 +108,7 @@ export async function runMemorySelector(input: {
   try {
     const request = buildMemorySelectorRequest(input);
     request.abortSignal = input.abortSignal;
-    request.options = { ...request.options, ...auxiliaryModelOptions(input.model) };
+    request.options = { ...request.options, ...auxiliaryModelOptions(input.model, input.reasoningLevel) }; // OpenZWork(OZ-F016)
     const response = await input.model.generateText(request);
     // 修复原因：provider 可能忽略 abort 并返回迟到结果；已取消的 selector 不能污染 sticky conversation。
     if (input.abortSignal?.aborted) return emptySelectorResult();
