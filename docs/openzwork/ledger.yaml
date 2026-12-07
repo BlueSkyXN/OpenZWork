@@ -487,10 +487,11 @@ entries:
     kind: feature
     status: active
     title: Zbot 个人工作助理
-    summary: 原生功能：Host 持有助理、委托、资料与模型设置，桌面和网页远控共用面板；随包插件只作启用开关，携带岗位模板与资料 Hook。
+    summary: Host 管理核心与小 bot 的普通会话、模型、岗位资料、委托、派工授权、定时放行和自动汇报。两类自动运行共用每日额度。桌面与网页远控共用面板，随包插件提供开关、岗位模板和资料 Hook。
     spec: docs/specs/zbot-openzwork.md
     modules: [zbot-native, zbot-ui, zbot-plugin]
     paths:
+      - packages/shared/src/app-control/zbot-dispatch-openzwork.ts
       - apps/zcode-cli/packages/zbot-plugin/.zcode-plugin/**
       - apps/zcode-cli/packages/zbot-plugin/package.json
       - apps/zcode-cli/packages/zbot-plugin/scripts/**
@@ -504,6 +505,21 @@ entries:
       - apps/zcode-cli/docs/design/v2/zbot-openzwork.md
       - docs/testing/zbot-e2e-openzwork.md
     hooks:
+      - apps/zcode-cli/packages/bootstrap/src/session-control/contract.ts
+      - apps/zcode-cli/packages/bootstrap/src/session-control/index.ts
+      - apps/zcode-cli/packages/core/src/tool/executor/call-runner.ts
+      - apps/zcode-cli/packages/core/src/tool/executor/permission-flow.ts
+      - apps/zcode-cli/packages/core/src/tool/session-control/contract.ts
+      - apps/zcode-cli/packages/core/src/tool/session-control/index.ts
+      - apps/zcode-cli/packages/core/src/tool/types.ts
+      - packages/services/src/app-control/contract.ts
+      - packages/services/src/app-control/index.ts
+      - packages/services/src/app-control/reverseRpc.ts
+      - packages/services/src/collection.ts
+      - packages/services/src/credential/credential.ts
+      - packages/services/src/credential/credentialService.ts
+      - packages/session-control/src/contract/common.ts
+      - packages/shared/src/app-control/contract.ts
       - apps/zcode-cli/packages/adapters/src/plugins/index.ts
       - apps/zcode-cli/packages/bootstrap/src/app/official-plugin-definitions.ts
       - apps/zcode-cli/packages/bootstrap/src/zcode-protocol/server-operations.ts
@@ -519,10 +535,17 @@ entries:
       - apps/zcode-cli/packages/core/src/runtime/methods/model.ts
       - apps/zcode-cli/packages/core/src/runtime/methods/turn-loop-state.ts
       - apps/zcode-cli/packages/core/src/runtime/methods/turn-model-step.ts
+      - apps/zcode-cli/packages/core/src/runtime/methods/turn-stop.ts
       - apps/zcode-cli/packages/core/src/runtime/methods/turn-tool-visibility.ts
       - apps/zcode-cli/packages/core/src/runtime/methods/turn.ts
       - apps/zcode-cli/packages/core/src/runtime/types.ts
       - packages/client/src/remoteServiceAccess.ts
+      - packages/desktop/src/host/index.ts
+      - packages/desktop/src/main/desktopHostProcess.ts
+      - packages/desktop/src/main/desktopCronScheduler.ts
+      - packages/desktop/src/scheduler/index.ts
+      - packages/desktop/src/scheduler/schedulerProtocol.ts
+      - packages/desktop/src/scheduler/schedulerProtocol.d.ts
       - packages/desktop/scripts/prepare-agent-node-bundle.mjs
       - packages/desktop/src/host/windowHostAttachmentRpcPolicy.ts
       - packages/desktop/test/e2e/helpers/web-remote-control-auth-gate-fixture.ts
@@ -530,10 +553,14 @@ entries:
       - packages/server/src/remote/zcodeAgentOfficialPluginAssets.ts
       - packages/services/src/accessor.ts
       - packages/services/src/app-control/execution.ts
+      - packages/services/src/session/automationRepo.ts
+      - packages/services/src/session/automationService.ts
       - packages/services/src/index.ts
       - packages/services/src/node.ts
       - packages/services/src/zcode-agent/zcodeAgentService.ts
       - packages/session-control/src/contract/app.ts
+      - packages/shared/src/validation.ts
+      - packages/ui/src/settings/AutomationEditView.tsx
       - packages/shared/src/zcode-protocol/index.ts
       - packages/shared/src/zcode-protocol-v4/input-intent.ts
       - packages/ui/src/i18n/locales/en-US.ts
@@ -546,7 +573,12 @@ entries:
       - packages/ui/src/v4/composer/useDraftConfigControl.ts
       - scripts/build-desktop-agent-cli.mjs
     tests:
+      - packages/services/test/zbotCompanions-openzwork.test.ts
+      - packages/services/test/zbotGrants-openzwork.test.ts
+      - apps/zcode-cli/packages/core/tests/zbot-dispatch-permission-openzwork.test.ts
       - packages/services/test/zbotNative-openzwork.test.ts
+      - packages/services/test/zbotReports-openzwork.test.ts
+      - packages/services/test/zbotSchedules-openzwork.test.ts
       - packages/ui/test/zbotNavEntry-openzwork.test.ts
       - packages/ui/test/zbotModelForm-openzwork.test.ts
       - packages/ui/test/sessionModelFollow-openzwork.test.ts

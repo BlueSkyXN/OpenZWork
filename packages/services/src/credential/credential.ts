@@ -24,6 +24,9 @@ export const ICredentialService = createServiceDescriptor<ICredentialService>(
   ServiceChannels.Credential,
 );
 
+// OpenZWork(OZ-F015)：此键域只供 Host 的条件写入与批量读取方法使用。
+export const ZBOT_SIGNING_KEY_PREFIX = "openzwork:host-private:zbot-dispatch:";
+
 export function scopeCredentialServiceForRpc(
   service: ICredentialService,
   localDesktopRecovery: boolean,

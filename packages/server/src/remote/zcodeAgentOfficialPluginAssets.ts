@@ -71,6 +71,7 @@ export const REMOTE_AGENT_OFFICIAL_PLUGIN_REQUIRED_RELATIVE_PATHS = [
   // dist/mcp/server.js，而不是把宿主产物挂回 browser-use 名下。
   "zbot-plugin/dist/workspace-hook.js",
   "zbot-plugin/templates/AGENTS.md",
+  "zbot-plugin/templates/COMPANION.md",
   "zbot-plugin/hooks/hooks.json",
   "visualize-plugin/skills/visualize/SKILL.md",
   "visualize-plugin/skills/visualize/references/api.md",

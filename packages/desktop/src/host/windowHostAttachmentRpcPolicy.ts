@@ -11,6 +11,7 @@ import {
   IMcpSyncService,
   IGenUiService,
   IZbotService,
+  IZbotCompanionService, // OpenZWork(OZ-F015)
   createWindowProjectChangesService,
   type ServiceExposurePolicy,
   type ZCodeAgentV4ClientMode,
@@ -60,6 +61,7 @@ const WEB_REMOTE_REPLAYABLE_ALLOWED_CHANNELS = new Set<string>([
   ServiceChannels.Bots,
   ServiceChannels.PromptAttachmentTransfer,
   IZbotService.channelName, // OpenZWork(OZ-F015)：Zbot 与桌面共用同一服务
+  IZbotCompanionService.channelName, // OpenZWork(OZ-F015)：配对网页管理同一份小 bot 名册。
 ]);
 
 const WEB_REMOTE_REPLAYABLE_EXPOSURE_POLICY: ServiceExposurePolicy = {
@@ -155,7 +157,7 @@ export function exposeWindowHostAttachmentServices(params: {
       ...resolveWindowHostServiceExposurePolicy(params.clientMode),
       // 只有本机桌面 MessagePort 具备恢复权限；远端、手机和未知 scope 均默认拒绝。
       ...(params.clientMode === "desktop-continuous" && params.attachmentScope?.kind === "local"
-        ? { credentialStoreRecovery: "local-desktop" as const }
+        ? { credentialStoreRecovery: "local-desktop" as const, zbotGrantManagement: "local-desktop" as const } // OpenZWork(OZ-F015)
         : {}),
     },
   );

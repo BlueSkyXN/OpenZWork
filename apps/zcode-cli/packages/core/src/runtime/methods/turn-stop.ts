@@ -204,7 +204,8 @@ export async function finishModelStepWithoutToolCalls(
     );
     return "break";
   }
-  if (await drainInlineGuideForNextRequest(this, state)) {
+  // OpenZWork(OZ-F015)：汇报轮禁用工具，本人中途的输入交给下方队列，在下一轮使用本人的权限。
+  if (!state.textOnly && (await drainInlineGuideForNextRequest(this, state))) {
     // 正常 text-only 是可续跑边界：assistant 已持久化，guide 以 user role 进入历史，
     // 保持同一 active turn 继续下一次 provider request，不改投 future queue。
     state.normalInputPreparationPending = "text_guide";

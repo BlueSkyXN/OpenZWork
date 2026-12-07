@@ -289,6 +289,48 @@ describe("Zbot 助理模型 E2E", () => {
     }
     await setPluginPresentation({ width: 1280, height: 800, theme: "zai-light", locale: "en-US" });
 
+    await openZbotModels();
+    await $(css("zbot-tab-grants")).click();
+    await $(css("zbot-grant-target")).waitForDisplayed();
+    await $(css("zbot-grant-target")).selectByIndex(1);
+    await $(css("zbot-grant-add")).click();
+    await $(css("zbot-grant-revoke")).waitForDisplayed();
+    await $(css("zbot-grant-revoke")).click();
+    await $(css("zbot-grant-confirm")).click();
+    await browser.waitUntil(async () => !(await $(css("zbot-grant-revoke")).isExisting()));
+    await $(css("zbot-tab-companions")).click();
+    await $(css("zbot-companion-name")).setValue("Notes assistant");
+    await $(css("zbot-companion-role")).setValue("Summarize documents.");
+    const directory = $(css("zbot-companion-root"));
+    await directory.waitForDisplayed();
+    const selectedDirectory = await directory.getValue();
+    await directory.click();
+    await $(css("zbot-companion-create")).click();
+    await $(css("zbot-companion-open")).waitForDisplayed({ timeout: 30_000 });
+    await $(css("zbot-companion-open")).click();
+    const workerMarker = `E2E_ZBOT_COMPANION_${Date.now()}`;
+    const workerPrompt = `${workerMarker}: Reply with exactly "${E2E_REPLY_TOKEN}" and no other text.`;
+    await sendV4Prompt(workerPrompt);
+    const worker = await waitForUpstreamNetworkCapture(workerMarker);
+    assertUpstreamRequestCapture(worker, { expectedText: workerPrompt, model: UPSTREAM_MODEL });
+    expect(JSON.stringify(worker.requestJson)).toContain("Summarize documents.");
+    await waitForV4AssistantMessageContaining(E2E_REPLY_TOKEN);
+    await openZbotModels();
+    await $(css("zbot-tab-reports")).click();
+    const dailyLimit = $(css("zbot-automatic-limit"));
+    await dailyLimit.waitForDisplayed();
+    expect(await dailyLimit.getValue()).toBe("50");
+    await dailyLimit.setValue("37");
+    const minimumInterval = $(css("zbot-minimum-interval"));
+    expect(await minimumInterval.getValue()).toBe("15");
+    await minimumInterval.setValue("23");
+    await $(css("zbot-reports-enabled")).click();
+    await $(css("zbot-automatic-save")).click();
+    await browser.waitUntil(async () => !(await $(css("zbot-automatic-save")).isEnabled()), {
+      timeout: 10_000,
+    });
+    await closeZbotDialog();
+
     // ZB-08：网页远控经已配对桌面的 attachment 使用同一个 Zbot 服务。
     const endpoint = process.env.ZCODE_WEB_REMOTE_CONTROL_URL;
     if (!endpoint) throw new Error("本用例需要手机 Web 远控夹具");
@@ -337,5 +379,20 @@ describe("Zbot 助理模型 E2E", () => {
       return dialog ? dialog.scrollWidth - dialog.clientWidth : -1;
     });
     expect(fits).toBeLessThanOrEqual(1);
+    await page.getByTestId("zbot-tab-reports").click();
+    expect(await page.getByTestId("zbot-tab-grants").count()).toBe(0);
+    await page.getByTestId("zbot-automatic-limit").waitFor();
+    expect(await page.getByTestId("zbot-automatic-limit").inputValue()).toBe("37");
+    expect(await page.getByTestId("zbot-minimum-interval").inputValue()).toBe("23");
+    expect(await page.getByTestId("zbot-reports-enabled").isChecked()).toBe(true);
+    await page.getByTestId("zbot-tab-companions").click();
+    await page.getByText("Notes assistant", { exact: true }).first().waitFor();
+    await page
+      .getByTestId("zbot-companion-list")
+      .getByText(selectedDirectory, { exact: true })
+      .first()
+      .waitFor();
+    await page.getByTestId("zbot-companion-open").click();
+    await page.getByTestId("zbot-dialog").waitFor({ state: "hidden" });
   });
 });

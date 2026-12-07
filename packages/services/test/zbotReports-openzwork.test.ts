@@ -1,0 +1,140 @@
+// OZ-F015：两个独立 Host 连接共享发布版 Zbot 台账，按批次恢复与计费。
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { ZbotStore } from "../src/zbot-openzwork/index.js";
+import type { ClaimedReport } from "../src/zbot-openzwork/automatic-store.js";
+
+let root: string;
+let first: ZbotStore;
+let second: ZbotStore;
+const start = new Date(2026, 0, 6, 23, 59, 0).getTime();
+const minute = 60_000;
+const core = { sourceServerId: "local", workspacePath: "/assistant", sessionId: "core" };
+async function open() {
+  return ZbotStore.open(join(root, "zbot.sqlite"), join(root, "backups"));
+}
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "zbot-reports-"));
+  first = await open();
+  second = await open();
+  first.saveCore({ workspacePath: core.workspacePath, projectId: "p", now: start });
+  first.adoptSession("core", core, start);
+});
+afterEach(async () => {
+  second.close();
+  first.close();
+  await rm(root, { recursive: true, force: true });
+});
+
+function delegate(commandId: string): string {
+  return first.insertDelegation({
+    assistantId: "core",
+    target: { ...core, workspacePath: "/project", sessionId: "task" },
+    commandId,
+    kind: "send",
+    title: commandId,
+    createdAt: start,
+  }).id;
+}
+function claim(store: ZbotStore, time: number): ClaimedReport {
+  const claimed = store.automatic.claim(time);
+  if (!claimed || claimed === "skipped") throw new Error("expected a claimed report");
+  expect(store.automatic.beginSubmission(claimed, time)).toBe(true);
+  return claimed;
+}
+
+it("默认关闭；打开后 60 秒内的进展持久合批，重复快照不产生新事件，紧急事项立即投递", () => {
+  const a = delegate("alpha");
+  first.updateDelegation(a, { status: "running" }, start);
+  expect(first.automatic.nextDue()).toBeUndefined();
+  first.automatic.configure({ reportsEnabled: true }, start);
+  const b = delegate("beta");
+  second.updateDelegation(b, { status: "running" }, start);
+  first.updateDelegation(b, { status: "running" }, start + 1);
+  expect(first.automatic.nextDue()).toBe(start + minute);
+  expect(first.automatic.claim(start + 100)).toBeUndefined();
+  first.updateDelegation(
+    a,
+    { status: "needs_attention", attention: { kind: "approval" } },
+    start + 900,
+  );
+  const batch = claim(second, start + 900);
+  expect(batch.events.map((e) => e.title)).toEqual(["beta", "alpha"]);
+  expect(first.automatic.claim(start + 901)).toBeUndefined();
+  first.automatic.finish(batch, "accepted", start + 1000);
+  expect(second.automatic.usage(start)).toMatchObject({ used: 1, dailyLimit: 50, skipped: [] });
+});
+
+it("失去回执、跨日和 Host 重启后复用相同的正文与请求，不重复扣费，迟到的认领不能结案", async () => {
+  first.automatic.configure({ reportsEnabled: true, dailyLimit: 1 }, start);
+  first.updateDelegation(delegate("first"), { status: "needs_attention" }, start);
+  const previous = claim(first, start);
+  first.close();
+  first = await open();
+  expect(first.automatic.claim(start + 1)).toBeUndefined();
+  const retry = claim(second, start + 2 * minute);
+  expect(retry.id).toBe(previous.id);
+  expect(retry.requestId).toBe(previous.requestId);
+  expect(retry.events).toEqual(previous.events);
+  expect(second.automatic.usage(start + 2 * minute).used).toBe(0);
+  first.automatic.finish(previous, "accepted", start + 2 * minute);
+  expect(first.automatic.nextDue()).toBeDefined();
+  second.automatic.finish(retry, "unknown", start + 2 * minute, "original-command");
+  const again = claim(first, start + 3 * minute);
+  expect(again.commandId).toBe("original-command");
+  expect(again.requestId).toBe(previous.requestId);
+  first.automatic.finish(again, "accepted", start + 3 * minute);
+  expect(second.automatic.nextDue()).toBeUndefined();
+});
+
+it("明确拒绝退回预占，已拒绝的传输请求可换号重试；达到限额只更新面板", () => {
+  const time = start - 10 * minute;
+  first.automatic.configure({ reportsEnabled: true, dailyLimit: 1 }, time);
+  first.updateDelegation(delegate("one"), { status: "needs_attention" }, time);
+  const initial = claim(first, time);
+  second.automatic.finish(initial, "rejected", time);
+  expect(first.automatic.usage(time).used).toBe(0);
+  const retry = claim(second, time + minute);
+  expect(retry.requestId).not.toBe(initial.requestId);
+  expect(retry.id).toBe(initial.id);
+  second.automatic.finish(retry, "accepted", time + minute);
+  first.updateDelegation(delegate("two"), { status: "needs_attention" }, time + minute);
+  const overflow = first.automatic.claim(time + minute);
+  if (!overflow || overflow === "skipped") throw new Error("expected second batch");
+  expect(first.automatic.beginSubmission(overflow, time + minute)).toBe(false);
+  expect(second.automatic.usage(time)).toMatchObject({ used: 1, skipped: [{ label: "two" }] });
+  expect(first.automatic.usage(start + minute)).toMatchObject({ used: 0, skipped: [] });
+  expect(first.automatic.nextDue()).toBeUndefined();
+});
+
+it("关闭汇报或更换已删除的助理会话，不把旧事件发给新会话", () => {
+  first.automatic.configure({ reportsEnabled: true }, start);
+  first.updateDelegation(delegate("cancel"), { status: "completed", settledAt: start }, start);
+  second.automatic.configure({ reportsEnabled: false }, start);
+  first.automatic.configure({ reportsEnabled: true }, start);
+  expect(first.automatic.nextDue()).toBeUndefined();
+  first.updateDelegation(delegate("stale"), { status: "needs_attention" }, start);
+  second.releaseSession("core", core.sessionId, start);
+  second.adoptSession("core", { ...core, sessionId: "replacement" }, start);
+  expect(first.automatic.claim(start)).toBe("skipped");
+  expect(second.automatic.usage(start).used).toBe(0);
+});
+
+it("两个窗口各认领一批时只有最后一个名额，关闭后迟到的拒绝仍退款且不复活批次", () => {
+  first.automatic.configure({ reportsEnabled: true, dailyLimit: 1 }, start);
+  first.updateDelegation(delegate("a"), { status: "needs_attention" }, start);
+  second.updateDelegation(delegate("b"), { status: "needs_attention" }, start);
+  const a = first.automatic.claim(start);
+  const b = second.automatic.claim(start);
+  if (!a || a === "skipped" || !b || b === "skipped") throw new Error("expected two claims");
+  expect(first.automatic.beginSubmission(a, start)).toBe(true);
+  expect(second.automatic.beginSubmission(b, start)).toBe(false);
+  second.automatic.configure({ reportsEnabled: false }, start);
+  second.automatic.configure({ reportsEnabled: true }, start);
+  expect(first.automatic.beginSubmission(a, start)).toBe(false);
+  first.automatic.finish(a, "rejected", start);
+  expect(first.automatic.usage(start)).toMatchObject({ used: 0, skipped: [{ label: "b" }] });
+  expect(first.automatic.nextDue()).toBeUndefined();
+});

@@ -81,6 +81,34 @@
           "text": "upstream-e2e-ok"
         }
       }
+    },
+    {
+      "id": "zbot-companion-direct",
+      "description": "ZB-25 直接在专项助理会话发送消息，验证模型与岗位资料。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "断言检查实际请求中的继承模型和岗位说明，固定文本响应完成该轮。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ZBOT_COMPANION"],
+        "bodyIncludes": ["E2E_ZBOT_COMPANION", "upstream-e2e-ok"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "statusMessage": "OK",
+        "text": {
+          "id": "upstream-e2e-zbot-companion-direct",
+          "inputTokens": 128,
+          "outputTokens": 12,
+          "text": "upstream-e2e-ok"
+        }
+      }
     }
   ]
 }

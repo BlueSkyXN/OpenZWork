@@ -17,7 +17,7 @@ export interface CronRunResultPayload {
   taskId?: string;
   sessionId?: string;
   error?: string;
-  failureKind?: "transient" | "permanent";
+  failureKind?: "transient" | "permanent" | "skipped"; // OpenZWork(OZ-F015)
 }
 
 interface CronSchedulerDeps {

@@ -9,7 +9,13 @@ import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { logger } from "@/logger.js";
 
 /** 核心助理资料：保存时核对读取时的修订号，别处已保存时载入最新内容。 */
-export function ZbotProfileForm({ service }: { service: IZbotService }) {
+export function ZbotProfileForm({
+  service,
+  assistantId = "core",
+}: {
+  service: IZbotService;
+  assistantId?: string;
+}) {
   const { intl } = useZCodeIntl();
   const [profile, setProfile] = useState<ZbotProfile | null>(null);
   const [draft, setDraft] = useState({ name: "", role: "", memory: "" });
@@ -18,7 +24,7 @@ export function ZbotProfileForm({ service }: { service: IZbotService }) {
   useEffect(() => {
     let active = true;
     service
-      .getProfile("core")
+      .getProfile(assistantId)
       .then((loaded) => {
         if (!active) return;
         setProfile(loaded);
@@ -28,14 +34,14 @@ export function ZbotProfileForm({ service }: { service: IZbotService }) {
     return () => {
       active = false;
     };
-  }, [service]);
+  }, [service, assistantId]);
 
   if (!profile) return null;
   const save = async () => {
     setSaving(true);
     try {
       const result = await service.saveProfile({
-        assistantId: "core",
+        assistantId,
         ...draft,
         revision: profile.revision,
       });
@@ -86,7 +92,17 @@ export function ZbotProfileForm({ service }: { service: IZbotService }) {
         <Textarea id="zbot-profile-memory" rows={3} {...field("memory")} />
       </div>
       <div className="flex justify-end">
-        <Button type="submit" disabled={saving}>
+        <Button
+          type="submit"
+          disabled={
+            saving ||
+            (assistantId !== "core" &&
+              (!draft.name.trim() ||
+                draft.name.length > 120 ||
+                !draft.role.trim() ||
+                draft.role.length > 12000))
+          }
+        >
           {intl.formatMessage({ id: "zbot.profile.save" })}
         </Button>
       </div>

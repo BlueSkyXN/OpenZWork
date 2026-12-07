@@ -1,5 +1,6 @@
-import { constants, copyFile, mkdir, rename, writeFile } from "node:fs/promises";
-import { join, normalize } from "node:path";
+import { constants, copyFile, lstat, mkdir, rename, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { basename, join, normalize } from "node:path";
 import type { IProjectService, VirtualProject } from "#src/project/contract.js";
 import type { ZbotProjectPort, ZbotWorkspacePort } from "#src/zbot-openzwork/service.js";
 
@@ -8,9 +9,21 @@ const isMissing = (error: unknown) =>
 
 /** 写入后改名，Hook 读到的总是完整文件。 */
 async function writeAtomic(path: string, content: string) {
-  const temp = `${path}.${process.pid}.tmp`;
+  const temp = `${path}.${randomUUID()}.tmp`;
   await writeFile(temp, content, "utf8");
   await rename(temp, path);
+}
+
+async function metadataDirectory(workspace: string) {
+  await mkdir(workspace, { recursive: true });
+  const companion = /^companion-[0-9a-f]{32}$/.test(basename(workspace));
+  if (companion && !(await lstat(workspace)).isDirectory())
+    throw new Error("zbot.companion.directoryChanged");
+  const dir = join(workspace, ".zbot");
+  await mkdir(dir, { recursive: true });
+  if (companion && !(await lstat(dir)).isDirectory())
+    throw new Error("zbot.companion.directoryChanged");
+  return dir;
 }
 
 /** 资料按非空字段写成 Markdown；全部为空时写空文件，Hook 不注入。 */
@@ -27,21 +40,20 @@ export function profileMarkdown(profile: { name: string; role: string; memory: s
 export function createZbotWorkspace(): ZbotWorkspacePort {
   return {
     async writeProfile(workspacePath, profile) {
-      const dir = join(normalize(workspacePath), ".zbot");
-      await mkdir(dir, { recursive: true });
+      const dir = await metadataDirectory(normalize(workspacePath));
       await writeAtomic(join(dir, "profile.md"), profileMarkdown(profile));
     },
-    async prepare(path, templateRoot, assistantId) {
+    async prepare(path, templateRoot, assistantId, sessionId) {
       const workspace = normalize(path);
-      await mkdir(join(workspace, ".zbot"), { recursive: true });
+      await metadataDirectory(workspace);
       await writeAtomic(
         join(workspace, ".zbot", "assistant.json"),
-        `${JSON.stringify({ assistantId })}\n`,
+        `${JSON.stringify({ assistantId, ...(sessionId ? { sessionId } : {}) })}\n`,
       );
       if (templateRoot) {
         try {
           await copyFile(
-            join(templateRoot, "templates", "AGENTS.md"),
+            join(templateRoot, "templates", assistantId === "core" ? "AGENTS.md" : "COMPANION.md"),
             join(workspace, "AGENTS.md"),
             constants.COPYFILE_EXCL,
           );
@@ -55,7 +67,7 @@ export function createZbotWorkspace(): ZbotWorkspacePort {
   };
 }
 
-function findProject(projects: readonly VirtualProject[], workspace: string) {
+function findProject(projects: readonly VirtualProject[], workspace: string, dedicated = false) {
   const candidates = projects.filter(
     (project) =>
       !project.deleted && project.roots.some((root) => normalize(root.rootPath) === workspace),
@@ -63,7 +75,7 @@ function findProject(projects: readonly VirtualProject[], workspace: string) {
   return (
     candidates.find((project) =>
       project.roots.some((root) => root.isPrimary && normalize(root.rootPath) === workspace),
-    ) ?? candidates[0]
+    ) ?? (dedicated ? undefined : candidates[0])
   );
 }
 
@@ -73,12 +85,12 @@ export function createZbotProjects(
 ): ZbotProjectPort {
   const inFlight = new Map<string, Promise<string>>();
   return {
-    ensure(workspacePath, name) {
+    ensure(workspacePath, name, dedicated) {
       const workspace = normalize(workspacePath);
       const current = inFlight.get(workspace);
       if (current) return current;
       const next = (async () => {
-        const existing = findProject(await projects.readProjects(), workspace);
+        const existing = findProject(await projects.readProjects(), workspace, dedicated);
         if (existing) return existing.id;
         const created = await projects.saveProject({
           name,
