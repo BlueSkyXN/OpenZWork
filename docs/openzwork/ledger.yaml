@@ -487,7 +487,7 @@ entries:
     kind: feature
     status: active
     title: Zbot 个人工作助理
-    summary: Host 管理助理、委托、模型设置、自动汇报和每日额度。桌面与网页远控共用面板，随包插件提供开关、岗位模板和资料 Hook。
+    summary: Host 管理助理、委托、模型设置、定时放行和自动汇报。两类自动运行共用每日额度。桌面与网页远控共用面板，随包插件提供开关、岗位模板和资料 Hook。
     spec: docs/specs/zbot-openzwork.md
     modules: [zbot-native, zbot-ui, zbot-plugin]
     paths:
@@ -524,6 +524,12 @@ entries:
       - apps/zcode-cli/packages/core/src/runtime/methods/turn.ts
       - apps/zcode-cli/packages/core/src/runtime/types.ts
       - packages/client/src/remoteServiceAccess.ts
+      - packages/desktop/src/host/index.ts
+      - packages/desktop/src/main/desktopHostProcess.ts
+      - packages/desktop/src/main/desktopCronScheduler.ts
+      - packages/desktop/src/scheduler/index.ts
+      - packages/desktop/src/scheduler/schedulerProtocol.ts
+      - packages/desktop/src/scheduler/schedulerProtocol.d.ts
       - packages/desktop/scripts/prepare-agent-node-bundle.mjs
       - packages/desktop/src/host/windowHostAttachmentRpcPolicy.ts
       - packages/desktop/test/e2e/helpers/web-remote-control-auth-gate-fixture.ts
@@ -531,10 +537,14 @@ entries:
       - packages/server/src/remote/zcodeAgentOfficialPluginAssets.ts
       - packages/services/src/accessor.ts
       - packages/services/src/app-control/execution.ts
+      - packages/services/src/session/automationRepo.ts
+      - packages/services/src/session/automationService.ts
       - packages/services/src/index.ts
       - packages/services/src/node.ts
       - packages/services/src/zcode-agent/zcodeAgentService.ts
       - packages/session-control/src/contract/app.ts
+      - packages/shared/src/validation.ts
+      - packages/ui/src/settings/AutomationEditView.tsx
       - packages/shared/src/zcode-protocol/index.ts
       - packages/shared/src/zcode-protocol-v4/input-intent.ts
       - packages/ui/src/i18n/locales/en-US.ts
@@ -549,6 +559,7 @@ entries:
     tests:
       - packages/services/test/zbotNative-openzwork.test.ts
       - packages/services/test/zbotReports-openzwork.test.ts
+      - packages/services/test/zbotSchedules-openzwork.test.ts
       - packages/ui/test/zbotNavEntry-openzwork.test.ts
       - packages/ui/test/zbotModelForm-openzwork.test.ts
       - packages/ui/test/sessionModelFollow-openzwork.test.ts

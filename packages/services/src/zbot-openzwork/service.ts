@@ -68,6 +68,7 @@ export interface ZbotProjectPort {
 
 export interface ZbotServiceDeps {
   store: () => Promise<ZbotStore>;
+  scheduleUsageChanged?: Event<void>;
   /** fresh 时跳过短期缓存，用于本人打开面板等需要当前启用状态的读取。 */
   plugin: (options?: { fresh?: boolean }) => Promise<ZbotPluginState>;
   appControl: () => AppControlServiceHandle | undefined;
@@ -169,6 +170,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
   const now = deps.now ?? Date.now;
   const pollMs = deps.pollMs ?? POLL_MS;
   const changed = new Emitter<void>();
+  const scheduleChanges = deps.scheduleUsageChanged?.(() => changed.fire());
   let disposed = false;
   let generation = 0;
   let pump: Promise<void> | undefined;
@@ -713,6 +715,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       generation++;
       reports.dispose();
       modelSubscription.dispose();
+      scheduleChanges?.dispose();
       pumpController?.abort();
       changed.dispose();
     },

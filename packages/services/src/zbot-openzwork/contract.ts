@@ -152,12 +152,13 @@ export interface ZbotModelSettingsSaveInput {
 export interface ZbotAutomaticSettings {
   reportsEnabled: boolean;
   dailyLimit: number;
+  minimumIntervalMinutes: number;
 }
 
 export interface ZbotAutomaticUsage extends ZbotAutomaticSettings {
   day: string;
   used: number;
-  skipped: Array<{ at: number; label: string }>;
+  skipped: Array<{ at: number; label: string; reason: "limit" | "interval" | "disabled" }>;
 }
 
 export interface IZbotService {

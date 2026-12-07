@@ -200,6 +200,16 @@ export class ZbotStore {
             touchedTables: ["zbot_automatic_settings", "zbot_automatic_turns", "zbot_reports"],
             sql: AUTOMATIC_SQL,
           },
+          {
+            id: "0003_zbot_schedules",
+            appVersion: "4.0.0-openzwork",
+            touchedTables: ["zbot_automatic_settings", "zbot_automatic_turns"],
+            sql: `ALTER TABLE zbot_automatic_settings ADD COLUMN minimum_interval INTEGER NOT NULL DEFAULT 15;
+              ALTER TABLE zbot_automatic_turns ADD COLUMN schedule_id TEXT;
+              ALTER TABLE zbot_automatic_turns ADD COLUMN scheduled_at INTEGER;
+              ALTER TABLE zbot_automatic_turns ADD COLUMN schedule_sends INTEGER NOT NULL DEFAULT 0;
+              CREATE INDEX zbot_schedule_slots ON zbot_automatic_turns(schedule_id,scheduled_at) WHERE skipped=0 AND schedule_id IS NOT NULL;`,
+          },
         ],
         { database: "zbot", backupDirectories: [backupDirectory] },
       );

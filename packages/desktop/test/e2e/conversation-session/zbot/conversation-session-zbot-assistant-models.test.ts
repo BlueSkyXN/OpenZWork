@@ -295,6 +295,9 @@ describe("Zbot 助理模型 E2E", () => {
     await dailyLimit.waitForDisplayed();
     expect(await dailyLimit.getValue()).toBe("50");
     await dailyLimit.setValue("37");
+    const minimumInterval = $(css("zbot-minimum-interval"));
+    expect(await minimumInterval.getValue()).toBe("15");
+    await minimumInterval.setValue("23");
     await $(css("zbot-reports-enabled")).click();
     await $(css("zbot-automatic-save")).click();
     await browser.waitUntil(async () => !(await $(css("zbot-automatic-save")).isEnabled()), {
@@ -353,6 +356,7 @@ describe("Zbot 助理模型 E2E", () => {
     await page.getByTestId("zbot-tab-reports").click();
     await page.getByTestId("zbot-automatic-limit").waitFor();
     expect(await page.getByTestId("zbot-automatic-limit").inputValue()).toBe("37");
+    expect(await page.getByTestId("zbot-minimum-interval").inputValue()).toBe("23");
     expect(await page.getByTestId("zbot-reports-enabled").isChecked()).toBe(true);
   });
 });

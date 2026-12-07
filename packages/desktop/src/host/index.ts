@@ -87,6 +87,7 @@ import {
   disposeServiceResources,
   disposeServiceResourcesAndWait,
   AutomationRepo,
+  ZbotScheduleSkipped, type ZbotSchedulePort, // OpenZWork(OZ-F015)
   createServiceLogger,
   createHostApiNetworkTransport,
   createSettingServiceWithMigrations,
@@ -464,6 +465,7 @@ const logger = {
 const preinstalledToolsDownloadTarget = Promise.withResolvers<boolean>();
 
 const cronAutomationRepo = new AutomationRepo();
+let localZbotSchedules: ZbotSchedulePort | undefined; // OpenZWork(OZ-F015)：本机 Host 内部端口，不经网页 RPC。
 const cronRunSubscriptions = new Map<string, { dispose(): void }>();
 
 interface CronRunDispatchRequest {
@@ -639,6 +641,16 @@ async function dispatchCronRun(request: CronRunDispatchRequest): Promise<{
   sessionId: string;
 }> {
   const targetServices = resolveAutomationTargetServices(request);
+  const zbotSchedule = targetServices === activeServices && request.targetTaskId ? await localZbotSchedules?.prepare(request) : undefined; // OpenZWork(OZ-F015)
+  const workspaceKey = resolveWorkspaceKey(request);
+  const trigger = request.runId.includes(":manual:") ? "manual" as const : "schedule" as const;
+  const scheduledAt = parseCronRunScheduledAt(request.runId, request.automationId);
+  const plan = zbotSchedule ? await cronAutomationRepo.get(request.automationId, workspaceKey) : null;
+  const scheduleRun = { runId: request.runId, automationId: request.automationId, title: plan?.title ?? request.automationId, scheduledAt, trigger };
+  if (zbotSchedule) {
+    if (!plan || plan.targetTaskId !== request.targetTaskId) throw new ZbotScheduleSkipped("unbound");
+    await zbotSchedule.checkEnabled(scheduleRun); // OpenZWork(OZ-F015)：停用后不恢复助理、不切换模型。
+  }
   const zcodeTaskService = targetServices.getOptional(IZCodeTaskService);
   if (!zcodeTaskService) {
     throw new Error("ZCode task service is not initialized.");
@@ -667,9 +679,6 @@ async function dispatchCronRun(request: CronRunDispatchRequest): Promise<{
     resolvedSubmissionModelSelection,
   );
   let trackedKey: string | null = null;
-  const workspaceKey = resolveWorkspaceKey(request);
-  const trigger = request.runId.includes(":manual:") ? "manual" : "schedule";
-  const scheduledAt = parseCronRunScheduledAt(request.runId, request.automationId);
   try {
     const task = request.targetTaskId
       ? { taskId: request.targetTaskId }
@@ -741,18 +750,22 @@ async function dispatchCronRun(request: CronRunDispatchRequest): Promise<{
       scheduledAt,
       trigger,
     });
-    await zcodeTaskService.sendPrompt({
+    const send = () => zcodeTaskService.sendPrompt({
       taskId: task.taskId,
       traceId: promptTraceId,
       content: request.prompt,
       clientMode: "desktop-continuous",
       automationId: request.automationId,
     });
+    if (zbotSchedule) {
+      await zbotSchedule.submit(scheduleRun, send);
+    } else await send(); // OpenZWork(OZ-F015)：准备会话和模型后才检查额度，远程目标沿用原派发。
     // prompt 创建的定时任务带 targetTaskId，追加原会话不能计成 session_create。
     // OpenZWork(OZ-D001)：session_create 遥测上报不引入。
     return { taskId: task.taskId, sessionId: task.taskId };
   } catch (error) {
     if (trackedKey) disposeCronRunSubscription(trackedKey);
+    if (error instanceof ZbotScheduleSkipped) throw error; // 跳过由认领方推进排期，不写失败终态。
     markCronRunOutcome({
       runId: request.runId,
       automationId: request.automationId,
@@ -789,6 +802,10 @@ async function dispatchManualAutomationRun(params: {
       additionalDirectories: params.automation.additionalDirectories,
     });
   } catch (error) {
+    if (error instanceof ZbotScheduleSkipped) {
+      await cronAutomationRepo.skipClaimedZbotRun(params.run.runId, error.message); // OpenZWork(OZ-F015)
+      throw error;
+    }
     logger.warn(
       `direct manual automation dispatch failed automation=${params.automation.automationId} runId=${params.run.runId}:`,
       error,
@@ -2936,7 +2953,7 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
           runId: msg.runId,
           ok: false,
           error: error instanceof Error ? error.message : String(error),
-          failureKind: "transient",
+          failureKind: error instanceof ZbotScheduleSkipped ? "skipped" : "transient", // OpenZWork(OZ-F015)
         });
       }
     })();
@@ -3788,6 +3805,7 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
                 });
               },
               onAutomationManualRunRequested: dispatchManualAutomationRun,
+              onZbotSchedulesCreated: (port) => { localZbotSchedules = port; }, // OpenZWork(OZ-F015)
               onProviderProvisioningSourceChanged: (trigger) => {
                 parentPort?.postMessage({
                   type: HostResponseTypes.ProviderProvisioningSourceChanged,

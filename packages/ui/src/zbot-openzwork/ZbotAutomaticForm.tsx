@@ -12,6 +12,7 @@ export function ZbotAutomaticForm({ service }: { service: IZbotService }) {
   const [usage, setUsage] = useState<ZbotAutomaticUsage | null>(null);
   const [enabledEdit, setEnabledEdit] = useState<boolean>();
   const [limitEdit, setLimitEdit] = useState<string>();
+  const [intervalEdit, setIntervalEdit] = useState<string>();
   const [saving, setSaving] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -48,8 +49,15 @@ export function ZbotAutomaticForm({ service }: { service: IZbotService }) {
   const enabled = enabledEdit ?? usage.reportsEnabled;
   const limitText = limitEdit ?? String(usage.dailyLimit);
   const limit = Number(limitText);
-  const valid = Number.isSafeInteger(limit) && limit > 0;
-  const dirty = enabled !== usage.reportsEnabled || limit !== usage.dailyLimit;
+  const intervalText = intervalEdit ?? String(usage.minimumIntervalMinutes);
+  const interval = Number(intervalText);
+  const limitValid = Number.isSafeInteger(limit) && limit > 0;
+  const intervalValid = Number.isInteger(interval) && interval >= 1 && interval <= 200;
+  const valid = limitValid && intervalValid;
+  const dirty =
+    enabled !== usage.reportsEnabled ||
+    limit !== usage.dailyLimit ||
+    interval !== usage.minimumIntervalMinutes;
   const save = async () => {
     if (!valid || !dirty || saving) return;
     setSaving(true);
@@ -57,10 +65,12 @@ export function ZbotAutomaticForm({ service }: { service: IZbotService }) {
       const next = await service.updateAutomaticSettings({
         ...(enabled !== usage.reportsEnabled ? { reportsEnabled: enabled } : {}),
         ...(limit !== usage.dailyLimit ? { dailyLimit: limit } : {}),
+        ...(interval !== usage.minimumIntervalMinutes ? { minimumIntervalMinutes: interval } : {}),
       });
       setUsage(next);
       setEnabledEdit(undefined);
       setLimitEdit(undefined);
+      setIntervalEdit(undefined);
     } catch (error) {
       logger.warn("[zbot] automatic settings save failed", error);
       toast(intl.formatMessage({ id: "zbot.models.saveFailed" }), { variant: "warning" });
@@ -89,7 +99,21 @@ export function ZbotAutomaticForm({ service }: { service: IZbotService }) {
           value={limitText}
           disabled={saving}
           onChange={(event) => setLimitEdit(event.target.value)}
-          aria-invalid={!valid}
+          aria-invalid={!limitValid}
+        />
+      </label>
+      <label className="grid gap-1">
+        {intl.formatMessage({ id: "zbot.auto.interval" })}
+        <Input
+          data-testid="zbot-minimum-interval"
+          type="number"
+          min={1}
+          max={200}
+          step={1}
+          value={intervalText}
+          disabled={saving}
+          aria-invalid={!intervalValid}
+          onChange={(event) => setIntervalEdit(event.target.value)}
         />
       </label>
       <p>
@@ -103,7 +127,9 @@ export function ZbotAutomaticForm({ service }: { service: IZbotService }) {
           <p>{intl.formatMessage({ id: "zbot.auto.skipped" })}</p>
           <ul>
             {usage.skipped.map((item, index) => (
-              <li key={`${item.at}/${index}`}>{item.label}</li>
+              <li key={`${item.at}/${index}`}>
+                {item.label} · {intl.formatMessage({ id: `zbot.schedule.${item.reason}` })}
+              </li>
             ))}
           </ul>
         </div>

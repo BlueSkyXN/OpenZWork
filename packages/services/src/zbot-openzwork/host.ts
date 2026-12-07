@@ -1,5 +1,6 @@
 import { access, mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import { Emitter } from "@zcode/rpc";
 import type { AppControlService, AppControlServiceHandle } from "#src/app-control/contract.js";
 import { createServiceLogger } from "#src/logger/serviceLogger.js";
 import { getAppConfigDir, getZCodeDataRootDir } from "#src/paths.js";
@@ -15,6 +16,7 @@ import {
   type ZbotServiceInstance,
 } from "#src/zbot-openzwork/service.js";
 import { ZbotStore } from "#src/zbot-openzwork/store.js";
+import { createZbotSchedulePort, type ZbotSchedulePort } from "#src/zbot-openzwork/schedules.js";
 import { createZbotProjects, createZbotWorkspace } from "#src/zbot-openzwork/workspace.js";
 
 const PLUGIN_STATE_TTL_MS = 2_000;
@@ -30,6 +32,7 @@ export interface HostZbotDeps {
 
 export interface HostZbot {
   service: ZbotServiceInstance;
+  schedules: ZbotSchedulePort;
   /** 包装 AppControl，使会话写命令的回执交给 Zbot 服务。 */
   observe(service: AppControlService): AppControlService;
   /** AppControl 建好后交给 Zbot 服务（与扩展网关拿到的是同一个）。 */
@@ -43,6 +46,9 @@ export function createHostZbot(deps: HostZbotDeps): HostZbot {
   const dataRoot = join(getZCodeDataRootDir(), "zbot");
   let handle: AppControlServiceHandle | undefined;
   let store: Promise<ZbotStore> | undefined;
+  const scheduleChanges = new Emitter<void>();
+  const dbPath = join(getAppConfigDir(), "zbot.sqlite");
+  const openStore = () => (store ??= ZbotStore.open(dbPath, join(getZCodeDataRootDir(), "backup")));
   let cached: { at: number; value: Promise<ZbotPluginState> } | undefined;
 
   const readPlugin = async (): Promise<ZbotPluginState> => {
@@ -76,11 +82,8 @@ export function createHostZbot(deps: HostZbotDeps): HostZbot {
   };
 
   const service = createZbotService({
-    store: () =>
-      (store ??= ZbotStore.open(
-        join(getAppConfigDir(), "zbot.sqlite"),
-        join(getZCodeDataRootDir(), "backup"),
-      )),
+    store: openStore,
+    scheduleUsageChanged: scheduleChanges.event,
     plugin: (options) => {
       const at = Date.now();
       if (options?.fresh || !cached || at - cached.at > PLUGIN_STATE_TTL_MS)
@@ -117,6 +120,23 @@ export function createHostZbot(deps: HostZbotDeps): HostZbot {
 
   return {
     service,
+    schedules: createZbotSchedulePort({
+      storeIfPresent: async () => {
+        if (!store) {
+          try {
+            await access(dbPath);
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+            throw error;
+          }
+        }
+        return openStore();
+      },
+      source: () => handle?.sourceServerId,
+      enabled: async () => (await readPlugin()).enabled,
+      changed: () => scheduleChanges.fire(),
+      now: Date.now,
+    }),
     observe: (appControl) =>
       observeZbotCommands(
         appControl,
@@ -140,6 +160,7 @@ export function createHostZbot(deps: HostZbotDeps): HostZbot {
     },
     dispose() {
       service.dispose();
+      scheduleChanges.dispose();
       void store?.then((opened) => opened.close()).catch(() => undefined);
     },
   };

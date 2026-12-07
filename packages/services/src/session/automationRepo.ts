@@ -30,6 +30,7 @@ import {
 } from "@zcode/shared";
 import { getTasksIndexDatabasePath } from "#src/paths.js";
 import { runTasksDatabaseMigrations } from "#src/session/tasksDatabase/migrations.js";
+import { computeAutomationNextRunAt, isOneShotAutomation } from "#src/session/automationCron.js"; // OpenZWork(OZ-F015)
 
 const require = createRequire(import.meta.url);
 const { DatabaseSync } = require("node:sqlite") as typeof import("node:sqlite");
@@ -1228,6 +1229,35 @@ export class AutomationRepo {
   }
 
   // ---- 运行历史 automation_runs ----
+
+  /** OpenZWork(OZ-F015)：按原 run 写跳过历史，只有仍属于这次认领的计划才会推进或释放。 */
+  async skipClaimedZbotRun(runId: string, reason: string, now = Date.now()): Promise<void> {
+    await this.ensureReady();
+    const db = this.getDatabase();
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const run = db.prepare("SELECT * FROM automation_runs WHERE run_id=? AND dispatch_status='claimed'").get(runId) as unknown as AutomationRunRow | undefined;
+      if (run) {
+        db.prepare("UPDATE automation_runs SET dispatch_status='skipped', error=?, updated_at=? WHERE run_id=?").run(reason, now, runId);
+        const row = db.prepare("SELECT * FROM automations WHERE automation_id=? AND workspace_key=? AND running=1").get(run.automation_id, run.workspace_key) as unknown as AutomationRow | undefined;
+        if (row && run.trigger === "manual") {
+          // OW-P064：迟到的回执不能释放另一轮手动认领。
+          db.prepare("UPDATE automations SET running=0, claimed_at=NULL, manual_claim_run_id=NULL, updated_at=? WHERE automation_id=? AND manual_claim_run_id=?").run(now, row.automation_id, runId);
+        } else if (row && row.next_run_at === run.scheduled_at && row.dispatch_status === "claimed") {
+          const plan = rowToAutomation(row);
+          const finish = isOneShotAutomation(plan);
+          const next = !finish && (plan.lifecycleStatus === "active" || plan.lifecycleStatus === "paused") ? computeAutomationNextRunAt(plan, now) : null;
+          db.prepare(`UPDATE automations SET running=0, claimed_at=NULL, dispatch_status='idle', dispatch_attempts=0,
+            retry_at=NULL, updated_at=?, next_run_at=?, enabled=?, lifecycle_status=? WHERE automation_id=? AND manual_claim_run_id IS NULL`)
+            .run(now, next, finish ? 0 : row.enabled, finish ? "completed" : row.lifecycle_status, row.automation_id);
+        }
+      }
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
 
   /** 确保 run 历史存在。用于 host outcome 回写兜底，不增加 attempts，避免和 scheduler retry 计数互相污染。 */
   async ensureRunClaimed(params: {

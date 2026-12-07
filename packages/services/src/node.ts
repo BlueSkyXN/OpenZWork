@@ -374,6 +374,7 @@ import { createBroadcastService } from "./broadcast/broadcastService.js";
 import { createZCodeAgentService } from "./zcode-agent/zcodeAgentService.js";
 import { IAppUsageService } from "./app-usage/appUsage.js";
 import { createHostZbot, IZbotService } from "./zbot-openzwork/index.js"; // OpenZWork(OZ-F015)
+export { ZbotScheduleSkipped, type ZbotSchedulePort } from "./zbot-openzwork/index.js"; // OpenZWork(OZ-F015)
 import { buildAppUsageToolReport, createAppUsageService } from "./app-usage/appUsageService.js";
 import {
   getInProcessPluginUserOptionsReader,
@@ -655,6 +656,7 @@ export function createLocalServices(options: {
    * docs/plugins/extension-host.md §17.2）。它不注册进 ServiceCollection，也不在任何 RPC 频道上。
    */
   onAppControlServiceCreated?: (handle: AppControlServiceHandle) => void;
+  onZbotSchedulesCreated?: (port: import("./zbot-openzwork/index.js").ZbotSchedulePort) => void; // OpenZWork(OZ-F015)：仅供本机定时派发使用。
   /** browser-use 执行桥（host→main WebContentsView+CDP）；desktop host 注入，缺省则 browser 不可用。 */
   browserControlExecutor?: {
     list(input: {
@@ -1018,6 +1020,7 @@ export function createLocalServices(options: {
       return !(await taskIndexRepo.getProjectRepository()).hasProjectWorkspace(target);
     },
     prepareProjectExecution,
+    adjustAutomationSchedule: async (target, input) => zbot ? zbot.schedules.adjustSchedule(target, input) : input, // OpenZWork(OZ-F015)
     prepareForkCreation: async (target) => {
       (await taskIndexRepo.getProjectRepository()).reserveCreatedTask({
         task: { ...target, taskId: target.sessionId },
@@ -1341,6 +1344,7 @@ export function createLocalServices(options: {
     },
   });
   if (zbot) { appControlService = zbot.observe(appControlService); zbot.attach({ service: appControlService, sourceServerId: options?.projectStorageHostId ?? "local" }); } // OpenZWork(OZ-F015)
+  if (zbot) options?.onZbotSchedulesCreated?.(zbot.schedules); // OpenZWork(OZ-F015)
   options?.onAppControlServiceCreated?.({
     service: appControlService,
     sourceServerId: options?.projectStorageHostId ?? "local",

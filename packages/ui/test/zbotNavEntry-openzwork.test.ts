@@ -65,7 +65,14 @@ it("未启用或服务不可用时不显示入口", async () => {
 });
 
 it("汇报设置从 Host 读取，用本次改动保存，额度必须是正整数", async () => {
-  const usage = { reportsEnabled: false, dailyLimit: 50, day: "2026-12-07", used: 3, skipped: [] };
+  const usage = {
+    reportsEnabled: false,
+    dailyLimit: 50,
+    minimumIntervalMinutes: 15,
+    day: "2026-12-07",
+    used: 3,
+    skipped: [],
+  };
   const save = vi.fn(async () => ({ ...usage, reportsEnabled: true, dailyLimit: 3 }));
   zbotService(
     {

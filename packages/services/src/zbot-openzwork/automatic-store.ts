@@ -74,11 +74,17 @@ const activeReports = "state IN ('collecting','pending')";
 export class ZbotAutomaticStore {
   constructor(private readonly db: DatabaseSync) {}
 
-  private settings(): ZbotAutomaticSettings {
+  settings(): ZbotAutomaticSettings {
     const row = this.db
-      .prepare("SELECT reports_enabled, daily_limit FROM zbot_automatic_settings WHERE id=1")
+      .prepare(
+        "SELECT reports_enabled, daily_limit, minimum_interval FROM zbot_automatic_settings WHERE id=1",
+      )
       .get()!;
-    return { reportsEnabled: row.reports_enabled === 1, dailyLimit: Number(row.daily_limit) };
+    return {
+      reportsEnabled: row.reports_enabled === 1,
+      dailyLimit: Number(row.daily_limit),
+      minimumIntervalMinutes: Number(row.minimum_interval),
+    };
   }
 
   usage(time: number): ZbotAutomaticUsage {
@@ -89,10 +95,14 @@ export class ZbotAutomaticStore {
       used: this.count(day),
       skipped: this.db
         .prepare(
-          "SELECT at,label FROM zbot_automatic_turns WHERE day=? AND skipped=1 ORDER BY at DESC,rowid DESC LIMIT 30",
+          "SELECT at,label,skipped FROM zbot_automatic_turns WHERE day=? AND skipped<>0 ORDER BY at DESC,rowid DESC LIMIT 30",
         )
         .all(day)
-        .map((r) => ({ at: Number(r.at), label: String(r.label) })),
+        .map((r) => ({
+          at: Number(r.at),
+          label: String(r.label),
+          reason: r.skipped === 3 ? "disabled" : r.skipped === 2 ? "interval" : "limit",
+        })),
     };
   }
 
@@ -112,6 +122,13 @@ export class ZbotAutomaticStore {
       (!Number.isSafeInteger(input.dailyLimit) || input.dailyLimit < 1)
     )
       throw new RangeError("Invalid dailyLimit");
+    if (
+      input.minimumIntervalMinutes !== undefined &&
+      (!Number.isInteger(input.minimumIntervalMinutes) ||
+        input.minimumIntervalMinutes < 1 ||
+        input.minimumIntervalMinutes > 200)
+    )
+      throw new RangeError("Invalid minimumIntervalMinutes");
     return inZbotTransaction(this.db, () => {
       if (input.reportsEnabled !== undefined) {
         this.db
@@ -127,6 +144,10 @@ export class ZbotAutomaticStore {
         this.db
           .prepare("UPDATE zbot_automatic_settings SET daily_limit=? WHERE id=1")
           .run(input.dailyLimit);
+      if (input.minimumIntervalMinutes !== undefined)
+        this.db
+          .prepare("UPDATE zbot_automatic_settings SET minimum_interval=? WHERE id=1")
+          .run(input.minimumIntervalMinutes);
       return this.usage(time);
     });
   }
@@ -238,7 +259,7 @@ export class ZbotAutomaticStore {
       const day = localUsageDay(time);
       const full = this.count(day) >= settings.dailyLimit;
       this.db
-        .prepare("INSERT INTO zbot_automatic_turns VALUES(?,?,?,?,?)")
+        .prepare("INSERT INTO zbot_automatic_turns(id,day,at,label,skipped) VALUES(?,?,?,?,?)")
         .run(batch.id, day, time, batch.events[0]!.title, Number(full));
       if (full) {
         this.db.prepare("DELETE FROM zbot_reports WHERE id=?").run(batch.id);
@@ -285,6 +306,76 @@ export class ZbotAutomaticStore {
     });
   }
 
+  /** 所有准备工作结束后才在提交边界预占。相同 runId 的所有发送具有同一条额度记录。 */
+  beginSchedule(
+    run: { runId: string; automationId: string; scheduledAt: number; title: string },
+    enabled: boolean,
+    time: number,
+  ): "allowed" | "limit" | "interval" | "disabled" {
+    const id = "schedule/" + run.runId;
+    return inZbotTransaction(this.db, () => {
+      const previous = this.db
+        .prepare("SELECT skipped FROM zbot_automatic_turns WHERE id=?")
+        .get(id);
+      if (previous) {
+        if (!enabled || previous.skipped === 3) return "disabled";
+        if (previous.skipped === 2) return "interval";
+        if (previous.skipped === 1) return "limit";
+        this.db
+          .prepare("UPDATE zbot_automatic_turns SET schedule_sends=schedule_sends+1 WHERE id=?")
+          .run(id);
+        return "allowed";
+      }
+      const day = localUsageDay(time);
+      const settings = this.settings();
+      const prior = this.db
+        .prepare(
+          "SELECT MAX(scheduled_at) AS slot FROM zbot_automatic_turns WHERE schedule_id=? AND skipped=0",
+        )
+        .get(run.automationId);
+      const close =
+        typeof prior?.slot === "number" &&
+        run.scheduledAt - prior.slot < settings.minimumIntervalMinutes * 60_000;
+      const reason = !enabled ? 3 : this.count(day) >= settings.dailyLimit ? 1 : close ? 2 : 0;
+      this.db
+        .prepare(`INSERT INTO zbot_automatic_turns(id,day,at,label,skipped,schedule_id,scheduled_at,schedule_sends)
+        VALUES(?,?,?,?,?,?,?,?)`)
+        .run(
+          id,
+          day,
+          time,
+          run.title.slice(0, 180),
+          reason,
+          run.automationId,
+          run.scheduledAt,
+          reason === 0 ? 1 : 0,
+        );
+      this.prune(time);
+      return reason === 3
+        ? "disabled"
+        : reason === 2
+          ? "interval"
+          : reason === 1
+            ? "limit"
+            : "allowed";
+    });
+  }
+
+  rejectSchedule(runId: string): void {
+    const id = "schedule/" + runId;
+    inZbotTransaction(this.db, () => {
+      // 仅退回当前明确拒绝的提交。其他窗口的提交或重启前丢失的回执仍可能已接纳。
+      this.db
+        .prepare(
+          "UPDATE zbot_automatic_turns SET schedule_sends=schedule_sends-1 WHERE id=? AND schedule_sends>0",
+        )
+        .run(id);
+      this.db
+        .prepare("DELETE FROM zbot_automatic_turns WHERE id=? AND skipped=0 AND schedule_sends=0")
+        .run(id);
+    });
+  }
+
   private prune(time: number): void {
     this.db
       .prepare("DELETE FROM zbot_reports WHERE state='cancelled' AND lease_until<=?")
@@ -297,7 +388,7 @@ export class ZbotAutomaticStore {
       (SELECT 1 FROM zbot_reports WHERE id=zbot_automatic_turns.id AND ${activeReports})`)
       .run(time - 8 * 86_400_000);
     this.db.exec(
-      "DELETE FROM zbot_automatic_turns WHERE rowid IN (SELECT rowid FROM zbot_automatic_turns WHERE skipped=1 ORDER BY at DESC,rowid DESC LIMIT -1 OFFSET 200)",
+      "DELETE FROM zbot_automatic_turns WHERE rowid IN (SELECT rowid FROM zbot_automatic_turns WHERE skipped<>0 ORDER BY at DESC,rowid DESC LIMIT -1 OFFSET 200)",
     );
   }
 }
