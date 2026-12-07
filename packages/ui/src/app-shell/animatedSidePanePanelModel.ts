@@ -10,36 +10,19 @@ export type OpenTabLauncherItemId =
 
 export function resolveOpenTabLauncherItemIds({
   developerToolsEnabled,
-  hasReviewTab,
-  canOpenSelectionSideConversation = false,
-  supportsEmbeddedBrowser = true,
+  isOfficeMode,
+  canOpenSelectionSideConversation,
 }: {
   developerToolsEnabled: boolean;
-  hasReviewTab: boolean;
-  canOpenSelectionSideConversation?: boolean;
-  supportsEmbeddedBrowser?: boolean;
+  isOfficeMode: boolean;
+  canOpenSelectionSideConversation: boolean;
 }): OpenTabLauncherItemId[] {
-  const itemIds: OpenTabLauncherItemId[] = ["files"];
-
-  if (supportsEmbeddedBrowser) {
-    itemIds.push("browser");
-  }
-
-  itemIds.push("terminal");
-
-  if (!hasReviewTab) {
-    itemIds.push("review");
-  }
-
-  if (canOpenSelectionSideConversation) {
-    itemIds.push("selection-side-conversation");
-  }
-
-  if (developerToolsEnabled) {
-    itemIds.push("developer-tools");
-  }
-
-  return itemIds;
+  // 办公模式只隐藏新建终端和审查入口；不能因固定六项而破坏既有模式约束。
+  const ids: OpenTabLauncherItemId[] = ["files", "browser", "terminal", "review"];
+  // 入口与实际打开能力共用条件，避免草稿、手机或远端出现无法执行的任务级操作。
+  if (canOpenSelectionSideConversation) ids.push("selection-side-conversation");
+  if (developerToolsEnabled) ids.push("developer-tools");
+  return ids.filter((id) => !isOfficeMode || (id !== "terminal" && id !== "review"));
 }
 
 export function shouldOfferSelectionSideConversation({

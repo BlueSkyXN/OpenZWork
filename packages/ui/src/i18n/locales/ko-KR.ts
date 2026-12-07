@@ -2265,7 +2265,7 @@ const koKR: Record<string, string> = {
   "codeViewer.pptx.exportPdfFailed": "PDF를 내보내지 못했습니다",
   "codeViewer.empty": "파일이 비어 있습니다",
   "codeViewer.fileTooLarge":
-    "이 파일은 미리 보기 한도인 256 KB를 초과합니다. 전체 내용을 보려면 다른 편집기에서 여세요.",
+    "이 파일은 미리 보기 한도인 512 KB를 초과합니다. 전체 내용을 보려면 다른 편집기에서 여세요.",
   "codeViewer.viewCode": "코드 보기",
   "codeViewer.viewDiff": "Diff 보기",
   "codeViewer.openSourcePreview": "소스 미리 보기",
@@ -3347,8 +3347,8 @@ const koKR: Record<string, string> = {
   "chat.changeSummary.rewindDialog.reason.fileReadFailed": "현재 파일을 읽을 수 없음",
   "chat.changeSummary.rewindDialog.reason.unsupportedCheckpoint":
     "이전 체크포인트는 안전하게 복원할 수 없음",
-  "chat.edit.resetConversationAndFiles": "채팅 + 파일 초기화",
-  "chat.edit.resetConversationAndFiles.tooltip": "파일과 함께 초기화",
+  "chat.edit.resetConversationAndFiles": "파일도 되돌리기",
+  "chat.edit.resetConversationAndFiles.tooltip": "전송할 때 이번 턴의 파일 변경 사항도 되돌립니다",
   "chat.edit.resetConversationAndFiles.available":
     "이 턴의 파일을 복원하고 대화를 초기화한 다음 보냅니다",
   "chat.edit.resetConversationAndFiles.noFiles":
@@ -3635,7 +3635,7 @@ const koKR: Record<string, string> = {
     "알림이 켜져 있을 때 작업 알림 소리만 따로 끌 수 있습니다.",
   "settings.mobilePush": "모바일 푸시 알림",
   "settings.mobilePushDescription":
-    "데스크톱에서 떨어져 있을 때 작업 완료, 실패 또는 확인 대기를 로그인된 ZCode App으로 푸시합니다.",
+    "작업 완료, 실패 또는 확인 대기 시 이 계정으로 로그인된 모바일 앱으로 푸시합니다.",
   "notification.taskWithTitle": "작업: {title}",
   "notification.taskWaiting": "작업이 확인을 기다리고 있습니다",
   "notification.completed": "작업 완료",
@@ -3874,9 +3874,9 @@ const koKR: Record<string, string> = {
   "resourceManager.storage.confirmDescription.backups":
     "이 사본은 업그레이드나 마이그레이션에 문제가 생겼을 때 복구에 사용됩니다. 삭제하면 되돌릴 수 없습니다.",
   "settings.browser.title": "Browser Use",
-  "settings.browser.control.title": "내장 브라우저 제어 사용",
+  "settings.browser.control.title": "브라우저 제어 사용",
   "settings.browser.control.description":
-    "공식 Browser Use 플러그인을 사용하도록 설정하여 새 세션에서 내장 브라우저의 웹 페이지에 액세스하고 제어할 수 있게 합니다.",
+    "공식 Browser Use 플러그인을 사용하도록 설정하여 새 세션에서 브라우저로 웹 페이지에 액세스하고 제어할 수 있게 합니다.",
   "settings.browser.control.enabledToast": "내장 브라우저 제어가 활성화되었습니다",
   "settings.browser.control.disabledToast": "내장 브라우저 제어가 비활성화되었습니다",
   "settings.browser.open.section": "열기 방식",
@@ -5345,7 +5345,8 @@ const koKR: Record<string, string> = {
   "settings.subagents.form.systemPrompt.placeholder":
     "이 하위 에이전트의 역할과 규칙을 설명하세요...",
   "settings.subagents.form.validation.nameLength": "길이는 {min}에서 {max} 사이여야 합니다",
-  "settings.subagents.form.validation.nameCharacters": "문자, 숫자, 하이픈만 사용할 수 있습니다",
+  "settings.subagents.form.validation.nameCharacters":
+    "영문, 숫자, 하이픈(-)만 사용할 수 있습니다. 한글, 공백, 밑줄 등은 사용할 수 없습니다",
   "settings.subagents.form.validation.descriptionRequired": "설명은 필수입니다",
   "settings.subagents.form.validation.promptRequired": "시스템 프롬프트는 필수입니다",
   "settings.subagents.form.validation.modelUnavailable":
@@ -7994,7 +7995,7 @@ const koKR: Record<string, string> = {
   "forms.validation.namePattern": "이름에는 문자, 숫자, 하이픈만 사용할 수 있습니다",
   "forms.validation.descriptionRequired": "설명은 필수입니다",
   "forms.validation.systemPromptRequired": "시스템 프롬프트는 필수입니다",
-  "forms.validation.agentNameHint": "문자, 숫자, 하이픈만 사용, 3~50자",
+  "forms.validation.agentNameHint": "영문, 숫자, 하이픈(-)만 사용, 3~50자",
   "forms.validation.agentDescriptionHint": "하위 에이전트의 용도를 간단히 설명하세요",
   "forms.validation.agentSystemPromptHint": "하위 에이전트의 동작과 기능을 정의하세요",
   "forms.validation.fileExists": "파일 {fileName}이(가) 이미 있습니다",
@@ -8405,6 +8406,116 @@ const koKR: Record<string, string> = {
   "auxiliaryModels.inheritSession": "세션 모델 상속",
   "auxiliaryModels.reasoning": "사고 강도",
   "auxiliaryModels.saveFailed": "저장하지 못했습니다. 다시 시도하세요.",
+  "newTab.unavailable": "현재 환경에서는 지원되지 않습니다",
+  "newTab.open": "열기",
+  "newTab.recent": "최근에 연 웹사이트",
+  "newTab.searchPlaceholder": "파일 검색 또는 URL 입력",
+  "newTab.filesPlaceholder": "파일 검색",
+  "newTab.openWebsite": "웹사이트 열기",
+  "newTab.results": "검색 결과",
+  "newTab.loading": "파일 검색 중…",
+  "newTab.searchError": "파일을 검색할 수 없습니다",
+  "newTab.retry": "다시 시도",
+  "newTab.noResults": "검색 결과 없음",
+  "newTab.noRecent": "최근에 연 웹사이트가 없습니다",
+  "newTab.remove": "최근 기록에서 삭제",
+  "newTab.showMore": "더 보기",
+  "newTab.showLess": "접기",
+  "chat.capsule.files.one": "파일 {count}개 변경",
+  "chat.capsule.activity.finished": "종료",
+  "chat.capsule.activity.history": "활동 기록",
+  "remote.error.sourceServerReleaseDnsFailed": "원격 서비스 다운로드 주소를 확인할 수 없습니다",
+  "remote.error.sourceServerReleaseDnsFailed.reason":
+    "이 기기의 네트워크 또는 ZCode 프록시 설정을 확인하세요.",
+  "sidePane.attachmentPreview": "첨부 파일",
+  "subagentDirectory.status.parked": "백그라운드 작업 대기 중",
+  "sidePane.agentReview": "에이전트 변경 사항",
+  "sidePane.repositoryReview": "Git 변경 사항",
+  "git.branchComparison.truncated": "변경된 파일이 너무 많아 {shown}개 파일만 표시합니다.",
+  "git.branchComparison.truncatedHelp.title": "일부 파일만 표시되는 이유",
+  "git.branchComparison.truncatedHelp.body":
+    "현재 브랜치와 업스트림 사이에 변경된 파일이 너무 많습니다. 패널 응답성을 유지하기 위해 Git 출력이 {limit}를 넘으면 더 읽지 않으므로 나머지 파일은 표시되지 않습니다.",
+  "git.branchComparison.truncatedHelp.hint":
+    "업스트림 브랜치가 잘못되었다면 추적 브랜치를 변경한 후 새로고침하세요. 터미널에서 git diff --stat을 실행해 모든 변경을 볼 수도 있습니다.",
+  "git.branchComparison.help.shownLabel": "표시됨",
+  "git.branchComparison.help.shownOfTotal": "{shown} / {total}개 파일",
+  "git.branchComparison.help.shownOnly": "{shown}개 파일",
+  "git.branchComparison.help.compareLabel": "비교",
+  "git.branchComparison.noCommonHistory.title": "업스트림 브랜치와 비교할 수 없음",
+  "git.branchComparison.noCommonHistory.description":
+    "현재 브랜치와 {upstream} 사이에 공통 커밋 기록이 없습니다.",
+  "git.branchComparison.noCommonHistory.helpTitle": "비교할 수 없는 이유",
+  "git.branchComparison.noCommonHistory.helpBody":
+    '"브랜치의 모든 변경"은 현재 브랜치와 업스트림의 공통 커밋이 필요합니다. {branch}가 추적하는 {upstream}은 {branch}와 공통 기록이 없습니다. 흔한 원인:',
+  "git.branchComparison.noCommonHistory.reasonWrongUpstream": "잘못된 업스트림을 추적하고 있음",
+  "git.branchComparison.noCommonHistory.reasonForcePush": "업스트림이 force push로 다른 기록이 됨",
+  "git.branchComparison.noCommonHistory.reasonShallow": "얕은 클론(--depth)에 공통 커밋이 없음",
+  "git.branchComparison.noCommonHistory.helpHint":
+    "추적 브랜치를 변경한 후 새로고침하세요. 스테이징되지 않은 변경과 스테이징된 변경에는 영향이 없습니다.",
+  "git.help.open": "자세히 보기",
+  "git.branchComparison.truncatedShort": "차이가 너무 큼",
+  "codeViewer.partialPreview": "앞부분 512 KB만 표시",
+  "codeViewer.partialPreviewHint":
+    "파일이 커서 앞부분 512 KB만 표시합니다. 전체 내용은 '열기'로 확인하세요.",
+  "codeViewer.partialPreviewBanner": "파일이 미리보기 한도를 초과했습니다. 다른 도구로 여세요.",
+  "appHeader.editorName.explorer": "파일 탐색기",
+  "settings.browser.otherBrowser.defaultBrowser": "기본 브라우저",
+  "settings.browser.otherBrowser.defaultBrowserDescription":
+    "내장 브라우저 또는 Google Chrome 같은 외부 브라우저를 선택합니다.",
+  "settings.browser.otherBrowser.option.iab": "내장 브라우저",
+  "settings.browser.otherBrowser.option.chrome": "Google Chrome",
+  "settings.browser.otherBrowser.option.edge": "Microsoft Edge",
+  "settings.browser.otherBrowser.saveError": "기본 브라우저 설정을 저장할 수 없습니다.",
+  "settings.browser.otherBrowser.control.chrome": "내 Google Chrome 제어",
+  "settings.browser.otherBrowser.control.edge": "내 Microsoft Edge 제어",
+  "settings.browser.otherBrowser.connected": "연결됨",
+  "settings.browser.otherBrowser.notInstalled":
+    "확장 프로그램을 찾을 수 없습니다. {browser}에 ZCode Browser Bridge 확장 프로그램을 설치하세요.",
+  "settings.browser.otherBrowser.steps.chrome":
+    '설치 방법: 브라우저에서 {url}를 열고 오른쪽 위의 "개발자 모드"를 켠 다음, 왼쪽 위에 나타나는 "압축해제된 확장 프로그램 로드"를 클릭하고 아래 폴더를 선택하세요.',
+  "settings.browser.otherBrowser.steps.edge":
+    '설치 방법: 브라우저에서 {url}를 열고 왼쪽 사이드바 아래쪽의 "개발자 모드"를 켭니다. 그런 다음 페이지 위쪽 "개발자 옵션"의 "압축 풀린 파일 로드"를 클릭하고 아래 폴더를 선택하세요.',
+  "settings.browser.otherBrowser.extensionsPageCopied": "복사했습니다. 브라우저에 붙여넣어 여세요.",
+  "settings.browser.otherBrowser.extensionsPageFailed":
+    "확장 프로그램 페이지를 열 수 없습니다. 브라우저 주소 표시줄에 {url}을(를) 입력하세요.",
+  "settings.browser.otherBrowser.openFolder": "확장 프로그램 폴더 열기",
+  "settings.browser.otherBrowser.openFailed": "확장 프로그램 폴더를 열 수 없습니다.",
+  "settings.browser.otherBrowser.unavailable":
+    "연결 포트가 사용 중입니다. 추가로 실행 중인 ZCode를 닫고 ZCode를 다시 시작하세요.",
+  "settings.mcp.form.jsonMultipleServers":
+    "JSON 모드에서는 한 번에 MCP 서버 하나만 편집할 수 있습니다",
+  "settings.mcp.form.jsonInvalidServerConfig": "JSON 내용이 유효한 MCP 서버 구성 객체가 아닙니다",
+  "settings.mcp.form.jsonMissingServerName": "JSON 모드에서는 서버 이름이 필요합니다",
+  "settings.mcp.form.shareProcess": "같은 프로젝트의 세션 간 프로세스 공유",
+  "settings.mcp.form.shareProcessHint": "상태를 가진 서버는 세션 간에 상태를 공유할 수 있습니다",
+  "settings.modelProvider.apiFormat.title.googleInteractions": "Google Interactions",
+  "settings.modelProvider.apiFormat.title.googleGenerateContent": "Google generateContent",
+  "settings.subagents.model.defaultBuiltIn": "기본값",
+  "settings.subagents.model.defaultBuiltIn.tooltip":
+    "세션이 코딩 플랜의 GLM-5.4 / GLM-5.3이면 GLM-5.3-Flash, 그 외에는 메인 모델을 따름",
+  "settings.subagents.model.followMain": "메인 모델 따르기",
+  "settings.hooks.review.scriptUnbound":
+    "신뢰는 이 명령에만 적용되며 호출하는 스크립트는 확인하지 않습니다. 스크립트가 바뀌어도 다시 신뢰하라는 요청이 없습니다. 내용을 연결하려면 작업 공간 스크립트를 상대 경로로 직접 호출하세요(Windows에서는 process 형식 사용).",
+  "chat.changeSummary.latest": "최근 파일 변경",
+  "chat.changeSummary.retry": "변경을 불러오지 못했습니다. 재시도",
+  "chat.changeSummary.separateEdits": "개별 변경",
+  "chat.goal.emptyObjective": "/goal 뒤에 목표를 입력하세요.",
+  "chat.goal.unsupportedCommand":
+    "여기서는 이 목표 명령을 지원하지 않습니다. /goal <목표> 또는 /goal resume을 사용하세요.",
+  "chat.attachments.unreadable.missingContent":
+    "첨부 파일 {filename}에 읽을 수 있는 내용이 없습니다. 다시 추가해 주세요.",
+  "chat.attachments.unreadable.malformedData":
+    "첨부 파일 {filename}의 데이터 형식이 올바르지 않습니다. 다시 추가해 주세요.",
+  "chat.attachments.unreadable.readFailed":
+    "첨부 파일 {filename}을(를) 읽지 못했습니다. 다시 추가해 주세요.",
+  "chat.attachments.clipboardText.unsupported":
+    "이 플랫폼에서는 붙여 넣은 텍스트를 첨부 파일로 만들 수 없습니다",
+  "chat.attachments.preview.openFile": "파일 미리 보기 열기",
+  "chat.attachments.preview.attachmentUnavailable": "이 첨부 파일은 더 이상 미리 볼 수 없습니다.",
+  "chat.error.runtimeRecycledReconnectFailed":
+    "ZCode 에이전트 런타임이 회수되어 다시 연결하지 못했습니다",
+  "remoteSync.subagents.builtInModelFollowMain": "내장 · 메인 모델 따르기",
+  "remoteSync.subagents.targetModelFollowMain": "원격: 메인 모델 따르기",
 };
 
 export default koKR;

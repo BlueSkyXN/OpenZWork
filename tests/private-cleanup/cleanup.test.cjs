@@ -94,6 +94,7 @@ function createLoader(overrides = {}) {
       if (id === "@zcode/shared") return load("packages/shared/src/runtimeEnv.ts");
       if (id === "@zcode/model-option-map") return load("packages/model-option-map/src/index.ts");
       if (id === "@ai-sdk/anthropic") return { createAnthropic: sdkFactory("anthropic") };
+      if (id === "@ai-sdk/google") return { createGoogleGenerativeAI: sdkFactory("google") };
       if (id === "@ai-sdk/openai") return { createOpenAI: sdkFactory("responses") };
       if (id === "@ai-sdk/openai-compatible") return { createOpenAICompatible: sdkFactory("chat") };
       if (id === "proxy-agent")
@@ -967,6 +968,8 @@ test("[structural, not runtime] WP-08: builtin release keeps three neutral templ
       [".*", "anthropic-messages"],
       [".*", "openai-chat-completions"],
       [".*", "openai-responses"],
+      [".*", "google-interactions"],
+      [".*", "google-generative-ai"],
     ],
   );
   for (const [group, rules] of Object.entries(mcr)) {

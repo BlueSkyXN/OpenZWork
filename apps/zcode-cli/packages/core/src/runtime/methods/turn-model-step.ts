@@ -56,6 +56,12 @@ import type {
 import type { AgentRuntimeInternal } from "../internal.js";
 import { executeToolCallsForModelStep } from "./turn-tools.js";
 import {
+  completeRepetitionGuardStep,
+  createModelStepRepetitionGuard,
+  recordRepetitionLoopFailure,
+  takePendingAnomalyGuardMarkers,
+} from "./turn-repetition-guard.js";
+import {
   captureAssistantPersistenceAnchor,
   finishModelStepWithoutToolCalls,
   persistCompletedAssistantStep,
@@ -249,6 +255,9 @@ async function runModelBackedTurnStepImpl(
     }
   };
 
+  // model-anomaly-fallbacks.md §5：按请求创建；重发预算用完时为空实现。
+  const repetitionGuard = createModelStepRepetitionGuard(this, state);
+  const anomalyGuardMarkers = takePendingAnomalyGuardMarkers(state);
   let result: RuntimeModelTextResult;
   try {
     const baselineMaxOutputTokens = resolveNormalRequestMaxOutputTokens({
@@ -276,19 +285,36 @@ async function runModelBackedTurnStepImpl(
         latestStreamSnapshot = snapshot;
       },
       onModelNetworkStatus: recordModelNetworkStatus,
-      onStreamReasoningDelta: (text) => streamingToolCoordinator.recordReasoningDelta(text),
-      onStreamTextDelta: (text) => streamingToolCoordinator.recordTextDelta(text),
-      // OpenZWork(OZ-F015)：供应商可能返回未声明工具。投影和执行都取本轮的同一限制。
+      onStreamReasoningDelta: (text) => {
+        streamingToolCoordinator.recordReasoningDelta(text);
+        repetitionGuard.onReasoningDelta(text);
+      },
+      onStreamTextDelta: (text) => {
+        streamingToolCoordinator.recordTextDelta(text);
+        repetitionGuard.onTextDelta(text);
+      },
+      onStreamToolInputDelta: state.textOnly ? undefined : (toolCallId, delta) => {
+        streamingToolCoordinator.recordToolInputDelta(delta);
+        repetitionGuard.onToolInputDelta(toolCallId, delta);
+      },
+      // 先检测再交给 coordinator：同一回复里第 5 个相同调用不应再被提前执行。
+      // OpenZWork(OZ-F015)：仅文本汇报轮不执行供应商意外返回的工具。
       textOnly: state.textOnly,
-      onStreamToolCall: state.textOnly ? undefined : (toolCall) => streamingToolCoordinator.accept(toolCall),
+      onStreamToolCall: state.textOnly ? undefined : (toolCall) => {
+        repetitionGuard.onToolCall(toolCall);
+        streamingToolCoordinator.accept(toolCall);
+      },
       streamRecovery: streamRecoveryRequest,
+      ...(anomalyGuardMarkers ? { anomalyGuardMarkers } : {}),
       tools: state.textOnly ? [] : options.tools,
       toolSearchEnabled: !state.textOnly && options.toolSearch?.mode === "native",
       traceContext: modelTraceContext,
     });
     throwIfTurnAborted(state.turnAbortSignal);
+    completeRepetitionGuardStep(state);
   } catch (error) {
     let finalError = error;
+    const repetitionLoop = await recordRepetitionLoopFailure(this, state, error, modelTraceContext);
     await recordMainTurnModelUsage(this, state, {
       metricsPartId,
       assistantMessageId,
@@ -699,7 +725,7 @@ async function runModelBackedTurnStepImpl(
   const supportsTurnFileChanges = querySource === "main_turn" || querySource === "subagent";
   const fileChanges =
     supportsTurnFileChanges && toolCalls.length === 0
-      ? buildTurnFileChangeSummary(this.currentTurnFileChanges)
+      ? buildTurnFileChangeSummary(this.currentTurnFileChanges, String(state.userMessageId))
       : undefined;
   const modelCompleteEvent = this.createEvent(
     SessionEventType.ModelComplete,

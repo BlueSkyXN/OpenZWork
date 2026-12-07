@@ -188,6 +188,8 @@ export function ChatErrorBanner({
   onDismiss?: () => void;
   onOpenModelSettings?: () => void;
   modelConfigTarget?: ChatErrorBannerModelConfigTarget;
+  /** 报错所在的会话；反馈单据此只取这条会话的模型（侧栏会话的报错不能带成主会话的模型）。 */
+  feedbackSessionId?: string | null;
 }) {
   const { intl } = useZCodeIntl();
   const [detailsDialogOpen, setDetailsDialogOpen] = useState(false);

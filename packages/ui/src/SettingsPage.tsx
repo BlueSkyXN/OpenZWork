@@ -50,12 +50,15 @@ import {
   consumePendingSettingsHookWorkspacePath,
   consumePendingSettingsPluginScopeKey,
   consumePendingSettingsPluginTab,
+  consumePendingSettingsWorktreesTarget,
   resolveSettingsSection,
   setPendingSettingsSectionIntent,
   writeLastSettingsSectionPreference,
+  type SettingsWorktreesTarget,
 } from "@/lib/settingsNavigation.js";
 // 净化保留：上游 usage entitlement/codingPlan source 解析链（accountProviderAccess /
 // usageEntitlementCache / sidebarUsageCodingPlanPreference）属套餐净化域，不并入。
+import { WorktreesSettingsSection } from "@/managed-worktrees/index.js";
 import {
   ArchiveManagement,
   ProjectManagement,
@@ -218,6 +221,10 @@ export function SettingsPage({
   const [targetSourceServerId, setTargetSourceServerId] = useState(
     consumePendingSettingsSourceServerId,
   );
+  // 项目菜单 › Worktrees 的落点（预选设备与项目）；version 让同一分区内的再次跳转重建页面状态。
+  const [worktreesTarget, setWorktreesTarget] = useState<SettingsWorktreesTarget | undefined>(
+    consumePendingSettingsWorktreesTarget,
+  );
   const [searchTarget, setSearchTarget] = useState<{ id: SettingsSearchId } | null>(null);
   const [targetSourceServerDetails, setTargetSourceServerDetails] = useState(
     consumePendingSettingsSourceServerDetails,
@@ -324,6 +331,7 @@ export function SettingsPage({
   const navigateToSettingsSection = (section: SettingsSectionId, setting?: SettingsSearchId) => {
     setPluginNavigationOrigin(undefined);
     setTargetSourceServerId(undefined);
+    setWorktreesTarget(undefined);
     // SG-01：worktree 审核上下文只属于「去审核」那次导航；侧栏或搜索进入钩子时按普通入口。
     setHookWorkspacePath(undefined);
     setSettingsSectionNavigationVersion((version) => version + 1);
@@ -461,6 +469,7 @@ export function SettingsPage({
         // 设置入口是一级路由边界。即使仍落在同一 section，也必须销毁旧的 New/Edit/Detail 子状态。
         setSettingsSectionNavigationVersion((version) => version + 1);
         setTargetSourceServerId(section === "remoteDevices" ? detail?.sourceServerId : undefined);
+        setWorktreesTarget(section === "worktrees" ? detail?.worktreesTarget : undefined);
         setTargetSourceServerDetails(
           section === "remoteDevices" && detail?.sourceServerDetails === true,
         );
@@ -664,11 +673,11 @@ export function SettingsPage({
   );
   const handleDataBaseDirChange = useCallback(
     async (dir: string) => {
-      await localHostServices.settingService.updateDataBaseDir(dir || undefined);
-      // 计划保存失败时保留原展示；实际 dataBaseDir 在完整重启迁移成功后才提交。
+      if (platform.updateDataBaseDir) await platform.updateDataBaseDir(dir || undefined);
+      else await localHostServices.settingService.updateDataBaseDir(dir || undefined);
       setDataBaseDir(dir);
     },
-    [localHostServices.settingService],
+    [localHostServices.settingService, platform],
   );
   const handleTaskAutoArchiveEnabledChange = useCallback(
     async (enabled: boolean) => {
@@ -1477,6 +1486,13 @@ export function SettingsPage({
                               />
                               <ArchiveManagement />
                             </div>
+                          ) : activeSection === "worktrees" && isDesktop ? (
+                            <WorktreesSettingsSection
+                              key={`worktrees:${settingsSectionNavigationVersion}`}
+                              workspacePath={activeWorkspacePath}
+                              workspaceIdentity={activeWorkspaceIdentity}
+                              {...(worktreesTarget ? { initialTarget: worktreesTarget } : {})}
+                            />
                           ) : activeSection === "usage" ? (
                             <AppUsageSection />
                           ) : activeSection === "subagents" ? (

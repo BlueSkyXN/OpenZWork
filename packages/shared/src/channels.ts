@@ -108,8 +108,10 @@ export const ServiceChannels = {
   /** ZCode session 应用服务 */
   ZCodeSession: "zcode-session",
   Project: "project",
-  /** 受管 worktree 任务管理（列表、删除、起点、fork 到新 worktree），仅本地桌面 Host。 */
+  /** 受管 worktree 的创建编排（新建任务、fork、重试、放弃、起点），由 worktree 所在设备的 Host 提供。 */
   ManagedWorktrees: "managed-worktrees",
+  /** 受管 worktree 的设备级管理（设置页列表、占用空间、异步删除），由 worktree 所在设备的 Host 提供。 */
+  ManagedWorktreeInventory: "managed-worktree-inventory",
   TaskGroups: "task-groups",
   RemoteProjects: "remote-projects",
   WindowProject: "window-project",
@@ -198,6 +200,8 @@ export const PlatformChannels = {
   PluginSandboxOwnerWebContentsId: "zcode:plugin-sandbox-owner-web-contents-id",
   /** 打开系统目录选择框 */
   SelectDirectory: "zcode:select-directory",
+  /** Renderer → Main：登记并执行数据目录迁移。 */
+  UpdateDataBaseDir: "zcode:update-data-base-dir",
   /** 打开系统多目录选择框 */
   SelectDirectories: "zcode:select-directories",
   /** 打开系统文件选择框 */
@@ -324,6 +328,8 @@ export const PlatformChannels = {
   OpenWorkspace: "zcode:open-workspace",
   /** Main → Renderer：deep link 直接打开指定本地工作区目录 */
   OpenWorkspacePath: "zcode:open-workspace-path",
+  /** Main → Renderer：系统「用 ZCode 打开」的文件，放进当前会话输入框作为附件 */
+  OpenAttachmentPaths: "zcode:open-attachment-paths",
   /** Main → Renderer：窗口全屏状态变化 */
   WindowFullscreenChanged: "zcode:window-fullscreen-changed",
   /** Renderer → Main：读取窗口最大化状态与系统原生圆角能力 */
@@ -394,6 +400,8 @@ export const PlatformChannels = {
   BrowserViewAttachGuest: "zcode:browser-view-attach-guest",
   /** 可信宿主发起导航；main 将本地 HTML 转成有目录边界的预览地址。 */
   BrowserViewLoadUrl: "zcode:browser-view-load-url",
+  /** 可信宿主请求 main 验签，把预览地址还原为源 HTML 的 file URL（外部打开、设计写回用）。 */
+  BrowserPreviewSourceUrl: "zcode:browser-preview-source-url",
   /** Renderer → Main：重建 `<webview>` 前主动断开旧 guest 的 CDP。 */
   BrowserViewDownloadStarted: "zcode:browser-view-download-started",
   BrowserViewDetachGuest: "zcode:browser-view-detach-guest",
@@ -417,6 +425,14 @@ export const PlatformChannels = {
   ImportChromeBrowserData: "zcode:import-chrome-browser-data",
   /** Renderer → Main：清理内置浏览器缓存或全部站点数据。 */
   ClearEmbeddedBrowserData: "zcode:clear-embedded-browser-data",
+  /** Renderer → Main：读取浏览器扩展连接器状态（设置页「浏览器控制 → 默认浏览器」）。 */
+  GetChromeExtensionBridgeStatus: "zcode:get-chrome-extension-bridge-status",
+  /** Main → Renderer：Chrome 扩展连接或断开后推送最新状态。 */
+  ChromeExtensionBridgeStatusChanged: "zcode:chrome-extension-bridge-status-changed",
+  /** Renderer → Main：同步随包扩展到稳定目录并在文件管理器中打开。 */
+  OpenChromeExtensionDirectory: "zcode:open-chrome-extension-directory",
+  /** Renderer → Main：打开所选浏览器的扩展页；macOS 直接打开，其他平台复制地址。 */
+  OpenBrowserExtensionsPage: "zcode:open-browser-extensions-page",
   /** Renderer → Main：读取内置浏览器站点权限记录（设置页「网站权限」） */
   GetEmbeddedBrowserSitePermissions: "zcode:get-embedded-browser-site-permissions",
   /** Renderer → Main：修改/删除单条站点权限（state="ask" 表示删除） */
@@ -439,6 +455,8 @@ export const PlatformChannels = {
   ApplicationLocaleChanged: "zcode:application-locale-changed",
   /** Renderer → Main：读取宿主系统语言 */
   GetSystemLocale: "zcode:get-system-locale",
+  /** Renderer → Main：读取操作系统首选语言的原始标签（如 zh-Hans-CN、zh-TW），不映射成界面语言 */
+  GetSystemLanguageTag: "zcode:get-system-language-tag",
   /** Renderer → Main：获取系统中已安装的编辑器/终端列表（含图标） */
   GetInstalledEditors: "zcode:get-installed-editors",
   GetFileApplications: "zcode:get-file-applications",
@@ -541,6 +559,8 @@ export const HostMessageTypes = {
   CredentialCipherResult: "credential-cipher-result",
   /** Main → Host：数据存储路径切换时的系统密钥登记结果，只含受控错误码。 */
   CredentialKeyShareResult: "credential-key-share-result",
+  /** Main → 发起窗口的 Host：执行已准入的数据目录迁移。 */
+  UpdateDataBaseDir: "update-data-base-dir",
   /** main → Host：准备手机项目目录，只复用已在线物理 Source。 */
   PrepareProjectWorkspace: "prepare-project-workspace",
   DatabaseStartupControl: "database-startup-control",
@@ -587,6 +607,8 @@ export const HostMessageTypes = {
   CronRun: "cron-run",
   /** main → host：browser-use 命令执行结果（CDP 执行完回传，按 requestId 关联） */
   BrowserExecuteResult: "browser-execute-result",
+  /** main → host：Chrome 扩展 backend 列表变化（完整快照，Host 用于 interaction/browserList） */
+  BrowserExtensionBackendsChanged: "browser-extension-backends-changed",
   /** main → host：本地视频 canonical path 授权结果 */
   LocalMediaPreviewPathAuthorizeResult: "local-media-preview-path-authorize-result",
   /** main → host：插件 UI 沙箱登记结果（PluginSandboxRegisterResultPayload） */
@@ -614,6 +636,8 @@ export const HostResponseTypes = {
    * 只传目标数据根，Main 自行推导凭据路径；不读出密钥，也不开放对目标目录的加解密。
    */
   CredentialKeyShareRequest: "credential-key-share-request",
+  /** 发起窗口的 Host → Main：通知登记的迁移已完成或失败。 */
+  DataBaseDirUpdateResult: "data-base-dir-update-result",
   /** Host → main：已准入的目录与 scope，main 不解释项目业务。 */
   ProjectWorkspacePrepared: "project-workspace-prepared",
   DatabaseStartupState: "database-startup-state",
@@ -720,6 +744,10 @@ export interface PlatformChannelMap {
     request: void;
     response: string | null;
   };
+  [PlatformChannels.UpdateDataBaseDir]: {
+    request: string | undefined;
+    response: void;
+  };
   [PlatformChannels.SelectDirectories]: {
     request: void;
     response: string[];
@@ -790,6 +818,10 @@ export interface PlatformChannelMap {
   };
   [PlatformChannels.OpenWorkspacePath]: {
     request: string;
+    response: void;
+  };
+  [PlatformChannels.OpenAttachmentPaths]: {
+    request: string[];
     response: void;
   };
   [PlatformChannels.ConnectRemote]: {
@@ -1159,6 +1191,10 @@ export interface PlatformChannelMap {
   [PlatformChannels.GetSystemLocale]: {
     request: void;
     response: Locale;
+  };
+  [PlatformChannels.GetSystemLanguageTag]: {
+    request: void;
+    response: string | null;
   };
   [PlatformChannels.GetDesktopSessionActivity]: {
     request: void;

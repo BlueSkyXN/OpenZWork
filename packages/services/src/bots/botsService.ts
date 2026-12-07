@@ -857,6 +857,8 @@ export function createBotsService(
     disposeAllAndWait(): Promise<void>;
   };
   let shutdownPromise: Promise<void> | null = null;
+  let storageRecoveryPromise: Promise<void> | null = null;
+  let storageGeneration = 0;
 
   function onDeliveryResult(bot: BotConfig, deliveryError: string | undefined): void {
     // 收消息正常不代表回复已投递，不能把投递错误混成连接错误。
@@ -1149,34 +1151,41 @@ export function createBotsService(
     return next;
   }
   async function writeBotConfig(next: BotsConfigFile): Promise<BotsConfigFile> {
-    const previous = await repo.readConfig();
-    const saved = await repo.writeConfig(next);
-    return afterBotConfigWrite(previous, saved);
+    const change = await commitBotConfig(async () => {
+      const previous = await repo.readConfig();
+      return { previous, saved: await repo.writeConfig(next) };
+    });
+    return change.saved;
   }
 
-  async function afterBotConfigWrite(
-    previous: BotsConfigFile,
-    saved: BotsConfigFile,
-  ): Promise<BotsConfigFile> {
+  // OW-P060：普通保存和带代次的绑定提交都先验证状态文件，再在同一队列内提交配置与上下文失效。
+  async function commitBotConfig<T extends { previous: BotsConfigFile; saved: BotsConfigFile } | undefined>(
+    commit: () => Promise<T>,
+  ): Promise<T> {
     const invalidatedTopics: BotActor[] = [];
-    const changedBindings = new Set(
-      previous.bots
-        .filter((before) => {
-          const after = saved.bots.find((bot) => bot.id === before.id);
-          return (
-            !after ||
-            before.providerUserId !== after.providerUserId ||
-            before.provider !== after.provider ||
-            before.feishuAppId !== after.feishuAppId ||
-            before.credentialRef !== after.credentialRef
-          );
-        })
-        .map((bot) => bot.id),
-    );
     const operation = stateWriteTail
       .catch(() => undefined)
       .then(async () => {
+        // 原因：旧流程先写配置再读状态，状态损坏时提示保存失败却已新增 Bot。
+        // 沿用状态队列先完成读取校验，避免校验与已有状态写入交错。
         const state = await repo.readState();
+        const change = await commit();
+        if (!change) return { change, changedBindings: new Set<string>() };
+        const { previous, saved } = change;
+        const changedBindings = new Set(
+          previous.bots
+            .filter((before) => {
+              const after = saved.bots.find((bot) => bot.id === before.id);
+              return (
+                !after ||
+                before.providerUserId !== after.providerUserId ||
+                before.provider !== after.provider ||
+                before.feishuAppId !== after.feishuAppId ||
+                before.credentialRef !== after.credentialRef
+              );
+            })
+            .map((bot) => bot.id),
+        );
         let changed = false;
         for (const [key, context] of Object.entries(state.bots)) {
           const group = context.group;
@@ -1231,9 +1240,15 @@ export function createBotsService(
           changed = true;
         }
         if (changed) await repo.writeState(state);
+        return { change, changedBindings };
       });
-    stateWriteTail = operation;
-    await operation;
+    stateWriteTail = operation.then(
+      () => undefined,
+      () => undefined,
+    );
+    const { change, changedBindings } = await operation;
+    if (!change) return change;
+    const { previous, saved } = change;
     // 授权变更还必须失效尚未提交的材料，不能等旧准备返回后再生成回复。
     await Promise.all(invalidatedTopics.map(cancelTopicInputs));
     if (changedBindings.size)
@@ -1242,7 +1257,7 @@ export function createBotsService(
         .catch(() => undefined);
     for (const botId of new Set([...previous.bots, ...saved.bots].map((item) => item.id)))
       await reconcilePrivateSynchronization(botId);
-    return saved;
+    return change;
   }
 
   async function writeContext(
@@ -1264,12 +1279,12 @@ export function createBotsService(
             latest?.privateBindingId !== context.privateBindingId)
         )
           return;
-        // 群事件可能在停用、换绑或切换任务前开始处理；旧事件不能恢复已经撤销的关联。
+        // 群事件可能在停用、换绑或存储恢复前开始处理；旧事件也不能重新创建已清除的授权。
         if (
           context.group &&
           !updateAuthorization &&
-          latestGroup &&
-          (latestGroup.authorizationId !== context.group.authorizationId ||
+          (!latestGroup ||
+            latestGroup.authorizationId !== context.group.authorizationId ||
             (expectedTaskId !== undefined && latest?.activeTaskId !== expectedTaskId))
         )
           return;
@@ -1435,12 +1450,14 @@ export function createBotsService(
   }
 
   async function restorePrivateSynchronization(botId: string): Promise<void> {
+    const generation = storageGeneration;
     const bot = findBot(await repo.readConfig(), botId);
     let context = (await repo.readState()).bots[botId];
     const recipient =
       bot?.provider === "weixin" ? context?.privateRecipientId : bot?.providerUserId;
     const valid =
       !shutdownPromise &&
+      !storageRecoveryPromise &&
       bot?.enabled &&
       recipient &&
       privateSyncSupported(bot) &&
@@ -1485,6 +1502,7 @@ export function createBotsService(
         setRuntimeStatus({ ...runtime, deliveryRetryId: undefined, deliveryError: undefined });
     }
     if (!valid || !bot || !context || !signature || privateWatches.has(botId)) return;
+    if (generation !== storageGeneration || storageRecoveryPromise) return;
     if (!(await isRemoteWorkspaceConnected(context))) return;
     const taskService = await resolveZCodeTaskServiceForContext(context);
     const deleted = await taskService.listDeletedTaskIds?.({
@@ -1499,7 +1517,7 @@ export function createBotsService(
       workspaceIdentity: context.workspaceIdentity,
       clientMode: "desktop-continuous",
     });
-    if (shutdownPromise) return;
+    if (shutdownPromise || generation !== storageGeneration || storageRecoveryPromise) return;
     const actor: BotActor = {
       botId,
       provider: bot.provider,
@@ -3762,6 +3780,7 @@ export function createBotsService(
     provider: BotProvider,
     payload: unknown,
   ): Promise<BotProviderCallbackResult> {
+    if (storageRecoveryPromise || shutdownPromise) return { ok: false, replies: [], status: 503 };
     const adapter = providers[provider];
     if (!adapter) {
       return { ok: false, replies: [], status: 400 };
@@ -4979,11 +4998,15 @@ export function createBotsService(
     user: BotConfig,
     automation: boolean | string = false,
   ): Promise<void> {
+    const generation = storageGeneration;
     const key = taskStreamKey(context, actor);
     const previous = watchStarts.get(key) ?? Promise.resolve();
     const pending = previous
       .catch(() => undefined)
-      .then(() => startTaskStream(bot, actor, context, user, automation));
+      .then(() => {
+        if (generation !== storageGeneration || storageRecoveryPromise) return;
+        return startTaskStream(bot, actor, context, user, automation);
+      });
     watchStarts.set(key, pending);
     try {
       await pending;
@@ -4999,6 +5022,7 @@ export function createBotsService(
     user: BotConfig,
     automation: boolean | string = false,
   ): Promise<void> {
+    const generation = storageGeneration;
     if (!context.activeTaskId) {
       return;
     }
@@ -6036,6 +6060,8 @@ export function createBotsService(
     ).onDynamicTaskEvent;
     // Bugfix: 远控/共享 host 场景会通过 workspace+task mirror 分发流事件。
     // 这里优先订阅 workspace 级事件，避免只监听本地 taskId relay 时漏掉 channel 回复。
+    // 恢复可能发生在远端任务准备期间；旧 continuation 不能在状态重建后重新挂上订阅。
+    if (generation !== storageGeneration || storageRecoveryPromise || shutdownPromise) return;
     const streamDisposable = taskStreamHub.add(
       JSON.stringify([
         getWorkspaceKey(context.workspacePath, context.workspaceIdentity),
@@ -6531,7 +6557,7 @@ export function createBotsService(
       return [createOutbound(message.actor, msg(locale, "bindCodeInvalid"))];
     }
     // OW-P060：用锁内现行配置完成绑定。等待配置锁期间，码也可能过期。
-    const change = await repo.commitBinding(record.botId, record, (config, bot) => {
+    const change = await commitBotConfig(() => repo.commitBinding(record.botId, record, (config, bot) => {
       if (record.expiresAt <= Date.now() || message.actor.provider !== bot.provider) return;
       const nextBot: BotConfig = {
         ...bot,
@@ -6543,10 +6569,9 @@ export function createBotsService(
       };
       validateBotConfig(config, nextBot);
       return nextBot;
-    });
+    }));
     if (!change) return [createOutbound(message.actor, msg(locale, "bindCodeInvalid"))];
     bindCodes.delete(record.code);
-    await afterBotConfigWrite(change.previous, change.saved);
     return [
       createOutbound(
         message.actor,
@@ -8225,6 +8250,41 @@ export function createBotsService(
     );
   }
 
+  function invalidateBotActivity(): string[] {
+    storageGeneration += 1;
+    topicPreparation.clear();
+    const pendingTopicKeys = [...topicContinuations.keys()];
+    for (const key of pendingTopicKeys) {
+      topicGenerations.set(key, (topicGenerations.get(key) ?? 0) + 1);
+      topicContinuations.get(key)?.cancel();
+      for (const resolve of topicReplies.get(key)?.values() ?? []) resolve([]);
+      topicReplies.get(key)?.clear();
+    }
+    for (const controller of streamingCardRequestControllers) {
+      controller.abort(new Error("Bot activity invalidated."));
+    }
+    streamingCardRequestControllers.clear();
+    for (const subscription of streamSubscriptions.values()) subscription.dispose();
+    streamSubscriptions.clear();
+    taskStreamHub.dispose();
+    privateImTraces.clear();
+    privateWatches.clear();
+    failedPrivateDeliveries.clear();
+    transientInteractionCards.clear();
+    adminAttention.clear();
+    for (const intervalId of typingIntervals.values()) clearInterval(intervalId);
+    typingIntervals.clear();
+    for (const [taskId] of typingTargets) stopTyping(taskId);
+    runningTasks.clear();
+    liveStatusProgressByTaskId.clear();
+    pendingRemoteReconnectsByKey.clear();
+    recentRemoteReconnectAtByKey.clear();
+    recentRemoteReconnectDeliveryAtByKey.clear();
+    recentInboundDeliveryAtByKey.clear();
+    automationDeliveryWarningAtByKey.clear();
+    return pendingTopicKeys;
+  }
+
   service = {
     async syncAppRuntimePreferences(preferences) {
       await deps.remoteWorkspaceService?.syncAppRuntimePreferences?.(preferences);
@@ -8254,6 +8314,42 @@ export function createBotsService(
     async getConfig() {
       await ensureBotStorageMigrated();
       return repo.readConfig();
+    },
+    getStorageIssues: () => repo.getStorageIssues(),
+    recoverStorage(issues) {
+      if (storageRecoveryPromise) return storageRecoveryPromise;
+      const recovery = (async () => {
+        // 先失效旧准备和订阅，再等待渠道收口；不能把 dispose 放进状态队列，避免回调等待同一队列死锁。
+        const pendingInputs = [...inboundProcessingQueuesByContext.values()];
+        invalidateBotActivity();
+        await Promise.all([
+          telegramRuntime.dispose(),
+          weixinRuntime.dispose(),
+          feishuRuntime.dispose(),
+        ]);
+        await Promise.allSettled([
+          ...pendingInputs,
+          ...watchStarts.values(),
+          ...privateReconciliations.values(),
+        ]);
+        await serializeStateWrite(() => repo.recoverStorage(issues));
+        botStorageMigrationPromise = null;
+        bindCodes.clear();
+        pendingSelectionsByContext.clear();
+        pendingTaskSelectionsByContext.clear();
+        pendingWorkspaceSelectionsByContext.clear();
+        topicHistoryReady.clear();
+        runtimeByBotId.clear();
+      })();
+      storageRecoveryPromise = recovery.finally(() => {
+        storageRecoveryPromise = null;
+        if (!shutdownPromise) {
+          telegramRuntime.scheduleRefresh();
+          weixinRuntime.scheduleRefresh();
+          feishuRuntime.scheduleRefresh();
+        }
+      });
+      return storageRecoveryPromise;
     },
     listWorkspaceRefs,
     getUserConfigOptions: listUserConfigOptions,
@@ -9905,14 +10001,7 @@ export function createBotsService(
       }
       memoryDiagnostics.dispose();
       // 材料下载可能晚于 Host 关闭返回；先同步失效，再回收上传侧的取消代次。
-      topicPreparation.clear();
-      const pendingTopicKeys = [...topicContinuations.keys()];
-      for (const key of pendingTopicKeys) {
-        topicGenerations.set(key, (topicGenerations.get(key) ?? 0) + 1);
-        topicContinuations.get(key)?.cancel();
-        for (const resolve of topicReplies.get(key)?.values() ?? []) resolve([]);
-        topicReplies.get(key)?.clear();
-      }
+      const pendingTopicKeys = invalidateBotActivity();
       const cancelUploads = (async () => {
         const states = (await repo.readState()).bots;
         await Promise.all(
@@ -9928,35 +10017,7 @@ export function createBotsService(
           }),
         );
       })();
-      for (const controller of streamingCardRequestControllers) {
-        controller.abort(new Error("Bot service disposed."));
-      }
-      streamingCardRequestControllers.clear();
-      for (const subscription of streamSubscriptions.values()) {
-        subscription.dispose();
-      }
-      streamSubscriptions.clear();
-      taskStreamHub.dispose();
       if (privateRecoveryTimer) clearInterval(privateRecoveryTimer);
-      privateImTraces.clear();
-      privateWatches.clear();
-      failedPrivateDeliveries.clear();
-      transientInteractionCards.clear();
-      adminAttention.clear();
-      for (const intervalId of typingIntervals.values()) {
-        clearInterval(intervalId);
-      }
-      typingIntervals.clear();
-      for (const [taskId] of typingTargets) {
-        stopTyping(taskId);
-      }
-      runningTasks.clear();
-      liveStatusProgressByTaskId.clear();
-      pendingRemoteReconnectsByKey.clear();
-      recentRemoteReconnectAtByKey.clear();
-      recentRemoteReconnectDeliveryAtByKey.clear();
-      recentInboundDeliveryAtByKey.clear();
-      automationDeliveryWarningAtByKey.clear();
       inboundProcessingQueuesByContext.clear();
       // Bugfix：host 的异步资源回收会优先调用 disposeAllAndWait。保留统一 Promise，确保并发关闭
       // 只执行一次，并在返回前等三类 Provider runtime 的请求、WebSocket 和跨进程锁全部收口。
@@ -9972,7 +10033,7 @@ export function createBotsService(
   if (runStartupBackgroundTasks) {
     // 远端连接没有 Bot 专属事件源；只检查已存在的连接，不建立额外连接或重放历史。
     privateRecoveryTimer = setInterval(() => {
-      if (shutdownPromise || privateRecoveryPending) return;
+      if (shutdownPromise || storageRecoveryPromise || privateRecoveryPending) return;
       privateRecoveryPending = true;
       void repo
         .readState()

@@ -6,6 +6,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import {
   isApiKeyAccess,
   type ModelConfig,
+  type ProviderApiType,
   type ProviderConfig,
   type ProviderConfigLayerSnapshot,
 } from "@zcode/provider";
@@ -24,7 +25,7 @@ import {
   TID_WORKSPACE_PATH,
   testId as composeTestId,
 } from "@zcode/shared/test-ids";
-import type { AppSettings } from "@zcode/shared";
+import type { AppSettings, Locale } from "@zcode/shared";
 import { collectWindowsE2EProcessTreePids } from "./e2e-process-cleanup.js";
 import { E2E_AGENT_WORKSPACE_NAME } from "./e2e-runtime-paths.js";
 import {
@@ -85,7 +86,7 @@ export interface ElectronRendererContentSizeSnapshot {
  * 它只描述测试需要观察的字段，不是 Provider 配置事实源，也不参与运行时装配。
  */
 export interface E2EModelProviderSnapshot {
-  apiFormat: "anthropic-messages" | "openai-chat-completions" | "openai-responses";
+  apiFormat: ProviderApiType;
   apiKey: string;
   apiKeyRequired?: boolean;
   createdAt: number;
@@ -105,7 +106,7 @@ export interface E2EModelProviderSnapshot {
   updatedAt: number;
 }
 
-export type E2EProviderKind = "anthropic" | "openai" | "openai-compatible";
+export type E2EProviderKind = "anthropic" | "openai" | "openai-compatible" | "google";
 export type E2EProviderModality = "text" | "image" | "video" | "audio" | "pdf";
 
 export interface E2EProviderModelSnapshot {
@@ -844,6 +845,9 @@ function mapPersonalProviderKind(provider: ProviderConfig): E2EProviderKind {
       return "anthropic";
     case "openai-responses":
       return "openai";
+    case "google-interactions":
+    case "google-generative-ai":
+      return "google";
     case "openai-chat-completions":
     case null:
     case undefined:
@@ -888,7 +892,7 @@ export async function seedSettings(partial: Partial<AppSettings>): Promise<Parti
   return next;
 }
 
-type E2ELocale = "zh-CN" | "en-US";
+type E2ELocale = Locale;
 type LocaleTestActions = { getLocale(): E2ELocale; setLocale(locale: E2ELocale): void };
 
 /**

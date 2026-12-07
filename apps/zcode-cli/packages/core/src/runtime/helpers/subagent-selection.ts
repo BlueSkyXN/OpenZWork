@@ -1,7 +1,9 @@
 import { createCoreError, CoreErrorType, type ModelSelection } from "../deps.js";
 import { cloneModelSelection } from "../model-selection.js";
-import type { EffectiveModelSelectionResult } from "@zcode/shared/model-selection";
-
+import type {
+  EffectiveModelSelectionResolver,
+  EffectiveModelSelectionResult,
+} from "@zcode/shared/model-selection";
 const SUBAGENT_SELECTION_MESSAGES = {
   "selection-missing": "No model selected / 未选择模型",
   "account-connection-unavailable": "Account connection unavailable / 当前账号连接不可用",
@@ -16,7 +18,7 @@ export function resolveSubagentSelection(input: {
   profileSelection?: ModelSelection | null;
   parentSelection?: ModelSelection | null;
   overrideSelection?: ModelSelection;
-  resolveSelection?: (selection: ModelSelection) => EffectiveModelSelectionResult;
+  resolveSelection?: EffectiveModelSelectionResolver;
 }): { hasConcreteModel: boolean; selection: ModelSelection } {
   const explicit = input.profileSelection;
   const result: EffectiveModelSelectionResult = input.overrideSelection

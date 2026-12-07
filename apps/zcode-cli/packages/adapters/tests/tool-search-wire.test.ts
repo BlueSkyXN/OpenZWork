@@ -144,7 +144,7 @@ it("keeps one announcement in native Anthropic bodies through continuation and t
       toolSearch: { mode: "native" },
       modelStreaming: "off",
       titleGeneration: { enabled: false },
-      toolAllowlist: ["ToolSearch", "TaskOutput"],
+      toolAllowlist: ["ToolSearch", "TaskStop"],
     },
     { eventStore: createTestSessionEventStore(), modelFactory: (input) => wrap(factory(input)) },
   );

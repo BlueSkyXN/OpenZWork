@@ -17,5 +17,7 @@ export * from "./domain/connectionSettings.js";
 export { OFFICIAL_WEB_REMOTE_CONTROL_V1 } from "./v1Endpoint.js";
 export {
   collectMobilePushEvents,
+  isZBotDispatchClientId,
+  ZBOT_DISPATCH_CLIENT_ID_PREFIX,
   type MobilePushObservation,
 } from "#src/web-remote-relay/domain/notification.js";

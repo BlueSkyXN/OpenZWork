@@ -4,8 +4,8 @@
 version: 1
 upstream:
   repository: https://github.com/zai-org/ZCode
-  version: 4.0.0
-  commit: a4b4445141eb7d3b3e99eada9292775383bfc44e
+  version: 4.2.0
+  commit: 82a618d43999f50b22115cfba5d602ec2c6b9e8b
 entries:
   - id: OZ-F001
     kind: feature
@@ -495,6 +495,7 @@ entries:
     spec: docs/specs/zbot-openzwork.md
     modules: [zbot-native, zbot-ui, zbot-plugin]
     paths:
+      - apps/zcode-cli/packages/bootstrap/tests/zbot-protocol-fixture-openzwork.ts
       - packages/shared/src/app-control/zbot-dispatch-openzwork.ts
       - apps/zcode-cli/packages/zbot-plugin/.zcode-plugin/**
       - apps/zcode-cli/packages/zbot-plugin/package.json
@@ -1088,6 +1089,15 @@ entries:
       - .agents/skills/feature-boundary-planner/references/zcode-feature-graph-openzwork.yaml
       - packages/shared/src/conversation-telemetry/eventShapes.ts
     paths:
+      - packages/desktop/test/e2e/auth-config/login/manual-review/pending/login-result-telemetry-deep-link.test.ts
+      - packages/desktop/test/e2e/auth-config/login/manual-review/pending/login-result-telemetry.test.ts
+      - packages/desktop/test/e2e/conversation-session/telemetry/manual-review/pending/conversation-session-telemetry-failure-attribution.test.ts
+      - packages/desktop/test/e2e/conversation-session/telemetry/manual-review/pending/conversation-session-telemetry-interrupt-source.test.ts
+      - packages/desktop/test/e2e/fixtures/cases/conversation-session/conversation-session-telemetry-failure-attribution.json
+      - packages/desktop/test/e2e/fixtures/cases/conversation-session/conversation-session-telemetry-interrupt-source.json
+      - packages/desktop/test/e2e/fixtures/upstream/conversation-session/conversation-session-telemetry-failure-attribution.json
+      - packages/desktop/test/e2e/fixtures/upstream/conversation-session/conversation-session-telemetry-interrupt-source.json
+      - packages/desktop/test/e2e/helpers/login-result-telemetry.ts
       - apps/zcode-cli/packages/telemetry/**
       - apps/zcode-cli/packages/core/src/telemetry/**
       - packages/services/src/telemetry/**
@@ -1119,6 +1129,10 @@ entries:
       - packages/ui/test/composerThoughtControl.test.ts
       - packages/desktop/test/e2e/conversation-session/composer/conversation-session-v4-composer-toolbar.test.ts
     paths:
+      - .agents/skills/guide-coding-plan/SKILL.md
+      - docs/plans/2026-12-01-coding-plan-credits-pack.md
+      - scripts/test/builtin-provider-minimax-m4-config.test.mjs
+      - scripts/test/builtin-provider-tokenhub-aggregator.test.mjs
       - packages/services/src/coding-plan-subscription/**
       - packages/services/src/highspeed/**
       - packages/ui/src/highspeed/**
@@ -1150,6 +1164,7 @@ entries:
       - packages/ui/src/SettingsPage.tsx
       - packages/ui/src/settings-search/settingsSearchIndex.ts
     paths:
+      - packages/desktop/test/e2e/settings/general/manual-review/pending/login-region-locale-default.test.ts
       - packages/services/src/oauth/**
       - packages/desktop/src/main/web-remote-relay/mobilePushConnection.ts
       - packages/services/src/bigmodel/**
@@ -1183,6 +1198,13 @@ entries:
       - packages/ui/test/retiredShareSettings.test.ts
       - packages/desktop/test/e2e/settings/general/settings-navigation-search.test.ts
     paths:
+      - packages/desktop/scripts/auto-update-rollback-pending-smoke.mjs
+      - packages/desktop/test/e2e/conversation-session/models/manual-review/pending/conversation-session-feedback-current-model.test.ts
+      - packages/desktop/test/e2e/fixtures/cases/conversation-session/conversation-session-feedback-current-model.json
+      - packages/desktop/test/e2e/fixtures/upstream/conversation-session/conversation-session-feedback-current-model.json
+      - packages/desktop/test/e2e/helpers/feedback-api-mock-server.ts
+      - scripts/test/windows-update-signature.test.mjs
+      - scripts/windows-runtime-host/update-signature.cpp
       - packages/services/src/conversation-share/**
       - packages/services/test/helpers/conversationShareMockApiClient.ts
       - packages/ui/src/conversation-share-interaction/**

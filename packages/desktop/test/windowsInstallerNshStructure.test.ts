@@ -44,15 +44,14 @@ describe("installer.nsh cross-name control flow", () => {
   });
 
   it("reads ownership manifest with the legacy name fallback", () => {
-    const removeStart = nsh.indexOf("zcodeManifestRead:");
-    const openNew = nsh.indexOf('FileOpen $R0 "$INSTDIR\\${ZCODE_INSTALL_MANIFEST_NAME}" r');
-    const openLegacy = nsh.indexOf(
-      'FileOpen $R0 "$INSTDIR\\${ZCODE_LEGACY_INSTALL_MANIFEST_NAME}" r',
-    );
-    expect(openNew).toBeGreaterThan(-1);
-    expect(openLegacy).toBeGreaterThan(-1);
-    expect(openNew).toBeLessThan(openLegacy);
-    expect(openLegacy).toBeLessThan(removeStart);
+    const select = nsh.indexOf('StrCpy $ZCodeOwnedManifestName "${ZCODE_INSTALL_MANIFEST_NAME}"');
+    const fallback = nsh.indexOf('StrCpy $ZCodeOwnedManifestName "${ZCODE_LEGACY_INSTALL_MANIFEST_NAME}"', select);
+    const opened = nsh.indexOf("kernel32::CreateFileW", fallback);
+    expect(select).toBeGreaterThan(-1);
+    expect(fallback).toBeGreaterThan(select);
+    expect(opened).toBeGreaterThan(fallback);
+    expect(nsh.slice(select, fallback)).toContain('${If} $R3 == "missing"');
+    expect(nsh.slice(fallback, opened)).toContain("ZCodeCheckOwnedPath");
   });
 
   it("handles the old uninstaller writing the legacy log name", () => {

@@ -2326,7 +2326,7 @@ const jaJP: Record<string, string> = {
   "codeViewer.pptx.exportPdfFailed": "PDF をエクスポートできませんでした",
   "codeViewer.empty": "ファイルは空です",
   "codeViewer.fileTooLarge":
-    "このファイルはプレビューの上限 256 KB を超えています。内容をすべて表示するには別のエディターで開いてください。",
+    "このファイルはプレビューの上限 512 KB を超えています。内容をすべて表示するには別のエディターで開いてください。",
   "codeViewer.viewCode": "コードを表示",
   "codeViewer.viewDiff": "差分を表示",
   "codeViewer.openSourcePreview": "ソースプレビュー",
@@ -3431,8 +3431,8 @@ const jaJP: Record<string, string> = {
   "chat.changeSummary.rewindDialog.reason.fileReadFailed": "現在のファイルを読み取れません",
   "chat.changeSummary.rewindDialog.reason.unsupportedCheckpoint":
     "古いチェックポイントは安全に復元できません",
-  "chat.edit.resetConversationAndFiles": "チャットとファイルをリセット",
-  "chat.edit.resetConversationAndFiles.tooltip": "ファイルごとリセット",
+  "chat.edit.resetConversationAndFiles": "ファイルもリセット",
+  "chat.edit.resetConversationAndFiles.tooltip": "送信時にこのターンのファイル変更も元に戻します",
   "chat.edit.resetConversationAndFiles.available":
     "このターンのファイルを復元し、会話をリセットして送信します",
   "chat.edit.resetConversationAndFiles.noFiles": "このターンには元に戻せるファイル変更がありません",
@@ -3723,7 +3723,7 @@ const jaJP: Record<string, string> = {
     "通知が有効な場合、タスク通知の音だけを個別にミュートできます。",
   "settings.mobilePush": "モバイルプッシュ通知",
   "settings.mobilePushDescription":
-    "デスクトップから離れているとき、タスクの完了・失敗・確認待ちをサインイン中の ZCode App にプッシュします。",
+    "タスクの完了・失敗・確認待ちを、このアカウントでサインインしているモバイルアプリにプッシュします。",
   "notification.taskWithTitle": "タスク: {title}",
   "notification.taskWaiting": "タスクがあなたの確認を待っています",
   "notification.completed": "タスクが完了しました",
@@ -3967,9 +3967,9 @@ const jaJP: Record<string, string> = {
   "resourceManager.storage.confirmDescription.backups":
     "これらのコピーは、アップグレードや移行で問題が起きた場合の復旧に使用されます。削除すると元に戻せません。",
   "settings.browser.title": "Browser Use",
-  "settings.browser.control.title": "内蔵ブラウザの操作を有効にする",
+  "settings.browser.control.title": "ブラウザ操作を有効にする",
   "settings.browser.control.description":
-    "公式の Browser Use プラグインを有効にし、新しいセッションが内蔵ブラウザで Web ページにアクセス・操作できるようにします。",
+    "公式の Browser Use プラグインを有効にし、新しいセッションがブラウザで Web ページにアクセス・操作できるようにします。",
   "settings.browser.control.enabledToast": "内蔵ブラウザの操作を有効にしました",
   "settings.browser.control.disabledToast": "内蔵ブラウザの操作を無効にしました",
   "settings.browser.open.section": "開き方",
@@ -5466,7 +5466,8 @@ const jaJP: Record<string, string> = {
   "settings.subagents.form.systemPrompt.placeholder":
     "このサブエージェントの役割とルールを記述してください...",
   "settings.subagents.form.validation.nameLength": "長さは {min} 〜 {max}の範囲で指定してください",
-  "settings.subagents.form.validation.nameCharacters": "使用できるのは英字、数字、ハイフンのみです",
+  "settings.subagents.form.validation.nameCharacters":
+    "使用できるのは半角英字、数字、ハイフン（-）のみです。日本語、スペース、アンダースコアなどは使えません",
   "settings.subagents.form.validation.descriptionRequired": "説明は必須です",
   "settings.subagents.form.validation.promptRequired": "システムプロンプトは必須です",
   "settings.subagents.form.validation.modelUnavailable":
@@ -8180,7 +8181,7 @@ const jaJP: Record<string, string> = {
   "forms.validation.namePattern": "名前に使用できるのは英字、数字、ハイフンのみです",
   "forms.validation.descriptionRequired": "説明は必須です",
   "forms.validation.systemPromptRequired": "システムプロンプトは必須です",
-  "forms.validation.agentNameHint": "英字、数字、ハイフンのみ、3〜50 文字",
+  "forms.validation.agentNameHint": "半角英字、数字、ハイフン（-）のみ、3〜50 文字",
   "forms.validation.agentDescriptionHint": "サブエージェントの目的を簡潔に記述してください",
   "forms.validation.agentSystemPromptHint": "サブエージェントの動作と機能を定義してください",
   "forms.validation.fileExists": "ファイル {fileName}はすでに存在します",
@@ -8601,6 +8602,126 @@ const jaJP: Record<string, string> = {
   "auxiliaryModels.inheritSession": "セッションのモデルを継承",
   "auxiliaryModels.reasoning": "思考の強さ",
   "auxiliaryModels.saveFailed": "保存できませんでした。もう一度お試しください。",
+  "newTab.unavailable": "この環境では利用できません",
+  "newTab.open": "開く",
+  "newTab.recent": "最近開いたサイト",
+  "newTab.searchPlaceholder": "ファイルを検索、または URL を入力",
+  "newTab.filesPlaceholder": "ファイルを検索",
+  "newTab.openWebsite": "サイトを開く",
+  "newTab.results": "検索結果",
+  "newTab.loading": "ファイルを検索中…",
+  "newTab.searchError": "ファイルを検索できませんでした",
+  "newTab.retry": "再試行",
+  "newTab.noResults": "結果がありません",
+  "newTab.noRecent": "最近開いたサイトはありません",
+  "newTab.remove": "履歴から削除",
+  "newTab.showMore": "さらに表示",
+  "newTab.showLess": "折りたたむ",
+  "chat.capsule.files.one": "{count} ファイルを変更",
+  "chat.capsule.activity.finished": "終了",
+  "chat.capsule.activity.history": "アクティビティ履歴",
+  "remote.error.sourceServerReleaseDnsFailed":
+    "リモートサービスのダウンロード先を名前解決できません",
+  "remote.error.sourceServerReleaseDnsFailed.reason":
+    "この端末のネットワークまたは ZCode のプロキシ設定を確認してください。",
+  "sidePane.attachmentPreview": "添付ファイル",
+  "subagentDirectory.status.parked": "バックグラウンド作業を待機中",
+  "sidePane.agentReview": "エージェントの変更",
+  "sidePane.repositoryReview": "Git の変更",
+  "git.branchComparison.truncated":
+    "変更されたファイルが多すぎるため、{shown} 件のみ表示しています。",
+  "git.branchComparison.truncatedHelp.title": "一部のファイルのみ表示される理由",
+  "git.branchComparison.truncatedHelp.body":
+    "現在のブランチとアップストリームの間で変更されたファイルが多すぎます。パネルの応答性を保つため、Git の出力が {limit} を超えると読み取りを止め、残りのファイルは表示しません。",
+  "git.branchComparison.truncatedHelp.hint":
+    "アップストリームが正しくない場合は、追跡ブランチを変更して更新してください。ターミナルで git diff --stat を実行すると、すべての変更を確認できます。",
+  "git.branchComparison.help.shownLabel": "表示",
+  "git.branchComparison.help.shownOfTotal": "{shown} / {total} 件のファイル",
+  "git.branchComparison.help.shownOnly": "{shown} 件のファイル",
+  "git.branchComparison.help.compareLabel": "比較",
+  "git.branchComparison.noCommonHistory.title": "アップストリームブランチと比較できません",
+  "git.branchComparison.noCommonHistory.description":
+    "現在のブランチと {upstream} には共通のコミット履歴がありません。",
+  "git.branchComparison.noCommonHistory.helpTitle": "比較できない理由",
+  "git.branchComparison.noCommonHistory.helpBody":
+    "「ブランチのすべての変更」には、現在のブランチとアップストリームの共通コミットが必要です。{branch} が追跡する {upstream} は {branch} と共通の履歴がありません。主な原因：",
+  "git.branchComparison.noCommonHistory.reasonWrongUpstream":
+    "誤ったアップストリームを追跡している",
+  "git.branchComparison.noCommonHistory.reasonForcePush":
+    "アップストリームが force push で別の履歴になった",
+  "git.branchComparison.noCommonHistory.reasonShallow":
+    "シャロークローン（--depth）に共通コミットがない",
+  "git.branchComparison.noCommonHistory.helpHint":
+    "追跡ブランチを変更して更新してください。ステージされていない変更とステージ済みの変更には影響しません。",
+  "git.help.open": "詳細を表示",
+  "git.branchComparison.truncatedShort": "差分が大きすぎます",
+  "codeViewer.partialPreview": "先頭 512 KB のみ表示",
+  "codeViewer.partialPreviewHint":
+    "ファイルが大きいため、先頭 512 KB のみ表示しています。すべての内容を見るには「開く」を使用してください。",
+  "codeViewer.partialPreviewBanner":
+    "ファイルがプレビューの上限を超えています。他のツールで開いてください。",
+  "appHeader.editorName.explorer": "エクスプローラー",
+  "settings.browser.otherBrowser.defaultBrowser": "既定のブラウザ",
+  "settings.browser.otherBrowser.defaultBrowserDescription":
+    "内蔵ブラウザか、Google Chrome などの外部ブラウザを選択します。",
+  "settings.browser.otherBrowser.option.iab": "内蔵ブラウザ",
+  "settings.browser.otherBrowser.option.chrome": "Google Chrome",
+  "settings.browser.otherBrowser.option.edge": "Microsoft Edge",
+  "settings.browser.otherBrowser.saveError": "既定のブラウザ設定を保存できませんでした。",
+  "settings.browser.otherBrowser.control.chrome": "自分の Google Chrome を操作",
+  "settings.browser.otherBrowser.control.edge": "自分の Microsoft Edge を操作",
+  "settings.browser.otherBrowser.connected": "接続済み",
+  "settings.browser.otherBrowser.notInstalled":
+    "拡張機能が見つかりません。{browser} に「ZCode Browser Bridge」拡張機能をインストールしてください。",
+  "settings.browser.otherBrowser.steps.chrome":
+    "インストール方法：ブラウザで {url} を開き、右上の「デベロッパー モード」をオンにしてから、左上に表示される「パッケージ化されていない拡張機能を読み込む」をクリックし、下のフォルダを選択します。",
+  "settings.browser.otherBrowser.steps.edge":
+    "インストール方法：ブラウザで {url} を開き、左側のサイドバー下部にある「開発者モード」をオンにします。次に、ページ上部の「開発者向けオプション」にある「展開して読み込み」をクリックし、下のフォルダを選択します。",
+  "settings.browser.otherBrowser.extensionsPageCopied":
+    "コピーしました。ブラウザに貼り付けて開いてください。",
+  "settings.browser.otherBrowser.extensionsPageFailed":
+    "拡張機能ページを開けませんでした。ブラウザのアドレスバーに {url} と入力してください。",
+  "settings.browser.otherBrowser.openFolder": "拡張機能フォルダを開く",
+  "settings.browser.otherBrowser.openFailed": "拡張機能フォルダを開けませんでした。",
+  "settings.browser.otherBrowser.unavailable":
+    "接続ポートが使用中です。余分な ZCode を終了してから ZCode を再起動してください。",
+  "settings.mcp.form.jsonMultipleServers":
+    "JSON モードでは一度に 1 つの MCP サーバーしか編集できません",
+  "settings.mcp.form.jsonInvalidServerConfig":
+    "JSON の内容が有効な MCP サーバー設定オブジェクトではありません",
+  "settings.mcp.form.jsonMissingServerName": "JSON モードではサーバー名が必要です",
+  "settings.mcp.form.shareProcess": "同じプロジェクトのセッション間でプロセスを共有",
+  "settings.mcp.form.shareProcessHint":
+    "状態を持つサーバーはセッション間で状態を共有する場合があります",
+  "settings.modelProvider.apiFormat.title.googleInteractions": "Google Interactions",
+  "settings.modelProvider.apiFormat.title.googleGenerateContent": "Google generateContent",
+  "settings.subagents.model.defaultBuiltIn": "デフォルト",
+  "settings.subagents.model.defaultBuiltIn.tooltip":
+    "セッションがコーディングプランの GLM-5.4 / GLM-5.3 の場合は GLM-5.3-Flash、それ以外はメインモデルに従う",
+  "settings.subagents.model.followMain": "メインモデルに従う",
+  "settings.hooks.review.scriptUnbound":
+    "信頼の対象はこのコマンドだけで、呼び出すスクリプトは確認しません。スクリプトが変更されても再度の信頼は求められません。内容を紐付けるには、ワークスペースのスクリプトを相対パスで直接呼び出してください（Windows では process 形式を使用）。",
+  "chat.changeSummary.latest": "直近のファイル変更",
+  "chat.changeSummary.retry": "変更を読み込めません。再試行",
+  "chat.changeSummary.separateEdits": "個別の変更",
+  "chat.goal.emptyObjective": "/goal の後にゴールを入力してください。",
+  "chat.goal.unsupportedCommand":
+    "ここではこのゴールコマンドを使用できません。/goal <目標> または /goal resume を使用してください。",
+  "chat.attachments.unreadable.missingContent":
+    "添付ファイル {filename} に読み取れる内容がありません。もう一度追加してください。",
+  "chat.attachments.unreadable.malformedData":
+    "添付ファイル {filename} のデータ形式が正しくありません。もう一度追加してください。",
+  "chat.attachments.unreadable.readFailed":
+    "添付ファイル {filename} を読み込めませんでした。もう一度追加してください。",
+  "chat.attachments.clipboardText.unsupported":
+    "このプラットフォームでは、貼り付けたテキストを添付ファイルにできません",
+  "chat.attachments.preview.openFile": "ファイルのプレビューを開く",
+  "chat.attachments.preview.attachmentUnavailable":
+    "この添付ファイルはプレビューできなくなりました。",
+  "chat.error.runtimeRecycledReconnectFailed":
+    "ZCode エージェントのランタイムが回収され、再接続に失敗しました",
+  "remoteSync.subagents.builtInModelFollowMain": "組み込み · メインモデルに従う",
+  "remoteSync.subagents.targetModelFollowMain": "リモート: メインモデルに従う",
 };
 
 export default jaJP;

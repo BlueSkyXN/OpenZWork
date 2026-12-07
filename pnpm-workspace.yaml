@@ -49,6 +49,7 @@ overrides:
   # Electron 44.7.0 的 ABI 映射需要新版 node-abi（desktop postinstall electron-rebuild 检测用）。
   "@electron/rebuild>node-abi": "4.40.0"
 patchedDependencies:
+  chokidar@4.0.3: patches/chokidar@4.0.3.patch
   "@radix-ui/react-collapsible@1.1.12": patches/@radix-ui__react-collapsible@1.1.12.patch
   # 上游 v3.18.0 新增的 radix menu 补丁（@arms 补丁随遥测域裁剪不登记；
   # @open-pencil__core 补丁文件保留但全树无消费者，不登记）。

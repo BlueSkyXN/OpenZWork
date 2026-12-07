@@ -18,15 +18,14 @@ import { parseSkillsListingDelta } from "../skills/listing-metadata.js";
 import { parseEnvironmentAnnouncement } from "../context/sections/env-info.js";
 import { parseInstructionAnnouncement } from "../context/sections/instruction-files.js";
 import { runtimeInputMetadata } from "./runtime-input-presentation.js";
-// ============================================================
 // Session History Hydration - rebuild provider-visible context
-// ============================================================
 
 import {
   STREAM_RECOVERY_DISCARDED_ERROR_NAME,
   hasOrderedAssistantBlocks,
   isBrowserTurnScreenshotPart,
   modelMessageContentToText,
+  providerReplayFromPartMetadata,
   selectActiveConversationBranch,
 } from "@zcode/contracts";
 import type {
@@ -35,7 +34,9 @@ import type {
   MessageWithParts,
   ModelMessageContentBlock,
   ModelReasoningContentBlock,
+  ModelTextContentBlock,
   MessageId,
+  TextPart,
   ToolArtifactStorePort,
   ToolPart,
 } from "@zcode/contracts";
@@ -453,11 +454,14 @@ async function addToolResultsFromParts(
 }
 
 function toolCallInputFromPart(part: ToolPart): ToolCallInput {
+  // 冷恢复与 live 一致：Gemini 签名从 tool part metadata 还原（google-gemini-protocols.md §4.3）。
+  const providerReplay = providerReplayFromPartMetadata(part.metadata);
   return {
     id: part.callID,
     input: part.state.input,
     modelCallWrapper: modelCallWrapperFromPart(part),
     name: historyToolNameFromPart(part),
+    ...(providerReplay ? { providerReplay } : {}),
   };
 }
 
@@ -489,11 +493,21 @@ function orderedContentBlocksFromParts(parts: MessagePart[]): AssistantHistoryBl
     } else if (part.type === "text" && !part.ignored) {
       blocks.push({
         kind: "content",
-        block: { type: "text", text: part.text, blockIndex: part.blockIndex },
+        block: textBlockFromPart(part),
       });
     }
   }
   return blocks;
+}
+
+function textBlockFromPart(part: TextPart): ModelTextContentBlock {
+  const providerReplay = providerReplayFromPartMetadata(part.metadata);
+  return {
+    type: "text",
+    text: part.text,
+    blockIndex: part.blockIndex,
+    ...(providerReplay ? { providerReplay } : {}),
+  };
 }
 
 export function activeSessionMessages(

@@ -1,11 +1,14 @@
 /* eslint-disable max-lines -- Electron Builder config keeps related packaging hooks together so build order stays explicit. */
 import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { readdir, writeFile } from "node:fs/promises";
+import { readFile, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import { Arch } from "electron-builder";
 import { runCommand, runCommandAndReadStdout } from "../../scripts/spawn-command.mjs";
+import {
+  verifyRuntimeHostPe,
+} from "../../scripts/build-windows-runtime-host.mjs";
 import { loadBuiltinProviderConfig } from "../../scripts/builtin-provider-config.mjs";
 import { noticesFileName, stageElectronNotices } from "../../scripts/third-party-notices.mjs";
 import { resolveNativeSearchReleasePlan } from "../../scripts/native-search-tools-config.mjs";
@@ -19,6 +22,7 @@ import {
 import { cleanupPackagedSourcemaps } from "./scripts/packaged-sourcemap-cleanup.mjs";
 import { pruneIncompatiblePlatformPackages } from "./scripts/packaged-platform-dependency-prune.mjs";
 import { getTargetPlatform } from "./scripts/target-platform.mjs";
+import { buildAttachmentFileAssociations } from "./scripts/attachment-file-associations.mjs";
 import {
   resolveDesktopArtifactSuffix,
   resolveDesktopProductIdentity,
@@ -176,6 +180,7 @@ async function writeWindowsInstallManifest(context) {
   const visit = async (directory, relativeDirectory = "") => {
     for (const entry of await readdir(directory, { withFileTypes: true })) {
       const relativePath = relativeDirectory ? `${relativeDirectory}/${entry.name}` : entry.name;
+      if (relativePath.toLowerCase() === WINDOWS_INSTALL_MANIFEST_NAME) continue;
       const absolutePath = join(directory, entry.name);
       if (entry.isDirectory()) {
         await visit(absolutePath, relativePath);
@@ -769,6 +774,13 @@ export default {
       : []),
     { from: resolve(workspaceRoot, noticesFileName), to: noticesFileName },
     {
+      // ZCode 浏览器连接器（Chrome 扩展）。Main 在用户打开「扩展文件夹」时把它同步到数据目录，
+      // 用户从那里加载；包内路径只作为同步源（macOS 的选择框进不了 .app）。
+      from: "resources/chrome-extension",
+      to: "chrome-extension",
+      filter: ["**/*"],
+    },
+    {
       // 正式包不能依赖仓库目录读取社区、反馈等内置兜底配置。
       // 显式放入 resources/config，与主进程的 process.resourcesPath 解析保持一致。
       from: resolve(workspaceRoot, "config/default.json"),
@@ -862,6 +874,9 @@ export default {
       schemes: ["openzwork"],
     },
   ],
+  // 「用 ZCode 打开」：向系统登记输入框支持的附件类型（备选程序，不抢默认），
+  // 文件交给主进程后放进当前会话输入框，见 docs/desktop/open-file-with-zcode.md。
+  fileAssociations: buildAttachmentFileAssociations(desktopProductIdentity.productName),
   mac: {
     bundleShortVersion: desktopVersion.upstreamVersion,
     bundleVersion: desktopVersion.nativeBuildVersion,

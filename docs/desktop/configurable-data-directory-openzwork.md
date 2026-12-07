@@ -49,6 +49,8 @@ flowchart LR
 - 冷恢复给模型的本地附件说明和后台 Bash 输出提示同步转换：只改与结构化引用一致的应用生成路径行，保留降级原因、读取提示、预览与用户内容。验收调用真实生成器与 file-part hydration，避免只证明磁盘文件可读却仍把旧地址交给模型。
 - 此功能保持 Desktop 数据根同源：`ZCODE_DATA_BASE_DIR`、`ZCODE_STORAGE_DIR`、`ZCODE_SESSION_DB_PATH` 同时由 Main 下发。固定 HOME 用户资源、独立 CLI 的显式配置优先级和远端 authority 保留。
 
+4.2.0 的桌面保存入口由窗口 Host 写入同一份计划。重启迁移结束后，任务索引 Worker 在打开主库前读取 WAL 状态；发现非空 WAL 或 SQLite 在维护前报告损坏时，按已登记的普通索引执行检查。可重建的索引在事务内重建并复核，主库或表内容损坏时中止启动并显示诊断。非空目标仍由迁移前置校验拒绝。
+
 ## Windows 安装目录保护
 
 禁止选择当前应用安装目录及其子目录，也保护 Program Files/LocalAppData 中 OpenZWork、OpenZWork Preview 与历史 ZCode 安装目录。比较使用 Windows 大小写不敏感路径规则，不误伤同名前缀的普通目录。NSIS 的现有数据目录检测继续按当前安装器实现保护既有数据。
