@@ -1,87 +1,12 @@
-import type { AppSessionRef } from "@zcode-dev/plugin-api/sessions";
-
-export interface Delivery {
-  text: string;
-  files: { name: string; version: string }[];
-  nextOffset?: number;
+/** CLI 插件宿主传给 Hook 进程的事件里，资料 Hook 读取的字段。 */
+export interface ZbotHookEvent {
+  hook_event_name: string;
+  /** 会话的项目根；旧宿主缺少时用 cwd。 */
+  workspace_root?: string;
+  cwd?: string;
 }
 
-export type WorkStatus =
-  | "accepted"
-  | "queued"
-  | "running"
-  | "needs_attention"
-  | "completed"
-  | "failed"
-  | "interrupted"
-  | "unknown"
-  | "rejected";
-export interface Operation {
-  session: AppSessionRef;
-  sessionId: string;
-  commandId: string;
+/** 有资料时写到 stdout 的结果，资料作为附加上下文进入本轮输入。 */
+export interface ZbotHookOutput {
+  hookSpecificOutput: { hookEventName: "UserPromptSubmit"; additionalContext: string };
 }
-export interface WorkItem {
-  key: string;
-  title: string;
-  callId: string;
-  rowId?: number;
-  afterRowId?: number;
-  operation?: Operation;
-  status: WorkStatus;
-  sequence: number;
-  attentionId?: string;
-  observationUnavailable?: true;
-  deliveryPending?: true;
-  delivery?: Delivery;
-  revisionOf?: string;
-}
-export interface SendIntent {
-  requestId: string;
-  text: string;
-  model: string;
-  brainId: string | null;
-  revisionOf?: string;
-  revisionPrompt?: string;
-}
-export interface ReportEvent {
-  deliveryRecovered?: true;
-  delivery?: { text: string; files: string[] };
-  key: string;
-  sessionId: string;
-  commandId: string;
-  status: WorkStatus;
-  sequence: number;
-}
-export interface ReportBatch {
-  version?: 2;
-  attempt?: "not-sent" | "unconfirmed";
-  rejected?: true;
-  model?: string;
-  requestId: string;
-  brainId: string;
-  events: ReportEvent[];
-}
-export interface AssistantState {
-  version: 1;
-  indexRevision?: number;
-  history?: { brainId: string; logEpoch: string; revision: number };
-  brainId: string | null;
-  pendingInputs: SendIntent[];
-  items: WorkItem[];
-  events: ReportEvent[];
-  reports: ReportBatch[];
-  autoCommands: string[];
-}
-export function newState(): AssistantState {
-  return {
-    version: 1,
-    brainId: null,
-    pendingInputs: [],
-    items: [],
-    events: [],
-    reports: [],
-    autoCommands: [],
-  };
-}
-export const REPORT_MARKER = "[Zbot operation update v1]";

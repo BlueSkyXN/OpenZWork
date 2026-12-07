@@ -2180,6 +2180,7 @@ export const zcodeSessionRuntimePreferencesResultSchema = z
       })
       .strict()
       .optional(),
+    assignedModel: modelSelectionSchema.optional(), // OpenZWork(OZ-F015)：Host 要交给这条会话的模型（Zbot 助理），CLI 冷恢复后切换。
     systemPromptSettings: systemPromptSettingsSchema.optional(),
     askUserQuestionAutoResolutionEnabled: z.boolean().default(true),
     integratedTerminalShell: integratedTerminalShellSelectionSchema.optional(),

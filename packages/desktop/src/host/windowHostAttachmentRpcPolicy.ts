@@ -10,6 +10,7 @@ import {
   IWindowProjectChangesService,
   IMcpSyncService,
   IGenUiService,
+  IZbotService,
   createWindowProjectChangesService,
   type ServiceExposurePolicy,
   type ZCodeAgentV4ClientMode,
@@ -58,6 +59,7 @@ const WEB_REMOTE_REPLAYABLE_ALLOWED_CHANNELS = new Set<string>([
   ServiceChannels.SettingsSync,
   ServiceChannels.Bots,
   ServiceChannels.PromptAttachmentTransfer,
+  IZbotService.channelName, // OpenZWork(OZ-F015)：Zbot 与桌面共用同一服务
 ]);
 
 const WEB_REMOTE_REPLAYABLE_EXPOSURE_POLICY: ServiceExposurePolicy = {

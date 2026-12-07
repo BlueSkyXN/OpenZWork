@@ -114,9 +114,6 @@ const messages = {
       "当前任务还有排队输入（可能已暂停）。请在 Desktop 处理或移除队列后再切换任务；/停止 不会清空队列。",
     groupTaskInteraction: "当前任务正在等待回答或审批。请先处理该交互，或使用 /停止 结束当前任务。",
     groupTaskDisconnected: "远程工作区已断开，无法确认当前任务状态。请先使用 /reconnect 重连。",
-    // OpenZWork(OZ-F015)：个人助理私聊使用桌面确认的接收人。
-    zbotPrivatePair: "请在桌面 Zbot 设置里检查飞书绑定请求并确认收件人，再用 /task 选择助理。",
-    zbotPrivateUnavailable: "这个助理已绑定其他收件人，或当前账号无法使用。请在桌面核对助理和飞书绑定。",
     taskRunning: "当前任务正在运行，稍后再试，或使用 **/停止** 停止当前任务。",
     taskSelectTitle: "当前任务 {task}\n选择任务",
     noHistoryTasks: "当前 workspace 没有历史任务。",
@@ -249,8 +246,6 @@ const messages = {
       "The current task is waiting for an answer or approval. Resolve it first, or use /stop to stop the task.",
     groupTaskDisconnected:
       "The remote workspace is disconnected. Use /reconnect before checking the current task state.",
-    zbotPrivatePair: "Confirm the Feishu recipient in desktop Zbot settings, then select the assistant again with /task.",
-    zbotPrivateUnavailable: "This assistant is unavailable for this recipient. Check the assistant and its Feishu pairing on the desktop.",
     taskRunning:
       "The current task is still running. Try again later, or use **/stop** to stop the current task.",
     taskSelectTitle: "Current task {task}\nSelect task",

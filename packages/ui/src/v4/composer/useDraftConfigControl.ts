@@ -29,6 +29,7 @@ import { useSettings } from "@/hooks/useSettingService.js";
 import { parseModelPickerValue } from "@/lib/zcodeSessionProjection.js";
 import { resolveDraftInitialModelSelection } from "@/lib/composerRecent.js";
 import { initializeNewTaskDraft } from "@/v4/composer/newTaskDraft.js";
+import { followedSessionModel, sameSessionModel } from "@/v4/composer/sessionModelFollow-openzwork.js"; // OpenZWork(OZ-F015)
 import { useComposerClientNamespace } from "@/hooks/useServices.js";
 import { resolveComposerScope, composerScopeKey } from "@/v4/composer/composerDraftStore.js";
 import {
@@ -155,6 +156,7 @@ interface ComposerState {
     sourceSessionId?: string;
     permissionGrantId?: string;
     planTransitionId?: string;
+    modelSelection?: ModelSelection; // OpenZWork(OZ-F015)
   };
   promotedSessionId?: string;
 }
@@ -335,6 +337,7 @@ export function useDraftConfigControl(params: {
     const observedConfig = {
       permissionGrantId: sessionConfig.permissionGrant?.interactionId,
       planTransitionId: sessionConfig.planTransition?.toolCallId,
+      modelSelection: sessionConfig.modelSelection, // OpenZWork(OZ-F015)
     };
     const firstSnapshot = !previous;
     const mode = submissionModeSchema.safeParse(sessionConfig.mode);
@@ -363,11 +366,14 @@ export function useDraftConfigControl(params: {
           ...(permissionChanged ? { mode: currentMode } : {}),
           ...(planChanged ? { planEnabled: currentPlan } : {}),
         };
+      const followedModel = followedSessionModel(draft.modelSelection, previous.modelSelection, observedConfig.modelSelection); // OpenZWork(OZ-F015)：会话模型在别处切换且草稿未另选时跟随。
+      if (followedModel) draft = { ...draft, modelSelection: followedModel }; // OpenZWork(OZ-F015)
     }
     if (
       firstSnapshot ||
       observedConfig.permissionGrantId !== previous.permissionGrantId ||
-      observedConfig.planTransitionId !== previous.planTransitionId
+      observedConfig.planTransitionId !== previous.planTransitionId ||
+      !sameSessionModel(observedConfig.modelSelection, previous.modelSelection) // OpenZWork(OZ-F015)
     ) {
       currentState = { ...currentState, observedConfig };
     }

@@ -110,13 +110,13 @@ const officeInvocationPaths = [
 
 const officeViewerRuntimePaths = ["dist/server.mjs", "dist/ui/assets.json", "dist/ui/panel.html"];
 const officialPluginPackages = [
-  // OpenZWork(OZ-F015)：桌面离线 seed 需要扩展及视图的实际构建产物。
+  // OpenZWork(OZ-F015)：桌面离线 seed 需要 Zbot 资料 Hook 的构建产物。
   {
     packageName: "@openzwork/zbot-plugin",
     relativePath: "apps/zcode-cli/packages/zbot-plugin",
     stagedPath: "packages/zbot-plugin",
     requiresRuntime: true,
-    requiredRuntimePaths: ["dist/extension.js", "dist/workspace-hook.js", "dist/web-client.js", "dist/view.html"],
+    requiredRuntimePaths: ["dist/workspace-hook.js"],
     requiredSeedPaths: ["templates/AGENTS.md", "hooks/hooks.json"],
     runtimeBuildScript: "scripts/build.mjs",
   },

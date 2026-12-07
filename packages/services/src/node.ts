@@ -373,6 +373,7 @@ import { createCredentialService } from "./credential/credentialService.js";
 import { createBroadcastService } from "./broadcast/broadcastService.js";
 import { createZCodeAgentService } from "./zcode-agent/zcodeAgentService.js";
 import { IAppUsageService } from "./app-usage/appUsage.js";
+import { createHostZbot, IZbotService } from "./zbot-openzwork/index.js"; // OpenZWork(OZ-F015)
 import { buildAppUsageToolReport, createAppUsageService } from "./app-usage/appUsageService.js";
 import {
   getInProcessPluginUserOptionsReader,
@@ -635,8 +636,6 @@ export function createLocalServices(options: {
   /** Desktop Host 私有通知；只在 Source 成功持久化后请求 Main 调度远端镜像。 */
   onProviderProvisioningSourceChanged?: (trigger: ProviderProvisioningSourceTrigger) => void;
   serviceAuthorityMode?: ServiceAuthorityMode;
-  hasZbotSessionGrant?: () => boolean; // OpenZWork(OZ-F015)
-  onZbotRecoveryReady?: (recover: () => void) => void;
   /** 可信 Server Core 注入，区分物理持库 Host 与历史 workspace canonical route。 */
   projectStorageHostId?: string;
   sourceServerWorkspaceService?: ISourceServerWorkspaceService;
@@ -1164,7 +1163,7 @@ export function createLocalServices(options: {
       ? { sessionRuntimePreferencesAuthority: "external" as const }
       : {
           sessionRuntimePreferencesAuthority: "local" as const,
-          resolveSessionRuntimePreferences: async (scope) => {
+          resolveSessionRuntimePreferences: async (scope, target) => {
             // 预算已统一，不能把可选远端配置作为本地/手机 shared-host 建会话的前置条件。
             const settings = await settingService.get();
             const modelContextBudgetStrategy = DEFAULT_ZCODE_MODEL_CONTEXT_BUDGET_STRATEGY;
@@ -1178,6 +1177,7 @@ export function createLocalServices(options: {
               memoryEnabled: settings.memoryEnabled === true,
               // OpenZWork(OZ-F016)：后台记忆与上下文压缩的全局模型，未设置时为 null（用会话模型）。
               ...(scope === "runtime-materialization" ? { auxiliaryModels: { memory: settings.memoryModelSelection ?? null, compaction: settings.compactionModelSelection ?? null } } : {}),
+              ...(scope === "runtime-materialization" && target && zbot ? await zbot.service.runtimePreferences(target, { memory: settings.memoryModelSelection ?? null, compaction: settings.compactionModelSelection ?? null }) : {}), // OpenZWork(OZ-F015)：Zbot 助理的后台模型与待交出的对话模型。
               ...(scope === "runtime-materialization" && settings.systemPromptSettings
                 ? { systemPromptSettings: settings.systemPromptSettings }
                 : {}),
@@ -1305,6 +1305,8 @@ export function createLocalServices(options: {
     taskIndexSyncer: zcodeTaskIndexSyncer,
     settingService,
   });
+  // OpenZWork(OZ-F015)：Zbot 只在桌面本机 Host 运行，观察 AppControl 的会话写回执。
+  const zbot = options.agentRuntimeContext?.runtimeSurface === "desktop_local_host" && options.serviceAuthorityMode === "desktop-local" ? createHostZbot({ agent: zcodeAgentService, projects: projectService, models: providerRuntime.modelSelection }) : undefined;
   appControlService = createAppControlService({
     sourceServerId: options?.projectStorageHostId ?? "local",
     projects: projectService,
@@ -1338,6 +1340,7 @@ export function createLocalServices(options: {
       });
     },
   });
+  if (zbot) { appControlService = zbot.observe(appControlService); zbot.attach({ service: appControlService, sourceServerId: options?.projectStorageHostId ?? "local" }); } // OpenZWork(OZ-F015)
   options?.onAppControlServiceCreated?.({
     service: appControlService,
     sourceServerId: options?.projectStorageHostId ?? "local",
@@ -1421,15 +1424,6 @@ export function createLocalServices(options: {
     .register(
       IBotsService,
       createBotsService({
-        // OpenZWork(OZ-F015)：仅为个人助理私聊解析用户级已启用扩展，兼容自定义存储目录。
-        enableDesktopZbotRelay: options?.serviceAuthorityMode === "desktop-local",
-        onZbotRecoveryReady: options?.onZbotRecoveryReady,
-        resolveZbotDataDirectory: async (workspacePath) => {
-          if (!options?.hasZbotSessionGrant?.()) return undefined;
-          const inventory = await zcodeAgentService.listPlugins({ workspacePath, configScope: "user" });
-          return inventory.plugins.find((plugin) => plugin.id === "zbot@zcode-plugins-official" && plugin.enabled &&
-            plugin.enabledSource !== "workspace" && plugin.packageStatus !== "missing")?.dataPath;
-        },
         repo: botsRepo,
         projectService,
         remoteProjectService,
@@ -1504,6 +1498,7 @@ export function createLocalServices(options: {
       repo: providerConfigRuntime.personalRepository, registry: providerRuntime.registryService,
     }));
   }
+  if (zbot) { services.register(IZbotService, zbot.service); sqliteReposToClose.push({ close: () => zbot.dispose() }); } // OpenZWork(OZ-F015)
   providerProvisioningSources.set(services, providerProvisioningSource);
   providerProvisioningTriggerDisposers.set(services, providerProvisioningDisposers);
   // desktop-attached-remote 的组织态在远端 Host 库里，由远端自己的扫描器归档；本机不扫。

@@ -38,18 +38,25 @@ export function AuxiliaryModelSettings({ services }: { services: IServiceAccesso
       setSaving(null);
     }
   };
+  const inheritOptions = [
+    { key: "session", label: intl.formatMessage({ id: "auxiliaryModels.inheritSession" }) },
+  ];
   const row = (key: Key, titleId: string, descriptionId: string) => (
     <SettingsRow
       label={intl.formatMessage({ id: titleId })}
       description={intl.formatMessage({ id: descriptionId })}
       control={
         <ModelChoiceField
-          value={settings[key]}
-          inheritLabel={intl.formatMessage({ id: "auxiliaryModels.inheritSession" })}
+          value={
+            settings[key]
+              ? { kind: "custom", selection: settings[key] }
+              : { kind: "inherit", key: "session" }
+          }
+          inheritOptions={inheritOptions}
           modelSelectionView={view}
           disabled={saving !== null}
           testId={`auxiliary-model-${key}`}
-          onChange={(next) => void save(key, next)}
+          onChange={(next) => void save(key, next.kind === "custom" ? next.selection : null)}
         />
       }
     />

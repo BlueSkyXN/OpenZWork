@@ -14,7 +14,6 @@ export const EXTENSION_GRANTS = [
   "sessions.write",
   "sessions.fullAccess",
   "notifications",
-  "sessions.questions", // OpenZWork(OZ-F015)：跨会话普通问答单独授权。
 ] as const;
 export const extensionGrantSchema = z.enum(EXTENSION_GRANTS);
 export type ExtensionGrant = z.infer<typeof extensionGrantSchema>;

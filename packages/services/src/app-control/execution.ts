@@ -126,6 +126,7 @@ export async function resolveAppForkBoundary(
 async function resolveModelSelection(
   models: AppControlServiceDependencies["models"],
   model: string | undefined,
+  reasoningLevel?: string, // OpenZWork(OZ-F015)
 ) {
   const view = await models.getView();
   let selection = view.preferredSelection;
@@ -141,6 +142,7 @@ async function resolveModelSelection(
     if (matches.length !== 1)
       throw new SessionControlError("invalid_input", "Model selection is missing or ambiguous");
     selection = completeNewModelSelection(view, matches[0]!);
+    if (reasoningLevel && selection) selection = { ...selection, options: { ...selection.options, reasoningLevel } }; // OpenZWork(OZ-F015)：随后按模型元数据校验。
   }
   const provider = view.providers.find((item) => item.providerId === selection?.providerId);
   const resolved = provider?.models.find((item) => item.modelId === selection?.modelId);
@@ -299,8 +301,9 @@ export function createAppExecutionPorts(
       // 进入 facade 前检查；会话类的工具面没有这个字段，端口上收到即拒绝。
       if (input.mode && context.caller !== "client")
         throw new SessionControlError("invalid_input", "Only client callers can choose a mode");
+      if (input.reasoningLevel && (context.caller !== "client" || !input.model)) throw new SessionControlError("invalid_input", "Reasoning level requires a client-chosen model"); // OpenZWork(OZ-F015)
       const submission = {
-        modelSelection: await resolveModelSelection(deps.models, input.model),
+        modelSelection: await resolveModelSelection(deps.models, input.model, input.reasoningLevel), // OpenZWork(OZ-F015)
         mode: input.mode ?? ("build" as const),
         planEnabled: false,
       };

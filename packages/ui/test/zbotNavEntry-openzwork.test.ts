@@ -1,0 +1,144 @@
+// @vitest-environment jsdom
+// OZ-F015：原生 Zbot 入口与面板（docs/specs/zbot-openzwork.md「界面」）。
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { createElement } from "react";
+import { afterEach, expect, it, vi } from "vitest";
+import type { IZbotService, ZbotOverview } from "@zcode/services";
+import { usePluginManagementStore } from "@/store/pluginManagementStore.js";
+import { ZbotNavEntry } from "@/zbot-openzwork/index.js";
+
+const host = vi.hoisted(() => ({
+  service: undefined as Partial<IZbotService> | undefined,
+  activeTask: vi.fn(),
+  addTab: vi.fn(),
+  activateTabByPath: vi.fn(() => true),
+}));
+
+vi.mock("@/hooks/useServices.js", () => ({ useServices: () => ({ zbotService: host.service }) }));
+vi.mock("@/hooks/useWorkspaceServices.js", () => ({ useWorkspaceServices: () => ({}) }));
+vi.mock("@/store/TabStoreProvider.js", () => ({
+  useTabStoreApi: () => ({
+    getState: () => ({ activateTabByPath: host.activateTabByPath, addTab: host.addTab }),
+  }),
+}));
+vi.mock("@/store/zcodeSessionStore.js", () => ({
+  useZCodeSessionStore: { getState: () => ({ setActiveTaskId: host.activeTask }) },
+}));
+vi.mock("@/i18n/IntlProvider.js", () => ({
+  useZCodeIntl: () => ({
+    intl: {
+      formatMessage: ({ id }: { id: string }, values?: Record<string, unknown>) =>
+        values ? `${id}:${JSON.stringify(values)}` : id,
+    },
+  }),
+}));
+vi.mock("@/components/ui/toast.js", () => ({ toast: vi.fn() }));
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+  host.service = undefined;
+});
+
+const coreSession = { sourceServerId: "local", workspacePath: "/zbot/core", sessionId: "core-1" };
+
+function zbotService(
+  overview: ZbotOverview,
+  extra: Partial<IZbotService> = {},
+): Partial<IZbotService> {
+  host.service = {
+    getOverview: vi.fn(async () => overview),
+    onDidChange: () => ({ dispose: () => undefined }),
+    getProfile: vi.fn(async () => ({ name: "", role: "", memory: "", revision: 0 })),
+    ...extra,
+  };
+  return host.service;
+}
+
+it("未启用或服务不可用时不显示入口", async () => {
+  render(createElement(ZbotNavEntry));
+  expect(screen.queryByTestId("zbot-sidebar-open")).toBeNull();
+  zbotService({ enabled: false, core: null, delegations: [], attention: [] });
+  render(createElement(ZbotNavEntry));
+  await waitFor(() => expect(host.service?.getOverview).toHaveBeenCalled());
+  expect(screen.queryByTestId("zbot-sidebar-open")).toBeNull();
+});
+
+it("在插件设置里启用后，侧栏入口随插件列表变化出现", async () => {
+  const service = zbotService({ enabled: false, core: null, delegations: [], attention: [] });
+  render(createElement(ZbotNavEntry));
+  await waitFor(() => expect(service?.getOverview).toHaveBeenCalled());
+  expect(screen.queryByTestId("zbot-sidebar-open")).toBeNull();
+  vi.mocked(service!.getOverview!).mockResolvedValue({
+    enabled: true,
+    core: { workspacePath: "/zbot/core", projectId: "p" },
+    delegations: [],
+    attention: [],
+  });
+  act(() => {
+    usePluginManagementStore.setState({
+      plugins: [{ id: "zbot@zcode-plugins-official", enabled: true }] as never,
+    });
+  });
+  expect(await screen.findByTestId("zbot-sidebar-open")).toBeTruthy();
+});
+
+it("没有核心会话时用第一条消息创建并打开它", async () => {
+  const service = zbotService(
+    {
+      enabled: true,
+      core: { workspacePath: "/zbot/core", projectId: "p" },
+      delegations: [],
+      attention: [{ session: { ...coreSession, sessionId: "t1" }, title: "等待审批的任务" }],
+    },
+    { startCore: vi.fn(async () => ({ creation: "created" as const, session: coreSession })) },
+  );
+  render(createElement(ZbotNavEntry));
+  const entry = await screen.findByTestId("zbot-sidebar-open");
+  expect(entry.textContent).toContain("1");
+  fireEvent.click(entry);
+  fireEvent.change(await screen.findByTestId("zbot-start-input"), {
+    target: { value: "看看今天的进展" },
+  });
+  fireEvent.click(screen.getByTestId("zbot-start-send"));
+  await waitFor(() =>
+    expect(service?.startCore).toHaveBeenCalledWith({
+      prompt: "看看今天的进展",
+      requestId: expect.any(String),
+    }),
+  );
+  await waitFor(() =>
+    expect(host.activeTask).toHaveBeenCalledWith("/zbot/core", "core-1", undefined),
+  );
+  expect(host.activateTabByPath).toHaveBeenCalledWith("/zbot/core", undefined);
+  await waitFor(() => expect(screen.queryByTestId("zbot-dialog")).toBeNull());
+});
+
+it("已有核心会话时打开对话，委托列表按状态展示", async () => {
+  zbotService({
+    enabled: true,
+    core: { workspacePath: "/zbot/core", projectId: "p", session: coreSession },
+    delegations: [
+      {
+        id: "d1",
+        assistantId: "core",
+        target: { ...coreSession, workspacePath: "/work/a", sessionId: "t1" },
+        title: "修复 CI",
+        commandId: "c1",
+        kind: "send",
+        status: "completed",
+        createdAt: 1,
+        settledAt: 2,
+        preview: "已修复",
+      },
+    ],
+    attention: [],
+  });
+  render(createElement(ZbotNavEntry));
+  fireEvent.click(await screen.findByTestId("zbot-sidebar-open"));
+  const list = await screen.findByTestId("zbot-delegation-list");
+  expect(list.textContent).toContain("修复 CI");
+  expect(list.textContent).toContain("zbot.status.completed");
+  fireEvent.click(screen.getByTestId("zbot-open-chat"));
+  expect(host.activeTask).toHaveBeenCalledWith("/zbot/core", "core-1", undefined);
+});

@@ -331,6 +331,8 @@ modules:
       - task-row-hover
       # 主导航挂 nav.primary 插槽组件（docs/plugins/extension-host.md §16.4）。
       - extension-slots
+      # OpenZWork(OZ-F015)：主导航挂原生 Zbot 入口。
+      - zbot-ui
     publicEntrypoints:
       - packages/ui/src/project-sidebar/index.tsx
       - packages/ui/src/project-sidebar/contract.ts
@@ -2153,41 +2155,54 @@ modules:
       ui: .
     owner: desktop-settings
 
-  # zbot-plugin：由 architecture:adopt 登记
+  # zbot-plugin：OpenZWork(OZ-F015) 随包插件的资料 Hook
   - id: zbot-plugin
     roots:
       - apps/zcode-cli/packages/zbot-plugin/src
       - apps/zcode-cli/packages/zbot-plugin/hooks
-      - apps/zcode-cli/packages/zbot-plugin/view
     managed: true
-    requires:
-      - plugin-api
+    requires: []
     publicEntrypoints:
-      - apps/zcode-cli/packages/zbot-plugin/src/extension.ts
-      - apps/zcode-cli/packages/zbot-plugin/src/client.ts
-      - apps/zcode-cli/packages/zbot-plugin/src/transport.ts
+      - apps/zcode-cli/packages/zbot-plugin/src/workspace-hook.ts
       - apps/zcode-cli/packages/zbot-plugin/src/contract.ts
     layers:
       adapters: .
     owner: plugin
 
-  # zbot-private-mirror：由 architecture:adopt 登记
-  - id: zbot-private-mirror
+  # zbot-ui：OpenZWork(OZ-F015) 原生 Zbot 入口与面板
+  - id: zbot-ui
     roots:
-      - packages/services/src/bots/zbot-private-mirror
+      - packages/ui/src/zbot-openzwork
+    managed: true
+    requires: [ui, services, shared, auxiliary-models-ui]
+    publicEntrypoints:
+      - packages/ui/src/zbot-openzwork/index.ts
+      - packages/ui/src/zbot-openzwork/contract.ts
+    layers:
+      contract: contract.ts
+      ui: .
+    owner: conversation
+
+  # zbot-native：OpenZWork(OZ-F015) Host 内的 Zbot 状态所有者
+  - id: zbot-native
+    roots:
+      - packages/services/src/zbot-openzwork
     managed: true
     requires:
-      - credential-security
-      - data-directory
+      - app-control
+      - project
+      - provider
+      - rpc
       - services
+      - session-control
       - shared
-      - zbot-plugin
+      - sqlite-migrations
     publicEntrypoints:
-      - packages/services/src/bots/zbot-private-mirror/index.ts
-      - packages/services/src/bots/zbot-private-mirror/contract.ts
+      - packages/services/src/zbot-openzwork/index.ts
+      - packages/services/src/zbot-openzwork/contract.ts
     layers:
       adapters: .
-    owner: bots
+    owner: conversation
 
   # auxiliary-models-ui：OpenZWork(OZ-F016) 继承或自定义模型的控件与后台模型设置
   - id: auxiliary-models-ui
@@ -2744,10 +2759,18 @@ exceptions:
     rule: unmanaged-new-file
     paths: [apps/zcode-cli/packages/core/src/runtime/helpers/auxiliary-models-openzwork.ts]
     reason: OpenZWork(OZ-F016) 后台记忆与上下文压缩按 Host 指定的模型创建运行时 Model，与现有 runtime helpers 同层，供记忆和压缩两处复用。
+  - id: composer-session-model-follow
+    rule: unmanaged-new-file
+    paths: [packages/ui/src/v4/composer/sessionModelFollow-openzwork.ts]
+    reason: OpenZWork(OZ-F015) 已打开会话的模型被 Host（Zbot 助理设置）、Bots 或另一客户端切换时，输入框草稿在未另选时跟随；判定逻辑独立成纯函数，由 useDraftConfigControl 调用并单独测试。
+  - id: zbot-assigned-session-model
+    rule: unmanaged-new-file
+    paths: [apps/zcode-cli/packages/bootstrap/src/zcode-protocol/assigned-session-model-openzwork.ts]
+    reason: OpenZWork(OZ-F015) Host 在运行时偏好里交出的会话模型（Zbot 助理的对话模型）须在冷恢复出原选择后切换，与恢复流程同在 zcode-protocol 层。
   - id: zbot-bundled-runtime-adapter
     rule: unmanaged-new-file
     paths: [apps/zcode-cli/packages/adapters/src/plugins/zbot-hooks-openzwork.ts]
-    reason: 随包 Zbot 的项目根核对和进程入口绑定由现有 CLI 插件发现适配器负责。扩展自身仅依赖 plugin-api。
+    reason: 随包 Zbot 的资料 Hook 注册条件（项目根带助理标记）和进程入口绑定由现有 CLI 插件发现适配器负责。
   - id: workflow-draft-symlink-guard-new-file
     rule: unmanaged-new-file
     paths:

@@ -1,0 +1,115 @@
+import { useEffect, useState } from "react";
+import type {
+  IModelSelectionService,
+  IZbotService,
+  ZbotAuxiliaryModelSetting,
+  ZbotModelSettings,
+} from "@/zbot-openzwork/contract.js";
+import { ModelChoiceField, type ModelChoice } from "@/auxiliary-models-openzwork/index.js";
+import { toast } from "@/components/ui/toast.js";
+import { useModelSelectionServiceView } from "@/hooks/useModelSelectionView.js";
+import { useZCodeIntl } from "@/i18n/IntlProvider.js";
+import { logger } from "@/logger.js";
+
+type Key = keyof ZbotModelSettings;
+
+const toChoice = (setting: ZbotModelSettings[Key]): ModelChoice =>
+  setting.mode === "custom"
+    ? { kind: "custom", selection: setting.selection }
+    : { kind: "inherit", key: setting.mode };
+
+/** 核心助理的对话、后台记忆与上下文压缩模型；每次修改整份保存。 */
+export function ZbotModelForm(props: {
+  service: IZbotService;
+  modelSelectionService: IModelSelectionService | undefined;
+}) {
+  const { intl } = useZCodeIntl();
+  const catalog = useModelSelectionServiceView(props.modelSelectionService, true);
+  const view = catalog.state.status === "ready" ? catalog.state.view : null;
+  const [settings, setSettings] = useState<ZbotModelSettings | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    props.service
+      .getModelSettings("core")
+      .then((loaded) => {
+        if (active) setSettings(loaded);
+      })
+      .catch((error) => logger.warn("[zbot] model settings unavailable", error));
+    return () => {
+      active = false;
+    };
+  }, [props.service]);
+
+  if (!settings) return null;
+  const save = async (next: ZbotModelSettings) => {
+    setSaving(true);
+    try {
+      setSettings(await props.service.saveModelSettings({ assistantId: "core", settings: next }));
+    } catch (error) {
+      logger.warn("[zbot] model settings save failed", error);
+      toast(intl.formatMessage({ id: "zbot.models.saveFailed" }), { variant: "warning" });
+    } finally {
+      setSaving(false);
+    }
+  };
+  const label = (id: string) => intl.formatMessage({ id });
+  const auxiliaryOptions = [
+    { key: "inherit-global", label: label("zbot.models.inheritGlobal") },
+    { key: "chat", label: label("zbot.models.useChat") },
+  ];
+  const auxiliary = (choice: ModelChoice): ZbotAuxiliaryModelSetting =>
+    choice.kind === "custom"
+      ? { mode: "custom", selection: choice.selection }
+      : { mode: choice.key === "chat" ? "chat" : "inherit-global" };
+  const rows: Array<{ key: Key; title: string; description: string }> = [
+    { key: "chat", title: "zbot.models.chat", description: "zbot.models.chatDescription" },
+    { key: "memory", title: "zbot.models.memory", description: "zbot.models.memoryDescription" },
+    {
+      key: "compaction",
+      title: "zbot.models.compaction",
+      description: "zbot.models.compactionDescription",
+    },
+  ];
+  return (
+    <div className="flex flex-col gap-4 px-2 py-2" data-testid="zbot-model-form">
+      {rows.map((row) => (
+        <section
+          key={row.key}
+          aria-label={label(row.title)}
+          className="flex flex-wrap items-center justify-between gap-2"
+        >
+          <div className="min-w-0 flex-1 basis-56">
+            <div className="text-ui-base text-foreground">{label(row.title)}</div>
+            <div className="text-ui-sm text-muted-foreground">{label(row.description)}</div>
+          </div>
+          <ModelChoiceField
+            value={toChoice(settings[row.key])}
+            inheritOptions={
+              row.key === "chat"
+                ? [{ key: "inherit-default", label: label("zbot.models.inheritDefault") }]
+                : auxiliaryOptions
+            }
+            modelSelectionView={view}
+            disabled={saving}
+            testId={`zbot-model-${row.key}`}
+            onChange={(choice) =>
+              void save(
+                row.key === "chat"
+                  ? {
+                      ...settings,
+                      chat:
+                        choice.kind === "custom"
+                          ? { mode: "custom", selection: choice.selection }
+                          : { mode: "inherit-default" },
+                    }
+                  : { ...settings, [row.key]: auxiliary(choice) },
+              )
+            }
+          />
+        </section>
+      ))}
+    </div>
+  );
+}

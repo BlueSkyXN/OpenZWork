@@ -1,0 +1,189 @@
+import { useState } from "react";
+import type {
+  IModelSelectionService,
+  IZbotService,
+  ZbotAttentionItem,
+  ZbotOverview,
+  ZbotSessionRef,
+} from "@/zbot-openzwork/contract.js";
+import { createUuid } from "@zcode/shared";
+import { Button } from "@/components/ui/button.js";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog.js";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs.js";
+import { Textarea } from "@/components/ui/textarea.js";
+import { toast } from "@/components/ui/toast.js";
+import { useZCodeIntl } from "@/i18n/IntlProvider.js";
+import { logger } from "@/logger.js";
+import { ZbotDelegations } from "@/zbot-openzwork/ZbotDelegations.js";
+import { ZbotModelForm } from "@/zbot-openzwork/ZbotModelForm.js";
+import { ZbotProfileForm } from "@/zbot-openzwork/ZbotProfileForm.js";
+import { useOpenZbotSession } from "@/zbot-openzwork/useZbot.js";
+
+export interface ZbotDialogProps {
+  service: IZbotService;
+  modelSelectionService?: IModelSelectionService;
+  overview: ZbotOverview;
+  onOpenChange(open: boolean): void;
+  onRefresh(): Promise<void>;
+}
+
+function attentionLabel(item: ZbotAttentionItem) {
+  if (item.attention?.kind === "approval") return "zbot.attention.approval";
+  if (item.attention?.kind === "question") return "zbot.attention.question";
+  return "zbot.attention.other";
+}
+
+/** 还没有核心会话时，用本人的第一条消息创建它；之后在标准会话界面继续对话。 */
+function ZbotStart(props: { service: IZbotService; onStarted(session: ZbotSessionRef): void }) {
+  const { intl } = useZCodeIntl();
+  const [text, setText] = useState("");
+  const [requestId, setRequestId] = useState(() => createUuid());
+  const [sending, setSending] = useState(false);
+  const send = async () => {
+    if (!text.trim() || sending) return;
+    setSending(true);
+    try {
+      const result = await props.service.startCore({ prompt: text, requestId });
+      if (result.session) {
+        setText("");
+        setRequestId(createUuid());
+        props.onStarted(result.session);
+      } else {
+        toast(intl.formatMessage({ id: "zbot.start.failed" }), { variant: "warning" });
+      }
+    } catch (error) {
+      logger.warn("[zbot] start failed", error);
+      toast(intl.formatMessage({ id: "zbot.start.failed" }), { variant: "warning" });
+    } finally {
+      setSending(false);
+    }
+  };
+  return (
+    <div className="flex flex-col gap-2">
+      <Textarea
+        value={text}
+        rows={3}
+        placeholder={intl.formatMessage({ id: "zbot.start.placeholder" })}
+        data-testid="zbot-start-input"
+        onChange={(event) => setText(event.target.value)}
+      />
+      <div className="flex justify-end">
+        <Button
+          disabled={!text.trim() || sending}
+          data-testid="zbot-start-send"
+          onClick={() => void send()}
+        >
+          {intl.formatMessage({ id: "zbot.start.send" })}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+export function ZbotDialog({
+  service,
+  modelSelectionService,
+  overview,
+  onOpenChange,
+  onRefresh,
+}: ZbotDialogProps) {
+  const { intl } = useZCodeIntl();
+  const openSession = useOpenZbotSession();
+  const open = (session: ZbotSessionRef) => {
+    if (openSession(session)) onOpenChange(false);
+    else toast(intl.formatMessage({ id: "zbot.session.unreachable" }), { variant: "warning" });
+  };
+  const core = overview.core;
+  return (
+    <Dialog open onOpenChange={onOpenChange}>
+      <DialogContent
+        className="flex max-h-[calc(100vh-6rem)] max-w-2xl flex-col gap-4 overflow-hidden rounded-2xl"
+        data-testid="zbot-dialog"
+      >
+        <DialogHeader>
+          <DialogTitle className="text-ui-lg font-medium text-foreground">
+            {intl.formatMessage({ id: "zbot.dialog.title" })}
+          </DialogTitle>
+          <DialogDescription className="text-ui-sm text-muted-foreground">
+            {intl.formatMessage({ id: "zbot.dialog.description" })}
+          </DialogDescription>
+        </DialogHeader>
+        {core?.session ? (
+          <div className="flex justify-end">
+            <Button data-testid="zbot-open-chat" onClick={() => open(core.session!)}>
+              {intl.formatMessage({ id: "zbot.dialog.openChat" })}
+            </Button>
+          </div>
+        ) : (
+          <ZbotStart service={service} onStarted={open} />
+        )}
+        <Tabs
+          defaultValue={overview.attention.length ? "attention" : "delegations"}
+          className="min-h-0 flex-1"
+        >
+          <TabsList>
+            <TabsTrigger value="attention">
+              {intl.formatMessage({ id: "zbot.tabs.attention" })}
+            </TabsTrigger>
+            <TabsTrigger value="delegations">
+              {intl.formatMessage({ id: "zbot.tabs.delegations" })}
+            </TabsTrigger>
+            <TabsTrigger value="profile">
+              {intl.formatMessage({ id: "zbot.tabs.profile" })}
+            </TabsTrigger>
+            <TabsTrigger value="models" data-testid="zbot-tab-models">
+              {intl.formatMessage({ id: "zbot.tabs.models" })}
+            </TabsTrigger>
+          </TabsList>
+          <TabsContent value="attention" className="min-h-0 overflow-y-auto">
+            {overview.attention.length ? (
+              <ul className="flex flex-col gap-1" data-testid="zbot-attention-list">
+                {overview.attention.map((item) => (
+                  <li
+                    key={`${item.session.sourceServerId}:${item.session.sessionId}`}
+                    className="flex items-center gap-2 rounded-lg px-2 py-1.5"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-ui-base text-foreground">{item.title}</div>
+                      <div className="truncate text-ui-sm text-muted-foreground">
+                        {item.attention?.message ??
+                          intl.formatMessage({ id: attentionLabel(item) })}
+                      </div>
+                    </div>
+                    <Button variant="outline" size="sm" onClick={() => open(item.session)}>
+                      {intl.formatMessage({ id: "zbot.session.open" })}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="px-2 py-4 text-ui-sm text-muted-foreground">
+                {intl.formatMessage({ id: "zbot.attention.empty" })}
+              </p>
+            )}
+          </TabsContent>
+          <TabsContent value="delegations" className="min-h-0 overflow-y-auto">
+            <ZbotDelegations
+              service={service}
+              delegations={overview.delegations}
+              onOpenSession={open}
+              onChanged={onRefresh}
+            />
+          </TabsContent>
+          <TabsContent value="profile" className="min-h-0 overflow-y-auto">
+            <ZbotProfileForm service={service} />
+          </TabsContent>
+          <TabsContent value="models" className="min-h-0 overflow-y-auto">
+            <ZbotModelForm service={service} modelSelectionService={modelSelectionService} />
+          </TabsContent>
+        </Tabs>
+      </DialogContent>
+    </Dialog>
+  );
+}

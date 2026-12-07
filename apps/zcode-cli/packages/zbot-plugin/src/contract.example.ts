@@ -1,6 +1,13 @@
-import type { AssistantState, SendIntent } from "./contract.js";
+import type { ZbotHookEvent, ZbotHookOutput } from "./contract.js";
 
-/** 已保存的输入收到未知回执后，重试沿用相同的 requestId 和目标。 */
-export function pendingInputForRetry(state: AssistantState, requestId: string): SendIntent | null {
-  return state.pendingInputs.find((input) => input.requestId === requestId) ?? null;
-}
+export const promptSubmitEvent: ZbotHookEvent = {
+  hook_event_name: "UserPromptSubmit",
+  workspace_root: "/home/me/.openzwork/zbot/assistants/core",
+};
+
+export const profileOutput: ZbotHookOutput = {
+  hookSpecificOutput: {
+    hookEventName: "UserPromptSubmit",
+    additionalContext: "称呼：小 Z\n岗位要求：每天汇总项目进展。",
+  },
+};

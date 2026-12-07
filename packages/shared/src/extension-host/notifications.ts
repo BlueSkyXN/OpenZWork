@@ -10,13 +10,11 @@ export const NOTIFICATION_BODY_MAX_LENGTH = 240;
 export const NOTIFICATION_MIN_INTERVAL_MS = 60_000;
 export const NOTIFICATION_DAILY_LIMIT = 20;
 
-// OpenZWork(OZ-F015)：通知只携带本插件视图内的定位标记，由插件解释。
-export const notificationAnchorSchema = z.string().min(1).max(4096);
 export const notificationsShowInputSchema = z.strictObject({
   title: z.string().trim().min(1).max(NOTIFICATION_TITLE_MAX_LENGTH),
   body: z.string().trim().min(1).max(NOTIFICATION_BODY_MAX_LENGTH),
   /** 点击后打开的视图：本插件清单声明的视图本地 id。没有时只聚焦窗口。 */
-  target: z.strictObject({ view: extensionLocalIdSchema, anchor: notificationAnchorSchema.optional() }).optional(),
+  target: z.strictObject({ view: extensionLocalIdSchema }).optional(),
 });
 export type NotificationsShowInput = z.infer<typeof notificationsShowInputSchema>;
 
@@ -46,7 +44,6 @@ export const extensionNotificationPayloadSchema = z.strictObject({
   body: z.string().min(1).max(NOTIFICATION_BODY_MAX_LENGTH),
   /** 点击后打开的视图全局 id（`<pluginId>/<viewId>`）。 */
   viewId: z.string().min(1).optional(),
-  anchor: notificationAnchorSchema.optional(),
 });
 export type ExtensionNotificationPayload = z.infer<typeof extensionNotificationPayloadSchema>;
 
@@ -54,6 +51,5 @@ export type ExtensionNotificationPayload = z.infer<typeof extensionNotificationP
 export const extensionNotificationClickSchema = z.strictObject({
   pluginId: z.string().min(1),
   viewId: z.string().min(1).optional(),
-  anchor: notificationAnchorSchema.optional(),
 });
 export type ExtensionNotificationClick = z.infer<typeof extensionNotificationClickSchema>;

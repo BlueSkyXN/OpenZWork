@@ -69,10 +69,7 @@ export const REMOTE_AGENT_OFFICIAL_PLUGIN_REQUIRED_RELATIVE_PATHS = [
   // 远程工作区当前不承载 Browser Use，因此宿主 runtime 不进这份远端合同——
   // 要支持远程 Browser Use 时，应把 node-repl-host 补进上面的 PACKAGE_NAMES 并在此声明它的
   // dist/mcp/server.js，而不是把宿主产物挂回 browser-use 名下。
-  "zbot-plugin/dist/extension.js",
   "zbot-plugin/dist/workspace-hook.js",
-  "zbot-plugin/dist/web-client.js",
-  "zbot-plugin/dist/view.html",
   "zbot-plugin/templates/AGENTS.md",
   "zbot-plugin/hooks/hooks.json",
   "visualize-plugin/skills/visualize/SKILL.md",

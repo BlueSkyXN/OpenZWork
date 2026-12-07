@@ -1,0 +1,169 @@
+import type { Event } from "@zcode/rpc";
+import type { ModelSelection } from "@zcode/shared";
+import { createServiceDescriptor } from "#src/descriptors.js";
+
+/** 随包 Zbot 插件：只作启用开关与岗位模板的载体。全仓只在这里写这个 ID。 */
+export const ZBOT_PLUGIN_ID = "zbot@zcode-plugins-official";
+
+/** 本机 Host 上的一条会话。身份键沿用 `workspaceIdentity?.trim() || workspacePath`。 */
+export interface ZbotSessionRef {
+  sourceServerId: string;
+  workspacePath: string;
+  workspaceIdentity?: string;
+  sessionId: string;
+}
+
+/**
+ * 委托的状态只来自目标命令的执行事实：
+ * pending 是已接纳或接纳未知、尚未观察到执行；其余与 session-control 的操作状态一致。
+ */
+export type ZbotDelegationStatus =
+  | "pending"
+  | "running"
+  | "needs_attention"
+  | "completed"
+  | "failed"
+  | "interrupted";
+
+export const ZBOT_OPEN_STATUSES: readonly ZbotDelegationStatus[] = [
+  "pending",
+  "running",
+  "needs_attention",
+];
+
+export interface ZbotAttention {
+  kind: "approval" | "question";
+  message?: string;
+}
+
+export interface ZbotDelegation {
+  id: string;
+  assistantId: string;
+  target: ZbotSessionRef;
+  title: string;
+  commandId: string;
+  kind: "create" | "send";
+  status: ZbotDelegationStatus;
+  attention?: ZbotAttention;
+  /** 返工时引用的原委托。 */
+  revisionOf?: string;
+  createdAt: number;
+  settledAt?: number;
+  /** 完成时该会话最新答复的预览，长度有上限。 */
+  preview?: string;
+}
+
+/** 待本人处理：委托目标的审批或提问，以及其他需要处理的本机会话。 */
+export interface ZbotAttentionItem {
+  session: ZbotSessionRef;
+  title: string;
+  delegationId?: string;
+  attention?: ZbotAttention;
+}
+
+export interface ZbotCore {
+  workspacePath: string;
+  projectId: string;
+  session?: ZbotSessionRef;
+}
+
+export interface ZbotOverview {
+  enabled: boolean;
+  /** 未启用时为 null。 */
+  core: ZbotCore | null;
+  /** 未结束的委托在前，其后是最近结束的委托。 */
+  delegations: ZbotDelegation[];
+  attention: ZbotAttentionItem[];
+}
+
+export interface ZbotRevisionInput {
+  delegationId: string;
+  text: string;
+  requestId: string;
+}
+
+export interface ZbotRevisionResult {
+  admission: "accepted" | "rejected" | "unknown";
+  delegationId?: string;
+  reason?: string;
+}
+
+export interface ZbotStartInput {
+  prompt: string;
+  /** 重试时复用；同一请求只创建一条核心会话。 */
+  requestId: string;
+}
+
+export interface ZbotStartResult {
+  creation: "created" | "existing" | "rejected" | "unknown";
+  session?: ZbotSessionRef;
+  reason?: string;
+}
+
+/** 助理资料：每轮输入前由插件 Hook 注入。revision 用于保存时核对。 */
+export interface ZbotProfile {
+  name: string;
+  role: string;
+  memory: string;
+  revision: number;
+}
+
+export interface ZbotProfileSaveInput {
+  assistantId: string;
+  name: string;
+  role: string;
+  memory: string;
+  /** 读取时拿到的修订号；与当前不一致时返回 conflict，不覆盖。 */
+  revision: number;
+}
+
+export type ZbotProfileSaveResult =
+  | { status: "saved"; profile: ZbotProfile }
+  | { status: "conflict"; profile: ZbotProfile };
+
+/** 对话模型：继承桌面默认模型，或自定义模型与思考强度。 */
+export type ZbotChatModelSetting =
+  | { mode: "inherit-default" }
+  | { mode: "custom"; selection: ModelSelection };
+
+/** 后台记忆与上下文压缩：继承全局设置、使用助理的对话模型（即会话模型），或自定义。 */
+export type ZbotAuxiliaryModelSetting =
+  | { mode: "inherit-global" }
+  | { mode: "chat" }
+  | { mode: "custom"; selection: ModelSelection };
+
+export interface ZbotModelSettings {
+  chat: ZbotChatModelSetting;
+  memory: ZbotAuxiliaryModelSetting;
+  compaction: ZbotAuxiliaryModelSetting;
+}
+
+export const DEFAULT_ZBOT_MODEL_SETTINGS: ZbotModelSettings = {
+  chat: { mode: "inherit-default" },
+  memory: { mode: "inherit-global" },
+  compaction: { mode: "inherit-global" },
+};
+
+export interface ZbotModelSettingsSaveInput {
+  assistantId: string;
+  settings: ZbotModelSettings;
+}
+
+export interface IZbotService {
+  getOverview(): Promise<ZbotOverview>;
+  /** 启用时确保核心助理的专属工作区与项目存在；已有核心会话时一并返回，供标准会话界面打开。 */
+  openCore(): Promise<ZbotCore>;
+  /** 还没有核心会话时，用本人的第一条消息在专属项目中创建它；已有时直接返回。 */
+  startCore(input: ZbotStartInput): Promise<ZbotStartResult>;
+  /** 引用某次交付要求返工：向原会话提交，记为新的委托。 */
+  requestRevision(input: ZbotRevisionInput): Promise<ZbotRevisionResult>;
+  getProfile(assistantId: string): Promise<ZbotProfile>;
+  saveProfile(input: ZbotProfileSaveInput): Promise<ZbotProfileSaveResult>;
+  getModelSettings(assistantId: string): Promise<ZbotModelSettings>;
+  /** 整份保存；对话模型的变化随即交给助理会话（会话未加载时在下次加载时切换）。 */
+  saveModelSettings(input: ZbotModelSettingsSaveInput): Promise<ZbotModelSettings>;
+  /** 委托、待处理事项或启用状态变化。 */
+  readonly onDidChange: Event<void>;
+}
+
+export const IZbotService = createServiceDescriptor<IZbotService>("zbot");

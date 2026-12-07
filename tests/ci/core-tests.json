@@ -273,6 +273,15 @@
       "files": ["apps/dev-docs/test/featureBoundaryGraph.test.ts"]
     },
     {
+      "capability": "zbot-native",
+      "files": [
+        "packages/services/test/zbotNative-openzwork.test.ts",
+        "packages/ui/test/zbotNavEntry-openzwork.test.ts",
+        "packages/ui/test/zbotModelForm-openzwork.test.ts",
+        "packages/ui/test/sessionModelFollow-openzwork.test.ts"
+      ]
+    },
+    {
       "capability": "automation-manual-claim-owner",
       "files": ["packages/services/test/automationManualClaimOwner-openzwork.test.ts"]
     },

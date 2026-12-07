@@ -20,7 +20,6 @@ import {
 } from "./channelRuntime.js";
 
 interface FeishuChannelRuntimeDeps {
-  cardReplyMode?: "deferred";
   runBackgroundTasks?: boolean;
   onConnectionInvalidated?(botId: string): void;
   credentialService: Pick<ICredentialService, "load">;
@@ -106,7 +105,6 @@ export function createFeishuChannelRuntime(deps: FeishuChannelRuntimeDeps) {
         deps.onConnectionInvalidated?.(bot.id);
         client = await (deps.startWebSocket ?? startFeishuBotWebSocket)({
           bot,
-          cardReplyMode: deps.cardReplyMode,
           signal,
           onConnectionStateChange: (state) => {
             if (state === "reconnecting") deps.onConnectionInvalidated?.(bot.id);

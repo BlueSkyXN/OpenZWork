@@ -52,6 +52,7 @@ import {
   IPromptAttachmentTransferService,
   IWindowControllerService,
   IAppUsageService,
+  IZbotService,
   IWindowProjectService,
   IWindowRemoteProjectService,
   IWindowProjectChangesService,
@@ -119,6 +120,7 @@ export class RemoteServiceAccess implements IServiceAccessor {
   readonly settingsSyncService: ISettingsSyncService;
   readonly promptAttachmentTransferService: IPromptAttachmentTransferService;
   readonly appUsageService: IAppUsageService;
+  readonly zbotService: IZbotService; // OpenZWork(OZ-F015)
 
   constructor(
     channelClient: IChannelClient,
@@ -185,6 +187,7 @@ export class RemoteServiceAccess implements IServiceAccessor {
     this.appUsageService = ProxyChannel.toService<IAppUsageService>(
       channelClient.getChannel(IAppUsageService.channelName),
     );
+    this.zbotService = ProxyChannel.toService<IZbotService>(channelClient.getChannel(IZbotService.channelName)); // OpenZWork(OZ-F015)
     this.remoteProjectService = ProxyChannel.toService<IRemoteProjectService>(
       channelClient.getChannel(IRemoteProjectService.channelName),
     );

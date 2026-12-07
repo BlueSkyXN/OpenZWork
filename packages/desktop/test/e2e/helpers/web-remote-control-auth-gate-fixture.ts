@@ -54,7 +54,8 @@ export async function prepareWebRemoteControlAuthGateFixture(options: {
         spec.endsWith("plugin-extension-sessions-write.test.ts") ||
         // WT04（受管 worktree 手机查看）：依赖 loopback Web 前端与本地 relay，
         // 与上面保留场景同一配对链路；官方登录桩仍不恢复。
-        spec.endsWith("git-worktree-remote-view.test.ts"),
+        spec.endsWith("git-worktree-remote-view.test.ts") ||
+        spec.endsWith("conversation-session-zbot-assistant-models.test.ts"), // OpenZWork(OZ-F015)：ZB-08 网页远控打开 Zbot。
     )
   )
     return prepareWebRemoteControlSessionEventsFixture({
@@ -85,7 +86,8 @@ export async function prepareWebRemoteControlAuthGateFixture(options: {
             spec.endsWith("conversation-session-hooks-mobile.test.ts") ||
             spec.endsWith("conversation-session-hook-trust.test.ts") ||
             spec.endsWith("conversation-session-pdf-preview-mobile.test.ts") ||
-            spec.endsWith("plugin-extension-sessions-write.test.ts"),
+            spec.endsWith("plugin-extension-sessions-write.test.ts") ||
+            spec.endsWith("conversation-session-zbot-assistant-models.test.ts"), // OpenZWork(OZ-F015)
         )
           ? "http://127.0.0.1:0/remote/v4"
           : "http://127.0.0.1:5173/remote/v4"),
