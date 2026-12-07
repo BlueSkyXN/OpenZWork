@@ -2,6 +2,7 @@ export type {
   IModelSelectionService,
   IZbotService,
   ZbotAttentionItem,
+  ZbotAutomaticUsage,
   ZbotAuxiliaryModelSetting,
   ZbotDelegation,
   ZbotModelSettings,

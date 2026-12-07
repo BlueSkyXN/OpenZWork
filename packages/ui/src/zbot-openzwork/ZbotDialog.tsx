@@ -21,6 +21,7 @@ import { toast } from "@/components/ui/toast.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { logger } from "@/logger.js";
 import { ZbotDelegations } from "@/zbot-openzwork/ZbotDelegations.js";
+import { ZbotAutomaticForm } from "@/zbot-openzwork/ZbotAutomaticForm.js";
 import { ZbotModelForm } from "@/zbot-openzwork/ZbotModelForm.js";
 import { ZbotProfileForm } from "@/zbot-openzwork/ZbotProfileForm.js";
 import { useOpenZbotSession } from "@/zbot-openzwork/useZbot.js";
@@ -127,7 +128,7 @@ export function ZbotDialog({
           defaultValue={overview.attention.length ? "attention" : "delegations"}
           className="min-h-0 flex-1"
         >
-          <TabsList>
+          <TabsList className="h-auto max-w-full flex-wrap">
             <TabsTrigger value="attention">
               {intl.formatMessage({ id: "zbot.tabs.attention" })}
             </TabsTrigger>
@@ -139,6 +140,9 @@ export function ZbotDialog({
             </TabsTrigger>
             <TabsTrigger value="models" data-testid="zbot-tab-models">
               {intl.formatMessage({ id: "zbot.tabs.models" })}
+            </TabsTrigger>
+            <TabsTrigger value="reports" data-testid="zbot-tab-reports">
+              {intl.formatMessage({ id: "zbot.tabs.reports" })}
             </TabsTrigger>
           </TabsList>
           <TabsContent value="attention" className="min-h-0 overflow-y-auto">
@@ -181,6 +185,9 @@ export function ZbotDialog({
           </TabsContent>
           <TabsContent value="models" className="min-h-0 overflow-y-auto">
             <ZbotModelForm service={service} modelSelectionService={modelSelectionService} />
+          </TabsContent>
+          <TabsContent value="reports" className="min-h-0 overflow-y-auto">
+            <ZbotAutomaticForm service={service} />
           </TabsContent>
         </Tabs>
       </DialogContent>

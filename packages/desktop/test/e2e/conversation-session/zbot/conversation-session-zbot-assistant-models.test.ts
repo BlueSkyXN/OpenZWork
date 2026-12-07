@@ -289,6 +289,19 @@ describe("Zbot 助理模型 E2E", () => {
     }
     await setPluginPresentation({ width: 1280, height: 800, theme: "zai-light", locale: "en-US" });
 
+    await openZbotModels();
+    await $(css("zbot-tab-reports")).click();
+    const dailyLimit = $(css("zbot-automatic-limit"));
+    await dailyLimit.waitForDisplayed();
+    expect(await dailyLimit.getValue()).toBe("50");
+    await dailyLimit.setValue("37");
+    await $(css("zbot-reports-enabled")).click();
+    await $(css("zbot-automatic-save")).click();
+    await browser.waitUntil(async () => !(await $(css("zbot-automatic-save")).isEnabled()), {
+      timeout: 10_000,
+    });
+    await closeZbotDialog();
+
     // ZB-08：网页远控经已配对桌面的 attachment 使用同一个 Zbot 服务。
     const endpoint = process.env.ZCODE_WEB_REMOTE_CONTROL_URL;
     if (!endpoint) throw new Error("本用例需要手机 Web 远控夹具");
@@ -337,5 +350,9 @@ describe("Zbot 助理模型 E2E", () => {
       return dialog ? dialog.scrollWidth - dialog.clientWidth : -1;
     });
     expect(fits).toBeLessThanOrEqual(1);
+    await page.getByTestId("zbot-tab-reports").click();
+    await page.getByTestId("zbot-automatic-limit").waitFor();
+    expect(await page.getByTestId("zbot-automatic-limit").inputValue()).toBe("37");
+    expect(await page.getByTestId("zbot-reports-enabled").isChecked()).toBe(true);
   });
 });

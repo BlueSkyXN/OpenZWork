@@ -10,6 +10,7 @@ import {
   type AppSessionRef,
   type AppTrustedContext,
   type OperationSnapshot,
+  type SendToSessionResult,
 } from "@zcode/session-control/contracts";
 import type { AppControlServiceHandle } from "../src/app-control/contract.js";
 import {
@@ -65,7 +66,7 @@ const select = (modelId: string, reasoningLevel: string) => ({
 });
 const levels = (values: string[]) => ({ config: { optionSpecs: { reasoningLevel: { values } } } });
 
-function harness(options: { enabled?: boolean } = {}) {
+function harness(options: { enabled?: boolean; now?: () => number } = {}) {
   const plugin = join(root, "plugin");
   const state = { enabled: options.enabled ?? true };
   const bindings: Array<{ inputSource?: unknown }> = [];
@@ -100,7 +101,10 @@ function harness(options: { enabled?: boolean } = {}) {
       operations: waitResults.shift() ?? [],
     })),
     sendToSession: vi.fn(
-      async (_ctx: unknown, input: { session: AppSessionRef; requestId: string }) => ({
+      async (
+        _ctx: unknown,
+        input: { session: AppSessionRef; requestId: string },
+      ): Promise<SendToSessionResult<AppSessionRef>> => ({
         requestId: input.requestId,
         session: input.session,
         operation: {
@@ -155,6 +159,7 @@ function harness(options: { enabled?: boolean } = {}) {
     models: { getView: async () => models.view, onDidChange: models.events.event },
     applySessionModel,
     logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn() },
+    ...(options.now ? { now: options.now } : {}),
     pollMs: 5,
   });
   return {
@@ -180,6 +185,63 @@ it("未启用时总览为空，委托不记录", async () => {
   });
   state.enabled = false;
   await expect(service.openCore()).rejects.toThrow(SessionControlError);
+});
+
+it("重启恢复仅生成文本的汇报；排队回执不结案，CLI 明确丢弃后换请求并按同一批次送达", async () => {
+  let clock = new Date(2026, 5, 1, 12).getTime();
+  const h = harness({ now: () => clock });
+  const assistant = await h.service.startCore({ prompt: "工作助理", requestId: "recovery" });
+  await h.service.updateAutomaticSettings({ reportsEnabled: true, dailyLimit: 1 });
+  const { id } = store.insertDelegation({
+    assistantId: "core",
+    target: { workspacePath: "/project", sessionId: "task", sourceServerId: HOST },
+    commandId: "target-cmd",
+    kind: "send",
+    title: "检查工作",
+    createdAt: clock - 65_000,
+  });
+  store.updateDelegation(
+    id,
+    { status: "completed", settledAt: clock - 61_000, preview: "已完成" },
+    clock - 61_000,
+  );
+  h.control.sendToSession.mockImplementationOnce(async (_ctx, input) => ({
+    requestId: input.requestId,
+    session: input.session,
+    operation: {
+      session: input.session,
+      sessionId: input.session.sessionId,
+      commandId: "queued-report",
+    },
+    admission: "accepted",
+    delivery: "queued",
+  }));
+  await h.service.resume();
+  await vi.waitFor(() => expect(h.control.sendToSession).toHaveBeenCalledTimes(1));
+  const original = h.control.sendToSession.mock.calls[0]![1];
+  expect(original).toMatchObject({
+    textOnly: true,
+    session: { sessionId: assistant.session!.sessionId },
+    prompt: expect.stringContaining("已完成"),
+  });
+  expect((await h.service.getAutomaticUsage()).used).toBe(1);
+  clock += 60_000;
+  h.waitResults.push([
+    {
+      ...snapshot(assistant.session!.sessionId, "queued-report", "failed"),
+      reason: "fault.command.inputDiscardedOnRestart",
+    },
+  ]);
+  await h.service.resume();
+  await vi.waitFor(async () => expect((await h.service.getAutomaticUsage()).used).toBe(0));
+  clock += 60_000;
+  await h.service.resume();
+  await vi.waitFor(() => expect(h.control.sendToSession).toHaveBeenCalledTimes(2));
+  const retried = h.control.sendToSession.mock.calls[1]![1];
+  expect(retried).toMatchObject({ textOnly: true, prompt: expect.stringContaining("已完成") });
+  expect(retried).toMatchObject({ ...original, requestId: expect.not.stringMatching(/^$/) });
+  expect(retried.requestId).not.toBe(original.requestId);
+  expect((await h.service.getAutomaticUsage()).used).toBe(1);
 });
 
 it("打开 Zbot 建立专属工作区，只写一次岗位模板；第一条消息创建核心会话", async () => {

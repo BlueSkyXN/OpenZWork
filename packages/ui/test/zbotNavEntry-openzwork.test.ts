@@ -64,6 +64,34 @@ it("未启用或服务不可用时不显示入口", async () => {
   expect(screen.queryByTestId("zbot-sidebar-open")).toBeNull();
 });
 
+it("汇报设置从 Host 读取，用本次改动保存，额度必须是正整数", async () => {
+  const usage = { reportsEnabled: false, dailyLimit: 50, day: "2026-12-07", used: 3, skipped: [] };
+  const save = vi.fn(async () => ({ ...usage, reportsEnabled: true, dailyLimit: 3 }));
+  zbotService(
+    {
+      enabled: true,
+      core: { workspacePath: "/zbot/core", projectId: "p", session: coreSession },
+      delegations: [],
+      attention: [],
+    },
+    {
+      getAutomaticUsage: vi.fn(async () => usage),
+      updateAutomaticSettings: save,
+    },
+  );
+  render(createElement(ZbotNavEntry));
+  fireEvent.click(await screen.findByTestId("zbot-sidebar-open"));
+  fireEvent.mouseDown(await screen.findByTestId("zbot-tab-reports"), { button: 0 });
+  const input = (await screen.findByTestId("zbot-automatic-limit")) as HTMLInputElement;
+  expect(input.value).toBe("50");
+  fireEvent.change(input, { target: { value: "0" } });
+  expect((screen.getByTestId("zbot-automatic-save") as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.change(input, { target: { value: "3" } });
+  fireEvent.click(screen.getByTestId("zbot-reports-enabled"));
+  fireEvent.click(screen.getByTestId("zbot-automatic-save"));
+  await waitFor(() => expect(save).toHaveBeenCalledWith({ reportsEnabled: true, dailyLimit: 3 }));
+});
+
 it("在插件设置里启用后，侧栏入口随插件列表变化出现", async () => {
   const service = zbotService({ enabled: false, core: null, delegations: [], attention: [] });
   render(createElement(ZbotNavEntry));

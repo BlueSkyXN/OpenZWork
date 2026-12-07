@@ -1,4 +1,4 @@
-import { mkdir } from "node:fs/promises";
+import { access, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { AppControlService, AppControlServiceHandle } from "#src/app-control/contract.js";
 import { createServiceLogger } from "#src/logger/serviceLogger.js";
@@ -126,6 +126,17 @@ export function createHostZbot(deps: HostZbotDeps): HostZbot {
       ),
     attach(next) {
       handle = next;
+      // 从已存在的台账恢复未结工作；未使用过 Zbot 的桌面启动不需要创建数据库或唤起 CLI。
+      void access(join(getAppConfigDir(), "zbot.sqlite"))
+        .then(
+          () => service.resume(),
+          (error: NodeJS.ErrnoException) => {
+            if (error.code !== "ENOENT") throw error;
+          },
+        )
+        .catch((error) =>
+          logger.warn(undefined, `zbot recovery deferred (${(error as Error).name})`),
+        );
     },
     dispose() {
       service.dispose();

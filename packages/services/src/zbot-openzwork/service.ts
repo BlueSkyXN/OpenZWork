@@ -38,6 +38,7 @@ import {
   zbotModelSettingsSchema,
 } from "#src/zbot-openzwork/models.js";
 import type { ZbotStore } from "#src/zbot-openzwork/store.js";
+import { bindZbotReportSender, ZbotReportDelivery } from "#src/zbot-openzwork/report-delivery.js";
 
 /** 面板一次展示的已结束委托条数；存储另有上限。 */
 const OVERVIEW_SETTLED = 50;
@@ -103,6 +104,8 @@ export interface ZbotRuntimePreferences {
 }
 
 export interface ZbotServiceInstance extends IZbotService {
+  /** AppControl 已就绪时恢复持久化的跟进与汇报，即使此时还没有打开面板。 */
+  resume(): Promise<void>;
   /** AppControl 接纳会话写命令后调用；只记录名册中会话发出的、已接纳或接纳未知的命令。 */
   recordCommand(event: ZbotCommandEvent): Promise<void>;
   /**
@@ -201,6 +204,18 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     }
   }
 
+  const reports = new ZbotReportDelivery({
+    store: deps.store,
+    enabled: () => enabled(true),
+    now,
+    changed: () => changed.fire(),
+    warn: (error) => deps.logger.warn(undefined, `zbot report deferred (${(error as Error).name})`),
+    sender: async (signal) => {
+      const { handle, context } = await client(true, signal);
+      return bindZbotReportSender(handle, context);
+    },
+  });
+
   /** 核心会话确认删除时返回 true；查询失败或来源不可用不算删除。 */
   async function coreMissing(session: ZbotSessionRef): Promise<boolean> {
     try {
@@ -266,12 +281,16 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     if (status === "completed") {
       preview = await deps.readLatestReply(delegation.target).catch(() => undefined);
     }
-    store.updateDelegation(delegation.id, {
-      status,
-      attention: null,
-      settledAt: now(),
-      ...(preview ? { preview } : {}),
-    });
+    store.updateDelegation(
+      delegation.id,
+      {
+        status,
+        attention: null,
+        settledAt: now(),
+        ...(preview ? { preview } : {}),
+      },
+      now(),
+    );
   }
 
   async function apply(
@@ -299,15 +318,23 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
         attention?.kind !== delegation.attention?.kind ||
         attention?.message !== delegation.attention?.message
       ) {
-        store.updateDelegation(delegation.id, {
-          status,
-          attention: attention
-            ? { kind: attention.kind, ...(attention.message ? { message: attention.message } : {}) }
-            : null,
-        });
+        store.updateDelegation(
+          delegation.id,
+          {
+            status,
+            attention: attention
+              ? {
+                  kind: attention.kind,
+                  ...(attention.message ? { message: attention.message } : {}),
+                }
+              : null,
+          },
+          now(),
+        );
         dirty = true;
       }
     }
+    if (dirty) reports.wake();
     return dirty;
   }
 
@@ -480,6 +507,29 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
   return {
     onDidChange: changed.event,
 
+    async resume() {
+      if (disposed) return;
+      const store = await deps.store();
+      if (disposed) return;
+      if (store.openDelegations().length) ensureTracking();
+      if (store.automatic.nextDue() !== undefined) reports.wake();
+    },
+
+    async getAutomaticUsage() {
+      if (!(await enabled(true)))
+        throw new SessionControlError("unavailable", "Zbot is not enabled");
+      return (await deps.store()).automatic.usage(now());
+    },
+
+    async updateAutomaticSettings(input) {
+      if (!(await enabled(true)))
+        throw new SessionControlError("unavailable", "Zbot is not enabled");
+      const usage = (await deps.store()).automatic.configure(input, now());
+      reports.wake();
+      changed.fire();
+      return usage;
+    },
+
     async getOverview(): Promise<ZbotOverview> {
       // 刚在插件设置里启用时，短期缓存仍是旧状态；总览按当前状态读取。
       if (!(await enabled(true)))
@@ -488,6 +538,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       const core = await ensureCore(store);
       const open = store.openDelegations();
       if (open.length) ensureTracking();
+      if (store.automatic.nextDue() !== undefined) reports.wake();
       return {
         enabled: true,
         core,
@@ -660,6 +711,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     dispose() {
       disposed = true;
       generation++;
+      reports.dispose();
       modelSubscription.dispose();
       pumpController?.abort();
       changed.dispose();

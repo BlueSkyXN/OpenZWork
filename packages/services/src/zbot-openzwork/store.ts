@@ -14,6 +14,11 @@ import type {
   ZbotSessionRef,
 } from "#src/zbot-openzwork/contract.js";
 import { parseStoredModelSettings, parseStoredSelection } from "#src/zbot-openzwork/models.js";
+import {
+  AUTOMATIC_SQL,
+  inZbotTransaction,
+  ZbotAutomaticStore,
+} from "#src/zbot-openzwork/automatic-store.js";
 
 const require = createRequire(import.meta.url);
 const { DatabaseSync } = require("node:sqlite") as typeof import("node:sqlite");
@@ -170,7 +175,10 @@ function toDelegation(row: Row): ZbotDelegation {
 
 /** zbot.sqlite 的唯一写入方。所有方法同步执行，调用方按 Host 单进程串行使用。 */
 export class ZbotStore {
-  private constructor(private readonly db: DatabaseSyncType) {}
+  readonly automatic: ZbotAutomaticStore;
+  private constructor(private readonly db: DatabaseSyncType) {
+    this.automatic = new ZbotAutomaticStore(db);
+  }
 
   static async open(path: string, backupDirectory: string): Promise<ZbotStore> {
     await mkdir(dirname(path), { recursive: true });
@@ -185,6 +193,12 @@ export class ZbotStore {
             appVersion: "4.0.0-openzwork",
             touchedTables: ["zbot_assistants", "zbot_delegations"],
             sql: CORE_SQL,
+          },
+          {
+            id: "0002_zbot_reports",
+            appVersion: "4.0.0-openzwork",
+            touchedTables: ["zbot_automatic_settings", "zbot_automatic_turns", "zbot_reports"],
+            sql: AUTOMATIC_SQL,
           },
         ],
         { database: "zbot", backupDirectories: [backupDirectory] },
@@ -335,7 +349,11 @@ export class ZbotStore {
   }
 
   /** 已结束的委托不再改变状态，只允许补写预览。 */
-  updateDelegation(id: string, patch: DelegationPatch): boolean {
+  updateDelegation(id: string, patch: DelegationPatch, time = Date.now()): boolean {
+    return inZbotTransaction(this.db, () => this.writeDelegation(id, patch, time));
+  }
+
+  private writeDelegation(id: string, patch: DelegationPatch, time: number): boolean {
     const current = this.getDelegation(id);
     if (!current) return false;
     const settled = current.settledAt !== undefined;
@@ -348,6 +366,10 @@ export class ZbotStore {
         patch.preview !== undefined ? patch.preview.slice(0, PREVIEW_LIMIT) : current.preview,
       settledAt: settled ? current.settledAt : patch.settledAt,
     };
+    const reportable =
+      next.status !== current.status ||
+      next.attention?.kind !== current.attention?.kind ||
+      next.attention?.message !== current.attention?.message;
     const result = this.db
       .prepare(
         `UPDATE zbot_delegations SET status = @status, attention_kind = @kind, attention_message = @message,
@@ -363,6 +385,10 @@ export class ZbotStore {
         preview: next.preview ?? null,
         settled: next.settledAt ?? null,
       });
+    if (result.changes === 1 && reportable) {
+      const recipient = this.getAssistant(current.assistantId)?.session;
+      if (recipient) this.automatic.enqueue({ ...current, ...next }, recipient, time);
+    }
     return result.changes === 1;
   }
 

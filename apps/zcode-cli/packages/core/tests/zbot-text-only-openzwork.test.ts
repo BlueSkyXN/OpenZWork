@@ -27,7 +27,7 @@ const report: TurnInputIntentMetadata = {
   admittedDelivery: "queue",
 };
 const call = { id: "local-call", name: "ReadExample", input: {} };
-function fixture(streaming: "on" | "off", summary: string) {
+function fixture(streaming: "on" | "off", summary: string, duringReport?: () => Promise<void>) {
   const id = createSessionId("zbot-model-boundary");
   const events = createTestSessionEventStore();
   const store = { ...createRecordingMessageStore(), getProjectPermission: async () => null };
@@ -38,6 +38,7 @@ function fixture(streaming: "on" | "off", summary: string) {
   const modelFactory = createTestModelFactory({
     async generateText(request) {
       requests.push(request);
+      if (requests.length === 1) await duringReport?.();
       if (requests.length > 2) return { text: "done", finishReason: "stop", usage: {} };
       return {
         text: requests.length === 1 ? summary : "",
@@ -55,6 +56,7 @@ function fixture(streaming: "on" | "off", summary: string) {
       }
       if (requests.length === 1) {
         if (summary) yield { type: "text_delta", text: summary };
+        await duringReport?.();
         yield { type: "tool_input_start", id: call.id, toolName: call.name };
         yield { type: "tool_input_delta", id: call.id, delta: "{}" };
         yield { type: "tool_input_end", id: call.id };
@@ -118,5 +120,40 @@ it.each(["on", "off"] as const)(
     });
     expect(f.handler).not.toHaveBeenCalled();
     expect(f.store.savedParts.filter((part) => part.type === "tool")).toEqual([]);
+  },
+);
+
+it.each(["on", "off"] as const)(
+  "汇报中途的 guide 在下一轮获得本人工具（流式 %s）",
+  async (streaming) => {
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const f = fixture(streaming, "汇报完成", () => {
+      entered.resolve();
+      return release.promise;
+    });
+    const reporting = f.runtime.executeTurn("汇报", undefined, { intent: report });
+    await entered.promise;
+    try {
+      await f.runtime.admitPrompt("读示例", undefined, {
+        queueDelivery: "guide",
+        intent: { kind: "sendText", sourceCommandId: "user-guide", requestedDelivery: "guide" },
+      });
+    } finally {
+      release.resolve();
+    }
+    const summary = await reporting;
+    expect(summary.response).toBe("汇报完成");
+    expect(f.requests).toHaveLength(1);
+    expect(f.handler).not.toHaveBeenCalled();
+    const [queued] = summary.projection.pendingSteerInputs;
+    expect(queued).toMatchObject({
+      input: "读示例",
+      intent: { sourceCommandId: "user-guide", admittedDelivery: "queue" },
+    });
+    const next = await f.runtime.executeTurn(queued!.input, undefined, { intent: queued!.intent });
+    expect(next.turnId).not.toBe(summary.turnId);
+    expect(f.requests[1]?.tools?.map((tool) => tool.name)).toContain(call.name);
+    expect(f.handler).toHaveBeenCalledOnce();
   },
 );
