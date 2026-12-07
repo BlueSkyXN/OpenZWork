@@ -40,6 +40,7 @@ export function ZbotNavEntry(props: ZbotEntryProps) {
         <ZbotDialog
           service={zbot.service}
           modelSelectionService={zbot.modelSelectionService}
+          grantService={zbot.grantService}
           overview={zbot.overview}
           onOpenChange={setOpen}
           onRefresh={zbot.refresh}

@@ -13,3 +13,5 @@ Zbot 是 Host 内的原生功能（[规格](../../../../../docs/specs/zbot-openz
 随包 Zbot 插件声明一个 `UserPromptSubmit` 进程 Hook（`dist/workspace-hook.js`）。插件发现时只在会话项目根带 Host 写入的 `.zbot/assistant.json` 时注册它，经软链打开的同一目录同样识别；在项目内单独打开的子目录不注册。Hook 从 stdin 的 `workspace_root` 读取 `.zbot/profile.md` 并作为附加上下文返回，文件不存在或为空时不输出。
 
 Node 与 Electron 以 argv 启动脚本，Electron 的 Node 模式由宿主设置；SEA 通过 `__zcode-plugin-host` 调用同一入口。
+
+普通 build 权限要求确认本机会话派工时，CLI 就本次工具调用向 Host 查询许可。权限来自桌面用户选定的目标，许可绑定当前连接、调用和实际输入。Host 在发出会话命令前再次复核。项目显式拒绝或询问、Hook 强制询问、逐次审批和 Plan 等规则沿用原流程。

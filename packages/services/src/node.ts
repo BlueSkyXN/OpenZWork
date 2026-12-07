@@ -373,7 +373,7 @@ import { createCredentialService } from "./credential/credentialService.js";
 import { createBroadcastService } from "./broadcast/broadcastService.js";
 import { createZCodeAgentService } from "./zcode-agent/zcodeAgentService.js";
 import { IAppUsageService } from "./app-usage/appUsage.js";
-import { createHostZbot, IZbotService } from "./zbot-openzwork/index.js"; // OpenZWork(OZ-F015)
+import { createHostZbot, IZbotService, IZbotGrantService } from "./zbot-openzwork/index.js"; // OpenZWork(OZ-F015)
 export { ZbotScheduleSkipped, type ZbotSchedulePort } from "./zbot-openzwork/index.js"; // OpenZWork(OZ-F015)
 import { buildAppUsageToolReport, createAppUsageService } from "./app-usage/appUsageService.js";
 import {
@@ -1309,8 +1309,9 @@ export function createLocalServices(options: {
     settingService,
   });
   // OpenZWork(OZ-F015)：Zbot 只在桌面本机 Host 运行，观察 AppControl 的会话写回执。
-  const zbot = options.agentRuntimeContext?.runtimeSurface === "desktop_local_host" && options.serviceAuthorityMode === "desktop-local" ? createHostZbot({ agent: zcodeAgentService, projects: projectService, models: providerRuntime.modelSelection }) : undefined;
+  const zbot = options.agentRuntimeContext?.runtimeSurface === "desktop_local_host" && options.serviceAuthorityMode === "desktop-local" ? createHostZbot({ agent: zcodeAgentService, projects: projectService, models: providerRuntime.modelSelection, credentials: credentialService }) : undefined;
   appControlService = createAppControlService({
+    nativeDispatchPermit: zbot?.dispatch.permit, // OpenZWork(OZ-F015)
     sourceServerId: options?.projectStorageHostId ?? "local",
     projects: projectService,
     discovery: createAppControlDiscoveryDirectory({
@@ -1503,6 +1504,7 @@ export function createLocalServices(options: {
     }));
   }
   if (zbot) { services.register(IZbotService, zbot.service); sqliteReposToClose.push({ close: () => zbot.dispose() }); } // OpenZWork(OZ-F015)
+  if (zbot) services.register(IZbotGrantService, zbot.dispatch.settings); // OpenZWork(OZ-F015)
   providerProvisioningSources.set(services, providerProvisioningSource);
   providerProvisioningTriggerDisposers.set(services, providerProvisioningDisposers);
   // desktop-attached-remote 的组织态在远端 Host 库里，由远端自己的扫描器归档；本机不扫。

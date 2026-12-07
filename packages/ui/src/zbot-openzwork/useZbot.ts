@@ -52,7 +52,13 @@ export function useZbot(target: ZbotEntryProps) {
   }, [plugins, refresh]);
 
   // 模型候选取自与 Zbot 服务同一个 Host：助理会话运行在那里。
-  return { service, overview, refresh, modelSelectionService: accessor.modelSelectionService };
+  return {
+    service,
+    overview,
+    refresh,
+    modelSelectionService: accessor.modelSelectionService,
+    grantService: target.isWebRemoteControl ? undefined : accessor.zbotGrantService,
+  };
 }
 
 /** 复用自动化页的跨项目导航：激活或打开会话所在工作区，再选中该会话。 */

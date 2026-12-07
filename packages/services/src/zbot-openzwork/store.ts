@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { GRANT_SQL, ZbotGrantStore } from "#src/zbot-openzwork/grant-store.js";
 import { mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname } from "node:path";
@@ -176,8 +177,10 @@ function toDelegation(row: Row): ZbotDelegation {
 /** zbot.sqlite 的唯一写入方。所有方法同步执行，调用方按 Host 单进程串行使用。 */
 export class ZbotStore {
   readonly automatic: ZbotAutomaticStore;
+  readonly grants: ZbotGrantStore;
   private constructor(private readonly db: DatabaseSyncType) {
     this.automatic = new ZbotAutomaticStore(db);
+    this.grants = new ZbotGrantStore(db);
   }
 
   static async open(path: string, backupDirectory: string): Promise<ZbotStore> {
@@ -209,6 +212,12 @@ export class ZbotStore {
               ALTER TABLE zbot_automatic_turns ADD COLUMN scheduled_at INTEGER;
               ALTER TABLE zbot_automatic_turns ADD COLUMN schedule_sends INTEGER NOT NULL DEFAULT 0;
               CREATE INDEX zbot_schedule_slots ON zbot_automatic_turns(schedule_id,scheduled_at) WHERE skipped=0 AND schedule_id IS NOT NULL;`,
+          },
+          {
+            id: "0004_zbot_dispatch_grants",
+            appVersion: "4.0.0-openzwork",
+            touchedTables: ["zbot_dispatch_grants"],
+            sql: GRANT_SQL,
           },
         ],
         { database: "zbot", backupDirectories: [backupDirectory] },

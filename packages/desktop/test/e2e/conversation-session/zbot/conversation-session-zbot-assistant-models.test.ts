@@ -290,6 +290,14 @@ describe("Zbot 助理模型 E2E", () => {
     await setPluginPresentation({ width: 1280, height: 800, theme: "zai-light", locale: "en-US" });
 
     await openZbotModels();
+    await $(css("zbot-tab-grants")).click();
+    await $(css("zbot-grant-target")).waitForDisplayed();
+    await $(css("zbot-grant-target")).selectByIndex(1);
+    await $(css("zbot-grant-add")).click();
+    await $(css("zbot-grant-revoke")).waitForDisplayed();
+    await $(css("zbot-grant-revoke")).click();
+    await $(css("zbot-grant-confirm")).click();
+    await browser.waitUntil(async () => !(await $(css("zbot-grant-revoke")).isExisting()));
     await $(css("zbot-tab-reports")).click();
     const dailyLimit = $(css("zbot-automatic-limit"));
     await dailyLimit.waitForDisplayed();
@@ -354,6 +362,7 @@ describe("Zbot 助理模型 E2E", () => {
     });
     expect(fits).toBeLessThanOrEqual(1);
     await page.getByTestId("zbot-tab-reports").click();
+    expect(await page.getByTestId("zbot-tab-grants").count()).toBe(0);
     await page.getByTestId("zbot-automatic-limit").waitFor();
     expect(await page.getByTestId("zbot-automatic-limit").inputValue()).toBe("37");
     expect(await page.getByTestId("zbot-minimum-interval").inputValue()).toBe("23");

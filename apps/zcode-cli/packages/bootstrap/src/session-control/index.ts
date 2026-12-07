@@ -8,6 +8,7 @@ import {
   appControlCancelMethod,
   appControlCancelResultSchema,
   appControlProtocol,
+  zbotDispatchJob, zbotDispatchCheckMethod, zbotDispatchReplySchema, // OpenZWork(OZ-F015)
 } from "@zcode/shared";
 import type {AppControlAction, ZCodeProtocolTrace} from "@zcode/shared";
 import type { AppSessionControlBinding, AppSessionControlBindingOptions } from "./contract.js";
@@ -57,6 +58,7 @@ export function createAppSessionControlBinding(
       callId: trusted.toolCallId,
       ...(trusted.turnId ? { turnId: trusted.turnId } : {}),
       input,
+      ...(trusted.dispatchPermit ? { dispatchPermit: trusted.dispatchPermit } : {}), // OpenZWork(OZ-F015)
     });
     const trace: ZCodeProtocolTrace | undefined = trusted.traceId
       ? { traceId: trusted.traceId }
@@ -115,5 +117,17 @@ export function createAppSessionControlBinding(
     setSessionPinned: (ctx, input) =>
       call("setSessionPinned", ctx, input) as ReturnType<AppSessionControl["setSessionPinned"]>,
   };
-  return { kind: "app", control, context };
+  return { kind: "app", control, context, // OpenZWork(OZ-F015)：仅 Host 的助理名册具有授权效力。
+    async authorizeDispatch(tool: string, input: unknown, callId: string, turnId?: string, signal?: AbortSignal) {
+      const job = zbotDispatchJob(tool, input, options.sourceServerId ?? "local");
+      if (!job) return null;
+      try {
+        const reply = await options.requestClient(zbotDispatchCheckMethod, {callerSessionId:options.sessionId,callId,turnId,job}, zbotDispatchReplySchema, {signal,timeoutMs:CONTROL_REQUEST_TIMEOUT_MS});
+        return reply.permit;
+      } catch {
+        signal?.throwIfAborted();
+        return null;
+      }
+    }
+  };
 }

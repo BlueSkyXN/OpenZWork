@@ -2,6 +2,7 @@ import { useState } from "react";
 import type {
   IModelSelectionService,
   IZbotService,
+  IZbotGrantService,
   ZbotAttentionItem,
   ZbotOverview,
   ZbotSessionRef,
@@ -22,6 +23,7 @@ import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { logger } from "@/logger.js";
 import { ZbotDelegations } from "@/zbot-openzwork/ZbotDelegations.js";
 import { ZbotAutomaticForm } from "@/zbot-openzwork/ZbotAutomaticForm.js";
+import { ZbotGrantForm } from "@/zbot-openzwork/ZbotGrantForm.js";
 import { ZbotModelForm } from "@/zbot-openzwork/ZbotModelForm.js";
 import { ZbotProfileForm } from "@/zbot-openzwork/ZbotProfileForm.js";
 import { useOpenZbotSession } from "@/zbot-openzwork/useZbot.js";
@@ -29,6 +31,7 @@ import { useOpenZbotSession } from "@/zbot-openzwork/useZbot.js";
 export interface ZbotDialogProps {
   service: IZbotService;
   modelSelectionService?: IModelSelectionService;
+  grantService?: IZbotGrantService;
   overview: ZbotOverview;
   onOpenChange(open: boolean): void;
   onRefresh(): Promise<void>;
@@ -90,6 +93,7 @@ function ZbotStart(props: { service: IZbotService; onStarted(session: ZbotSessio
 export function ZbotDialog({
   service,
   modelSelectionService,
+  grantService,
   overview,
   onOpenChange,
   onRefresh,
@@ -144,6 +148,11 @@ export function ZbotDialog({
             <TabsTrigger value="reports" data-testid="zbot-tab-reports">
               {intl.formatMessage({ id: "zbot.tabs.reports" })}
             </TabsTrigger>
+            {grantService && (
+              <TabsTrigger value="grants" data-testid="zbot-tab-grants">
+                {intl.formatMessage({ id: "zbot.tabs.grants" })}
+              </TabsTrigger>
+            )}
           </TabsList>
           <TabsContent value="attention" className="min-h-0 overflow-y-auto">
             {overview.attention.length ? (
@@ -189,6 +198,11 @@ export function ZbotDialog({
           <TabsContent value="reports" className="min-h-0 overflow-y-auto">
             <ZbotAutomaticForm service={service} />
           </TabsContent>
+          {grantService && (
+            <TabsContent value="grants" className="min-h-0 overflow-y-auto">
+              <ZbotGrantForm service={grantService} />
+            </TabsContent>
+          )}
         </Tabs>
       </DialogContent>
     </Dialog>

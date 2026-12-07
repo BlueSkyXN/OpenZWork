@@ -24,6 +24,9 @@ import {
   sessionControlErrorCodeSchema,
 } from "@zcode/session-control/contracts";
 
+export * from "./zbot-dispatch-openzwork.js"; // OpenZWork(OZ-F015)
+import { zbotDispatchPermitSchema } from "./zbot-dispatch-openzwork.js";
+
 const bindingFields = {
   // 由 CLI tool runtime 注入；Host 仍需用活跃连接及根会话事实核对。
   callerSessionId: z.string().trim().min(1).max(4096),
@@ -44,6 +47,7 @@ function method<K extends string, I extends z.ZodType, O extends z.ZodType>(
       ...bindingFields,
       turnId: z.string().trim().min(1).max(4096).optional(),
       input,
+      ...((name === "createSession" || name === "sendToSession") && { dispatchPermit: zbotDispatchPermitSchema.optional() }), // OpenZWork(OZ-F015)
     }),
     result: z.discriminatedUnion("ok", [z.strictObject({ ok: z.literal(true), result }), failure]),
   };

@@ -181,3 +181,5 @@ export interface IZbotService {
 }
 
 export const IZbotService = createServiceDescriptor<IZbotService>("zbot");
+
+export * from "#src/zbot-openzwork/grant-contract.js";

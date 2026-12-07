@@ -2,6 +2,8 @@ import { access, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { Emitter } from "@zcode/rpc";
 import type { AppControlService, AppControlServiceHandle } from "#src/app-control/contract.js";
+import type { LocalCredentialService } from "#src/credential/credentialService.js";
+import { createZbotDispatch } from "#src/zbot-openzwork/dispatch.js";
 import { createServiceLogger } from "#src/logger/serviceLogger.js";
 import { getAppConfigDir, getZCodeDataRootDir } from "#src/paths.js";
 import type { IProjectService } from "#src/project/contract.js";
@@ -26,13 +28,15 @@ export interface HostZbotDeps {
     IZCodeAgentService,
     "listPlugins" | "readSessionMessages" | "sendConversationCommandV4"
   >;
-  projects: Pick<IProjectService, "readProjects" | "saveProject">;
+  projects: Pick<IProjectService, "readProjects" | "saveProject" | "readTree">;
+  credentials: Pick<LocalCredentialService, "loadMany" | "saveIfAbsent" | "updateMany">;
   models: Pick<IModelSelectionService, "getView" | "onDidChange">;
 }
 
 export interface HostZbot {
   service: ZbotServiceInstance;
   schedules: ZbotSchedulePort;
+  dispatch: ReturnType<typeof createZbotDispatch>;
   /** 包装 AppControl，使会话写命令的回执交给 Zbot 服务。 */
   observe(service: AppControlService): AppControlService;
   /** AppControl 建好后交给 Zbot 服务（与扩展网关拿到的是同一个）。 */
@@ -118,24 +122,30 @@ export function createHostZbot(deps: HostZbotDeps): HostZbot {
     logger,
   });
 
+  const control = {
+    storeIfPresent: async () => {
+      if (!store) {
+        try {
+          await access(dbPath);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+          throw error;
+        }
+      }
+      return openStore();
+    },
+    source: () => handle?.sourceServerId,
+    enabled: async () => (await readPlugin()).enabled,
+    changed: () => scheduleChanges.fire(),
+    now: Date.now,
+  };
   return {
     service,
-    schedules: createZbotSchedulePort({
-      storeIfPresent: async () => {
-        if (!store) {
-          try {
-            await access(dbPath);
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-            throw error;
-          }
-        }
-        return openStore();
-      },
-      source: () => handle?.sourceServerId,
-      enabled: async () => (await readPlugin()).enabled,
-      changed: () => scheduleChanges.fire(),
-      now: Date.now,
+    schedules: createZbotSchedulePort(control),
+    dispatch: createZbotDispatch({
+      ...control,
+      readTree: (hostId) => deps.projects.readTree({ hostId }),
+      credentials: deps.credentials,
     }),
     observe: (appControl) =>
       observeZbotCommands(

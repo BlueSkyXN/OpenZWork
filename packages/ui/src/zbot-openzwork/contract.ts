@@ -1,6 +1,9 @@
 export type {
   IModelSelectionService,
   IZbotService,
+  IZbotGrantService,
+  ZbotGrantOverview,
+  ZbotGrantTarget,
   ZbotAttentionItem,
   ZbotAutomaticUsage,
   ZbotAuxiliaryModelSetting,
