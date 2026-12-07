@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "caseId": "cli-session-resume",
+  "caseVersion": 1,
+  "action": "用两个 CLI 进程续跑同一会话",
+  "targetKinds": ["release", "local-package"],
+  "requires": ["linux-x86_64", "target-node"],
+  "driver": "@builtin",
+  "verify": "@builtin",
+  "inputs": ["challenge.txt"],
+  "requiredAssertions": ["same_session", "prior_marker", "write_once", "copy_matches_input"],
+  "evidence": ["report.json", "copy.txt", "observations.json"]
+}
