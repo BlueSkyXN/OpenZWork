@@ -8321,6 +8321,11 @@ const koKR: Record<string, string> = {
   "remoteSync.providers.error.hostExecutionFailed": "이 기기에서 동기화를 실행할 수 없습니다",
   "remoteSync.providers.error.unknown": "알 수 없는 오류",
   // OpenZWork(OZ-F015)：原生 Zbot 面板
+  "zbot.interaction.handle": "여기서 처리",
+  "zbot.interaction.unavailable":
+    "지금은 이 대화에 연결할 수 없습니다. 「대화 열기」로 원래 대화에서 처리하세요.",
+  "zbot.interaction.loading": "이 대화의 처리 대기 항목을 불러오는 중…",
+  "zbot.interaction.none": "이 대화에는 더 이상 처리할 항목이 없습니다.",
   "zbot.soul.description":
     "SOUL.md에는 어시스턴트가 누구인지, 무엇을 맡는지, 당신을 어떻게 부르는지, 말투를 적습니다. 모든 대화에 함께 전달되며 수정 내용은 다음 메시지부터 적용됩니다. 어시스턴트에게 직접 바꿔 달라고 할 수도 있습니다.",
   "zbot.soul.name": "이름",

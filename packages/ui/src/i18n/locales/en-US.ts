@@ -8359,6 +8359,13 @@ const enUS: Record<string, string> = {
   "voiceInput.error.audio_limit_exceeded":
     "The recording reached the maximum length. The recognized text was kept.",
   // OpenZWork(OZ-F015)：原生 Zbot 面板
+  "zbot.interaction.handle": "Handle here",
+  "zbot.interaction.unavailable":
+    "This conversation can't be reached right now. Use Open conversation to handle it there.",
+  "zbot.interaction.loading":
+    "Loading what this conversation is waiting on…",
+  "zbot.interaction.none":
+    "Nothing in this conversation is waiting on you anymore.",
   "zbot.soul.description":
     "SOUL.md says who it is, what it handles, how to address you, and how it talks. It goes with every message, so edits apply from the next one. You can also ask the assistant to change it.",
   "zbot.soul.name": "Name",

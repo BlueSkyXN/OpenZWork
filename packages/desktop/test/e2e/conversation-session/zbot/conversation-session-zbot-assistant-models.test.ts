@@ -1,4 +1,4 @@
-// OZ-F015：Zbot 默认开启与设置开关（ZB-01），助理的对话模型（docs/specs/zbot-openzwork.md
+// OZ-F015：Zbot 默认开启与设置开关（ZB-01），在 Zbot 里就地处理另一条会话的审批（ZB-05），助理的对话模型（docs/specs/zbot-openzwork.md
 // 「助理的模型」ZB-11、ZB-12、ZB-16），以及网页远控打开同一个 Zbot（ZB-08）、面板在不同宽度、
 // 主题与语言下的布局（ZB-09）。
 import { join } from "node:path";
@@ -43,6 +43,7 @@ import {
   prepareV4ConversationE2E,
   sendV4Prompt,
   waitForV4AssistantMessageContaining,
+  waitForV4PermissionDialog,
   waitForV4ConversationState,
   waitForV4UserMessageContaining,
 } from "#e2e/helpers/v4-conversation";
@@ -52,6 +53,9 @@ const FIRST_MARKER = "E2E_ZBOT_MODEL_FIRST";
 const SECOND_MARKER = "E2E_ZBOT_MODEL_SECOND";
 // 新选模型预选最高档；选一个非默认档位，才能区分「按所选档位」与「沿用默认」。
 const FIRST_THOUGHT = "high";
+const INLINE_MARKER = "E2E_ZBOT_INLINE";
+const INLINE_TOOL_CALL = "toolu_zbot_inline_write";
+const INLINE_TITLE = "Zbot inline approval";
 
 const css = (value: string) => `[data-testid="${value}"]`;
 
@@ -109,7 +113,7 @@ async function toggleZbotInSettings(): Promise<void> {
   await prepareV4ConversationE2E({ skipProvider: true });
 }
 
-async function openZbotModels(): Promise<void> {
+async function openZbotDialog(): Promise<void> {
   const entry = $(css("zbot-sidebar-open"));
   // 窄窗口下侧栏默认收起，像用户一样先展开侧栏。
   if (!(await entry.isDisplayed())) {
@@ -119,10 +123,57 @@ async function openZbotModels(): Promise<void> {
   await entry.waitForClickable({ timeout: 30_000, timeoutMsg: "侧栏没有出现 Zbot 入口" });
   await entry.click();
   await $(css("zbot-dialog")).waitForDisplayed({ timeout: 15_000 });
+}
+
+async function openZbotModels(): Promise<void> {
+  await openZbotDialog();
   await $(css("zbot-tab-models")).click();
   await $(css("zbot-model-chat")).waitForDisplayed({
     timeout: 15_000,
     timeoutMsg: "Zbot 面板没有显示对话模型",
+  });
+}
+
+/** 在 Zbot 面板「待处理」里按会话标题展开就地处理。 */
+async function handleAttentionInPanel(title: string): Promise<void> {
+  await browser.waitUntil(
+    () =>
+      browser.execute((wanted) => {
+        const item = Array.from(
+          document.querySelectorAll<HTMLElement>('[data-testid="zbot-attention-list"] > li'),
+        ).find((node) => node.textContent?.includes(wanted));
+        const button = item?.querySelector<HTMLButtonElement>(
+          '[data-testid="zbot-attention-handle"]',
+        );
+        button?.scrollIntoView({ block: "center" });
+        button?.click();
+        return Boolean(button);
+      }, title),
+    { timeout: 30_000, timeoutMsg: `待处理里没有「${title}」` },
+  );
+}
+
+/** 只在 Zbot 面板里找原会话的审批卡片并选第一个选项（允许本次）。 */
+async function approveInZbotDialog(): Promise<void> {
+  const pick = () =>
+    browser.execute(() => {
+      const listbox = Array.from(
+        document.querySelectorAll<HTMLElement>('[data-testid="zbot-dialog"] [role="listbox"]'),
+      ).find((node) =>
+        ["Permission required", "需要权限"].includes(node.getAttribute("aria-label") ?? ""),
+      );
+      const option = listbox?.querySelector<HTMLButtonElement>('button[role="option"]');
+      option?.click();
+      return Boolean(listbox);
+    });
+  await browser.waitUntil(pick, {
+    timeout: 30_000,
+    timeoutMsg: "Zbot 面板里没有出现原会话的审批卡片",
+  });
+  // 首次点击可能只是选中；卡片还在就再确认一次，直到原会话接受应答。
+  await browser.waitUntil(async () => !(await pick()), {
+    timeout: 15_000,
+    timeoutMsg: "在 Zbot 面板里批准后审批卡片没有消失",
   });
 }
 
@@ -309,6 +360,27 @@ describe("Zbot 助理模型 E2E", () => {
     assertUpstreamRequestCapture(second, { expectedText: secondPrompt, model: UPSTREAM_MODEL });
     assertThought(second, config.thought!);
     await waitForV4AssistantMessageContaining(E2E_REPLY_TOKEN);
+  });
+
+  it("ZB-05：在 Zbot 里就地允许另一条会话的写文件审批，原会话随之继续", async function () {
+    this.timeout(240_000);
+    await startDraftFromProject(DEFAULT_WORKSPACE);
+    await prepareV4ConversationE2E({ skipProvider: true });
+    await sendV4Prompt(`${INLINE_MARKER} 写文件`);
+    await waitForV4PermissionDialog();
+    // 主区换到新草稿，审批卡片只在 Zbot 面板里出现，避免点到主区那一张。
+    await startDraftFromProject(DEFAULT_WORKSPACE);
+    await prepareV4ConversationE2E({ skipProvider: true });
+    await openZbotDialog();
+    await handleAttentionInPanel(INLINE_TITLE);
+    await approveInZbotDialog();
+    // 带 tool_result 的请求只在原会话接受批准后出现：应答确实写回了原会话。
+    await waitForUpstreamNetworkCapture(INLINE_TOOL_CALL);
+    await $(css("zbot-interaction-done")).waitForDisplayed({
+      timeout: 30_000,
+      timeoutMsg: "批准后 Zbot 面板没有显示已无待处理",
+    });
+    await closeZbotDialog();
   });
 
   it("ZB-09/08：面板在不同宽度、主题与语言下不超宽；网页远控打开同一个 Zbot", async function () {

@@ -45,6 +45,7 @@ export function ZbotNavEntry(props: ZbotEntryProps) {
           overview={zbot.overview}
           onOpenChange={setOpen}
           onRefresh={zbot.refresh}
+          {...(props.isWebRemoteControl ? { isWebRemoteControl: true } : {})}
         />
       ) : null}
     </>

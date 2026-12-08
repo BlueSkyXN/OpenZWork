@@ -4,6 +4,28 @@
   "spec": "./test/e2e/conversation-session/zbot/conversation-session-zbot-assistant-models.test.ts",
   "fixtures": [
     {
+      "id": "zbot-inline-title",
+      "description": "E2E_ZBOT_INLINE 首发的标题生成响应。",
+      "metadata": {
+        "kind": "common",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "首发会触发标题 sidecar；固定标题，待处理列表按它找到这条会话，并用首发标记隔离跨用例匹配。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["Generate a concise title", "E2E_ZBOT_INLINE"]
+      },
+      "response": {
+        "statusCode": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": "{\"id\":\"zbot-inline-title\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"deepseek-v4-flash\",\"content\":[{\"type\":\"text\",\"text\":\"{\\\"title\\\":\\\"Zbot inline approval\\\"}\"}],\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":64,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":8,\"service_tier\":\"standard\"}}"
+      }
+    },
+    {
       "id": "zbot-assistant-models-title",
       "description": "Zbot 助理会话的标题生成固定响应，避免标题请求命中业务 fixture。",
       "metadata": {
@@ -108,6 +130,115 @@
           "outputTokens": 12,
           "text": "upstream-e2e-ok"
         }
+      }
+    },
+    {
+      "id": "zbot-inline-write-call",
+      "description": "ZB-05：Write tool_use，默认模式下触发审批，交给 Zbot 面板就地处理。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "复用 PA158 的 Write 审批形态，去掉其受控等待窗口，直接停在审批上。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ZBOT_INLINE"],
+        "bodyIncludes": ["E2E_ZBOT_INLINE"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "headers": {
+          "content-type": "text/event-stream; charset=utf-8"
+        },
+        "chunks": [
+          {
+            "offsetMs": 0,
+            "text": "event: message_start\ndata: {\"type\": \"message_start\", \"message\": {\"id\": \"zbot-inline-main\", \"type\": \"message\", \"role\": \"assistant\", \"model\": \"fixture\", \"content\": [], \"stop_reason\": null, \"stop_sequence\": null, \"usage\": {\"input_tokens\": 80, \"output_tokens\": 1}}}\n\n"
+          },
+          {
+            "offsetMs": 10,
+            "text": "event: content_block_start\ndata: {\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"text\", \"text\": \"\"}}\n\n"
+          },
+          {
+            "offsetMs": 20,
+            "text": "event: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"E2E_PA158_RUNNING\"}}\n\n"
+          },
+          {
+            "offsetMs": 30,
+            "text": "event: content_block_stop\ndata: {\"type\": \"content_block_stop\", \"index\": 0}\n\n"
+          },
+          {
+            "offsetMs": 40,
+            "text": "event: content_block_start\ndata: {\"type\": \"content_block_start\", \"index\": 1, \"content_block\": {\"type\": \"tool_use\", \"id\": \"toolu_zbot_inline_write\", \"name\": \"Write\", \"input\": {}}}\n\n"
+          },
+          {
+            "offsetMs": 50,
+            "text": "event: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 1, \"delta\": {\"type\": \"input_json_delta\", \"partial_json\": \"{\\\"file_path\\\": \\\"{{e2eRuntimeRoot}}/zbot-inline-approval/output.txt\\\", \\\"content\\\": \\\"E2E_ZBOT_INLINE_TOOL_RESULT\\\\n\\\"}\"}}\n\n"
+          },
+          {
+            "offsetMs": 60,
+            "text": "event: content_block_stop\ndata: {\"type\": \"content_block_stop\", \"index\": 1}\n\n"
+          },
+          {
+            "offsetMs": 70,
+            "text": "event: message_delta\ndata: {\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"tool_use\", \"stop_sequence\": null}, \"usage\": {\"output_tokens\": 50}}\n\n"
+          },
+          {
+            "offsetMs": 80,
+            "text": "event: message_stop\ndata: {\"type\": \"message_stop\"}\n\n"
+          }
+        ]
+      }
+    },
+    {
+      "id": "zbot-inline-final",
+      "description": "ZB-05：在 Zbot 里批准后 tool_result 回灌 → 最终文本。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "批准写回原会话的证据：带 tool_result 的请求只会在审批被接受后出现。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["E2E_ZBOT_INLINE", "toolu_zbot_inline_write"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "headers": {
+          "content-type": "text/event-stream; charset=utf-8"
+        },
+        "chunks": [
+          {
+            "offsetMs": 0,
+            "text": "event: message_start\ndata: {\"type\": \"message_start\", \"message\": {\"id\": \"zbot-inline-final\", \"type\": \"message\", \"role\": \"assistant\", \"model\": \"fixture\", \"content\": [], \"stop_reason\": null, \"stop_sequence\": null, \"usage\": {\"input_tokens\": 80, \"output_tokens\": 1}}}\n\n"
+          },
+          {
+            "offsetMs": 10,
+            "text": "event: content_block_start\ndata: {\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"text\", \"text\": \"\"}}\n\n"
+          },
+          {
+            "offsetMs": 20,
+            "text": "event: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"E2E_ZBOT_INLINE_DONE\"}}\n\n"
+          },
+          {
+            "offsetMs": 30,
+            "text": "event: content_block_stop\ndata: {\"type\": \"content_block_stop\", \"index\": 0}\n\n"
+          },
+          {
+            "offsetMs": 40,
+            "text": "event: message_delta\ndata: {\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"end_turn\", \"stop_sequence\": null}, \"usage\": {\"output_tokens\": 8}}\n\n"
+          },
+          {
+            "offsetMs": 50,
+            "text": "event: message_stop\ndata: {\"type\": \"message_stop\"}\n\n"
+          }
+        ]
       }
     }
   ]

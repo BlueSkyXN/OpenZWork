@@ -33,6 +33,11 @@ vi.mock("@/i18n/IntlProvider.js", () => ({
   }),
 }));
 vi.mock("@/components/ui/toast.js", () => ({ toast: vi.fn() }));
+// 就地处理的数据面另有测试（zbotInteraction-openzwork.test.ts）；这里只看列表的展开与收起。
+vi.mock("@/zbot-openzwork/ZbotInteraction.js", () => ({
+  ZbotInteraction: (props: { session: { sessionId: string } }) =>
+    createElement("div", { "data-testid": "zbot-interaction-stub" }, props.session.sessionId),
+}));
 
 afterEach(() => {
   cleanup();
@@ -174,4 +179,28 @@ it("已有核心会话时打开对话，委托列表按状态展示", async () =
   expect(list.textContent).toContain("zbot.status.completed");
   fireEvent.click(screen.getByTestId("zbot-open-chat"));
   expect(host.activeTask).toHaveBeenCalledWith("/zbot/core", "core-1", undefined);
+});
+
+it("待处理事项可以在这里处理：展开后挂原会话的交互卡片，再点收起", async () => {
+  zbotService({
+    enabled: true,
+    core: { workspacePath: "/zbot/core", projectId: "p", session: coreSession },
+    delegations: [],
+    attention: [
+      {
+        session: { ...coreSession, workspacePath: "/work/app", sessionId: "t1" },
+        title: "等待审批的任务",
+        attention: { kind: "approval", message: "允许写入？" },
+      },
+    ],
+  });
+  render(createElement(ZbotNavEntry));
+  fireEvent.click(await screen.findByTestId("zbot-sidebar-open"));
+  const handle = await screen.findByTestId("zbot-attention-handle");
+  expect(screen.queryByTestId("zbot-interaction-stub")).toBeNull();
+  fireEvent.click(handle);
+  expect((await screen.findByTestId("zbot-interaction-stub")).textContent).toBe("t1");
+  expect(handle.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(handle);
+  expect(screen.queryByTestId("zbot-interaction-stub")).toBeNull();
 });

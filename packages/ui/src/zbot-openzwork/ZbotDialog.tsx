@@ -28,6 +28,7 @@ import { ZbotGrantForm } from "@/zbot-openzwork/ZbotGrantForm.js";
 import { ZbotCompanions } from "@/zbot-openzwork/ZbotCompanions.js";
 import { ZbotModelForm } from "@/zbot-openzwork/ZbotModelForm.js";
 import { ZbotSoulForm } from "@/zbot-openzwork/ZbotSoulForm.js";
+import { ZbotInteraction } from "@/zbot-openzwork/ZbotInteraction.js";
 import { setPendingSettingsSection } from "@/lib/settingsNavigation.js";
 import { useTabStoreApi } from "@/store/TabStoreProvider.js";
 import { useOpenZbotSession } from "@/zbot-openzwork/useZbot.js";
@@ -40,6 +41,7 @@ export interface ZbotDialogProps {
   overview: ZbotOverview;
   onOpenChange(open: boolean): void;
   onRefresh(): Promise<void>;
+  isWebRemoteControl?: boolean;
 }
 
 function attentionLabel(item: ZbotAttentionItem) {
@@ -103,10 +105,13 @@ export function ZbotDialog({
   overview,
   onOpenChange,
   onRefresh,
+  isWebRemoteControl,
 }: ZbotDialogProps) {
   const { intl } = useZCodeIntl();
   const openSession = useOpenZbotSession();
   const tabs = useTabStoreApi();
+  // 同一时间只就地展开一项待处理，避免同时挂多条会话数据面。
+  const [handling, setHandling] = useState<string | null>(null);
   const open = (session: ZbotSessionRef) => {
     if (openSession(session)) onOpenChange(false);
     else toast(intl.formatMessage({ id: "zbot.session.unreachable" }), { variant: "warning" });
@@ -169,23 +174,40 @@ export function ZbotDialog({
           <TabsContent value="attention" className="min-h-0 overflow-y-auto">
             {overview.attention.length ? (
               <ul className="flex flex-col gap-1" data-testid="zbot-attention-list">
-                {overview.attention.map((item) => (
-                  <li
-                    key={`${item.session.sourceServerId}:${item.session.sessionId}`}
-                    className="flex items-center gap-2 rounded-lg px-2 py-1.5"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-ui-base text-foreground">{item.title}</div>
-                      <div className="truncate text-ui-sm text-muted-foreground">
-                        {item.attention?.message ??
-                          intl.formatMessage({ id: attentionLabel(item) })}
+                {overview.attention.map((item) => {
+                  const key = `${item.session.sourceServerId}:${item.session.sessionId}`;
+                  return (
+                    <li key={key} className="flex flex-col gap-1 rounded-lg px-2 py-1.5">
+                      <div className="flex items-center gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-ui-base text-foreground">{item.title}</div>
+                          <div className="truncate text-ui-sm text-muted-foreground">
+                            {item.attention?.message ??
+                              intl.formatMessage({ id: attentionLabel(item) })}
+                          </div>
+                        </div>
+                        <Button
+                          variant={handling === key ? "secondary" : "outline"}
+                          size="sm"
+                          data-testid="zbot-attention-handle"
+                          aria-expanded={handling === key}
+                          onClick={() => setHandling((current) => (current === key ? null : key))}
+                        >
+                          {intl.formatMessage({ id: "zbot.interaction.handle" })}
+                        </Button>
+                        <Button variant="outline" size="sm" onClick={() => open(item.session)}>
+                          {intl.formatMessage({ id: "zbot.session.open" })}
+                        </Button>
                       </div>
-                    </div>
-                    <Button variant="outline" size="sm" onClick={() => open(item.session)}>
-                      {intl.formatMessage({ id: "zbot.session.open" })}
-                    </Button>
-                  </li>
-                ))}
+                      {handling === key ? (
+                        <ZbotInteraction
+                          session={item.session}
+                          {...(isWebRemoteControl ? { isWebRemoteControl: true } : {})}
+                        />
+                      ) : null}
+                    </li>
+                  );
+                })}
               </ul>
             ) : (
               <p className="px-2 py-4 text-ui-sm text-muted-foreground">

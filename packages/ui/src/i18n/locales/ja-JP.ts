@@ -8517,6 +8517,10 @@ const jaJP: Record<string, string> = {
   "remoteSync.providers.error.hostExecutionFailed": "このデバイスで同期を実行できませんでした",
   "remoteSync.providers.error.unknown": "不明なエラー",
   // OpenZWork(OZ-F015)：原生 Zbot 面板
+  "zbot.interaction.handle": "ここで対応",
+  "zbot.interaction.unavailable": "この会話には今つながりません。「会話を開く」から元の会話で対応してください。",
+  "zbot.interaction.loading": "この会話の対応待ちを読み込んでいます…",
+  "zbot.interaction.none": "この会話で対応待ちのものはもうありません。",
   "zbot.soul.description":
     "SOUL.md には、アシスタントが何者か、何を担当するか、あなたの呼び方、話し方を書きます。毎回の会話に添えられ、変更は次のメッセージから反映されます。アシスタントに変更を頼むこともできます。",
   "zbot.soul.name": "名前",

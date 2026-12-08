@@ -1,0 +1,109 @@
+import { useCallback, useEffect, useState } from "react";
+import { useComposerClientNamespace } from "@/hooks/useServices.js";
+import { useBaseWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
+import { useZCodeIntl } from "@/i18n/IntlProvider.js";
+import { resolveComposerScope, type ComposerScope } from "@/v4/composer/composerDraftStore.js";
+import type { SessionLease } from "@/v4/sessionDataLayer.js";
+import { useConversationProjection } from "@/v4/useConversationProjection.js";
+import { useV4Conversation, V4PaneConversationProvider } from "@/v4/V4ConversationContext.js";
+import { V4InteractionDialogs } from "@/v4/V4InteractionDialogs.js";
+import type { ZbotSessionRef } from "@/zbot-openzwork/contract.js";
+
+/**
+ * 在 Zbot 里就地处理原会话的审批和提问。按分屏的方式为目标会话挂一条数据面（同一工作区共用
+ * 连接），复用原会话的交互卡片；本人点了才写回原会话，Zbot 不代答、不代批。
+ */
+export function ZbotInteraction({
+  session,
+  isWebRemoteControl,
+}: {
+  session: ZbotSessionRef;
+  isWebRemoteControl?: boolean;
+}) {
+  const { intl } = useZCodeIntl();
+  return (
+    <V4PaneConversationProvider
+      scope={{
+        workspacePath: session.workspacePath,
+        ...(session.workspaceIdentity ? { workspaceIdentity: session.workspaceIdentity } : {}),
+      }}
+      sessionId={session.sessionId}
+      unavailableFallback={
+        <p className="px-2 py-2 text-ui-sm text-muted-foreground">
+          {intl.formatMessage({ id: "zbot.interaction.unavailable" })}
+        </p>
+      }
+    >
+      <ZbotInteractionBody
+        session={session}
+        {...(isWebRemoteControl ? { isWebRemoteControl: true } : {})}
+      />
+    </V4PaneConversationProvider>
+  );
+}
+
+function ZbotInteractionBody({
+  session,
+  isWebRemoteControl,
+}: {
+  session: ZbotSessionRef;
+  isWebRemoteControl?: boolean;
+}) {
+  const { intl } = useZCodeIntl();
+  const { layer } = useV4Conversation();
+  const [lease, setLease] = useState<SessionLease | null>(null);
+  useEffect(() => {
+    const next = layer.acquire(session.sessionId);
+    setLease(next);
+    return () => {
+      setLease(null);
+      next.release();
+    };
+  }, [layer, session.sessionId]);
+  const state = useConversationProjection(lease);
+  const { projectService } = useBaseWorkspaceServices();
+  const clientNamespace = useComposerClientNamespace();
+  // 与会话面板相同：本人选「始终允许」这类授权时，按原会话所属项目记住最近的选择。
+  const resolveRecentScope = useCallback(
+    async (taskId: string): Promise<ComposerScope> => {
+      const scope = resolveComposerScope(null, session.workspaceIdentity, clientNamespace);
+      if (!projectService) return scope;
+      const { projectId } = await projectService.resolveSessionDirectories(
+        {
+          workspacePath: session.workspacePath,
+          ...(session.workspaceIdentity ? { workspaceIdentity: session.workspaceIdentity } : {}),
+          taskId,
+        },
+        scope.hostId,
+      );
+      return { ...scope, projectId };
+    },
+    [clientNamespace, projectService, session.workspaceIdentity, session.workspacePath],
+  );
+
+  const snapshot = state.snapshot?.sessionId === session.sessionId ? state.snapshot : null;
+  if (!snapshot)
+    return (
+      <p className="px-2 py-2 text-ui-sm text-muted-foreground">
+        {intl.formatMessage({ id: "zbot.interaction.loading" })}
+      </p>
+    );
+  if (!snapshot.pendingInteractions.length)
+    return (
+      <p className="px-2 py-2 text-ui-sm text-muted-foreground" data-testid="zbot-interaction-done">
+        {intl.formatMessage({ id: "zbot.interaction.none" })}
+      </p>
+    );
+  return (
+    <div className="flex flex-col gap-2" data-testid="zbot-interaction">
+      <V4InteractionDialogs
+        sessionId={session.sessionId}
+        workspacePath={session.workspacePath}
+        {...(session.workspaceIdentity ? { workspaceIdentity: session.workspaceIdentity } : {})}
+        {...(isWebRemoteControl ? { isWebRemoteControl: true } : {})}
+        snapshot={snapshot}
+        resolveRecentScope={resolveRecentScope}
+      />
+    </div>
+  );
+}

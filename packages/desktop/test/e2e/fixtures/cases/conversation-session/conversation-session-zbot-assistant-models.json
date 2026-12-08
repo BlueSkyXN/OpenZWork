@@ -6,7 +6,13 @@
     "./test/e2e/fixtures/upstream/common.json",
     "./test/e2e/fixtures/upstream/conversation-session/conversation-session-zbot-assistant-models.json"
   ],
-  "fileFixtures": [],
+  "fileFixtures": [
+    {
+      "path": ".zcode-e2e/zbot-inline-approval/output.txt",
+      "source": "created-by-provider-tool",
+      "description": "ZB-05 在 Zbot 里批准后真实 Write 的输出。"
+    }
+  ],
   "requests": [
     {
       "id": "zbot-assistant-models-title",
@@ -35,6 +41,30 @@
       "source": "synthetic",
       "timingPolicy": "fast-text",
       "syntheticReason": "断言检查实际请求中的继承模型和岗位说明，固定文本响应完成该轮。"
+    },
+    {
+      "id": "zbot-inline-title",
+      "description": "E2E_ZBOT_INLINE 首发的标题生成响应。",
+      "kind": "common",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "首发会触发标题 sidecar；固定标题，待处理列表按它找到这条会话，并用首发标记隔离跨用例匹配。"
+    },
+    {
+      "id": "zbot-inline-write-call",
+      "description": "ZB-05：Write tool_use，默认模式下触发审批，交给 Zbot 面板就地处理。",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "复用 PA158 的 Write 审批形态，去掉其受控等待窗口，直接停在审批上。"
+    },
+    {
+      "id": "zbot-inline-final",
+      "description": "ZB-05：在 Zbot 里批准后 tool_result 回灌 → 最终文本。",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "批准写回原会话的证据：带 tool_result 的请求只会在审批被接受后出现。"
     }
   ]
 }
