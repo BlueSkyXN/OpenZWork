@@ -32,14 +32,27 @@ Zbot 是随 OpenZWork 分发的原生工作助理。用户可以让核心助理�
 - 随包插件不运行扩展进程，只提供启用开关、岗位模板（`templates/AGENTS.md`）和注入资料的 `UserPromptSubmit` Hook。
 - Zbot 服务只在桌面本机 Host 运行。网页远控经已配对桌面的 attachment 使用同一服务。
 
+下图是各部分的关系，各条线的事件顺序见后面对应章节。
+
 ```mermaid
 flowchart LR
     UI["原生 Zbot 面板（桌面、网页远控）"] --> Z["Host Zbot 服务"]
     Z --> DB[("zbot.sqlite")]
-    Z --> AC["Host AppControl"]
-    AC --> B["助理会话"]
-    AC --> T["项目会话"]
-    H["插件 Hook"] -. 读取资料文件 .-> B
+    Z -- 写岗位模板与资料 --> W["助理专属工作区"]
+    W -. 插件 Hook 每轮附加资料 .-> B
+    subgraph CLI["CLI 会话"]
+        B["核心助理会话"]
+        C["小 bot 会话"]
+        T["项目会话"]
+    end
+    B -- 会话工具派工 --> AC["Host AppControl"]
+    B -. 普通审批前查询派工许可 .-> Z
+    AC -- 提交 --> B
+    AC -- 提交 --> C
+    AC -- 提交 --> T
+    AC -. 会话写回执，记录委托 .-> Z
+    Z -- 客户端身份：创建核心会话、等待命令、读取答复、提交汇报与返工 --> AC
+    A["自动化服务"] -. 助理计划提交前核对名册、间隔与额度 .-> Z
     Bots["BotsService 私聊"] --> B
 ```
 
@@ -235,19 +248,21 @@ sequenceDiagram
 
 ## 上游接入点
 
-| 位置                                                                                             | 用途                                                                                        |
-| ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
-| `packages/services/src/node.ts`                                                                  | 桌面本机 Host 创建 Zbot，包装 AppControl 观察会话写回执，注册服务；运行时偏好叠加助理的模型 |
-| `packages/services/src/index.ts`、`accessor.ts`，`packages/client/src/remoteServiceAccess.ts`    | 导出契约与服务代理                                                                          |
-| `packages/desktop/src/host/windowHostAttachmentRpcPolicy.ts`                                     | 网页远控 attachment 白名单加入 `zbot`                                                       |
-| `packages/ui/src/project-sidebar/ProjectSidebarNavigation.tsx`                                   | 侧栏挂原生入口                                                                              |
-| CLI 插件发现（`zbot-hooks-openzwork.ts`）与插件 Hook 执行链                                      | 资料 Hook 只在助理工作区注册                                                                |
-| CLI 核心与 AppControl 的仅生成文本输入来源                                                       | 供扩展客户端提交只生成文字的一轮                                                            |
-| `packages/services/src/zcode-agent/zcodeAgentService.ts`                                         | 运行时偏好解析拿到请求的会话与工作区                                                        |
-| `packages/session-control/src/contract/app.ts`、`packages/services/src/app-control/execution.ts` | 客户端新建会话可指定思考档位                                                                |
-| `packages/shared/src/zcode-protocol/index.ts`，CLI `server-operations.ts`、`server-types.ts`     | 运行时偏好带待交出的会话模型，CLI 恢复会话后切换                                            |
+按用途列出改动的上游位置，CLI 路径相对 `apps/zcode-cli/packages/`。逐个文件的清单见台账 OZ-F015 的 `hooks`，`pnpm openzwork:scan --entries` 给出其中改动的文件数和增删行数。
 
-其余代码在 `packages/services/src/zbot-openzwork/`、`packages/ui/src/zbot-openzwork/` 和插件包。
+| 用途               | 上游位置                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 装配与服务暴露     | `packages/services/src/node.ts`：桌面本机 Host 创建 Zbot，包装 AppControl 观察会话写回执，注册服务；`packages/services/src/index.ts`、`accessor.ts`、`collection.ts`；`packages/client/src/remoteServiceAccess.ts`；`packages/desktop/src/host/windowHostAttachmentRpcPolicy.ts`：网页远控白名单                                                                                                                                                                                    |
+| 原生入口与文案     | `packages/ui/src/project-sidebar/`（`ProjectSidebarNavigation.tsx`、`module.ts`）；`packages/ui/src/i18n/locales/`；`architecture-policy.yaml` 登记模块                                                                                                                                                                                                                                                                                                                             |
+| 资料 Hook          | CLI 插件发现 `adapters/src/plugins/index.ts`；Hook 执行链 `core/src/hooks/`、`core/src/runtime/helpers/runtime-tools.ts`、`contracts/src/hooks/index.ts`                                                                                                                                                                                                                                                                                                                            |
+| 仅生成文字的汇报轮 | CLI `core/src/runtime/`（`types.ts`、`methods/model.ts`、`turn-loop-state.ts`、`turn-model-step.ts`、`turn-stop.ts`）；`packages/shared/src/zcode-protocol-v4/input-intent.ts`；`packages/session-control/src/contract/app.ts`、`packages/services/src/app-control/execution.ts`                                                                                                                                                                                                    |
+| 派工授权           | CLI `core/src/tool/executor/`（`permission-flow.ts`、`call-runner.ts`）、`core/src/tool/types.ts`、`core/src/tool/session-control/index.ts`、`bootstrap/src/session-control/`；Host 反向 RPC `packages/services/src/app-control/`（`reverseRpc.ts`、`contract.ts`、`index.ts`）；协议 `packages/shared/src/app-control/contract.ts`、`packages/shared/src/zcode-protocol/index.ts`、`packages/session-control/src/contract/common.ts`；签名密钥 `packages/services/src/credential/` |
+| 助理定时           | `packages/services/src/session/automationService.ts`：创建和修改时收窄频率；`automationRepo.ts`：跳过写入运行历史；`packages/services/src/zcode-agent/zcodeAgentService.ts` 传入收窄端口；桌面调度 `packages/desktop/src/scheduler/`、`main/desktopCronScheduler.ts`、`main/desktopHostProcess.ts`、`host/index.ts`；`packages/shared/src/validation.ts`；运行历史文案 `packages/ui/src/settings/AutomationEditView.tsx`                                                            |
+| 助理的模型         | `zcodeAgentService.ts`：运行时偏好拿到请求的会话与工作区；`packages/shared/src/zcode-protocol/index.ts` 与 CLI `bootstrap/src/zcode-protocol/server-operations.ts`、`server-types.ts`：待交出的会话模型；`packages/session-control/src/contract/app.ts`、`packages/services/src/app-control/execution.ts`：新建会话指定思考档位；`packages/ui/src/v4/composer/useDraftConfigControl.ts`：输入框跟随会话模型                                                                         |
+| 随包与打包         | `bootstrap/src/app/official-plugin-definitions.ts`、`cli/scripts/sea-official-plugin-assets.mjs`、`packages/desktop/scripts/prepare-agent-node-bundle.mjs`、`scripts/build-desktop-agent-cli.mjs`、`packages/server/src/remote/zcodeAgentOfficialPluginAssets.ts`                                                                                                                                                                                                                   |
+| 测试接线           | `packages/desktop/wdio.conf.ts`、`packages/desktop/test/e2e/helpers/web-remote-control-auth-gate-fixture.ts`、CLI `cli/tests/build-sea.test.mjs`、`bootstrap/tests/v4-extension-input-source.test.ts`                                                                                                                                                                                                                                                                               |
+
+自有代码在 `packages/services/src/zbot-openzwork/`、`packages/ui/src/zbot-openzwork/`、插件包和带 `-openzwork` 后缀的文件中。
 
 ## 不提供
 
