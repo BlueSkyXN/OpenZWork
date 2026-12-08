@@ -68,16 +68,20 @@ const session = {
   sessionId: "task-1",
 };
 
-it("为原会话挂分屏数据面并取租约；有待处理时显示原会话的交互卡片，卸载时释放", () => {
-  const view = render(createElement(ZbotInteraction, { session }));
+const permission = { interactionId: "p1", payload: { kind: "permission" } };
+
+it("为原会话挂分屏数据面并取租约；有待处理时显示原会话的交互卡片，处理完通知面板，卸载时释放", () => {
+  const onSettled = vi.fn();
+  const view = render(createElement(ZbotInteraction, { session, onSettled }));
   expect(host.scopes).toContainEqual({ workspacePath: "/work/app", workspaceIdentity: "id-app" });
   expect(host.acquire).toHaveBeenCalledWith("task-1");
   expect(screen.getByText("zbot.interaction.loading")).toBeTruthy();
 
   act(() => {
-    host.setSnapshot({ sessionId: "task-1", pendingInteractions: [{ interactionId: "p1" }] });
+    host.setSnapshot({ sessionId: "task-1", pendingInteractions: [permission] });
   });
   expect(screen.getByTestId("original-cards").textContent).toBe("task-1");
+  expect(onSettled).not.toHaveBeenCalled();
   expect(host.dialogs).toHaveBeenLastCalledWith(
     expect.objectContaining({ sessionId: "task-1", workspacePath: "/work/app" }),
   );
@@ -86,6 +90,12 @@ it("为原会话挂分屏数据面并取租约；有待处理时显示原会话�
     host.setSnapshot({ sessionId: "task-1", pendingInteractions: [] });
   });
   expect(screen.getByTestId("zbot-interaction-done")).toBeTruthy();
+  expect(onSettled).toHaveBeenCalledTimes(1);
+  // 之后的快照仍为空时不重复通知。
+  act(() => {
+    host.setSnapshot({ sessionId: "task-1", pendingInteractions: [] });
+  });
+  expect(onSettled).toHaveBeenCalledTimes(1);
 
   view.unmount();
   expect(host.release).toHaveBeenCalledTimes(1);
@@ -94,8 +104,20 @@ it("为原会话挂分屏数据面并取租约；有待处理时显示原会话�
 it("别的会话的快照不当作这条会话的待处理", () => {
   render(createElement(ZbotInteraction, { session }));
   act(() => {
-    host.setSnapshot({ sessionId: "other", pendingInteractions: [{ interactionId: "p1" }] });
+    host.setSnapshot({ sessionId: "other", pendingInteractions: [permission] });
   });
   expect(screen.queryByTestId("original-cards")).toBeNull();
   expect(screen.getByText("zbot.interaction.loading")).toBeTruthy();
+});
+
+it("只剩工作区 Hook 信任时提示到原会话处理，不显示空白卡片区", () => {
+  render(createElement(ZbotInteraction, { session }));
+  act(() => {
+    host.setSnapshot({
+      sessionId: "task-1",
+      pendingInteractions: [{ interactionId: "h1", payload: { kind: "workspaceHookReview" } }],
+    });
+  });
+  expect(screen.queryByTestId("original-cards")).toBeNull();
+  expect(screen.getByTestId("zbot-interaction-elsewhere")).toBeTruthy();
 });

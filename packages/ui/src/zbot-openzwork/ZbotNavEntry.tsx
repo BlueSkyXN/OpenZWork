@@ -21,7 +21,11 @@ export function ZbotNavEntry(props: ZbotEntryProps) {
         className={`w-full justify-start gap-2 ${open ? "bg-selected text-foreground" : ""}`}
         aria-pressed={open}
         data-testid="zbot-sidebar-open"
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          setOpen(true);
+          // 其他本机会话的待处理变化不经过 Zbot 服务的变化事件；打开面板时重读一次。
+          void zbot.refresh();
+        }}
       >
         <Sparkles className="size-4" />
         <span className="min-w-0 flex-1 truncate text-left">

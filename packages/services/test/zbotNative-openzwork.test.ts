@@ -401,6 +401,26 @@ it("跟进到完成时写入预览；待处理事项与其他需要处理的会�
   ]);
 });
 
+it("ZB-05 Zbot 自己的会话等你审批时也列入待处理", async () => {
+  const { service, control } = harness();
+  const core = await service.openCore();
+  await service.startCore({ prompt: "开始", requestId: "r1" });
+  control.listSessions.mockResolvedValueOnce({
+    sessions: [
+      {
+        session: ref("core-r1", core.workspacePath),
+        title: "Zbot",
+        status: "needs_attention" as const,
+        availableActions: [],
+      },
+    ],
+    searchScope: { scopes: [], unavailableSources: [] },
+  });
+  expect((await service.getOverview()).attention).toEqual([
+    { session: expect.objectContaining({ sessionId: "core-r1" }), title: "Zbot" },
+  ]);
+});
+
 it("返工以 Zbot 客户端身份提交到原会话，新委托带原委托出处", async () => {
   const { service, control, bindings } = harness();
   await service.openCore();

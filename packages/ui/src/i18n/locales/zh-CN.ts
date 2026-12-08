@@ -7949,6 +7949,7 @@ const zhCN: Record<string, string> = {
   "zbot.interaction.handle": "在这里处理",
   "zbot.interaction.unavailable": "这条会话现在连不上，请点「打开会话」到原会话处理。",
   "zbot.interaction.loading": "正在载入这条会话的待处理事项…",
+  "zbot.interaction.elsewhere": "这一项需要在原会话里处理，请点「打开会话」。",
   "zbot.interaction.none": "这条会话已经没有等你处理的事项了。",
   "zbot.soul.description":
     "SOUL.md 写它是谁、负责什么、怎么称呼你、说话风格。每次对话都会带上，改完下一条消息生效；你也可以直接让它改。",

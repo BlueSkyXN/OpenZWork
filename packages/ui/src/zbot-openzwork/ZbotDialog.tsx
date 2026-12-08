@@ -203,6 +203,7 @@ export function ZbotDialog({
                         <ZbotInteraction
                           session={item.session}
                           {...(isWebRemoteControl ? { isWebRemoteControl: true } : {})}
+                          onSettled={onRefresh}
                         />
                       ) : null}
                     </li>

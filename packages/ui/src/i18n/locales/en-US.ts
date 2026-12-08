@@ -8361,9 +8361,10 @@ const enUS: Record<string, string> = {
   // OpenZWork(OZ-F015)：原生 Zbot 面板
   "zbot.interaction.handle": "Handle here",
   "zbot.interaction.unavailable":
-    "This conversation can't be reached right now. Use Open conversation to handle it there.",
+    "This conversation can't be reached right now. Use Open session to handle it there.",
   "zbot.interaction.loading":
     "Loading what this conversation is waiting on…",
+  "zbot.interaction.elsewhere": "This item has to be handled in the original session. Select Open session.",
   "zbot.interaction.none":
     "Nothing in this conversation is waiting on you anymore.",
   "zbot.soul.description":

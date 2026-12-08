@@ -384,10 +384,18 @@ describe("Zbot 助理模型 E2E", () => {
     await approveInZbotDialog();
     // 带 tool_result 的请求只在原会话接受批准后出现：应答确实写回了原会话。
     await waitForUpstreamNetworkCapture(INLINE_TOOL_CALL);
-    await $(css("zbot-interaction-done")).waitForDisplayed({
-      timeout: 30_000,
-      timeoutMsg: "批准后 Zbot 面板没有显示已无待处理",
-    });
+    // 处理完面板重读待处理列表，这一项随之移出；展开区随条目一起消失，所以按列表判断。
+    await browser.waitUntil(
+      () =>
+        browser.execute(
+          (wanted) =>
+            !Array.from(document.querySelectorAll('[data-testid="zbot-attention-list"] > li')).some(
+              (node) => node.textContent?.includes(wanted),
+            ),
+          INLINE_TITLE,
+        ),
+      { timeout: 30_000, timeoutMsg: "批准后这一项仍留在 Zbot 待处理里" },
+    );
     await closeZbotDialog();
   });
 

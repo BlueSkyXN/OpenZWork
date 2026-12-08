@@ -395,10 +395,8 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     });
   }
 
-  async function attentionItems(
-    open: readonly ZbotDelegation[],
-    core: ZbotCore | null,
-  ): Promise<ZbotAttentionItem[]> {
+  /** 需要本人处理的事项：委托目标，以及本机 Host 上其他等你处理的会话（含助理自己的会话）。 */
+  async function attentionItems(open: readonly ZbotDelegation[]): Promise<ZbotAttentionItem[]> {
     const items: ZbotAttentionItem[] = open
       .filter((entry) => entry.status === "needs_attention")
       .map((entry) => ({
@@ -417,7 +415,6 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
         if (entry.status !== "needs_attention") continue;
         if ((entry.session.sourceServerId ?? handle.sourceServerId) !== handle.sourceServerId)
           continue;
-        if (core?.session && entry.session.sessionId === core.session.sessionId) continue;
         if (items.some((item) => item.session.sessionId === entry.session.sessionId)) continue;
         items.push({ session: toRef(entry.session, handle.sourceServerId), title: entry.title });
       }
@@ -552,7 +549,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
         enabled: true,
         core,
         delegations: [...open.reverse(), ...store.recentSettled(OVERVIEW_SETTLED)],
-        attention: await attentionItems(open, core),
+        attention: await attentionItems(open),
       };
     },
 

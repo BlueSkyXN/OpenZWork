@@ -35,8 +35,12 @@ vi.mock("@/i18n/IntlProvider.js", () => ({
 vi.mock("@/components/ui/toast.js", () => ({ toast: vi.fn() }));
 // 就地处理的数据面另有测试（zbotInteraction-openzwork.test.ts）；这里只看列表的展开与收起。
 vi.mock("@/zbot-openzwork/ZbotInteraction.js", () => ({
-  ZbotInteraction: (props: { session: { sessionId: string } }) =>
-    createElement("div", { "data-testid": "zbot-interaction-stub" }, props.session.sessionId),
+  ZbotInteraction: (props: { session: { sessionId: string }; onSettled?: () => unknown }) =>
+    createElement(
+      "button",
+      { "data-testid": "zbot-interaction-stub", onClick: () => void props.onSettled?.() },
+      props.session.sessionId,
+    ),
 }));
 
 afterEach(() => {
@@ -181,8 +185,8 @@ it("已有核心会话时打开对话，委托列表按状态展示", async () =
   expect(host.activeTask).toHaveBeenCalledWith("/zbot/core", "core-1", undefined);
 });
 
-it("待处理事项可以在这里处理：展开后挂原会话的交互卡片，再点收起", async () => {
-  zbotService({
+it("待处理事项可以在这里处理：打开面板时重读列表，处理完再重读，展开后可以收起", async () => {
+  const service = zbotService({
     enabled: true,
     core: { workspacePath: "/zbot/core", projectId: "p", session: coreSession },
     delegations: [],
@@ -195,12 +199,21 @@ it("待处理事项可以在这里处理：展开后挂原会话的交互卡片�
     ],
   });
   render(createElement(ZbotNavEntry));
-  fireEvent.click(await screen.findByTestId("zbot-sidebar-open"));
+  const entry = await screen.findByTestId("zbot-sidebar-open");
+  await waitFor(() => expect(service.getOverview).toHaveBeenCalled());
+  // 其他会话的待处理变化不发变化事件：打开面板时重读一次。
+  const beforeOpen = vi.mocked(service.getOverview!).mock.calls.length;
+  fireEvent.click(entry);
+  await waitFor(() => expect(service.getOverview).toHaveBeenCalledTimes(beforeOpen + 1));
   const handle = await screen.findByTestId("zbot-attention-handle");
   expect(screen.queryByTestId("zbot-interaction-stub")).toBeNull();
   fireEvent.click(handle);
-  expect((await screen.findByTestId("zbot-interaction-stub")).textContent).toBe("t1");
+  const inline = await screen.findByTestId("zbot-interaction-stub");
+  expect(inline.textContent).toBe("t1");
   expect(handle.getAttribute("aria-expanded")).toBe("true");
+  // 就地处理完，面板重读列表和侧栏数量。
+  fireEvent.click(inline);
+  await waitFor(() => expect(service.getOverview).toHaveBeenCalledTimes(beforeOpen + 2));
   fireEvent.click(handle);
   expect(screen.queryByTestId("zbot-interaction-stub")).toBeNull();
 });
