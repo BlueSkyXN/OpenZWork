@@ -8560,7 +8560,7 @@ const jaJP: Record<string, string> = {
   "zbot.delegation.revisionOf": "手直し",
   "zbot.error.unavailable": "Zbot は現在利用できません。しばらくしてからお試しください。",
   "zbot.tabs.models": "モデル",
-  "zbot.tabs.automatic": "自動実行",
+  "zbot.tabs.automatic": "上限",
   "zbot.auto.limit": "1 日の自動実行上限",
   "zbot.auto.used": "今日の使用回数：{used} / {limit}",
   "zbot.auto.skipped": "本日スキップした項目",

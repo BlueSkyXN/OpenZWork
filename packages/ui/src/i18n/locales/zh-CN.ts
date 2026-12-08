@@ -7989,7 +7989,7 @@ const zhCN: Record<string, string> = {
   "zbot.delegation.revisionOf": "返工",
   "zbot.error.unavailable": "Zbot 暂时不可用，请稍后重试。",
   "zbot.tabs.models": "模型",
-  "zbot.tabs.automatic": "自动运行",
+  "zbot.tabs.automatic": "上限",
   "zbot.auto.limit": "每日自动轮次上限",
   "zbot.auto.used": "今日已用 {used} / {limit} 轮",
   "zbot.auto.skipped": "今日跳过",

@@ -8586,7 +8586,7 @@ const ruRU: Record<string, string> = {
   "zbot.delegation.revisionOf": "Доработка",
   "zbot.error.unavailable": "Zbot сейчас недоступен. Повторите попытку позже.",
   "zbot.tabs.models": "Модели",
-  "zbot.tabs.automatic": "Автозапуски",
+  "zbot.tabs.automatic": "Лимиты",
   "zbot.auto.limit": "Лимит автоматических ходов в день",
   "zbot.auto.used": "Сегодня использовано: {used} из {limit}",
   "zbot.auto.skipped": "Пропущено сегодня",

@@ -8364,7 +8364,7 @@ const koKR: Record<string, string> = {
   "zbot.delegation.revisionOf": "재작업",
   "zbot.error.unavailable": "지금은 Zbot을 사용할 수 없습니다. 잠시 후 다시 시도하세요.",
   "zbot.tabs.models": "모델",
-  "zbot.tabs.automatic": "자동 실행",
+  "zbot.tabs.automatic": "한도",
   "zbot.auto.limit": "일일 자동 실행 한도",
   "zbot.auto.used": "오늘 사용한 횟수: {used} / {limit}",
   "zbot.auto.skipped": "오늘 건너뛴 항목",
