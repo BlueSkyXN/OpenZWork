@@ -114,11 +114,17 @@ export interface ZbotRuntimePreferences {
   assignedModel?: ModelSelection;
 }
 
+/** 写命令的目标会话；新建和分叉省略。 */
+export interface ZbotCommandTarget {
+  sessionId: string;
+  sourceServerId?: string;
+}
+
 export interface ZbotServiceInstance extends IZbotService {
   /** AppControl 已就绪时恢复持久化的跟进与汇报，即使此时还没有打开面板。 */
   resume(): Promise<void>;
-  /** AppControl 提交新建或续办前调用；Zbot 启用时拒绝名册中小 bot 会话发起的命令。 */
-  admitCommand(context: AppTrustedContext): Promise<void>;
+  /** 会话写命令提交前调用；Zbot 启用时名册中小 bot 只能操作它自己的会话，新建和分叉都拒绝。 */
+  admitCommand(context: AppTrustedContext, target?: ZbotCommandTarget): Promise<void>;
   /** AppControl 接纳会话写命令后调用；只记录名册中会话发出的、已接纳或接纳未知的命令。 */
   recordCommand(event: ZbotCommandEvent): Promise<void>;
   /**
@@ -692,18 +698,19 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       return { admission: result.admission, delegationId: id };
     },
 
-    async admitCommand(context: AppTrustedContext): Promise<void> {
-      // 只有核心助理派工（spec「小 bot」）。小 bot 也是产品根会话，Host 会给它会话工具，
+    async admitCommand(context: AppTrustedContext, target?: ZbotCommandTarget): Promise<void> {
+      // 只有核心助理控制其他对话（spec「小 bot」）。小 bot 也是产品根会话，Host 会给它会话工具，
       // 所以在命令提交前按名册拒绝；停用后小 bot 会话按普通会话处理。
       if (context.caller === "client") return;
       if (!(await enabled())) return;
       const hostId = deps.appControl()?.sourceServerId;
       if (!hostId) return;
       const root = context.rootSession;
-      const assistant = (await deps.store()).findAssistantBySession(
-        root.sourceServerId ?? hostId,
-        root.sessionId,
-      );
+      const rootSource = root.sourceServerId ?? hostId;
+      const ownSession =
+        target?.sessionId === root.sessionId && (target.sourceServerId ?? hostId) === rootSource;
+      if (ownSession) return;
+      const assistant = (await deps.store()).findAssistantBySession(rootSource, root.sessionId);
       if (
         assistant?.kind === "companion" &&
         assistant.session &&
@@ -711,7 +718,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       )
         throw new SessionControlError(
           "forbidden",
-          "Zbot companions cannot create or send to other sessions. Ask the user or the core Zbot assistant to delegate this work.",
+          "Zbot companions cannot create or control other sessions. Ask the user or the core Zbot assistant to handle this.",
         );
     },
 
