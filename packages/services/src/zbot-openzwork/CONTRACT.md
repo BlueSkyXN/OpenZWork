@@ -4,7 +4,7 @@ Host 内的 Zbot 状态所有者。规格见 `docs/specs/zbot-openzwork.md`。
 
 - `zbot.sqlite` 只由本模块写入；安全判断只读本模块的数据，不读插件文件。
 - 启用状态是随包插件的用户级启用状态，默认开启；只经 `setEnabled`（设置 → Zbot）写入，写入后清掉短期缓存并发出变化事件。
-- 只有核心助理派工：Zbot 启用时，名册中小 bot 会话发起的 `createSession`、`sendToSession` 在提交前以 `forbidden` 拒绝（`observeZbotCommands` 调用 `admitCommand`）。
+- 只有核心助理派工和控制其他对话：Zbot 启用时，名册中小 bot 会话的新建、分叉，以及对其他会话的续办、中断、改名、归档、置顶，在提交前以 `forbidden` 拒绝（`observeZbotCommands` 调用 `admitCommand`）；读取、等待和打开会话不把关。
 - 委托只由 AppControl 用例层的回执产生（`observeZbotCommands`）：调用方是名册中的会话，回执已接纳或接纳未知，且带有命令 ID。
 - 委托的结束状态只来自对应命令的操作快照；空闲、归档、查询失败不结案。已结束的委托不再改变状态。
 - 核心会话一旦记录就固定；只有确认原会话已删除才释放绑定。
