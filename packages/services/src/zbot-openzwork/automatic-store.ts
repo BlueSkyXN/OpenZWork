@@ -75,13 +75,11 @@ export class ZbotAutomaticStore {
   constructor(private readonly db: DatabaseSync) {}
 
   settings(): ZbotAutomaticSettings {
+    // reports_enabled 列来自旧迁移；结果回流始终开启后不再读取。
     const row = this.db
-      .prepare(
-        "SELECT reports_enabled, daily_limit, minimum_interval FROM zbot_automatic_settings WHERE id=1",
-      )
+      .prepare("SELECT daily_limit, minimum_interval FROM zbot_automatic_settings WHERE id=1")
       .get()!;
     return {
-      reportsEnabled: row.reports_enabled === 1,
       dailyLimit: Number(row.daily_limit),
       minimumIntervalMinutes: Number(row.minimum_interval),
     };
@@ -115,8 +113,6 @@ export class ZbotAutomaticStore {
   }
 
   configure(input: Partial<ZbotAutomaticSettings>, time: number): ZbotAutomaticUsage {
-    if (input.reportsEnabled !== undefined && typeof input.reportsEnabled !== "boolean")
-      throw new TypeError("Invalid reportsEnabled");
     if (
       input.dailyLimit !== undefined &&
       (!Number.isSafeInteger(input.dailyLimit) || input.dailyLimit < 1)
@@ -130,16 +126,6 @@ export class ZbotAutomaticStore {
     )
       throw new RangeError("Invalid minimumIntervalMinutes");
     return inZbotTransaction(this.db, () => {
-      if (input.reportsEnabled !== undefined) {
-        this.db
-          .prepare("UPDATE zbot_automatic_settings SET reports_enabled=? WHERE id=1")
-          .run(Number(input.reportsEnabled));
-        if (!input.reportsEnabled) {
-          this.db.exec(`DELETE FROM zbot_reports WHERE ${activeReports} AND owner IS NULL`);
-          // 保留正在提交的认领以接收迟到回执，明确拒绝时仍能退回额度。
-          this.db.exec(`UPDATE zbot_reports SET state='cancelled' WHERE ${activeReports}`);
-        }
-      }
       if (input.dailyLimit !== undefined)
         this.db
           .prepare("UPDATE zbot_automatic_settings SET daily_limit=? WHERE id=1")
@@ -154,7 +140,6 @@ export class ZbotAutomaticStore {
 
   /** 调用方在写入委托状态的同一事务中调用。首次发送前合批；提交过的正文永远不再追加。 */
   enqueue(delegation: ZbotDelegation, recipient: ZbotSessionRef, time: number): void {
-    if (!this.settings().reportsEnabled) return;
     const event: ReportEvent = {
       title: delegation.title,
       sessionId: delegation.target.sessionId,
@@ -208,8 +193,6 @@ export class ZbotAutomaticStore {
   /** 崩溃后另一窗口可接手同一批次；迟到的旧租约不能提交或确认。 */
   claim(time: number): ClaimedReport | "skipped" | undefined {
     return inZbotTransaction(this.db, () => {
-      const settings = this.settings();
-      if (!settings.reportsEnabled) return undefined;
       const row = this.db
         .prepare(`SELECT * FROM zbot_reports WHERE ${activeReports}
         AND due_at<=? AND lease_until<=? ORDER BY rowid LIMIT 1`)
@@ -248,7 +231,6 @@ export class ZbotAutomaticStore {
     return inZbotTransaction(this.db, () => {
       const settings = this.settings();
       if (
-        !settings.reportsEnabled ||
         !this.db
           .prepare(`SELECT 1 FROM zbot_reports r JOIN zbot_assistants a
         ON a.id=r.assistant_id AND a.source_server_id=r.target_source AND a.session_id=r.target_session AND a.lifecycle='ready'

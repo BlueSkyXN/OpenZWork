@@ -150,8 +150,8 @@ export interface ZbotModelSettingsSaveInput {
   settings: ZbotModelSettings;
 }
 
+/** 自动运行（结果唤醒与助理定时）共用的安全阀。结果回流始终开启，没有开关。 */
 export interface ZbotAutomaticSettings {
-  reportsEnabled: boolean;
   dailyLimit: number;
   minimumIntervalMinutes: number;
 }

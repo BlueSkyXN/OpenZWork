@@ -214,11 +214,11 @@ it("ZB-01 设置开关：关闭后总览为空、事件通知界面，再开启�
   subscription.dispose();
 });
 
-it("重启恢复仅生成文本的汇报；排队回执不结案，CLI 明确丢弃后换请求并按同一批次送达", async () => {
+it("重启后恢复结果唤醒：唤醒轮不限工具；排队回执不结案，CLI 明确丢弃后换请求并按同一批次送达", async () => {
   let clock = new Date(2026, 5, 1, 12).getTime();
   const h = harness({ now: () => clock });
   const assistant = await h.service.startCore({ prompt: "工作助理", requestId: "recovery" });
-  await h.service.updateAutomaticSettings({ reportsEnabled: true, dailyLimit: 1 });
+  await h.service.updateAutomaticSettings({ dailyLimit: 1 });
   const { id } = store.insertDelegation({
     assistantId: "core",
     target: { workspacePath: "/project", sessionId: "task", sourceServerId: HOST },
@@ -247,10 +247,11 @@ it("重启恢复仅生成文本的汇报；排队回执不结案，CLI 明确丢
   await vi.waitFor(() => expect(h.control.sendToSession).toHaveBeenCalledTimes(1));
   const original = h.control.sendToSession.mock.calls[0]![1];
   expect(original).toMatchObject({
-    textOnly: true,
     session: { sessionId: assistant.session!.sessionId },
     prompt: expect.stringContaining("已完成"),
   });
+  // 结果回流的一轮使用助理当前的权限模式和全部工具（spec「结果回流与每日上限」）。
+  expect(original).not.toHaveProperty("textOnly");
   expect((await h.service.getAutomaticUsage()).used).toBe(1);
   clock += 60_000;
   h.waitResults.push([
@@ -265,7 +266,8 @@ it("重启恢复仅生成文本的汇报；排队回执不结案，CLI 明确丢
   await h.service.resume();
   await vi.waitFor(() => expect(h.control.sendToSession).toHaveBeenCalledTimes(2));
   const retried = h.control.sendToSession.mock.calls[1]![1];
-  expect(retried).toMatchObject({ textOnly: true, prompt: expect.stringContaining("已完成") });
+  expect(retried).toMatchObject({ prompt: expect.stringContaining("已完成") });
+  expect(retried).not.toHaveProperty("textOnly");
   expect(retried).toMatchObject({ ...original, requestId: expect.not.stringMatching(/^$/) });
   expect(retried.requestId).not.toBe(original.requestId);
   expect((await h.service.getAutomaticUsage()).used).toBe(1);

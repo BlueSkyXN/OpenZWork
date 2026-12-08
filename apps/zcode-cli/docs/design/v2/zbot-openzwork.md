@@ -1,6 +1,6 @@
 # Zbot 在 CLI 中的两处支持
 
-Zbot 是 Host 内的原生功能（[规格](../../../../../docs/specs/zbot-openzwork.md)）。CLI 提供两项通用能力，Zbot 使用它们。
+Zbot 是 Host 内的原生功能（[规格](../../../../../docs/specs/zbot-openzwork.md)）。CLI 为它提供资料 Hook；仅生成文本的输入是扩展端口的通用能力，Zbot 的结果回流不使用它。
 
 ## 仅生成文本的输入
 

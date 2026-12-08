@@ -81,7 +81,7 @@ it("准备阶段免计；身份和来源一致才绑定；停用与解除绑定�
 });
 
 it("汇报和定时竞争同一额度，同一 ID 跨窗口重试只计一次，手动运行在额度满时仍可执行", async () => {
-  first.automatic.configure({ reportsEnabled: true, dailyLimit: 1 }, now);
+  first.automatic.configure({ dailyLimit: 1 }, now);
   const prepared = (await port().prepare(target))!;
   const other = (await port(second).prepare(target))!;
   const send = vi.fn(async () => {});

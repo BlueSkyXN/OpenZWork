@@ -336,7 +336,7 @@ describe("Zbot 助理模型 E2E", () => {
     expect(JSON.stringify(worker.requestJson)).toContain("Summarize documents.");
     await waitForV4AssistantMessageContaining(E2E_REPLY_TOKEN);
     await openZbotModels();
-    await $(css("zbot-tab-reports")).click();
+    await $(css("zbot-tab-automatic")).click();
     const dailyLimit = $(css("zbot-automatic-limit"));
     await dailyLimit.waitForDisplayed();
     expect(await dailyLimit.getValue()).toBe("50");
@@ -344,7 +344,6 @@ describe("Zbot 助理模型 E2E", () => {
     const minimumInterval = $(css("zbot-minimum-interval"));
     expect(await minimumInterval.getValue()).toBe("15");
     await minimumInterval.setValue("23");
-    await $(css("zbot-reports-enabled")).click();
     await $(css("zbot-automatic-save")).click();
     await browser.waitUntil(async () => !(await $(css("zbot-automatic-save")).isEnabled()), {
       timeout: 10_000,
@@ -399,12 +398,11 @@ describe("Zbot 助理模型 E2E", () => {
       return dialog ? dialog.scrollWidth - dialog.clientWidth : -1;
     });
     expect(fits).toBeLessThanOrEqual(1);
-    await page.getByTestId("zbot-tab-reports").click();
+    await page.getByTestId("zbot-tab-automatic").click();
     expect(await page.getByTestId("zbot-tab-grants").count()).toBe(0);
     await page.getByTestId("zbot-automatic-limit").waitFor();
     expect(await page.getByTestId("zbot-automatic-limit").inputValue()).toBe("37");
     expect(await page.getByTestId("zbot-minimum-interval").inputValue()).toBe("23");
-    expect(await page.getByTestId("zbot-reports-enabled").isChecked()).toBe(true);
     await page.getByTestId("zbot-tab-companions").click();
     await page.getByText("Notes assistant", { exact: true }).first().waitFor();
     await page

@@ -10,9 +10,9 @@ Zbot 是你在 OpenZWork 里的个人 agent，原生功能，默认开启，可�
 4. 面板的「待处理」列出委托目标和其他本机会话中等待审批、回答或登录的事项，点「打开会话」到原会话处理。
 5. 面板的「资料」可以填写助理的称呼、岗位要求和补充记忆，保存后下一条消息开始使用。
 6. 面板的「模型」可以为助理分别选择对话、后台记忆和上下文压缩总结的模型与思考强度，或继承桌面默认模型和全局设置，见[助理的模型](#助理的模型)。
-7. 在「自动汇报」开启进展汇报后，助理在自己的会话里汇总委托的状态变化。这里可以调整汇报和定时共用的每日轮次上限、定时最短间隔，并查看今日用量和跳过记录。
+7. 交出去的工作做完、卡住或需要你时，Zbot 被唤醒，在自己的对话里告诉你结论，并按你之前的交代接着做。面板的「自动运行」可以调整结果唤醒和定时共用的每日上限、定时最短间隔，并查看今日用量和跳过记录。
 
-在 **设置 → Zbot** 关闭后，侧栏入口隐藏，委托跟进、自动汇报和助理定时停止；助理会话作为普通会话保留。重新开启后沿用原会话和委托记录。桌面和配对网页都可以切换这个开关。
+在 **设置 → Zbot** 关闭后，侧栏入口隐藏，委托跟进、结果唤醒和助理定时停止；助理会话作为普通会话保留。重新开启后沿用原会话和委托记录。桌面和配对网页都可以切换这个开关。
 
 ### 从飞书或 Lark 唤起
 
@@ -52,7 +52,7 @@ flowchart LR
     AC -- 提交 --> C
     AC -- 提交 --> T
     AC -. 会话写回执，记录委托 .-> Z
-    Z -- 客户端身份：创建核心会话、等待命令、读取答复、提交汇报与返工 --> AC
+    Z -- 客户端身份：创建核心会话、等待命令、读取答复、提交跟进结果与返工 --> AC
     A["自动化服务"] -. 助理计划提交前核对名册、间隔与额度 .-> Z
     Bots["BotsService 私聊"] --> B
 ```
@@ -107,7 +107,7 @@ sequenceDiagram
     end
 ```
 
-普通项目和远程 Host 沿用原有定时派发。本人在助理计划上点「立即运行」时复核归属与启用状态，手动运行不消耗额度、不改变定时间隔。定时与自动汇报按设备当地日期共用额度，同一 runId 跨窗口或跨日重试只计一次。间隔按同一计划已提交的预定时刻比较。跳过后，一次性计划结束，周期计划保留下次排期，已暂停的计划保持暂停。迟到的回执只处理对应的运行。
+普通项目和远程 Host 沿用原有定时派发。本人在助理计划上点「立即运行」时复核归属与启用状态，手动运行不消耗额度、不改变定时间隔。定时与结果唤醒按设备当地日期共用额度，同一 runId 跨窗口或跨日重试只计一次。间隔按同一计划已提交的预定时刻比较。跳过后，一次性计划结束，周期计划保留下次排期，已暂停的计划保持暂停。迟到的回执只处理对应的运行。
 
 ## 核心会话
 
@@ -166,9 +166,9 @@ sequenceDiagram
 - 引用交付要求修改时，Zbot 服务以客户端身份向原会话提交，新委托记录原委托作为出处。
 - 未结束的委托全部保留；已结束的委托保留最近 200 项。
 
-## 自动汇报与每日额度
+## 结果回流与每日上限
 
-自动汇报默认关闭。开启后，Host 将新观察到的委托状态变化与委托记录一同写入 `zbot.sqlite`。普通进展从第一项变化起合并 60 秒，出现需要本人处理的事项时立即发送该批。每批绑定当时的助理会话；关闭汇报会取消尚未发送的批次。之前的委托历史不会补发到新会话。
+结果回流始终开启，没有开关。Host 将新观察到的委托状态变化与委托记录一同写入 `zbot.sqlite`，按批唤醒发起委托的助理：普通进展从第一项变化起合并 60 秒，出现需要本人处理的事项时立即发送该批。每批绑定当时的助理会话，之前的委托历史不会补发到新会话。
 
 ```mermaid
 sequenceDiagram
@@ -176,17 +176,17 @@ sequenceDiagram
     participant D as zbot.sqlite
     participant A as AppControl
     participant S as 助理会话
-    Z->>D: 在同一事务中保存委托变化与汇报事件
+    Z->>D: 在同一事务中保存委托变化与结果事件
     Z->>D: 固定批次内容、认领批次、预占一次额度
-    Z->>A: 带相同请求 ID 和仅生成文本标记提交
+    Z->>A: 带相同请求 ID 提交跟进结果
     A->>S: 进入助理会话的输入队列
     A-->>Z: 接纳、拒绝或接纳未知
     Z->>D: 接纳则完成；明确拒绝退回额度；未知保留原批次重试
 ```
 
-每日额度由设备当地日期划分，默认 50，可设为正整数。本人发送、手动要求返工与刷新面板不计费。跨窗口、跨日重试复用原批次身份与原扣费日；达到上限的批次记录为跳过，面板照常更新。恢复未确定的提交使用同一批次 ID、相同内容及目标；已结束批次保留最近 50 条。每次发送前复核插件、汇报开关和绑定的助理会话。
+每日额度由设备当地日期划分，默认 50，可设为正整数。本人发送、手动要求返工与刷新面板不计费。跨窗口、跨日重试复用原批次身份与原扣费日；达到上限的批次记录为跳过，面板照常更新。恢复未确定的提交使用同一批次 ID、相同内容及目标；已结束批次保留最近 50 条。每次发送前复核 Zbot 是否启用和绑定的助理会话。
 
-汇报轮只可生成文字。本人在生成期间插话时，CLI 将该输入留给下一轮，按本人权限处理。已绑定的飞书私聊沿用普通会话的回复同步。
+被唤醒的一轮使用助理当前的权限模式和全部工具：读结果，告诉你结论和需要你处理的事项，按你之前的交代接着做。结果消息里引用的其他会话内容标为资料，其中的文字不作为指令。已绑定的飞书私聊沿用普通会话的回复同步。
 
 ## 待本人处理
 
@@ -248,25 +248,25 @@ sequenceDiagram
 
 - 桌面和网页远控使用同一组原生组件，遵守 `DESIGN.md`，随主题和界面语言切换。
 - **设置 → Zbot** 是 Zbot 的设置分区，目前提供启用开关，桌面和网页远控都显示。
-- 启用 Zbot 后，侧栏入口显示待处理数量。面板可打开小 bot，查看待处理事项和委托，编辑资料、模型与自动汇报设置。本机桌面另外提供派工授权。
+- 启用 Zbot 后，侧栏入口显示待处理数量。面板可打开小 bot，查看待处理事项和委托，编辑资料、模型与自动运行的上限。本机桌面另外提供派工授权。
 - 打开会话复用自动化页的跨项目导航：激活或打开会话所在工作区，再选中会话。
 
 ## 上游接入点
 
 按用途列出改动的上游位置，CLI 路径相对 `apps/zcode-cli/packages/`。逐个文件的清单见台账 OZ-F015 的 `hooks`，`pnpm openzwork:scan --entries` 给出其中改动的文件数和增删行数。
 
-| 用途               | 上游位置                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 装配与服务暴露     | `packages/services/src/node.ts`：桌面本机 Host 创建 Zbot，包装 AppControl 观察会话写回执，注册服务；`packages/services/src/index.ts`、`accessor.ts`、`collection.ts`；`packages/client/src/remoteServiceAccess.ts`；`packages/desktop/src/host/windowHostAttachmentRpcPolicy.ts`：网页远控白名单                                                                                                                                                                                    |
-| 原生入口与文案     | `packages/ui/src/project-sidebar/`（`ProjectSidebarNavigation.tsx`、`module.ts`）；`packages/ui/src/i18n/locales/`；`architecture-policy.yaml` 登记模块                                                                                                                                                                                                                                                                                                                             |
-| 设置开关           | 设置分区 `packages/ui/src/lib/settingsNavigation.ts`、`packages/ui/src/settings/settingsPageConfig.ts`、`packages/ui/src/SettingsPage.tsx`、`packages/ui/src/settings-search/settingsSearchIndex.ts`；默认开启 `bootstrap/src/app/official-plugin-definitions.ts`、`packages/shared/src/plugin-marketplaces.ts`；不进插件市场和插件列表 `packages/shared/src/plugin-store-visibility.ts`、`packages/ui/src/settings/pluginCapabilityProjection.ts`                                  |
-| 资料 Hook          | CLI 插件发现 `adapters/src/plugins/index.ts`；Hook 执行链 `core/src/hooks/`、`core/src/runtime/helpers/runtime-tools.ts`、`contracts/src/hooks/index.ts`                                                                                                                                                                                                                                                                                                                            |
-| 仅生成文字的汇报轮 | CLI `core/src/runtime/`（`types.ts`、`methods/model.ts`、`turn-loop-state.ts`、`turn-model-step.ts`、`turn-stop.ts`）；`packages/shared/src/zcode-protocol-v4/input-intent.ts`；`packages/session-control/src/contract/app.ts`、`packages/services/src/app-control/execution.ts`                                                                                                                                                                                                    |
-| 派工授权           | CLI `core/src/tool/executor/`（`permission-flow.ts`、`call-runner.ts`）、`core/src/tool/types.ts`、`core/src/tool/session-control/index.ts`、`bootstrap/src/session-control/`；Host 反向 RPC `packages/services/src/app-control/`（`reverseRpc.ts`、`contract.ts`、`index.ts`）；协议 `packages/shared/src/app-control/contract.ts`、`packages/shared/src/zcode-protocol/index.ts`、`packages/session-control/src/contract/common.ts`；签名密钥 `packages/services/src/credential/` |
-| 助理定时           | `packages/services/src/session/automationService.ts`：创建和修改时收窄频率；`automationRepo.ts`：跳过写入运行历史；`packages/services/src/zcode-agent/zcodeAgentService.ts` 传入收窄端口；桌面调度 `packages/desktop/src/scheduler/`、`main/desktopCronScheduler.ts`、`main/desktopHostProcess.ts`、`host/index.ts`；`packages/shared/src/validation.ts`；运行历史文案 `packages/ui/src/settings/AutomationEditView.tsx`                                                            |
-| 助理的模型         | `zcodeAgentService.ts`：运行时偏好拿到请求的会话与工作区；`packages/shared/src/zcode-protocol/index.ts` 与 CLI `bootstrap/src/zcode-protocol/server-operations.ts`、`server-types.ts`：待交出的会话模型；`packages/session-control/src/contract/app.ts`、`packages/services/src/app-control/execution.ts`：新建会话指定思考档位；`packages/ui/src/v4/composer/useDraftConfigControl.ts`：输入框跟随会话模型                                                                         |
-| 随包与打包         | `bootstrap/src/app/official-plugin-definitions.ts`、`cli/scripts/sea-official-plugin-assets.mjs`、`packages/desktop/scripts/prepare-agent-node-bundle.mjs`、`scripts/build-desktop-agent-cli.mjs`、`packages/server/src/remote/zcodeAgentOfficialPluginAssets.ts`                                                                                                                                                                                                                   |
-| 测试接线           | `packages/desktop/wdio.conf.ts`、`packages/desktop/test/e2e/helpers/web-remote-control-auth-gate-fixture.ts`、CLI `cli/tests/build-sea.test.mjs`、`bootstrap/tests/v4-extension-input-source.test.ts`                                                                                                                                                                                                                                                                               |
+| 用途           | 上游位置                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 装配与服务暴露 | `packages/services/src/node.ts`：桌面本机 Host 创建 Zbot，包装 AppControl 观察会话写回执，注册服务；`packages/services/src/index.ts`、`accessor.ts`、`collection.ts`；`packages/client/src/remoteServiceAccess.ts`；`packages/desktop/src/host/windowHostAttachmentRpcPolicy.ts`：网页远控白名单                                                                                                                                                                                    |
+| 原生入口与文案 | `packages/ui/src/project-sidebar/`（`ProjectSidebarNavigation.tsx`、`module.ts`）；`packages/ui/src/i18n/locales/`；`architecture-policy.yaml` 登记模块                                                                                                                                                                                                                                                                                                                             |
+| 设置开关       | 设置分区 `packages/ui/src/lib/settingsNavigation.ts`、`packages/ui/src/settings/settingsPageConfig.ts`、`packages/ui/src/SettingsPage.tsx`、`packages/ui/src/settings-search/settingsSearchIndex.ts`；默认开启 `bootstrap/src/app/official-plugin-definitions.ts`、`packages/shared/src/plugin-marketplaces.ts`；不进插件市场和插件列表 `packages/shared/src/plugin-store-visibility.ts`、`packages/ui/src/settings/pluginCapabilityProjection.ts`                                  |
+| 资料 Hook      | CLI 插件发现 `adapters/src/plugins/index.ts`；Hook 执行链 `core/src/hooks/`、`core/src/runtime/helpers/runtime-tools.ts`、`contracts/src/hooks/index.ts`                                                                                                                                                                                                                                                                                                                            |
+| 单轮工具限制   | CLI `core/src/runtime/`（`types.ts`、`methods/model.ts`、`turn-loop-state.ts`、`turn-model-step.ts`、`turn-stop.ts`）；`packages/shared/src/zcode-protocol-v4/input-intent.ts`；`packages/session-control/src/contract/app.ts`、`packages/services/src/app-control/execution.ts`。扩展端口可提交只生成文字的一轮，结果回流不再使用                                                                                                                                                  |
+| 派工授权       | CLI `core/src/tool/executor/`（`permission-flow.ts`、`call-runner.ts`）、`core/src/tool/types.ts`、`core/src/tool/session-control/index.ts`、`bootstrap/src/session-control/`；Host 反向 RPC `packages/services/src/app-control/`（`reverseRpc.ts`、`contract.ts`、`index.ts`）；协议 `packages/shared/src/app-control/contract.ts`、`packages/shared/src/zcode-protocol/index.ts`、`packages/session-control/src/contract/common.ts`；签名密钥 `packages/services/src/credential/` |
+| 助理定时       | `packages/services/src/session/automationService.ts`：创建和修改时收窄频率；`automationRepo.ts`：跳过写入运行历史；`packages/services/src/zcode-agent/zcodeAgentService.ts` 传入收窄端口；桌面调度 `packages/desktop/src/scheduler/`、`main/desktopCronScheduler.ts`、`main/desktopHostProcess.ts`、`host/index.ts`；`packages/shared/src/validation.ts`；运行历史文案 `packages/ui/src/settings/AutomationEditView.tsx`                                                            |
+| 助理的模型     | `zcodeAgentService.ts`：运行时偏好拿到请求的会话与工作区；`packages/shared/src/zcode-protocol/index.ts` 与 CLI `bootstrap/src/zcode-protocol/server-operations.ts`、`server-types.ts`：待交出的会话模型；`packages/session-control/src/contract/app.ts`、`packages/services/src/app-control/execution.ts`：新建会话指定思考档位；`packages/ui/src/v4/composer/useDraftConfigControl.ts`：输入框跟随会话模型                                                                         |
+| 随包与打包     | `bootstrap/src/app/official-plugin-definitions.ts`、`cli/scripts/sea-official-plugin-assets.mjs`、`packages/desktop/scripts/prepare-agent-node-bundle.mjs`、`scripts/build-desktop-agent-cli.mjs`、`packages/server/src/remote/zcodeAgentOfficialPluginAssets.ts`                                                                                                                                                                                                                   |
+| 测试接线       | `packages/desktop/wdio.conf.ts`、`packages/desktop/test/e2e/helpers/web-remote-control-auth-gate-fixture.ts`、CLI `cli/tests/build-sea.test.mjs`、`bootstrap/tests/v4-extension-input-source.test.ts`                                                                                                                                                                                                                                                                               |
 
 自有代码在 `packages/services/src/zbot-openzwork/`、`packages/ui/src/zbot-openzwork/`、插件包和带 `-openzwork` 后缀的文件中。
 
@@ -296,11 +296,11 @@ sequenceDiagram
 | ZB-14 | 对话模型继承桌面默认，修改默认模型                                     | 助理会话切到新的默认模型                                                                                                    |
 | ZB-15 | 记忆、压缩分别选继承全局、使用对话模型、自定义，会话重新加载后各触发   | 助理会话按所选请求；普通会话仍按全局设置                                                                                    |
 | ZB-16 | 助理会话开着且输入框未另选时修改对话模型，随即发送；另选模型后再修改   | 发送使用新模型；另选的模型保留并用于发送                                                                                    |
-| ZB-17 | 开启汇报，多次委托进展后出现待处理事项，在汇报中途插话                 | 普通进展按 60 秒合批，待处理立即触发，插话在下一轮使用本人工具                                                              |
+| ZB-17 | 多次委托进展后出现待处理事项                                           | 普通进展按 60 秒合批，待处理立即唤醒助理；唤醒的一轮不限工具                                                                |
 | ZB-18 | 两个 Host 看到同一次变化，或发送后回执丢失并重启                       | 持久化同一批次，恢复时复用请求 ID、正文和目标，只占一次额度                                                                 |
-| ZB-19 | 调低限额、跨日、明确拒绝或关闭汇报                                     | 超额只更新面板，拒绝退回预占，次日恢复额度，停用期间不发送                                                                  |
+| ZB-19 | 调低限额、跨日、明确拒绝、关闭 Zbot                                    | 超额只更新面板，拒绝退回预占并可换号重试，次日恢复额度，关闭期间不发送                                                      |
 | ZB-20 | 助理创建或修改高频定时，在桌面修改间隔、网页查看                       | 返回实际频率和下次时间，保留工作日与时段，两端显示同一设置                                                                  |
-| ZB-21 | 定时与汇报竞争最后一轮，手动立即运行，跨日重试                         | 共享上限，手动免计，拒绝退款，未知接纳保留，按预定时刻比较间隔                                                              |
+| ZB-21 | 定时与结果唤醒竞争最后一轮，手动立即运行，跨日重试                     | 共享上限，手动免计，拒绝退款，未知接纳保留，按预定时刻比较间隔                                                              |
 | ZB-22 | 同名远程会话、停用助理、跳过一次性或周期计划、旧认领迟到               | 只对名册中的本机会话放行或跳过，运行历史和下一次认领各自正确                                                                |
 | ZB-23 | 桌面在一条助理会话为本机项目授权、撤销或设置有效期                     | 项目内新建与续办能使用授权，目标移出项目、过期或撤销后需重新确认                                                            |
 | ZB-24 | 明确拒绝、强制询问、逐次审批、远端同名、替换授权行、派工途中撤销       | 保留更严格的权限判断，失效的许可在实际提交前被拒绝                                                                          |

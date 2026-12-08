@@ -154,8 +154,8 @@ export function ZbotDialog({
             <TabsTrigger value="models" data-testid="zbot-tab-models">
               {intl.formatMessage({ id: "zbot.tabs.models" })}
             </TabsTrigger>
-            <TabsTrigger value="reports" data-testid="zbot-tab-reports">
-              {intl.formatMessage({ id: "zbot.tabs.reports" })}
+            <TabsTrigger value="automatic" data-testid="zbot-tab-automatic">
+              {intl.formatMessage({ id: "zbot.tabs.automatic" })}
             </TabsTrigger>
             {grantService && (
               <TabsTrigger value="grants" data-testid="zbot-tab-grants">
@@ -215,7 +215,7 @@ export function ZbotDialog({
           <TabsContent value="models" className="min-h-0 overflow-y-auto">
             <ZbotModelForm service={service} modelSelectionService={modelSelectionService} />
           </TabsContent>
-          <TabsContent value="reports" className="min-h-0 overflow-y-auto">
+          <TabsContent value="automatic" className="min-h-0 overflow-y-auto">
             <ZbotAutomaticForm service={service} />
           </TabsContent>
           {grantService && (
