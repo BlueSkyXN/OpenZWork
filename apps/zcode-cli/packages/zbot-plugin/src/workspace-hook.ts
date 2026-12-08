@@ -47,17 +47,21 @@ export async function soulContext(
 /**
  * 助理按使用者的话修改自己的 SOUL.md 时免审批：只放行 Write、Edit 写入本助理工作区根目录的
  * SOUL.md。目标是符号链接时不放行，避免借链接写到工作区外。其他写入不作判断，照常走权限流程。
+ * 修复原因：Write、Edit 把相对路径解析到会话当前目录（path-policy 的 workingDirectory），这里原来
+ * 按项目根解析；当前目录在子目录时，`SOUL.md` 实际写到子目录却被当成根目录文件放行。现在与工具
+ * 一样按 Hook 事件的 cwd 解析，缺省时才用项目根。
  */
 export async function soulWriteAllowed(
   workspaceRoot: string,
   sessionId: unknown,
   toolName: unknown,
   toolInput: unknown,
+  cwd?: unknown,
 ): Promise<boolean> {
   if (toolName !== "Write" && toolName !== "Edit") return false;
   const path = record(toolInput) ? toolInput.file_path : undefined;
   if (typeof path !== "string" || !path) return false;
-  const target = resolve(workspaceRoot, path);
+  const target = resolve(typeof cwd === "string" && cwd ? cwd : workspaceRoot, path);
   if (basename(target) !== SOUL_FILE) return false;
   if (!(await isAssistantSession(workspaceRoot, sessionId))) return false;
   try {
@@ -88,7 +92,7 @@ export async function main() {
     if (additionalContext)
       output = { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext } };
   } else if (event.hook_event_name === "PreToolUse") {
-    if (await soulWriteAllowed(root, sessionId, event.tool_name, event.tool_input))
+    if (await soulWriteAllowed(root, sessionId, event.tool_name, event.tool_input, event.cwd))
       output = {
         hookSpecificOutput: {
           hookEventName: "PreToolUse",

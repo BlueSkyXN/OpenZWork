@@ -476,6 +476,16 @@ it("ZB-06 SOUL.md：准备时写入初始内容，按修订号保存，助理刚
     soul: { content: "# Zbot\n\n- 说话风格：先说结论\n" },
   });
   expect(await readFile(soulPath, "utf8")).toBe("# Zbot\n\n- 说话风格：先说结论\n");
+  // 核心助理同样有长度上限，超长时报长度错误，不写入。
+  const latest = await service.getSoul("core");
+  await expect(
+    service.saveSoul({
+      assistantId: "core",
+      content: "x".repeat(12001),
+      revision: latest.revision,
+    }),
+  ).rejects.toMatchObject({ code: "invalid_input", message: expect.stringContaining("12000") });
+  expect(await readFile(soulPath, "utf8")).toBe("# Zbot\n\n- 说话风格：先说结论\n");
 });
 
 it("已结束的委托只保留最近的固定条数", () => {

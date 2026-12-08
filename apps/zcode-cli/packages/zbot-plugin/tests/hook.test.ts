@@ -116,9 +116,12 @@ it("项目根带助理标记才挂载 Hook，切换 cwd 后继续读取会话根
         toolName: "Edit",
         toolInput: { file_path, old_string: "SOUL_FIXTURE", new_string: "老板" },
       });
-    expect((await write("SOUL.md")).permissionBehavior).toBe("allow");
+    // 会话当前目录在子目录：相对路径与 Write、Edit 一样按当前目录解析。
+    expect((await write("../SOUL.md")).permissionBehavior).toBe("allow");
+    expect((await write(join(workspace, "SOUL.md"))).permissionBehavior).toBe("allow");
+    expect((await write("SOUL.md")).permissionBehavior).toBeUndefined();
     expect((await write(join(child, "SOUL.md"))).permissionBehavior).toBeUndefined();
-    expect((await write("notes.md")).permissionBehavior).toBeUndefined();
+    expect((await write("../notes.md")).permissionBehavior).toBeUndefined();
   } finally {
     adapter.dispose();
     await execution.close();
@@ -244,6 +247,11 @@ it("只放行写入本助理项目根的 SOUL.md：其他文件、子目录、�
   expect(await allowed(workspace, "notes/SOUL.md")).toBe(false);
   expect(await allowed(workspace, join(child, "..", "..", "SOUL.md"))).toBe(false);
   expect(await allowed(dir, "SOUL.md")).toBe(false);
+  // 相对路径按会话当前目录解析，与 Write、Edit 一致。
+  const fromChild = (path: string) =>
+    soulWriteAllowed(workspace, undefined, "Write", { file_path: path, content: "x" }, child);
+  expect(await fromChild("SOUL.md")).toBe(false);
+  expect(await fromChild("../SOUL.md")).toBe(true);
   await rm(join(workspace, "SOUL.md"));
   expect(await allowed(workspace, "SOUL.md")).toBe(true);
   await symlink(join(dir, "outside.md"), join(workspace, "SOUL.md"));

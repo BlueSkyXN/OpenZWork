@@ -614,11 +614,14 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
         const current = await readSoul(store, input.assistantId);
         const assistant = store.getAssistant(input.assistantId)!;
         const name = assistant.kind === "companion" ? (input.name ?? current.name) : "";
-        if (
-          assistant.kind === "companion" &&
-          (!name.trim() || name.length > 120 || input.content.length > 12000)
-        )
-          throw new SessionControlError("invalid_input", "Assistant name is required");
+        // 长度上限对核心和小 bot 都生效；原来只在小 bot 分支检查，且超长时误报缺名字。
+        if (input.content.length > 12000)
+          throw new SessionControlError(
+            "invalid_input",
+            "SOUL.md must be 12000 characters or fewer",
+          );
+        if (assistant.kind === "companion" && (!name.trim() || name.length > 120))
+          throw new SessionControlError("invalid_input", "Assistant name must be 1-120 characters");
         // 助理可能刚改过自己的 SOUL.md；修订号不一致时不覆盖，返回最新内容。
         if (current.revision !== input.revision) return { status: "conflict", soul: current };
         await deps.workspace.writeSoul(assistant.workspacePath, input.content);
