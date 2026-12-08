@@ -12,7 +12,7 @@ import {
   type OperationSnapshot,
   type SendToSessionResult,
 } from "@zcode/session-control/contracts";
-import type { AppControlServiceHandle } from "../src/app-control/contract.js";
+import type { AppControlService, AppControlServiceHandle } from "../src/app-control/contract.js";
 import {
   SETTLED_DELEGATION_LIMIT,
   ZBOT_PLUGIN_ID,
@@ -20,6 +20,7 @@ import {
   type ZbotModelSettings,
   createZbotService,
   createZbotWorkspace,
+  observeZbotCommands,
   type ZbotServiceInstance,
 } from "../src/zbot-openzwork/index.js";
 
@@ -625,12 +626,9 @@ it("ZB-26 继承核心的已打开小 bot 随核心切换，单独指定模型�
   ).rejects.toThrow();
 });
 
-it("ZB-27 小 bot 的派工按发起会话和工作区归属，核心向小 bot 发送时归核心跟进", async () => {
-  const { service } = harness();
-  const core = await service.openCore();
-  await service.startCore({ prompt: "开始", requestId: "r1" });
-  const path = join(root, "worker"),
-    worker = ref("sess_worker", path);
+/** 在名册中登记一位已建好会话的小 bot。 */
+function addWorker(path: string): AppSessionRef {
+  const worker = ref("sess_worker", path);
   store.companions.reserve(
     "worker",
     {
@@ -650,6 +648,15 @@ it("ZB-27 小 bot 的派工按发起会话和工作区归属，核心向小 bot 
     { sourceServerId: HOST, workspacePath: path, sessionId: worker.sessionId },
     1,
   );
+  return worker;
+}
+
+it("ZB-27 核心向小 bot 发送时归核心跟进，其他工作区的同 ID 会话不记录", async () => {
+  const { service } = harness();
+  const core = await service.openCore();
+  await service.startCore({ prompt: "开始", requestId: "r1" });
+  const path = join(root, "worker"),
+    worker = addWorker(path);
   const send = async (sessionId: string, workspace: string, target: AppSessionRef, id: string) =>
     service.recordCommand({
       context: sessionCaller(sessionId, workspace),
@@ -664,13 +671,62 @@ it("ZB-27 小 bot 的派工按发起会话和工作区归属，核心向小 bot 
       },
     });
   await send("core-r1", core.workspacePath, worker, "transfer");
-  await send(worker.sessionId, path, ref("sess_project"), "project");
   await send(worker.sessionId, "/other", ref("sess_project"), "wrong");
-  expect(store.openDelegations().map((d) => [d.assistantId, d.commandId])).toEqual(
-    expect.arrayContaining([
-      ["core", "transfer"],
-      ["worker", "project"],
-    ]),
-  );
-  expect(store.openDelegations()).toHaveLength(2);
+  expect(store.openDelegations().map((d) => [d.assistantId, d.commandId])).toEqual([
+    ["core", "transfer"],
+  ]);
+});
+
+it("ZB-28 只有核心派工：小 bot 的新建和续办在提交前被拒绝，停用后按普通会话执行", async () => {
+  const { service, control, state } = harness();
+  const core = await service.openCore();
+  await service.startCore({ prompt: "开始", requestId: "r1" });
+  const path = join(root, "worker"),
+    worker = addWorker(path);
+  const observed = observeZbotCommands(
+    { control, bind: vi.fn(), bindClient: vi.fn() } as unknown as AppControlService,
+    () => service,
+    () => {},
+  ).control;
+  const fromWorker = sessionCaller(worker.sessionId, path);
+  const createCalls = control.createSession.mock.calls.length;
+
+  await expect(
+    observed.sendToSession(fromWorker, {
+      session: ref("sess_project"),
+      prompt: "改代码",
+      requestId: "w-send",
+    } as never),
+  ).rejects.toMatchObject({ code: "forbidden" });
+  await expect(
+    observed.createSession(fromWorker, {
+      project: "/work/project",
+      prompt: "新任务",
+      requestId: "w-create",
+    } as never),
+  ).rejects.toMatchObject({ code: "forbidden" });
+  expect(control.sendToSession).not.toHaveBeenCalled();
+  expect(control.createSession).toHaveBeenCalledTimes(createCalls);
+
+  // 同一会话 ID 但不在小 bot 工作区，不按名册拦截。
+  await observed.sendToSession(sessionCaller(worker.sessionId, "/other"), {
+    session: ref("sess_project"),
+    prompt: "普通会话",
+    requestId: "other",
+  } as never);
+  await observed.sendToSession(sessionCaller("core-r1", core.workspacePath), {
+    session: worker,
+    prompt: "整理",
+    requestId: "transfer",
+  } as never);
+  expect(control.sendToSession).toHaveBeenCalledTimes(2);
+  expect(store.openDelegations().map((d) => d.assistantId)).toEqual(["core"]);
+
+  state.enabled = false;
+  await observed.sendToSession(fromWorker, {
+    session: ref("sess_project"),
+    prompt: "停用后",
+    requestId: "w-disabled",
+  } as never);
+  expect(control.sendToSession).toHaveBeenCalledTimes(3);
 });
