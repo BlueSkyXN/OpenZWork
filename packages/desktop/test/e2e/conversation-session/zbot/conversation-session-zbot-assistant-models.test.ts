@@ -86,8 +86,11 @@ async function toggleZbotInSettings(): Promise<void> {
   });
   const toggle = $(css("zbot-settings-enabled"));
   for (const enabled of [false, true]) {
+    // 保存期间开关先显示新状态、随后才解除禁用；两者都满足再点，避免点到禁用中的开关。
     await browser.waitUntil(
-      async () => (await toggle.getAttribute("aria-checked")) === String(!enabled),
+      async () =>
+        (await toggle.getAttribute("aria-checked")) === String(!enabled) &&
+        (await toggle.isEnabled()),
       { timeout: 15_000, timeoutMsg: "Zbot 开关没有显示当前状态" },
     );
     await toggle.click();
