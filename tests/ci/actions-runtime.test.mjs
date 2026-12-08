@@ -6,6 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 import { parseDocument } from "yaml";
+import { planCi } from "../../scripts/ci-plan.mjs";
 
 const root = new URL("../../", import.meta.url);
 const actionVersions = {
@@ -27,6 +28,8 @@ const workflows = await Promise.all(
 );
 const [ci, installers, extended, installerBuilds] = workflows;
 const ciSteps = ci.jobs.checks.steps;
+// 平台无关的检查集中在 Linux 的 static checks（docs/openzwork/ci/ci-job-orchestration.md）。
+const staticSteps = ci.jobs.static.steps;
 const installerSteps = installerBuilds.jobs.installer.steps;
 
 function actionStep(steps, action) {
@@ -37,6 +40,7 @@ function actionStep(steps, action) {
 
 for (const [name, steps] of [
   ["CI", ciSteps],
+  ["Static", staticSteps],
   ["Installers", installerSteps],
   ["Extended tests", extended.jobs["historical-tests"].steps],
   ["Main audit", extended.jobs["desktop-main-audit"].steps],
@@ -47,7 +51,11 @@ for (const [name, steps] of [
     const actions = steps.filter((step) => step.uses);
     assert.equal(
       actions.length,
-      name === "Extended tests" ? 6 : ["Interactive E2E", "Agent node dist"].includes(name) ? 4 : 5,
+      name === "Extended tests"
+        ? 6
+        : ["Interactive E2E", "Agent node dist", "Static"].includes(name)
+          ? 4
+          : 5,
     );
     for (const step of actions) {
       const [action, version] = step.uses.split("@");
@@ -74,6 +82,7 @@ for (const [name, steps] of [
 test("dependency installation keeps each workflow's lifecycle-script policy", () => {
   for (const [steps, command] of [
     [ciSteps, "pnpm install --frozen-lockfile --ignore-scripts"],
+    [staticSteps, "pnpm install --frozen-lockfile --ignore-scripts"],
     [installerSteps, "pnpm install --frozen-lockfile"],
     [extended.jobs["historical-tests"].steps, "pnpm install --frozen-lockfile"],
     [extended.jobs["desktop-main-audit"].steps, "pnpm install --frozen-lockfile --ignore-scripts"],
@@ -89,7 +98,7 @@ test("dependency installation keeps each workflow's lifecycle-script policy", ()
 });
 
 test("turbo and Electron caches retain their paths and keys", () => {
-  assert.deepEqual(actionStep(ciSteps, "actions/cache").with, {
+  assert.deepEqual(actionStep(staticSteps, "actions/cache").with, {
     path: "apps/zcode-cli/.turbo",
     key: "turbo-${{ runner.os }}-${{ github.sha }}",
     "restore-keys": "turbo-${{ runner.os }}-",
@@ -124,8 +133,10 @@ test("workflow triggers preserve build matrices and expose explicit cloud publis
   // pull_request 事件时可手动派发验证（与 Extended checks 对齐）；矩阵与 push 范围不变。
   assert.deepEqual(ci.on, {
     workflow_call: null,
-    pull_request: null,
+    // labeled：加 ci:full 标签时按完整层重跑（docs/openzwork/ci/ci-job-orchestration.md）。
+    pull_request: { types: ["opened", "synchronize", "reopened", "labeled"] },
     push: { branches: ["main"] },
+    schedule: [{ cron: "17 19 * * *" }],
     // 2026-11-15：交互 E2E 云验收入口——仅显式 dispatch 触发，不进 PR 自动门禁。
     workflow_dispatch: {
       inputs: {
@@ -194,7 +205,23 @@ test("workflow triggers preserve build matrices and expose explicit cloud publis
     },
     push: { branches: ["main", "wp**"] },
   });
-  for (const job of [ci.jobs.checks, installerBuilds.jobs.installer]) {
+  // core 矩阵由 plan 生成；完整层三平台与原矩阵一致，PR 层只含 Linux。
+  assert.equal(ci.jobs.checks.strategy.matrix, "${{ fromJSON(needs.plan.outputs.core) }}");
+  assert.equal(ci.jobs.checks["runs-on"], "${{ matrix.os }}");
+  assert.equal(ci.jobs.checks.strategy["fail-fast"], false);
+  assert.deepEqual(
+    [
+      ...new Map(
+        planCi({ eventName: "push" }).core.map(({ os, platform }) => [platform, { os, platform }]),
+      ).values(),
+    ],
+    [
+      { os: "macos-15", platform: "macos-arm64" },
+      { os: "windows-latest", platform: "windows-amd64" },
+      { os: "ubuntu-latest", platform: "linux-amd64" },
+    ],
+  );
+  for (const job of [installerBuilds.jobs.installer]) {
     assert.equal(job["runs-on"], "${{ matrix.os }}");
     assert.equal(job.strategy["fail-fast"], false);
     assert.deepEqual(
@@ -209,9 +236,9 @@ test("workflow triggers preserve build matrices and expose explicit cloud publis
 });
 
 test("CI runs the offline workflow regression tests without suppressing failures", () => {
-  const matches = ciSteps.filter((step) => step.run === "node --test tests/ci/*.test.mjs");
+  const matches = staticSteps.filter((step) => step.run === "node --test tests/ci/*.test.mjs");
   assert.equal(matches.length, 1);
-  assert.equal(matches[0].if, "matrix.lane == 'regressions'");
+  assert.equal(matches[0].if, undefined);
   assert.notEqual(matches[0]["continue-on-error"], true);
 });
 
@@ -318,8 +345,8 @@ for (const [index, tool] of linuxPackagingTools.entries()) {
 }
 
 test("architecture checks compare the actual PR base with available Git history", () => {
-  assert.equal(actionStep(ciSteps, "actions/checkout").with["fetch-depth"], 0);
-  const check = ciSteps.find((step) => step.name === "Architecture boundaries");
+  assert.equal(actionStep(staticSteps, "actions/checkout").with["fetch-depth"], 0);
+  const check = staticSteps.find((step) => step.name === "Architecture boundaries");
   assert.equal(
     check.env.ARCHITECTURE_BASE,
     "${{ github.event.pull_request.base.sha || (github.ref_type == 'branch' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || '' }}",

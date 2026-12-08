@@ -355,7 +355,7 @@ entries:
     kind: feature
     status: active
     title: CI 与桌面验证工程
-    summary: Core/Extended 编排、分片报告校验、桌面 runner、候选回放材料及按需运行的 Colab Linux E2E。
+    summary: Core/Extended 分层与组件分组（PR 只在 Linux 跑受影响的组件，完整层三平台）、分片报告校验、桌面 runner、候选回放材料及按需运行的 Colab Linux E2E。
     spec:
       - docs/openzwork/ci/colab-e2e.md
       - docs/openzwork/ci/ci-job-orchestration.md
@@ -368,6 +368,8 @@ entries:
       - pane-runtime-identity-e2e
     paths:
       - tests/ci/desktop-restart-cases.json
+      - scripts/ci-plan.mjs
+      - tests/ci/ci-plan.test.mjs
       - scripts/colab-e2e/**
       - tests/ci/colab_e2e_offline.py
       - .github/workflows/ci.yml
@@ -389,6 +391,7 @@ entries:
       - packages/desktop/test/e2e/helpers/direct-attachment-association.ts
     tests:
       - tests/ci/actions-runtime.test.mjs
+      - tests/ci/ci-plan.test.mjs
       - tests/ci/colab-e2e.test.mjs
       - scripts/test/verify-agent-node-dist.test.mjs
       - scripts/test/verify-e2e-summary.test.mjs

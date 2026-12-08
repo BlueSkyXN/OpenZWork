@@ -3,9 +3,14 @@ run-name: ${{ github.ref_type == 'tag' && format('Release {0} / {1}', github.ref
 
 on:
   workflow_call:
+  # PR 默认不跑全量分片；加 ci:full 标签时按完整层运行（docs/openzwork/ci/ci-job-orchestration.md）。
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   push:
     branches: [main]
+  # 完整层每日一次（北京时间 03:27），与 CI 错开十分钟。
+  schedule:
+    - cron: "27 19 * * *"
   workflow_dispatch:
     inputs:
       source_commit:
@@ -21,12 +26,12 @@ env:
   SOURCE_COMMIT: ${{ inputs.source_commit }}
 
 concurrency:
-  group: extended-${{ github.workflow }}-${{ inputs.source_commit || github.ref }}
+  group: extended-${{ github.workflow }}-${{ inputs.source_commit || github.ref }}-${{ github.event_name == 'schedule' && 'nightly' || (github.event.action == 'labeled' && github.event.label.name != 'ci:full' && 'label') || 'run' }}
   cancel-in-progress: true
 
 jobs:
   historical-tests:
-    if: inputs.repair != true
+    if: inputs.repair != true && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full'))
     name: full suite shard (${{ matrix.platform }}, ${{ matrix.shard }})
     env:
       EXTENDED_TEST_PLATFORM: ${{ matrix.platform }}
@@ -67,7 +72,7 @@ jobs:
             shard: supporting
     runs-on: ${{ matrix.os }}
     # 最长的 macOS 六组合并保持各组原期限；正常耗时与上限均由实跑监控。
-    timeout-minutes: 100
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -157,7 +162,7 @@ jobs:
           if-no-files-found: error
 
   historical-results:
-    if: always() && inputs.repair != true
+    if: always() && inputs.repair != true && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full'))
     needs: historical-tests
     name: full suite (${{ matrix.platform }})
     runs-on: ubuntu-latest
@@ -226,10 +231,10 @@ jobs:
           if-no-files-found: error
 
   desktop-main-audit:
-    if: inputs.repair != true
+    if: inputs.repair != true && (github.event.action != 'labeled' || github.event.label.name == 'ci:full')
     name: Desktop Main baseline audit
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -297,7 +302,7 @@ jobs:
   windows-repair:
     if: inputs.repair == true
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7.0.1
         with:

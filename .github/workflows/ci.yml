@@ -3,9 +3,14 @@ run-name: ${{ github.ref_type == 'tag' && format('Release {0} / {1}', github.ref
 
 on:
   workflow_call:
+  # labeled：加 ci:full 标签时按完整层重跑；其他标签进入独立并发组并跳过全部作业。
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   push:
     branches: [main]
+  # 完整层每日一次（北京时间 03:17），发现平台与 runner 镜像漂移。
+  schedule:
+    - cron: "17 19 * * *"
   workflow_dispatch:
     inputs:
       desktop_e2e:
@@ -14,27 +19,42 @@ on:
         default: false
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'schedule' && 'nightly' || (github.event.action == 'labeled' && github.event.label.name != 'ci:full' && 'label') || 'run' }}
   cancel-in-progress: true
 
 jobs:
-  checks:
-    name: core ${{ matrix.lane }} (${{ matrix.platform }})
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: [macos-arm64, windows-amd64, linux-amd64]
-        lane: [regressions, unit]
-        include:
-          # macos-14 退役演练会在步骤执行前取消作业；macos-15 延续 arm64 runner。
-          - os: macos-15
-            platform: macos-arm64
-          - os: windows-latest
-            platform: windows-amd64
-          - os: ubuntu-latest
-            platform: linux-amd64
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+  # 分层与组件分组（docs/openzwork/ci/ci-job-orchestration.md）：PR 层只在 Linux 上跑受影响的组件；
+  # main 推送、正式 tag、每日定时、手动和带 ci:full 标签的 PR 跑完整层。
+  plan:
+    name: plan
+    if: github.event.action != 'labeled' || github.event.label.name == 'ci:full'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      scope: ${{ steps.plan.outputs.scope }}
+      core: ${{ steps.plan.outputs.core }}
+      has_core: ${{ steps.plan.outputs.has_core }}
+      e2e: ${{ steps.plan.outputs.e2e }}
+      has_e2e: ${{ steps.plan.outputs.has_e2e }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: 24.14.0
+
+      - name: Plan tiers and components
+        id: plan
+        run: node scripts/ci-plan.mjs
+
+  # 平台无关的检查只在 Linux 跑一次（原先六条 lane 各跑一遍 typecheck）。
+  static:
+    name: static checks
+    if: github.event.action != 'labeled' || github.event.label.name == 'ci:full'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -55,11 +75,9 @@ jobs:
         run: pnpm install --frozen-lockfile --ignore-scripts
 
       - name: Workspace TypeScript version (must be 6.x, not global)
-        if: matrix.lane == 'regressions'
         run: pnpm exec tsc --version
 
       - name: Workflow configuration regression tests
-        if: matrix.lane == 'regressions'
         run: node --test tests/ci/*.test.mjs
 
       # 以下三项为 WP-02 双树错误基线中全绿的门禁（两树均 rc=0）。
@@ -71,51 +89,91 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=6144
 
-      - name: Agent process exit diagnostics (Node test runner)
-        if: matrix.lane == 'regressions'
-        run: pnpm --filter @zcode/desktop test:agent-crash-diagnostic
-
       - name: Root lint
-        if: matrix.lane == 'regressions'
         run: pnpm lint
 
       - name: OpenZWork file formatting
-        if: matrix.lane == 'regressions'
         run: pnpm fmt:check
 
       # 与本地 verify:pre-push 同口径：schema 契约（根测试 + 内层 SQLite schema 校验）。
       - name: SQLite schema contract
-        if: matrix.lane == 'regressions'
         run: pnpm db:schema:check
 
       # 三方许可门禁（allowlist 之外或许可未知即失败）；strict 的既有 14 项例外
       # 不进 CI 终态，另行人工核对（与本地口径一致）。
       - name: Dependency license check
-        if: matrix.lane == 'regressions'
         run: node scripts/licenses.mjs check
 
       - name: Architecture boundaries
-        if: matrix.lane == 'regressions'
         run: pnpm architecture:check
         env:
           # 新 tag 的 before 为零 SHA，交给检查器按默认分支发现基线。
           ARCHITECTURE_BASE: ${{ github.event.pull_request.base.sha || (github.ref_type == 'branch' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || '' }}
 
-      - name: Repository script regressions
-        if: matrix.lane == 'regressions' && runner.os != 'Windows'
-        run: pnpm test:repo-scripts
+      # 内层 Agent workspace：turbo 未随根安装进入内层 .bin（嵌套 workspace 结构性限制，
+      # WP-02 已记录），故用固定版本 npx turbo；本地基线 2.9.14 下 25/25 通过。
+      # --cache-dir=.turbo + actions/cache：turbo 默认缓存在 node_modules/.cache 不随
+      # pnpm store 保留，按 commit 保存、前缀恢复后由 turbo 按 task hash 自行校验，
+      # 未触及内层包的 PR（多数外层改动）可整段跳过重编译。
+      - name: Cache turbo task outputs
+        uses: actions/cache@v6.1.0
+        with:
+          path: apps/zcode-cli/.turbo
+          key: turbo-${{ runner.os }}-${{ github.sha }}
+          restore-keys: turbo-${{ runner.os }}-
 
-      # Windows 镜像的调试特权会绕过进程 ACL；用普通权限跑夹具，实际验证拒绝访问。
-      - name: Windows repository script regressions
-        if: matrix.lane == 'regressions' && runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          if ((whoami /priv) -match '\bSeDebugPrivilege\b') {
-            [System.Diagnostics.Process]::LeaveDebugMode()
-          }
-          whoami /priv | Select-String SeDebugPrivilege
-          pnpm test:repo-scripts
-          exit $LASTEXITCODE
+      - name: Agent workspace typecheck (turbo)
+        working-directory: apps/zcode-cli
+        # pnpm 11 的 verify-deps-before-run 会在 run 前触发内层 install；嵌套 workspace
+        # 解析不到根的 @zcode/shared（与 build-desktop-agent-cli.mjs 同款关闭）。
+        env:
+          PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: "false"
+        run: npx --yes turbo@2.9.14 run typecheck --cache-dir=.turbo
+
+      # stage1 私有化清理的结构与协议断言（WP-03/08/09 扫描为 git 全仓口径）。
+      - name: Stage1 cleanup structural tests
+        run: node --test tests/private-cleanup/cleanup.test.cjs
+        env:
+          TYPESCRIPT_MODULE_PATH: ${{ github.workspace }}/node_modules/typescript
+
+  checks:
+    name: core ${{ matrix.lane }} (${{ matrix.platform }})
+    needs: plan
+    if: needs.plan.outputs.has_core == 'true'
+    strategy:
+      fail-fast: false
+      # lane：unit（单元与 Host、Web UI）、cli、appserver；PR 层只含 Linux 上受影响的 lane。
+      matrix: ${{ fromJSON(needs.plan.outputs.core) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v6.1.0
+        with:
+          version: 11.28.6
+
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: 24.14.0
+          cache: pnpm
+
+      # 与 mise.toml 固定版本一致（Node 24.14.0 / pnpm 11.28.6）。
+      # --ignore-scripts：检查型 CI 不需要 Electron 下载与原生编译（见 WP-02 错误基线）。
+      - name: Install dependencies (frozen lockfile, no scripts)
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      # 每条 lane 各自生成根声明、准备 Agent workspace（单测与 CLI 回归依赖这些产物，见编排规范）。
+      # 以下三项为 WP-02 双树错误基线中全绿的门禁（两树均 rc=0）。
+      # NODE_OPTIONS：v3.15.1 同步后 tsc -b 全量构建在 macOS arm64（7GB runner）上
+      # 触发 V8 "Ineffective mark-compacts near heap limit" OOM（run 39174059794），
+      # 显式抬高老生代上限；不改代码、不拆项目，只修运行时内存配置。
+      - name: Application typecheck
+        run: pnpm typecheck
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
 
       # 内层 Agent workspace：turbo 未随根安装进入内层 .bin（嵌套 workspace 结构性限制，
       # WP-02 已记录），故用固定版本 npx turbo；本地基线 2.9.14 下 25/25 通过。
@@ -141,79 +199,109 @@ jobs:
       - name: Build CLI and required MCP runtimes
         run: node scripts/build-desktop-agent-cli.mjs
 
+      # —— 单元与 Host、Web UI（unit） ——
+      - name: Agent process exit diagnostics (Node test runner)
+        if: matrix.lane == 'unit'
+        run: pnpm --filter @zcode/desktop test:agent-crash-diagnostic
+
+      - name: Repository script regressions
+        if: matrix.lane == 'unit' && runner.os != 'Windows'
+        run: pnpm test:repo-scripts
+
+      # Windows 镜像的调试特权会绕过进程 ACL；用普通权限跑夹具，实际验证拒绝访问。
+      - name: Windows repository script regressions
+        if: matrix.lane == 'unit' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if ((whoami /priv) -match '\bSeDebugPrivilege\b') {
+            [System.Diagnostics.Process]::LeaveDebugMode()
+          }
+          whoami /priv | Select-String SeDebugPrivilege
+          pnpm test:repo-scripts
+          exit $LASTEXITCODE
+
+      - name: Host UI composition regression
+        if: matrix.lane == 'unit'
+        run: pnpm exec vitest run packages/services/test/localServicesPluginUiComposition.test.ts --bail=1
+
+      - name: Remote control regression
+        if: matrix.lane == 'unit'
+        run: pnpm exec vitest run packages/desktop/test/webRemoteControlSharedHostAttachments.test.ts --bail=1
+
+      # —— CLI（cli） ——
       - name: Model capability request mapping regression
-        if: matrix.lane == 'regressions'
+        if: matrix.lane == 'cli'
         run: pnpm --filter @zcode/adapters exec vitest run tests/model-capability-wire.test.ts tests/model.test.ts tests/model-execution.test.ts --pool=threads --no-file-parallelism --maxWorkers=1
 
       - name: Model factory request authentication regression
-        if: matrix.lane == 'regressions'
+        if: matrix.lane == 'cli'
         run: pnpm --filter @zcode/bootstrap exec vitest run tests/zcode-builtin-model-runtime-integration.test.ts tests/session-selection-protocol.test.ts tests/v4-native-commands.test.ts tests/v4-native-session-mgmt.test.ts --pool=threads --no-file-parallelism --maxWorkers=1
 
       - name: Conversation usage accuracy regression
-        if: matrix.lane == 'regressions'
+        if: matrix.lane == 'cli'
         run: |
           pnpm --filter @zcode/adapters exec vitest run tests/runner-stream-timing-wire.test.ts --pool=threads --no-file-parallelism --maxWorkers=1
           pnpm --filter @zcode/bootstrap exec vitest run tests/native-conversation-metrics.test.ts --pool=threads --no-file-parallelism --maxWorkers=1
           pnpm --filter @zcode/core exec vitest run tests/session-history-rewind.test.ts tests/runtime-stream-recovery.test.ts --pool=threads --no-file-parallelism --maxWorkers=1
 
       - name: Office panel manual refresh regression
-        if: matrix.lane == 'regressions'
+        if: matrix.lane == 'cli'
         run: |
           pnpm --filter @zcode/office-runtime test
           pnpm --filter @zcode/spreadsheets-plugin build
           pnpm --filter @zcode/spreadsheets-plugin test:e2e
 
       - name: Workflow child interaction regression
-        if: matrix.lane == 'regressions'
+        if: matrix.lane == 'cli'
         run: pnpm --filter @zcode/bootstrap exec vitest run tests/script-workflow-child-runtime.test.ts --bail=1
 
       - name: Project configuration and storage relocation regression
-        if: matrix.lane == 'regressions'
+        if: matrix.lane == 'cli'
         run: pnpm --filter @zcode/adapters exec vitest run tests/project-config-compatibility.test.ts tests/storage-relocation.test.ts --bail=1
 
       - name: Skill catalog and desktop credential fallback regression
-        if: matrix.lane == 'regressions'
+        if: matrix.lane == 'cli'
         run: pnpm --filter @zcode/adapters exec vitest run tests/skill-catalog.test.ts tests/credential-security-desktop-fallback.test.ts tests/auth.test.ts tests/marketplace-listing.test.ts tests/openai-responses-encrypted-reasoning-wire.test.ts --bail=1
 
       # OW-P024：Main 固定 DB 的 Env 优先级是工作流查询共享载体的前提（真实临时用户/项目配置）。
       - name: Workflow query session db priority regression
-        if: matrix.lane == 'regressions'
+        if: matrix.lane == 'cli'
         run: pnpm --filter @zcode/adapters exec vitest run tests/workflow-query-session-db.test.ts --bail=1
 
       - name: Provider-native WebSearch regression
-        if: matrix.lane == 'regressions'
+        if: matrix.lane == 'cli'
         run: |
           pnpm --filter @zcode/adapters exec vitest run tests/websearch.test.ts tests/websearch-openai-responses.test.ts --pool=threads --no-file-parallelism --maxWorkers=1
           pnpm --filter @zcode/core exec vitest run tests/websearch.test.ts tests/websearch-openai-responses.test.ts --pool=threads --no-file-parallelism --maxWorkers=1
 
       - name: System prompt context regression
-        if: matrix.lane == 'regressions'
+        if: matrix.lane == 'cli'
         run: pnpm --filter @zcode/core exec vitest run tests/system-prompt-settings.test.ts tests/system-prompt-observation.test.ts tests/runtime-context-announcements.test.ts tests/context-builder.test.ts --bail=1
 
       - name: CLI turn payload typecheck
-        if: matrix.lane == 'regressions'
+        if: matrix.lane == 'cli'
         run: pnpm --filter @zcode/bootstrap exec tsc -p tsconfig.bot-turn-openzwork.json
 
       - name: CLI protocol regression
-        if: matrix.lane == 'regressions'
+        if: matrix.lane == 'cli'
         run: pnpm --filter @zcode/bootstrap exec vitest run tests/zcode-protocol.test.ts tests/session-mapper-turn-payload.test.ts --bail=1
 
       - name: Legacy memory isolation regression
-        if: matrix.lane == 'regressions'
+        if: matrix.lane == 'cli'
         run: pnpm --filter @zcode/bootstrap exec vitest run tests/memory-isolation.test.ts --bail=1
 
       - name: Bash output settlement and shutdown regression
-        if: matrix.lane == 'regressions'
+        if: matrix.lane == 'cli'
         run: pnpm --filter @zcode/adapters exec vitest run tests/bash-direct-execution.test.ts tests/bash-shutdown.test.ts --bail=1
 
       - name: Workflow scheduling and auxiliary session regression
-        if: matrix.lane == 'regressions'
+        if: matrix.lane == 'cli'
         # 真实 SQLite 冷恢复在多文件同时转换和启动运行时时重复触发默认 5 秒期限。
         # 保留用例与期限，限制这个集成步骤的文件并发；平台和 Extended runner 仍并行。
         run: pnpm --filter @zcode/bootstrap exec vitest run tests/provider-registry-app-runtime.test.ts tests/config-package-runtime.test.ts tests/v4-cold-resume.test.ts tests/workflow-concurrency-governor.test.ts tests/workflow-effective-selection.test.ts tests/workflow-fault-matrix.stop.test.ts tests/zcode-protocol-transport.test.ts --no-file-parallelism --maxWorkers=1 --bail=1
 
       - name: Zbot profile hook build, typecheck and runtime regression
-        if: matrix.lane == 'regressions'
+        if: matrix.lane == 'cli'
         run: |
           pnpm --filter @openzwork/zbot-plugin build
           pnpm --filter @openzwork/zbot-plugin typecheck
@@ -222,24 +310,24 @@ jobs:
           pnpm --filter @zcode/bootstrap exec vitest run tests/v4-extension-input-source.test.ts tests/assigned-session-model-openzwork.test.ts
 
       - name: Auxiliary model runtime regression
-        if: matrix.lane == 'regressions'
+        if: matrix.lane == 'cli'
         run: |
           pnpm --filter @zcode/core exec vitest run tests/auxiliary-models-openzwork.test.ts
           pnpm --filter @zcode/bootstrap exec vitest run tests/auxiliary-models-protocol-openzwork.test.ts
 
       - name: Local bundled plugins and metadata regression
-        if: matrix.lane == 'regressions'
+        if: matrix.lane == 'cli'
         # Windows 两次在不同冷缓存用例超过默认 5 秒；真实目录播种/清理沿用 30 秒集成预算。
         # 只调整本步骤的测试期限，保留单 worker、全部断言及首次失败即停止。
         run: pnpm --filter @zcode/bootstrap exec vitest run tests/plugins.test.ts tests/plugins-protocol.test.ts --no-file-parallelism --maxWorkers=1 --testTimeout=30000 --bail=1
 
       - name: ToolSearch runtime regression
-        if: matrix.lane == 'regressions'
+        if: matrix.lane == 'cli'
         # hydration 会真实写入并重开 SQLite；五文件并行触发 5 秒期限，沿用集成隔离。
         run: pnpm --filter @zcode/core exec vitest run tests/tool-search-execution.test.ts tests/tool-search-hydration.test.ts tests/tool-search-result-budget.test.ts tests/tool-search-subagent.test.ts tests/tool-search-request-preparation.test.ts --no-file-parallelism --maxWorkers=1 --bail=1
 
       - name: ToolSearch MCP and connection lifecycle regression
-        if: matrix.lane == 'regressions'
+        if: matrix.lane == 'cli'
         # OpenZWork：linux runner 上 forks worker 在本套件收尾期挂起（两轮同点：SIGINT 后
         # 终止超时→exit 130），本地 mac 同命令全绿且套件内传输层全部 mock、无真实子进程——
         # 固定 threads 池绕开 forks 终止路径，并串行防并行编排差异。
@@ -249,72 +337,60 @@ jobs:
           pnpm --filter @zcode/adapters exec vitest run tests/mcp.test.ts --pool=threads --no-file-parallelism --maxWorkers=1
 
       - name: MCP Apps readiness and workflow shell inheritance regression
-        if: matrix.lane == 'regressions'
+        if: matrix.lane == 'cli'
         run: pnpm --filter @zcode/bootstrap exec vitest run tests/mcp-ui-connection-ready.test.ts tests/script-workflow.test.ts --bail=1
 
       - name: Standard MCP transport regression
-        if: matrix.lane == 'regressions'
+        if: matrix.lane == 'cli'
         run: pnpm --filter @zcode/adapters exec vitest run tests/mcp-stdio-transport.test.ts tests/mcp-oauth-lease.test.ts
 
       - name: Standard MCP project configuration regression
-        if: matrix.lane == 'regressions'
+        if: matrix.lane == 'cli'
         run: pnpm --filter @zcode/bootstrap exec vitest run tests/mcp-project-config.test.ts --bail=1
 
       - name: Node REPL MCP regression
-        if: matrix.lane == 'regressions'
+        if: matrix.lane == 'cli'
         run: pnpm --filter @zcode/node-repl-host exec vitest run test/mcp-server.test.ts --bail=1
 
       # SC05（TUI 后台审批 vs headless）：后台审批可处理、主会话 bypass 不传递、headless 明确
       # 拒绝、队列来源正确。交互行为断言（118 用例）不在 Core/Extended 默认集内，按 V1 映射
       # 最小扩展接入 regressions lane。
       - name: CLI background approval regression
-        if: matrix.lane == 'regressions'
+        if: matrix.lane == 'cli'
         run: pnpm --filter @zcode/bootstrap exec vitest run tests/v4-native-interaction-background.test.ts tests/guarded-permission-options.test.ts --bail=1
 
       - name: Bash approval regression
-        if: matrix.lane == 'regressions'
+        if: matrix.lane == 'cli'
         run: pnpm --filter @zcode/core exec vitest run tests/bash-empty-command-approval.test.ts tests/bash-command-permission-policy.test.ts tests/bash-privileged-exact-rule.test.ts
 
       - name: CLI workflow option regression
-        if: matrix.lane == 'regressions'
+        if: matrix.lane == 'cli'
         run: pnpm --filter @zcode/cli exec node --import tsx --test tests/workflow-mode-option.test.ts tests/headless-workflow-option.test.ts tests/tui-model-selection.test.ts
 
       - name: CLI artifact workflow option
-        if: matrix.lane == 'regressions'
+        if: matrix.lane == 'cli'
         run: node --test tests/private-cleanup/cli-artifact-workflow.test.mjs
 
       - name: CLI plugin-host isolation and SEA asset gate
-        if: matrix.lane == 'regressions'
+        if: matrix.lane == 'cli'
         run: pnpm build:sea:prepare && node --test apps/zcode-cli/packages/cli/tests/plugin-host-entry.test.mjs apps/zcode-cli/packages/cli/tests/sea-official-plugin-assets.test.mjs apps/zcode-cli/packages/cli/tests/build-sea.test.mjs
 
-      - name: Host UI composition regression
-        if: matrix.lane == 'regressions'
-        run: pnpm exec vitest run packages/services/test/localServicesPluginUiComposition.test.ts --bail=1
-
-      - name: Remote control regression
-        if: matrix.lane == 'regressions'
-        run: pnpm exec vitest run packages/desktop/test/webRemoteControlSharedHostAttachments.test.ts --bail=1
-
-      # stage1 私有化清理的结构与协议断言（WP-03/08/09 扫描为 git 全仓口径）。
-      - name: Stage1 cleanup structural tests
-        if: matrix.lane == 'regressions'
-        run: node --test tests/private-cleanup/cleanup.test.cjs
-        env:
-          TYPESCRIPT_MODULE_PATH: ${{ github.workspace }}/node_modules/typescript
-
+      # —— App server（appserver） ——
       # Windows 执行跨平台的全局工作流用例；POSIX shell 用例在 macOS/Linux 执行。
       - name: Identity and remote path behavior tests
-        if: matrix.lane == 'regressions'
+        if: matrix.lane == 'appserver'
         run: pnpm exec tsx --test tests/private-cleanup/identity-paths.test.ts
 
       # 自动化 bundle/握手/安装脚本冒烟；传输使用本地 shell，覆盖范围由测试结果记录。
       - name: Build remote server bundle
+        if: matrix.lane == 'unit' || matrix.lane == 'appserver'
         run: pnpm --filter @zcode/server build:remote
 
       - name: Remote chain smoke tests
-        if: matrix.lane == 'regressions'
+        if: matrix.lane == 'appserver'
         run: pnpm exec tsx --test tests/private-cleanup/remote-chain-local.test.ts
 
+      # —— 核心单测（unit） ——
       # 工作流查询回归按产品路径启动真实 CLI，Windows 由原生 runtime host 创建子进程。
       - name: Prepare Windows runtime host for core tests
         if: runner.os == 'Windows' && matrix.lane == 'unit'
@@ -334,17 +410,21 @@ jobs:
           archive: true
           if-no-files-found: error
 
-  # OW-P024：桌面工作流中枢 E2E。历史上面向 Docker 认证流程（本机手动），CI 从未执行
-  # 过任何 wdio 用例；本 job 让 hub 场景（项目恢复、双刷新收敛、错误态标记）在每个
-  # PR 上有真实浏览器证据。仅 macos（Electron/chromedriver 免额外服务；Linux 需 xvfb、
-  # Windows sharding 另行评估），单 spec 控制成本（~4 分钟）。
+  # OW-P024：桌面 E2E。hub 场景（项目恢复、双刷新收敛、错误态标记）、项目与插件重启、
+  # Zbot 与网页远控在每个触达桌面组件的 PR 上有真实 Electron 证据。PR 层在 Linux（Xvfb）跑，
+  # 不占紧张的 macOS runner；完整层同时在 macOS 跑。Windows 分片另行评估。
   workflows-hub-e2e:
-    name: desktop e2e (macos-arm64)
-    runs-on: macos-15
-    # Zbot 助理模型与网页远控用例单独构建一次（网页远控夹具改变构建期环境），约多 4 分钟。
-    # 三组用例各构建一次，正常 11～25 分钟；macOS arm64 容量紧张时慢机器会超过 30 分钟
-    # （#138 一次运行在 Zbot 用例开始前被时限取消），与同文件另一个桌面 E2E 作业一样给 45 分钟。
-    timeout-minutes: 45
+    name: desktop e2e (${{ matrix.platform }})
+    needs: plan
+    if: needs.plan.outputs.has_e2e == 'true'
+    strategy:
+      fail-fast: false
+      # PR 层只在 Linux（xvfb）；完整层加 macOS。
+      matrix: ${{ fromJSON(needs.plan.outputs.e2e) }}
+    runs-on: ${{ matrix.os }}
+    # 三组用例：工作流中枢先构建，重启组复用同一构建，Zbot 与网页远控组单独构建（网页远控夹具改变
+    # 构建期环境）。测试作业统一 180 分钟时限。
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -358,6 +438,18 @@ jobs:
         with:
           node-version: 24.14.0
           cache: pnpm
+
+      # Linux runner 没有显示设备：起一个 Xvfb，后续步骤经 DISPLAY 使用；Electron 启动参数已带
+      # --no-sandbox，有 X 显示时固定走 X11（wdio.conf.ts）。
+      - name: Start virtual display (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q xvfb
+          nohup Xvfb :99 -screen 0 1920x1080x24 -nolisten tcp > "$RUNNER_TEMP/xvfb.log" 2>&1 &
+          for _ in $(seq 1 40); do [ -e /tmp/.X11-unix/X99 ] && break; sleep 0.25; done
+          test -e /tmp/.X11-unix/X99
+          echo "DISPLAY=:99" >> "$GITHUB_ENV"
 
       # wdio 需要完整安装：Electron 二进制与 chromedriver 由 postinstall 落盘
       # （checks lane 的 --ignore-scripts 形态没有它们）。
@@ -398,6 +490,9 @@ jobs:
         env:
           E2E_PROVIDER_HTTP_MODE: replay
           ZCODE_E2E_HOME_DIR: ${{ runner.temp }}/.e2e-home-desktop-restart
+          # 复用工作流中枢组刚完成的桌面与 Agent 构建（与 Windows 分片脚本同一机制）。
+          ZCODE_E2E_SKIP_BUILD: "1"
+          ZCODE_E2E_SKIP_AGENT_BUILD: "1"
           ZCODE_E2E_ARTIFACT_DIR: ${{ github.workspace }}/packages/desktop/.e2e-artifacts/desktop-e2e-restarts
         run: >
           pnpm --filter @zcode/desktop exec wdio run wdio.conf.ts
@@ -427,35 +522,28 @@ jobs:
         if: always() && steps.hub_e2e.outcome != 'skipped'
         uses: actions/upload-artifact@v7.0.1
         with:
-          name: desktop-e2e-hub-artifacts
+          name: desktop-e2e-${{ matrix.platform }}-artifacts
           path: packages/desktop/.e2e-artifacts/desktop-e2e-*/
           include-hidden-files: true
           archive: true
           if-no-files-found: error
 
-  check-results:
-    name: checks (${{ matrix.platform }})
-    if: always()
-    needs: [checks, workflows-hub-e2e]
+  # 汇总：plan 与 static checks 必须成功，其余作业成功或按计划跳过；失败、取消都令汇总失败。
+  ci-result:
+    name: CI result
+    if: always() && (github.event.action != 'labeled' || github.event.label.name == 'ci:full')
+    needs: [plan, static, checks, workflows-hub-e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: [macos-arm64, windows-amd64, linux-amd64]
     steps:
-      # needs.checks.result 覆盖整个矩阵；任一路径跳过、取消或失败都不能放行。
-      - name: Require every core lane to succeed
+      - name: Require planned jobs to succeed
         shell: bash
         env:
-          CHECKS_RESULT: ${{ needs.checks.result }}
-          DESKTOP_RESULT: ${{ needs.workflows-hub-e2e.result }}
-        run: test "$CHECKS_RESULT" = success && test "$DESKTOP_RESULT" = success
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$NEEDS" | jq -e '.plan.result == "success" and .static.result == "success" and ([.checks.result, .["workflows-hub-e2e"].result] | all(. == "success" or . == "skipped"))' > /dev/null
 
-  # 交互 E2E（云优先验收入口）：真实 Electron + 窗口 Local Host + 内置 CLI、隔离 HOME、
-  # 受控回放 fixture。不进 PR 自动门禁（时长），仅 workflow_dispatch 显式触发；spec 与
-  # fixture 逐个点名（依赖文件名注入 fixture 的 spec 不用 glob）；单 runner 串行，
-  # 不与其他 E2E 分片并行共享 HOME。
   desktop-e2e:
     name: interactive e2e (${{ matrix.spec-group }})
     if: github.event_name == 'workflow_dispatch' && inputs.desktop_e2e
@@ -534,7 +622,7 @@ jobs:
             replay-fixtures: packages/desktop/test/e2e/fixtures/upstream/common.json,packages/desktop/test/e2e/fixtures/upstream/conversation-session/conversation-session-file-summary-cold-start.json
             required-cases: '["运行中替换、空轮保留，完整冷启动恢复摘要并可展开文件"]'
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7.0.1
         with:

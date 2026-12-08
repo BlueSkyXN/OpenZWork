@@ -2,7 +2,7 @@
 
 ## 范围与目标
 
-Extended 保留 macOS arm64、Windows amd64、Linux amd64 三个平台，按平台耗时将七组历史单测分配到合计九个独立 runner。Installers、Desktop Main/E2E 类型审计和 Windows repair 入口保持原有职责。Core 的两条并行路径见 [CI job 编排](ci-job-orchestration.md)。
+Extended 保留 macOS arm64、Windows amd64、Linux amd64 三个平台，按平台耗时将七组历史单测分配到合计九个独立 runner。Installers、Desktop Main/E2E 类型审计和 Windows repair 入口保持原有职责。九个分片属于完整层：main 推送、正式 tag、每日定时、手动和带 `ci:full` 标签的 PR 才跑，普通 PR 推送只跑 Desktop Main 审计。Core 的分层与组件见 [CI job 编排](ci-job-orchestration.md)。
 
 | 平台    | 分片                                             | 执行范围                                      |
 | ------- | ------------------------------------------------ | --------------------------------------------- |

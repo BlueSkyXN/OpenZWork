@@ -1,44 +1,76 @@
-# CI job 编排与并发预算
+# CI 分层、组件分组与作业编排
 
 ## 目标和范围
 
-Core 原先在每个平台串行执行检查、CLI 回归和核心单测；Windows 基线中，核心单测启动前等待约九分钟。每个平台改为 regressions 与 unit 两条独立路径，使核心单测在必要构建结束后立即启动。
+推送后默认不等待 CI：开发、叠层和交付照常进行，CI 结果异步核对。合并栈之前在栈顶跑完整层，发版由正式 tag 的完整 CI 把关。为此 CI 分两层，按组件只跑受影响的部分：
 
-- regressions 保留工作流回归、Lint、架构、仓库脚本和全部 CLI、协议、远控专项检查。
-- unit 执行原有固定核心单测，上传原有 core-tests-<platform>。
-- 两条路径各自安装依赖、生成根声明、准备 Agent workspace、构建 CLI/MCP runtime 和 remote bundle。不存在跨 runner 的 node_modules 共享或隐含构建前置。
-- 所有命令、用例、pool、worker、超时和失败退出策略保持。SQLite 冷恢复、插件与 ToolSearch runtime 回归采用单 worker、文件串行。ToolSearch hydration 会真实创建、写入并重开 SQLite；PR 实跑中五文件并行触发该用例默认 5 秒超时（测试阶段 6.81 秒、累计 transform 22.10 秒）。保留全部断言与期限，只收紧此步骤的文件并发；具体主机慢因未确认。
-- 六个执行 job 的名字为 core <lane> (<platform>)。完成后用 Ubuntu 轻量汇总保留 checks (<platform>)；汇总 always 执行，任何执行路径失败、跳过或取消均令门禁失败。GitHub 的矩阵 needs 结果按整个矩阵聚合，因此三个平台门禁共同验证六个 job 全部成功。
+- **PR 层**（默认）：每个 PR 推送只在 Linux 上跑受影响组件，几分钟到十几分钟出结果，不占 macOS 和 Windows runner。
+- **完整层**：main 推送、正式 tag（经 `workflow_call`）、每日定时、手动触发，以及带 `ci:full` 标签的 PR。三平台全部组件，加上 macOS 桌面 E2E 和 Extended 全量分片。
 
-## 所有者和顺序
+2026-12-08 的实测：每次 PR 推送原先约有 22 个作业、约 220 runner 分钟，其中 5 个 macOS 作业约 76 分钟。GitHub 标准 runner 同时最多 5 个 macOS 作业（Free、Pro、Team 相同，账号内所有仓库共用）。叠层 PR 级联推送 4 层，就是 20 个 macOS 作业排 5 个位置；当天多次排队一小时以上后被 GitHub 以 “not acquired by Runner” 取消。Extended 九个全量分片也在每次 PR 推送时运行。
 
-CI workflow 拥有 lane 分配与门禁，核心清单仍由 tests/ci/core-tests.json 拥有。Extended 的分片归属与报告合并按 [Extended 并行规范](extended-ci-parallel.md)执行。发布器继续以完整工作流成功和原 artifact 格式验收。
+## 组件分组
 
-台账 `OZ-F012` 维护 CI 调度、报告、桌面 runner 和已有验证材料；业务断言沿用各自的 spec 与补丁记录。桌面 runner 的文件归属直接引用架构模块 `desktop-e2e-runner`。候选 E2E、浏览器用例和夹具登记后仍按原生命周期运行，核心保证只统计核心清单及 `ci.yml` 实际接入的测试。Core 的 regressions 路径同时执行 `pnpm fmt:check`，只检查自有文件。
+`scripts/ci-plan.mjs` 按改动文件决定 PR 层跑哪些组件。规则只往多里算：无法归类的路径、全局配置和构建脚本都按“全部组件”处理。
+
+| 组件                | 作业                          | 内容                                                                                                            | 触发路径（PR 层）                                                                                                                                |
+| ------------------- | ----------------------------- | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 静态                | `static checks`               | typecheck、Lint、格式、SQLite schema、依赖许可、架构、工作流配置回归、Agent workspace typecheck、私有化结构断言 | 每次都跑，只改文档时也有类型检查                                                                                                                 |
+| 单元与 Host、Web UI | `core unit (<platform>)`      | 固定核心套件 `tests/ci/core-tests.json`、仓库脚本回归、Host UI 组合、远控共享 Host、Agent 退出诊断              | 除纯文档外的任何改动                                                                                                                             |
+| CLI                 | `core cli (<platform>)`       | CLI、协议、模型、MCP、ToolSearch、工作流、Zbot Hook、SEA 打包等专项回归                                         | `apps/zcode-cli/**`、CLI 依赖的共享包（shared、session-control、provider、provider-node、model-option-map、formal-proof）                        |
+| App server          | `core appserver (<platform>)` | 远程 server bundle 构建、远程链路冒烟、身份与远程路径行为                                                       | `packages/server/**`、`packages/zcode-server-cli/**`、`packages/services/**`、`packages/client/**`、CLI 与共享包                                 |
+| 桌面 GUI            | `desktop e2e (<platform>)`    | 工作流中枢、项目与插件重启、Zbot 与网页远控三组桌面 E2E                                                         | `packages/desktop/**`、`packages/ui/**`、`packages/web/**`、`packages/services/**`、`packages/server/**`、`packages/e2e-report/**`、CLI 与共享包 |
+
+全局路径（`.github/**`、`scripts/**`、`tests/ci/**`、根目录的 package、lockfile、workspace、mise、tsconfig、turbo、vitest 配置）触发全部组件。只改文档（`docs/**`、Markdown、`local/**`、`.agents/**`）时只跑静态检查。
+
+每条 core lane 仍各自安装依赖、生成根声明（`pnpm typecheck`）、准备 Agent workspace、构建 CLI/MCP runtime：核心单测与 CLI 回归依赖这些产物（例如 e2e-report 的运行时入口来自 tsc 输出）。Lint、格式、schema、许可、架构和工作流配置回归只在 `static checks` 跑一次。
+
+单元组不再按包拆成独立作业：核心套件在 Linux 上约 1.5 分钟，拆开后每个作业多出约 3 分钟的安装和构建，更慢。
+
+## 作业与平台
+
+| 作业                        | PR 层                               | 完整层                                       |
+| --------------------------- | ----------------------------------- | -------------------------------------------- |
+| `plan`                      | Linux，读取事件与改动文件，输出矩阵 | 同左，输出全部组件                           |
+| `static checks`             | Linux                               | Linux                                        |
+| `core <lane> (<platform>)`  | 受影响的 lane，只在 Linux           | unit、cli、appserver × macOS、Windows、Linux |
+| `desktop e2e (<platform>)`  | 桌面组受影响时在 Linux（xvfb）      | Linux 与 macOS                               |
+| `CI result`                 | 汇总                                | 汇总                                         |
+| Extended 全量分片           | 不跑                                | 九个分片照旧                                 |
+| Desktop Main baseline audit | Linux                               | Linux                                        |
+
+- 桌面 E2E 在 Linux 上用 `xvfb-run` 提供虚拟显示；Electron 启动参数已固定 `--no-sandbox`，有 X 显示时走 X11。macOS 桌面 E2E 留在完整层，作为平台差异的保底。
+- 三组桌面 E2E 中，工作流中枢先构建；项目与插件重启组复用同一构建（`ZCODE_E2E_SKIP_BUILD`、`ZCODE_E2E_SKIP_AGENT_BUILD`，与 Windows 分片脚本同一机制）；Zbot 与网页远控组仍单独构建一次。
+- 测试作业时限统一 180 分钟；`plan` 与汇总作业保留短时限。超过时限的作业由我们自己取消，与 GitHub 因排队取消是两回事，后者只能重跑。
+- PR 加 `ci:full` 标签时，这次运行按完整层执行，Extended 全量分片也一起跑。其他标签产生的事件进入独立的并发组，不取消在跑的运行，所有作业跳过。
+
+## 汇总门禁
+
+`CI result` 在所有作业结束后执行：`plan` 与 `static checks` 必须成功，其余作业必须成功或按计划跳过；失败或取消都令汇总失败。`plan` 失败时下游作业全部跳过，由 `plan` 的结果拦下。
 
 ```mermaid
 flowchart LR
-    S[同一提交 / 每个平台] --> R[独立准备 → 静态和专项回归]
-    S --> U[独立准备 → 核心单测]
-    U --> A[core-tests-platform]
-    R --> G[三平台路径全部结束]
-    U --> G
-    G --> C[checks-platform 保留名称 / 非 success 则失败]
-    A --> P[既有发布校验]
-    C --> P
+    E[事件与改动文件] --> P[plan]
+    P --> S[static checks]
+    P --> C[core lane × 平台]
+    P --> D[desktop e2e × 平台]
+    S --> R[CI result]
+    C --> R
+    D --> R
+    R -->|全部 success 或按计划跳过| OK[通过]
 ```
 
-## 并发预算
+## 所有者和顺序
 
-Extended 保持九个测试 runner：macOS 两个、Linux 三个、Windows 四个。Windows 最慢 UI 组拆为两份；macOS 的 services 与 supporting 合并释放一个 slot。主线同时执行时，主要阶段为 Core 6 + Extended 9 + audit 1 + Installers 3 = 19 个 job，其中 macOS 为 2 + 2 + 1 = 5。汇总 job 随前置结束启动，不要求占用 macOS。
+CI workflow 拥有层级、lane 分配与门禁；分组规则由 `scripts/ci-plan.mjs` 持有并由 `tests/ci/ci-plan.test.mjs` 回归；核心清单仍由 `tests/ci/core-tests.json` 拥有。Extended 的分片归属与报告合并按 [Extended 并行规范](extended-ci-parallel.md)执行。发布器继续以 tag 上三条工作流整体成功验收，tag 上的运行始终是完整层。
 
-这个预算参考 GitHub 标准 runner 常见默认上限，不断言账号实际额度。并行会重复 Core 环境准备，总 runner 用时可能上升；验收同时记录最长路径、排队和累计 runner 用时。安装包现有构建方式保持，本轮不扩张为多格式独立 runner。
+台账 `OZ-F012` 维护 CI 调度、报告、桌面 runner 和已有验证材料。各步骤的命令、用例、pool、worker、单步超时和失败退出策略沿用原值：SQLite 冷恢复、插件与 ToolSearch runtime 回归采用单 worker、文件串行；ToolSearch hydration 会真实创建、写入并重开 SQLite，五文件并行时触发过默认 5 秒超时，保留全部断言与期限，只收紧该步骤的文件并发。
+
+常规桌面重启回归在独立的报告目录核对四份 spec 的必跑标题，漏跑、跳过或失败会阻断对应的桌面任务。Office 面板在 cli lane 执行单测与表格面板的浏览器回放。
 
 ## 验收
 
-1. workflow 回归证明两条路径覆盖原有所有命令，unit 所需前置无遗漏，只有 unit 上传核心报告；门禁对 failure、cancelled、skipped 退出非零。
-2. Windows UI 通过真实 Vitest discovery 证明两半互斥且并集与原组一致；故障夹具验证合并不能掩盖失败、缺片和来源不一致。
+1. `tests/ci/ci-plan.test.mjs`：事件与路径到层级、组件、矩阵的映射，包括纯文档、全局配置、无法归类的路径、`ci:full` 标签、其他标签、tag 与定时。
+2. `tests/ci/core-scope.test.mjs`：原有步骤全部仍在某个作业内执行，平台无关检查只在 `static checks`，平台相关回归按 lane 分配，核心报告只由 unit 上传；汇总对失败、取消和计划外跳过退出非零。
 3. 执行 Node 回归、actionlint、typecheck、lint、架构检查和正常 pre-push。
-4. PR 实跑三平台，逐用例与基线比较报告；通过后验证合并提交的 Core、Extended、Installers 和同 SHA Preview artifacts。记录实测耗时，不创建正式 tag 或 Release。
-
-常规桌面重启回归在独立的报告目录核对四份 spec 的必跑标题，漏跑、跳过或失败会阻断对应的桌面任务，三个 checks 汇总同时要求桌面任务成功。Office 面板在 regressions lane 执行单测与表格面板的浏览器回放。
+4. PR 实跑 PR 层：只调度 Linux 作业，桌面 E2E 在 Linux 上三组通过；加 `ci:full` 后调度完整层。记录最长路径、排队和累计 runner 用时，与 2026-12-08 的基线比较。

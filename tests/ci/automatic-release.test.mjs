@@ -162,7 +162,8 @@ test("only a ready plan can publish; dry verification skips every mutation", () 
 });
 
 test("tag creation never supplies the zero before SHA as an explicit architecture baseline", () => {
-  const step = ci.jobs.checks.steps.find((step) => step.name === "Architecture boundaries");
+  // 架构检查与其他平台无关的检查一起在 static checks 执行（docs/openzwork/ci/ci-job-orchestration.md）。
+  const step = ci.jobs.static.steps.find((step) => step.name === "Architecture boundaries");
   assert.match(step.env.ARCHITECTURE_BASE, /github.ref_type == 'branch'/);
   assert.match(step.env.ARCHITECTURE_BASE, /github.event.before != '0{40}'/);
   assert.match(step.env.ARCHITECTURE_BASE, /github.event.pull_request.base.sha/);
