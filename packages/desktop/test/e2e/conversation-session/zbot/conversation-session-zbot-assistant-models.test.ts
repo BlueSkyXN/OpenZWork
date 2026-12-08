@@ -6,6 +6,7 @@ import { chromium, type Browser } from "playwright-core";
 import {
   TID_CHAT_MODEL_SELECT_GROUP,
   TID_CHAT_MODEL_SELECT_ITEM,
+  TID_SETTINGS_BACK_BUTTON,
   TID_SETTINGS_PAGE,
   TID_SETTINGS_SECTION_NAV,
   TID_TASK_SETTINGS_BUTTON,
@@ -84,6 +85,12 @@ async function toggleZbotInSettings(): Promise<void> {
       timeoutMsg: `Zbot 开关没有写入${enabled ? "开启" : "关闭"}`,
     });
   }
+  // 设置页整页显示，先退出才能回到侧栏的项目与 Zbot 入口。
+  await clickTestIdByDom(TID_SETTINGS_BACK_BUTTON, {
+    timeout: 15_000,
+    timeoutMsg: "无法退出设置",
+  });
+  await $(css(TID_SETTINGS_PAGE)).waitForExist({ reverse: true, timeout: 15_000 });
   await startDraftFromProject(DEFAULT_WORKSPACE);
   await prepareV4ConversationE2E({ skipProvider: true });
 }
