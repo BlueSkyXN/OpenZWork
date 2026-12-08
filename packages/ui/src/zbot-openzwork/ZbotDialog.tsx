@@ -112,6 +112,10 @@ export function ZbotDialog({
   const tabs = useTabStoreApi();
   // 同一时间只就地展开一项待处理，避免同时挂多条会话数据面。
   const [handling, setHandling] = useState<string | null>(null);
+  // 修复原因：打开面板时手上的总览可能是旧的，随后才重读；只用 defaultValue 会停在旧数据选的
+  // 分页，有待处理也显示「委托」。本人点过分页前，分页跟随当前总览。
+  const [chosenTab, setChosenTab] = useState<string | null>(null);
+  const tab = chosenTab ?? (overview.attention.length ? "attention" : "delegations");
   const open = (session: ZbotSessionRef) => {
     if (openSession(session)) onOpenChange(false);
     else toast(intl.formatMessage({ id: "zbot.session.unreachable" }), { variant: "warning" });
@@ -140,17 +144,14 @@ export function ZbotDialog({
         ) : (
           <ZbotStart service={service} onStarted={open} />
         )}
-        <Tabs
-          defaultValue={overview.attention.length ? "attention" : "delegations"}
-          className="min-h-0 flex-1"
-        >
+        <Tabs value={tab} onValueChange={setChosenTab} className="min-h-0 flex-1">
           <TabsList className="h-auto max-w-full flex-wrap">
             {companionService && (
               <TabsTrigger value="companions" data-testid="zbot-tab-companions">
                 {intl.formatMessage({ id: "zbot.tabs.companions" })}
               </TabsTrigger>
             )}
-            <TabsTrigger value="attention">
+            <TabsTrigger value="attention" data-testid="zbot-tab-attention">
               {intl.formatMessage({ id: "zbot.tabs.attention" })}
             </TabsTrigger>
             <TabsTrigger value="delegations">

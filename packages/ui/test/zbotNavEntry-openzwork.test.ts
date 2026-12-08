@@ -185,6 +185,29 @@ it("已有核心会话时打开对话，委托列表按状态展示", async () =
   expect(host.activeTask).toHaveBeenCalledWith("/zbot/core", "core-1", undefined);
 });
 
+it("打开面板后才读到待处理时切到「需要你」分页", async () => {
+  const empty: ZbotOverview = {
+    enabled: true,
+    core: { workspacePath: "/zbot/core", projectId: "p", session: coreSession },
+    delegations: [],
+    attention: [],
+  };
+  let current = empty;
+  zbotService(empty, { getOverview: vi.fn(async () => current) });
+  render(createElement(ZbotNavEntry));
+  const entry = await screen.findByTestId("zbot-sidebar-open");
+  // 入口挂载时还没有待处理；本人点开前，另一条会话停在了审批。
+  current = {
+    ...empty,
+    attention: [
+      { session: { ...coreSession, workspacePath: "/work/app", sessionId: "t1" }, title: "等审批" },
+    ],
+  };
+  fireEvent.click(entry);
+  expect((await screen.findByTestId("zbot-attention-list")).textContent).toContain("等审批");
+  expect(screen.getByTestId("zbot-tab-attention").getAttribute("aria-selected")).toBe("true");
+});
+
 it("待处理事项可以在这里处理：打开面板时重读列表，处理完再重读，展开后可以收起", async () => {
   const service = zbotService({
     enabled: true,

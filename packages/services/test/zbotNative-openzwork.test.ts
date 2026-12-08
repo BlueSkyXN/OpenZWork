@@ -79,7 +79,8 @@ function harness(options: { enabled?: boolean; now?: () => number } = {}) {
         {
           session: ref("other"),
           title: "需要确认的任务",
-          status: "needs_attention" as const,
+          // 真实的列表只给项目树状态；等审批的会话也是「运行中」，由实时摘要确认。
+          status: "running" as const,
           availableActions: [],
         },
       ],
@@ -97,7 +98,10 @@ function harness(options: { enabled?: boolean; now?: () => number } = {}) {
         commandId: "cmd-core",
       },
     })),
-    readSession: vi.fn(async () => ({ view: "summary" })),
+    readSession: vi.fn(async () => ({
+      view: "summary" as const,
+      summary: { status: "needs_attention" as const },
+    })),
     waitSessions: vi.fn(async () => ({
       status: "completed" as const,
       operations: waitResults.shift() ?? [],
@@ -401,6 +405,36 @@ it("跟进到完成时写入预览；待处理事项与其他需要处理的会�
   ]);
 });
 
+it("ZB-05 运行中的会话按实时摘要判断：在等你才列入待处理，空闲和读取失败的不列", async () => {
+  const { service, control } = harness();
+  await service.openCore();
+  await service.startCore({ prompt: "开始", requestId: "r1" });
+  control.listSessions.mockResolvedValueOnce({
+    sessions: ["waiting", "busy", "broken", "done"].map((id) => ({
+      session: ref(id),
+      title: id,
+      status: id === "done" ? ("idle" as const) : ("running" as const),
+      availableActions: [],
+    })),
+    searchScope: { scopes: [], unavailableSources: [] },
+  });
+  const live = { waiting: "needs_attention", busy: "running" } as Record<string, string>;
+  control.readSession.mockImplementation(
+    async (_ctx: unknown, input: { session: AppSessionRef }) => {
+      const status = live[input.session.sessionId];
+      if (!status) throw new Error("unavailable");
+      return { view: "summary" as const, summary: { status } } as never;
+    },
+  );
+  expect((await service.getOverview()).attention).toEqual([
+    { session: expect.objectContaining({ sessionId: "waiting" }), title: "waiting" },
+  ]);
+  const probed = control.readSession.mock.calls.map(
+    ([, input]) => (input as { session: AppSessionRef }).session.sessionId,
+  );
+  expect(probed).not.toContain("done");
+});
+
 it("ZB-05 Zbot 自己的会话等你审批时也列入待处理", async () => {
   const { service, control } = harness();
   const core = await service.openCore();
@@ -410,7 +444,7 @@ it("ZB-05 Zbot 自己的会话等你审批时也列入待处理", async () => {
       {
         session: ref("core-r1", core.workspacePath),
         title: "Zbot",
-        status: "needs_attention" as const,
+        status: "running" as const,
         availableActions: [],
       },
     ],

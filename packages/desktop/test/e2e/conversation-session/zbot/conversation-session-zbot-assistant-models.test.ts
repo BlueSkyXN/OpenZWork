@@ -143,21 +143,26 @@ async function openZbotModels(): Promise<void> {
 }
 
 /** 在 Zbot 面板「待处理」里按会话标题展开就地处理。 */
-async function handleAttentionInPanel(title: string): Promise<void> {
+/**
+ * 在「需要你」分页展开一项待处理。会话卡在审批上时第一轮没结束、标题还没生成，列表里显示的是
+ * 提示词，所以按提示词里的标记或生成后的标题匹配。
+ */
+async function handleAttentionInPanel(markers: readonly string[]): Promise<void> {
+  await clickInPanel("zbot-tab-attention");
   await browser.waitUntil(
     () =>
       browser.execute((wanted) => {
         const item = Array.from(
           document.querySelectorAll<HTMLElement>('[data-testid="zbot-attention-list"] > li'),
-        ).find((node) => node.textContent?.includes(wanted));
+        ).find((node) => wanted.some((marker) => node.textContent?.includes(marker)));
         const button = item?.querySelector<HTMLButtonElement>(
           '[data-testid="zbot-attention-handle"]',
         );
         button?.scrollIntoView({ block: "center" });
         button?.click();
         return Boolean(button);
-      }, title),
-    { timeout: 30_000, timeoutMsg: `待处理里没有「${title}」` },
+      }, markers),
+    { timeout: 30_000, timeoutMsg: `待处理里没有「${markers.join("」或「")}」` },
   );
 }
 
@@ -380,7 +385,7 @@ describe("Zbot 助理模型 E2E", () => {
     await startDraftFromProject(DEFAULT_WORKSPACE);
     await prepareV4ConversationE2E({ skipProvider: true });
     await openZbotDialog();
-    await handleAttentionInPanel(INLINE_TITLE);
+    await handleAttentionInPanel([INLINE_MARKER, INLINE_TITLE]);
     await approveInZbotDialog();
     // 带 tool_result 的请求只在原会话接受批准后出现：应答确实写回了原会话。
     await waitForUpstreamNetworkCapture(INLINE_TOOL_CALL);
@@ -390,9 +395,9 @@ describe("Zbot 助理模型 E2E", () => {
         browser.execute(
           (wanted) =>
             !Array.from(document.querySelectorAll('[data-testid="zbot-attention-list"] > li')).some(
-              (node) => node.textContent?.includes(wanted),
+              (node) => wanted.some((marker) => node.textContent?.includes(marker)),
             ),
-          INLINE_TITLE,
+          [INLINE_MARKER, INLINE_TITLE],
         ),
       { timeout: 30_000, timeoutMsg: "批准后这一项仍留在 Zbot 待处理里" },
     );

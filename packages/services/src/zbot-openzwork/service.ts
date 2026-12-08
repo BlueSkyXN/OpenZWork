@@ -47,6 +47,8 @@ import { bindZbotReportSender, ZbotReportDelivery } from "#src/zbot-openzwork/re
 /** 面板一次展示的已结束委托条数；存储另有上限。 */
 const OVERVIEW_SETTLED = 50;
 const POLL_MS = 30_000;
+/** 每次读总览最多核对的运行中会话数。 */
+const ATTENTION_PROBE_LIMIT = 20;
 const TITLE_LIMIT = 80;
 
 export interface ZbotPluginState {
@@ -411,13 +413,31 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
         archived: "exclude",
         limit: 200,
       });
-      for (const entry of page.sessions) {
-        if (entry.status !== "needs_attention") continue;
-        if ((entry.session.sourceServerId ?? handle.sourceServerId) !== handle.sourceServerId)
-          continue;
-        if (items.some((item) => item.session.sessionId === entry.session.sessionId)) continue;
-        items.push({ session: toRef(entry.session, handle.sourceServerId), title: entry.title });
-      }
+      // 修复原因：列表的状态只来自项目树（运行中、空闲、未知），等审批的会话也只是「运行中」，
+      // 所以这里原来一项都列不出来。运行中的本机会话再读一次实时摘要，确认在等你才列入。
+      const candidates = page.sessions.filter(
+        (entry) =>
+          (entry.status === "running" || entry.status === "needs_attention") &&
+          (entry.session.sourceServerId ?? handle.sourceServerId) === handle.sourceServerId &&
+          !items.some((item) => item.session.sessionId === entry.session.sessionId),
+      );
+      const waiting = await Promise.all(
+        candidates.slice(0, ATTENTION_PROBE_LIMIT).map(async (entry) => {
+          try {
+            const live = await handle.service.control.readSession(context, {
+              session: entry.session,
+              view: "summary",
+            });
+            return live.view === "summary" && live.summary.status === "needs_attention";
+          } catch {
+            return false;
+          }
+        }),
+      );
+      candidates.forEach((entry, index) => {
+        if (waiting[index])
+          items.push({ session: toRef(entry.session, handle.sourceServerId), title: entry.title });
+      });
     } catch (error) {
       deps.logger.debug(undefined, `zbot attention listing skipped (${(error as Error).name})`);
     }
