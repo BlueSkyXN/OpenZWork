@@ -50,9 +50,10 @@ jobs:
         run: node scripts/ci-plan.mjs
 
   # 平台无关的检查只在 Linux 跑一次（原先六条 lane 各跑一遍 typecheck）。
+  # 依赖 plan：其他标签事件里 plan 跳过时一并跳过，作业自身不带条件，始终计入核心 CI。
   static:
     name: static checks
-    if: github.event.action != 'labeled' || github.event.label.name == 'ci:full'
+    needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
