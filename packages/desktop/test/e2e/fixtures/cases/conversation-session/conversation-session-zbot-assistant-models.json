@@ -15,6 +15,14 @@
   ],
   "requests": [
     {
+      "id": "zbot-inline-title",
+      "description": "E2E_ZBOT_INLINE 首发的标题生成响应。",
+      "kind": "common",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "首发会触发标题 sidecar；固定标题，待处理列表按它找到这条会话，并用首发标记隔离跨用例匹配。"
+    },
+    {
       "id": "zbot-assistant-models-title",
       "kind": "common",
       "source": "synthetic",
@@ -41,14 +49,6 @@
       "source": "synthetic",
       "timingPolicy": "fast-text",
       "syntheticReason": "断言检查实际请求中的继承模型和岗位说明，固定文本响应完成该轮。"
-    },
-    {
-      "id": "zbot-inline-title",
-      "description": "E2E_ZBOT_INLINE 首发的标题生成响应。",
-      "kind": "common",
-      "timingPolicy": "fast-text",
-      "source": "synthetic",
-      "syntheticReason": "首发会触发标题 sidecar；固定标题，待处理列表按它找到这条会话，并用首发标记隔离跨用例匹配。"
     },
     {
       "id": "zbot-inline-write-call",
