@@ -476,6 +476,16 @@ it("ZB-06 SOUL.md：准备时写入初始内容，按修订号保存，助理刚
     soul: { content: "# Zbot\n\n- 说话风格：先说结论\n" },
   });
   expect(await readFile(soulPath, "utf8")).toBe("# Zbot\n\n- 说话风格：先说结论\n");
+  // 核心助理同样有长度上限，超长时报长度错误，不写入。
+  const latest = await service.getSoul("core");
+  await expect(
+    service.saveSoul({
+      assistantId: "core",
+      content: "x".repeat(12001),
+      revision: latest.revision,
+    }),
+  ).rejects.toMatchObject({ code: "invalid_input", message: expect.stringContaining("12000") });
+  expect(await readFile(soulPath, "utf8")).toBe("# Zbot\n\n- 说话风格：先说结论\n");
 });
 
 it("已结束的委托只保留最近的固定条数", () => {
@@ -767,4 +777,49 @@ it("ZB-28 只有核心派工：小 bot 的新建和续办在提交前被拒绝�
     requestId: "w-disabled",
   } as never);
   expect(control.sendToSession).toHaveBeenCalledTimes(3);
+});
+
+it("ZB-28 小 bot 只能操作自己的会话：分叉、中断、改名、归档、置顶其他会话在提交前被拒绝", async () => {
+  const { service, control } = harness();
+  const core = await service.openCore();
+  await service.startCore({ prompt: "开始", requestId: "r1" });
+  const path = join(root, "worker"),
+    worker = addWorker(path);
+  const writes = {
+    forkSession: vi.fn(async () => ({})),
+    interruptSession: vi.fn(async () => ({})),
+    renameSession: vi.fn(async () => ({})),
+    setSessionArchived: vi.fn(async () => ({})),
+    setSessionPinned: vi.fn(async () => ({})),
+  };
+  const observed = observeZbotCommands(
+    { control: { ...control, ...writes }, bind: vi.fn(), bindClient: vi.fn() } as never,
+    () => service,
+    () => {},
+  ).control;
+  const fromWorker = sessionCaller(worker.sessionId, path);
+  const other = { session: ref("sess_project"), requestId: "w" };
+  for (const run of [
+    () => observed.forkSession(fromWorker, other as never),
+    () => observed.interruptSession(fromWorker, other as never),
+    () => observed.renameSession(fromWorker, { ...other, title: "改名" } as never),
+    () => observed.setSessionArchived(fromWorker, { ...other, archived: true } as never),
+    () =>
+      observed.setSessionPinned(fromWorker, { sessionId: "sess_project", pinned: true } as never),
+  ])
+    await expect(run()).rejects.toMatchObject({ code: "forbidden" });
+  for (const mock of Object.values(writes)) expect(mock).not.toHaveBeenCalled();
+
+  // 操作自己的会话照常执行；核心助理不受限。
+  await observed.renameSession(fromWorker, {
+    session: worker,
+    title: "整理",
+    requestId: "own",
+  } as never);
+  await observed.setSessionPinned(sessionCaller("core-r1", core.workspacePath), {
+    ...other,
+    pinned: true,
+  } as never);
+  expect(writes.renameSession).toHaveBeenCalledTimes(1);
+  expect(writes.setSessionPinned).toHaveBeenCalledTimes(1);
 });
