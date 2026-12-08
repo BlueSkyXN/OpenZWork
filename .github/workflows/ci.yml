@@ -342,7 +342,9 @@ jobs:
     name: desktop e2e (macos-arm64)
     runs-on: macos-15
     # Zbot 助理模型与网页远控用例单独构建一次（网页远控夹具改变构建期环境），约多 4 分钟。
-    timeout-minutes: 30
+    # 三组用例各构建一次，正常 11～25 分钟；macOS arm64 容量紧张时慢机器会超过 30 分钟
+    # （#138 一次运行在 Zbot 用例开始前被时限取消），与同文件另一个桌面 E2E 作业一样给 45 分钟。
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7.0.1
         with:
