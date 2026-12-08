@@ -100,12 +100,20 @@ async function toggleZbotInSettings(): Promise<void> {
 
 async function openZbotModels(): Promise<void> {
   const entry = $(css("zbot-sidebar-open"));
-  // 窄窗口下侧栏默认收起，像用户一样先展开侧栏。
-  if (!(await entry.isDisplayed())) {
-    const toggle = $('button[aria-label="Toggle sidebar"], button[aria-label="切换侧边栏"]');
-    if (await toggle.isExisting()) await toggle.click();
-  }
-  await entry.waitForClickable({ timeout: 30_000, timeoutMsg: "侧栏没有出现 Zbot 入口" });
+  const sidebar = $('[data-workspace-sidebar-panel="true"] > aside');
+  const toggle = $('button[aria-label="Toggle sidebar"], button[aria-label="切换侧边栏"]');
+  // 窄窗口下侧栏默认收起，像用户一样先展开侧栏。修复原因：窗口刚缩小时侧栏还在 200ms 淡出中，
+  // 入口仍判定为可见，只判断一次会漏掉展开，淡出结束后入口再也点不到；改为轮询，入口可点就继续，
+  // 侧栏已收起（aside 的 aria-hidden 随收起立即设置）就点展开。
+  await browser.waitUntil(
+    async () => {
+      if (await entry.isClickable()) return true;
+      if ((await sidebar.getAttribute("aria-hidden")) === "true" && (await toggle.isClickable()))
+        await toggle.click();
+      return false;
+    },
+    { timeout: 30_000, interval: 500, timeoutMsg: "侧栏没有出现 Zbot 入口" },
+  );
   await entry.click();
   await $(css("zbot-dialog")).waitForDisplayed({ timeout: 15_000 });
   await $(css("zbot-tab-models")).click();
