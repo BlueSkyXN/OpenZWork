@@ -2,10 +2,10 @@ name: CI
 run-name: ${{ github.ref_type == 'tag' && format('Release {0} / {1}', github.ref_name, github.workflow) || '' }}
 
 on:
+  workflow_call:
   pull_request:
   push:
     branches: [main]
-    tags: ["v*-openzwork", "v*openzwork.*"]
   workflow_dispatch:
     inputs:
       desktop_e2e:

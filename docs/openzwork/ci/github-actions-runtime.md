@@ -4,7 +4,7 @@
 
 消除 `CI` 与 `Installers` 工作流中 JavaScript Action 声明使用 Node.js 20 的弃用提示，不依赖 GitHub runner 强制切换旧 Action 的运行时。
 
-本规范维护 `.github/workflows/ci.yml`、`.github/workflows/installers.yml`、`.github/workflows/extended-checks.yml` 、`.github/workflows/release.yml` 和对应的离线结构测试。产品整合验收及核心/扩展检查边界另见 [v3.15.1 整合验收](../upstream/v3.15.1-integration.md) 与 [v3.16.1 整合验收](../upstream/v3.16.1-integration.md)。
+本规范维护 `.github/workflows/` 下的 CI、Extended、Installers、正式 tag 入口与 Release，以及对应的离线结构测试。产品整合验收及核心/扩展检查边界另见 [v3.15.1 整合验收](../upstream/v3.15.1-integration.md) 与 [v3.16.1 整合验收](../upstream/v3.16.1-integration.md)。
 
 ## 所有者与边界
 
@@ -76,7 +76,7 @@ flowchart LR
 
 - 离线结构测试先在旧工作流上失败，再在升级后通过；检查精确 Action 版本、固定工具链、安装顺序、缓存与 artifact 配置。
 - `CI` 新增独立的 `node --test tests/ci/*.test.mjs` 步骤，使结构测试在各平台持续执行。测试使用仓库已有的 YAML 解析器，不联网或下载 Action。
-- `actionlint .github/workflows/ci.yml .github/workflows/installers.yml` 校验工作流语法、表达式与 Action 输入。
+- `actionlint .github/workflows/*.yml` 校验工作流语法、表达式与 Action 输入。
 - 必须实际执行 `pnpm typecheck`、`pnpm lint`、`pnpm architecture:check --changed`；既有 lint warning 不纳入本次清理。
 - 真实 GitHub 运行需在提交并推送后验证：各平台 Action 初始化、pnpm 缓存、turbo/Electron 缓存和 artifact 上传成功，且不再出现本次涉及的 Node.js 20 Action 弃用提示。
 - 旧运行的 Annotations 是历史记录，不因修改 YAML 而被清除。真实 runner 的结果必须关联当前候选提交；本地验证不能代替该证据。

@@ -2,10 +2,9 @@ name: Release
 
 on:
   workflow_run:
-    workflows: ["CI", "Extended checks (non-blocking)", "Installers"]
+    # 只订阅 tag 入口，日常工作流完成时同名分支也不会触发 Release。
+    workflows: ["Tag / CI", "Tag / Extended checks (non-blocking)", "Tag / Installers"]
     types: [completed]
-    # 按上游运行的 head_branch 匹配发行标签名，在创建 Release 运行前过滤普通分支。
-    branches: ["v*-openzwork", "v*openzwork.*"]
   workflow_dispatch:
     inputs:
       release_tag:

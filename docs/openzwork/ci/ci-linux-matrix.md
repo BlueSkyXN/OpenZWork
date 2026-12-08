@@ -13,7 +13,7 @@
 - 检查矩阵新增 `ubuntu-latest`，执行与既有平台完全相同的步骤序列；不为 Linux 单独增删检查项。
 - 行为测试的平台跳过条件是测试文件自身的职责（当前 POSIX 用例 `skip: process.platform === "win32"`，Linux 上应全量运行）；workflow 不加平台特判。`ci.yml` 中"POSIX 用例仅在 macOS 执行"的旧注释描述的是矩阵现状而非技术限制，接线后同步修正。
 - 安装包矩阵新增 `ubuntu-latest`（linux/x64），产出 AppImage/deb/rpm/pkg.tar.zst 四类产物；产物后缀、体积审计、运行时依赖校验沿用 `bundle.mjs` 既有链路，不在 workflow 里重复实现。
-- Linux 打包系统工具链由 `installers.yml` 统一声明：`rpm` 提供 `rpmbuild`、`zstd` 提供同名压缩命令、`libarchive-tools` 提供 `bsdtar`。pacman 的 `.MTREE` 生成依赖 bsdtar，不能以 GNU tar 替代，不假设 runner 镜像自带。
+- Linux 打包系统工具链由日常构建与正式 tag 共用的 `release-installers.yml` 声明：`rpm` 提供 `rpmbuild`、`zstd` 提供同名压缩命令、`libarchive-tools` 提供 `bsdtar`。pacman 的 `.MTREE` 生成依赖 bsdtar，不能以 GNU tar 替代，不假设 runner 镜像自带。
 - 工具链安装之后立即执行 `rpmbuild --version`、`zstd --version`、`bsdtar --version`，在依赖安装与重型打包前完成预检。安装和预检仅 Linux job 执行，使用 Bash 严格失败传播；缺工具或命令非零退出即停止，不加 `continue-on-error`、`|| true` 或平台 skip，不改打包 target 与产物上传规则。
 - macOS 无签名分发定论不变；Linux 三类包格式均为无签名分发，不引入签名步骤。
 

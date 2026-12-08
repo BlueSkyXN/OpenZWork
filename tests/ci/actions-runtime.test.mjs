@@ -16,16 +16,18 @@ const actionVersions = {
   "actions/upload-artifact": "v7.0.1",
 };
 const workflows = await Promise.all(
-  ["ci.yml", "installers.yml", "extended-checks.yml"].map(async (name) => {
-    const source = await readFile(new URL(`.github/workflows/${name}`, root), "utf8");
-    const document = parseDocument(source);
-    assert.deepEqual(document.errors, [], `${name}: valid YAML`);
-    return document.toJS();
-  }),
+  ["ci.yml", "installers.yml", "extended-checks.yml", "release-installers.yml"].map(
+    async (name) => {
+      const source = await readFile(new URL(`.github/workflows/${name}`, root), "utf8");
+      const document = parseDocument(source);
+      assert.deepEqual(document.errors, [], `${name}: valid YAML`);
+      return document.toJS();
+    },
+  ),
 );
-const [ci, installers, extended] = workflows;
+const [ci, installers, extended, installerBuilds] = workflows;
 const ciSteps = ci.jobs.checks.steps;
-const installerSteps = installers.jobs.installer.steps;
+const installerSteps = installerBuilds.jobs.installer.steps;
 
 function actionStep(steps, action) {
   const matches = steps.filter((step) => step.uses?.startsWith(`${action}@`));
@@ -39,7 +41,7 @@ for (const [name, steps] of [
   ["Extended tests", extended.jobs["historical-tests"].steps],
   ["Main audit", extended.jobs["desktop-main-audit"].steps],
   ["Interactive E2E", ci.jobs["desktop-e2e"].steps],
-  ["Agent node dist", installers.jobs["agent-node-dist"].steps],
+  ["Agent node dist", installerBuilds.jobs["agent-node-dist"].steps],
 ]) {
   test(`${name} uses the reviewed Node.js 24 Action releases`, () => {
     const actions = steps.filter((step) => step.uses);
@@ -76,7 +78,7 @@ test("dependency installation keeps each workflow's lifecycle-script policy", ()
     [extended.jobs["historical-tests"].steps, "pnpm install --frozen-lockfile"],
     [extended.jobs["desktop-main-audit"].steps, "pnpm install --frozen-lockfile --ignore-scripts"],
     [ci.jobs["desktop-e2e"].steps, "pnpm install --frozen-lockfile"],
-    [installers.jobs["agent-node-dist"].steps, "pnpm install --frozen-lockfile"],
+    [installerBuilds.jobs["agent-node-dist"].steps, "pnpm install --frozen-lockfile"],
   ]) {
     const installs = steps.filter((step) => step.run?.startsWith("pnpm install"));
     assert.equal(installs.length, 1);
@@ -121,8 +123,9 @@ test("workflow triggers preserve build matrices and expose explicit cloud publis
   // 2026-10-20：核心工作流补 workflow_dispatch——stack 上层分支 push 不产生
   // pull_request 事件时可手动派发验证（与 Extended checks 对齐）；矩阵与 push 范围不变。
   assert.deepEqual(ci.on, {
+    workflow_call: null,
     pull_request: null,
-    push: { branches: ["main"], tags: ["v*-openzwork", "v*openzwork.*"] },
+    push: { branches: ["main"] },
     // 2026-11-15：交互 E2E 云验收入口——仅显式 dispatch 触发，不进 PR 自动门禁。
     workflow_dispatch: {
       inputs: {
@@ -189,9 +192,9 @@ test("workflow triggers preserve build matrices and expose explicit cloud publis
         },
       },
     },
-    push: { branches: ["main", "wp**"], tags: ["v*-openzwork", "v*openzwork.*"] },
+    push: { branches: ["main", "wp**"] },
   });
-  for (const job of [ci.jobs.checks, installers.jobs.installer]) {
+  for (const job of [ci.jobs.checks, installerBuilds.jobs.installer]) {
     assert.equal(job["runs-on"], "${{ matrix.os }}");
     assert.equal(job.strategy["fail-fast"], false);
     assert.deepEqual(
