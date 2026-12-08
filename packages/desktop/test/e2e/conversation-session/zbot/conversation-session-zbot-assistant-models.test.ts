@@ -55,6 +55,17 @@ const FIRST_THOUGHT = "high";
 
 const css = (value: string) => `[data-testid="${value}"]`;
 
+/** 面板内容区可滚动；WebDriver 的 scrollIntoView 在 Electron 里不可用，先用页面脚本滚到可视区再点。 */
+async function clickInPanel(testId: string): Promise<void> {
+  const element = $(css(testId));
+  await element.waitForDisplayed({ timeout: 30_000 });
+  await browser.execute(
+    (target) => (target as unknown as HTMLElement).scrollIntoView({ block: "center" }),
+    await element,
+  );
+  await element.click();
+}
+
 async function zbotPluginEnabled(): Promise<boolean> {
   return (await getPluginList()).plugins.some(
     (plugin) => plugin.id === ZBOT_PLUGIN_ID && plugin.enabled,
@@ -333,8 +344,7 @@ describe("Zbot 助理模型 E2E", () => {
     const selectedDirectory = await directory.getValue();
     await directory.click();
     await $(css("zbot-companion-create")).click();
-    await $(css("zbot-companion-open")).waitForDisplayed({ timeout: 30_000 });
-    await $(css("zbot-companion-open")).click();
+    await clickInPanel("zbot-companion-open");
     const workerMarker = `E2E_ZBOT_COMPANION_${Date.now()}`;
     const workerPrompt = `${workerMarker}: Reply with exactly "${E2E_REPLY_TOKEN}" and no other text.`;
     await sendV4Prompt(workerPrompt);

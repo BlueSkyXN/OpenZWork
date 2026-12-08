@@ -8363,7 +8363,7 @@ const koKR: Record<string, string> = {
   "zbot.profile.conflict": "프로필이 다른 곳에서 변경되었습니다. 최신 내용을 불러왔으니 확인 후 저장하세요.",
   "zbot.error.unavailable": "지금은 Zbot을 사용할 수 없습니다. 잠시 후 다시 시도하세요.",
   "zbot.tabs.models": "모델",
-  "zbot.tabs.automatic": "자동 실행",
+  "zbot.tabs.automatic": "한도",
   "zbot.auto.limit": "일일 자동 실행 한도",
   "zbot.auto.used": "오늘 사용한 횟수: {used} / {limit}",
   "zbot.auto.skipped": "오늘 건너뛴 항목",

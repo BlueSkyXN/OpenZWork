@@ -8401,7 +8401,7 @@ const enUS: Record<string, string> = {
   "zbot.profile.conflict": "The profile was updated elsewhere. The latest version is loaded; review it before saving.",
   "zbot.error.unavailable": "Zbot is unavailable. Try again later.",
   "zbot.tabs.models": "Models",
-  "zbot.tabs.automatic": "Automatic runs",
+  "zbot.tabs.automatic": "Limits",
   "zbot.auto.limit": "Daily automatic turn limit",
   "zbot.auto.used": "Used today: {used} of {limit}",
   "zbot.auto.skipped": "Skipped today",
