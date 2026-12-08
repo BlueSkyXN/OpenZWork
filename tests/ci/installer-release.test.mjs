@@ -13,7 +13,13 @@ const exec = promisify(execFile);
 const workflow = parse(
   await readFile(new URL("../../.github/workflows/installers.yml", import.meta.url), "utf8"),
 );
-const steps = workflow.jobs.installer.steps;
+const builds = parse(
+  await readFile(
+    new URL("../../.github/workflows/release-installers.yml", import.meta.url),
+    "utf8",
+  ),
+);
+const steps = builds.jobs.installer.steps;
 const extended = parse(
   await readFile(new URL("../../.github/workflows/extended-checks.yml", import.meta.url), "utf8"),
 );
@@ -217,7 +223,7 @@ test("frozen-source validation records the checked commit and rejects a mismatch
 });
 
 test("production installers use verified tag sources before installing dependencies", () => {
-  const job = workflow.jobs.installer;
+  const job = builds.jobs.installer;
   // production 身份：正式 tag，或 dispatch 的 production 仅构建路由。
   assert.equal(
     job.env.ZCODE_ENV,
@@ -291,7 +297,7 @@ test("Linux manifest accepts format-specific x64 aliases and rejects ambiguous i
 });
 
 test("dispatch builds pin immutable sources and verify packaged contents in-runner", () => {
-  const job = workflow.jobs.installer;
+  const job = builds.jobs.installer;
   const stepIndex = (name) => job.steps.findIndex((step) => step.name === name);
   // 来源钉定：dispatch 输入与事件提交都不可变；校验先于安装执行。
   const dispatchVerify = stepIndex("Verify dispatch source");
@@ -329,7 +335,7 @@ test("dispatch builds pin immutable sources and verify packaged contents in-runn
 });
 
 test("production build-only entry requires an immutable source and never publishes", () => {
-  const job = workflow.jobs.installer;
+  const job = builds.jobs.installer;
   const stepIndex = (name) => job.steps.findIndex((step) => step.name === name);
   // 新输入：production 未签名、仅构建、不发布。
   assert.equal(workflow.on.workflow_dispatch.inputs.build_production.type, "boolean");
@@ -527,8 +533,18 @@ test("installer-provenance covers build-only and release routes with source bind
 });
 
 test("独立 CLI 构建与桌面包同时调度，发布入口只读取已有产物", () => {
-  assert.equal(workflow.jobs.installer.if, "${{ !inputs.publish_installer_run }}");
-  assert.equal(workflow.jobs["agent-node-dist"].if, "${{ !inputs.publish_installer_run }}");
+  assert.equal(workflow.jobs.build.if, "${{ !inputs.publish_installer_run }}");
+  assert.equal(workflow.jobs.build.uses, "./.github/workflows/release-installers.yml");
+  assert.deepEqual(
+    Object.keys(workflow.jobs.build.with).sort(),
+    Object.keys(builds.on.workflow_call.inputs).sort(),
+  );
+  for (const [name, input] of Object.entries(builds.on.workflow_call.inputs)) {
+    const fallback = input.type === "boolean" ? "== true" : "|| ''";
+    assert.equal(workflow.jobs.build.with[name], `\u0024{{ inputs.${name} ${fallback} }}`);
+  }
+  assert.equal(builds.jobs.installer.needs, undefined);
+  assert.equal(builds.jobs["agent-node-dist"].needs, undefined);
 });
 
 test("正式 tag 未配置下载根时构建独立 CLI，历史 tag 仍可仅重建桌面包", async (t) => {
@@ -537,7 +553,7 @@ test("正式 tag 未配置下载根时构建独立 CLI，历史 tag 仍可仅重
   const packagePath = join(cwd, "package.json");
   const resolver = script(
     "Select independent Node distribution mode",
-    workflow.jobs["agent-node-dist"].steps,
+    builds.jobs["agent-node-dist"].steps,
   );
   const resolveMode = async ({ cliArchives, event, tag, input = "", variable = "" }) => {
     await writeFile(packagePath, JSON.stringify({ openzworkRelease: { cliArchives } }));
@@ -579,7 +595,7 @@ test("正式 tag 未配置下载根时构建独立 CLI，历史 tag 仍可仅重
 });
 
 test("agent node dist job builds and verifies the independent distribution", async () => {
-  const job = workflow.jobs["agent-node-dist"];
+  const job = builds.jobs["agent-node-dist"];
   assert.ok(job, "agent-node-dist job exists");
   const pkg = JSON.parse(await readFile(new URL("../../package.json", import.meta.url), "utf8"));
   const { cliReleaseAssets } = await import("../../scripts/release-workflows.mjs");
@@ -595,7 +611,7 @@ test("agent node dist job builds and verifies the independent distribution", asy
     cliReleaseAssets(pkg).map(({ platform }) => platform),
   );
   assert.equal(job.steps[0].with.ref, steps[0].with.ref);
-  assert.equal(job.env.RELEASE_COMMIT, workflow.jobs.installer.env.RELEASE_COMMIT);
+  assert.equal(job.env.RELEASE_COMMIT, builds.jobs.installer.env.RELEASE_COMMIT);
   assert.equal(script("Verify release source", job.steps), script("Verify release source"));
   const runs = job.steps.map((step) => step.run ?? "").join("\n");
   assert.match(runs, /pnpm build:sea:prepare/);

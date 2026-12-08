@@ -16,7 +16,7 @@ import {
 
 const definitions = RELEASE_WORKFLOWS;
 
-export function selectReleaseRuns(runs, { repo, tag, commit }) {
+export function selectReleaseRuns(runs, { repo, tag, commit, tagOnly = false }) {
   const selected = {};
   let waiting = false;
   for (const [key, name] of definitions) {
@@ -24,7 +24,7 @@ export function selectReleaseRuns(runs, { repo, tag, commit }) {
     const [run] = runs
       .filter(
         (entry) =>
-          matchesReleaseWorkflow(entry, name, tag) &&
+          matchesReleaseWorkflow(entry, name, tag, { tagOnly }) &&
           entry.event === "push" &&
           entry.head_branch === tag &&
           entry.head_sha === commit &&
@@ -59,7 +59,8 @@ export async function planAutomaticRelease({ repo, eventName, event, tag, api, l
       run.head_branch !== match[1] ||
       !OPENZWORK_TAG_PATTERN.test(match[1]) ||
       !definitions.some(
-        ([, name]) => name === match[2] && matchesReleaseWorkflow(run, name, match[1]),
+        ([, name]) =>
+          name === match[2] && matchesReleaseWorkflow(run, name, match[1], { tagOnly: true }),
       )
     )
       return { status: "ignored" };
@@ -95,7 +96,13 @@ export async function planAutomaticRelease({ repo, eventName, event, tag, api, l
     assert.ok(release.assets.every((asset) => asset.state === "uploaded"));
     return { status: "published", tag, commit };
   }
-  return { tag, commit, ...selectReleaseRuns(await listRuns(commit), { repo, tag, commit }) };
+  const selected = selectReleaseRuns(await listRuns(commit), {
+    repo,
+    tag,
+    commit,
+    tagOnly: eventName === "workflow_run",
+  });
+  return { tag, commit, ...selected };
 }
 
 async function main(env = process.env) {
@@ -112,22 +119,17 @@ async function main(env = process.env) {
       throw error;
     }
   };
-  const listRuns = async (commit) =>
-    (
-      await Promise.all(
-        definitions.map(async ([, , file]) => {
-          const pages = JSON.parse(
-            await gh(
-              "api",
-              "--paginate",
-              "--slurp",
-              `repos/${repo}/actions/workflows/${file}/runs?event=push&head_sha=${commit}&per_page=100`,
-            ),
-          );
-          return pages.flatMap((page) => page.workflow_runs);
-        }),
-      )
-    ).flat();
+  const listRuns = async (commit) => {
+    const pages = JSON.parse(
+      await gh(
+        "api",
+        "--paginate",
+        "--slurp",
+        `repos/${repo}/actions/runs?event=push&head_sha=${commit}&per_page=100`,
+      ),
+    );
+    return pages.flatMap((page) => page.workflow_runs);
+  };
   const result = await planAutomaticRelease({
     repo,
     eventName: env.GITHUB_EVENT_NAME,

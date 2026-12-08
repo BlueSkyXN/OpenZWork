@@ -11,16 +11,16 @@ const repo = "example/project";
 const tag = "v3.16.3-openzwork";
 const commit = "a".repeat(40);
 const definitions = [
-  ["core", "CI", "ci.yml"],
-  ["extended", "Extended checks (non-blocking)", "extended-checks.yml"],
-  ["installers", "Installers", "installers.yml"],
+  ["core", "CI", "ci.yml", "release-ci.yml"],
+  ["extended", "Extended checks (non-blocking)", "extended-checks.yml", "release-extended.yml"],
+  ["installers", "Installers", "installers.yml", "release-installers.yml"],
 ];
-const runs = () =>
-  definitions.map(([key, name, file], i) => ({
+const runs = ({ legacy = false } = {}) =>
+  definitions.map(([key, name, file, tagFile], i) => ({
     id: 100 + i,
     key,
-    name,
-    path: `.github/workflows/${file}`,
+    name: legacy ? name : `Tag / ${name}`,
+    path: `.github/workflows/${legacy ? file : tagFile}`,
     event: "push",
     head_branch: tag,
     display_title: `Release ${tag} / ${name}`,
@@ -125,6 +125,7 @@ function planner(overrides = {}) {
 
 test("automatic coordinator ignores ordinary events before reading release state", async () => {
   for (const event of [
+    { workflow_run: runs({ legacy: true })[2] },
     { workflow_run: { ...runs()[2], event: "pull_request" } },
     { workflow_run: { ...runs()[2], display_title: "main" } },
     { workflow_run: { ...runs()[2], head_repository: { full_name: "external/fork" } } },
@@ -136,6 +137,16 @@ test("automatic coordinator ignores ordinary events before reading release state
     assert.equal((await planAutomaticRelease(input)).status, "ignored");
     assert.deepEqual(calls, []);
   }
+});
+
+test("手动恢复沿用旧版三次 tag 运行，自动事件只接收 tag 专用入口", async () => {
+  const oldRuns = runs({ legacy: true });
+  const { input } = planner({ listRuns: async () => oldRuns });
+  assert.equal(
+    (await planAutomaticRelease({ ...input, eventName: "workflow_dispatch", tag })).status,
+    "ready",
+  );
+  assert.equal((await planAutomaticRelease(input)).status, "waiting");
 });
 
 test("coordinator verifies the current tag and package version; manual recovery uses the same gate", async () => {
@@ -252,7 +263,7 @@ test("修订版协调器接受同源正式事件，版本后缀不一致时拒�
   const revisionRuns = runs().map((run) => ({
     ...run,
     head_branch: revisionTag,
-    display_title: `Release ${revisionTag} / ${run.name}`,
+    display_title: run.display_title.replace(tag, revisionTag),
   }));
   for (const sourceVersion of ["3.16.2+openzwork.1", "3.16.2", "3.16.2+openzwork.2"]) {
     const { input } = planner({

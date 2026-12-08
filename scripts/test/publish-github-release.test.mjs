@@ -79,8 +79,13 @@ test("发布器接受同一正式标签的动态运行名，并拒绝其它标�
     ["CI", "ci.yml"],
     ["Extended checks (non-blocking)", "extended-checks.yml"],
     ["Installers", "installers.yml"],
+    ["CI", "release-ci.yml"],
+    ["Extended checks (non-blocking)", "release-extended.yml"],
+    ["Installers", "release-installers.yml"],
   ]) {
     const run = {
+      event: "push",
+      head_branch: tag,
       name: `Release ${tag} / ${name}`,
       display_title: `Release ${tag} / ${name}`,
       path: `.github/workflows/${file}`,
@@ -89,6 +94,12 @@ test("发布器接受同一正式标签的动态运行名，并拒绝其它标�
       head_sha: expected.sourceCommit,
     };
     validateRun(run, name, expected.sourceCommit, tag);
+    if (file.startsWith("release-")) {
+      validateRun({ ...run, name: `Tag / ${name}` }, name, expected.sourceCommit, tag);
+      assert.throws(() =>
+        validateRun({ ...run, head_branch: "main" }, name, expected.sourceCommit, tag),
+      );
+    }
     assert.throws(() => validateRun(run, name, expected.sourceCommit, "v3.16.2-openzwork"));
     assert.throws(() =>
       validateRun(
@@ -291,7 +302,7 @@ test("cloud publishing is manual, isolated from builds and uses least job permis
     await readFile(new URL("../../.github/workflows/installers.yml", import.meta.url), "utf8"),
   );
   assert.equal(workflow.permissions.contents, "read");
-  assert.match(workflow.jobs.installer.if, /!inputs.publish_installer_run/);
+  assert.match(workflow.jobs.build.if, /!inputs.publish_installer_run/);
   assert.match(workflow.jobs.publish.if, /workflow_dispatch/);
   assert.match(workflow.jobs.publish.if, /inputs.publish_installer_run/);
   assert.deepEqual(workflow.jobs.publish.permissions, { actions: "read", contents: "write" });

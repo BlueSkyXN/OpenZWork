@@ -1,7 +1,7 @@
 export const RELEASE_WORKFLOWS = [
-  ["core", "CI", "ci.yml"],
-  ["extended", "Extended checks (non-blocking)", "extended-checks.yml"],
-  ["installers", "Installers", "installers.yml"],
+  ["core", "CI", "ci.yml", "release-ci.yml"],
+  ["extended", "Extended checks (non-blocking)", "extended-checks.yml", "release-extended.yml"],
+  ["installers", "Installers", "installers.yml", "release-installers.yml"],
 ];
 
 export const cliRuntimeTargets = {
@@ -18,11 +18,23 @@ export function cliReleaseAssets({ version, openzworkRelease }) {
   }));
 }
 
-export function matchesReleaseWorkflow(run, name, tag) {
+export function matchesReleaseWorkflow(run, name, tag, { tagOnly = false } = {}) {
   const definition = RELEASE_WORKFLOWS.find(([, expected]) => expected === name);
-  if (!definition || run.path !== `.github/workflows/${definition[2]}`) return false;
+  if (!definition) return false;
+  const [, , originalFile, tagFile] = definition;
+  const tagEntry = run.path === `.github/workflows/${tagFile}`;
+  if (tagEntry) {
+    if (run.event !== "push" || run.head_branch !== tag) return false;
+  } else {
+    // 原入口仍用于已推送的历史 tag 和按运行 ID 手动恢复。
+    if (tagOnly || run.path !== `.github/workflows/${originalFile}`) return false;
+    if (run.name === name) return true;
+  }
   // tag 的 run-name 会进入 GitHub API 的 name 字段；固定路径才是工作流身份。
-  if (run.name === name) return true;
   const title = `Release ${tag} / ${name}`;
-  return Boolean(tag) && run.name === title && run.display_title === title;
+  return (
+    Boolean(tag) &&
+    run.display_title === title &&
+    (run.name === title || (tagEntry && run.name === `Tag / ${name}`))
+  );
 }

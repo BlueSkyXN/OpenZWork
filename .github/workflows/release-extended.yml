@@ -1,0 +1,18 @@
+name: Tag / Extended checks (non-blocking)
+run-name: Release ${{ github.ref_name }} / Extended checks (non-blocking)
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+-openzwork"
+      - 'v[0-9]+.[0-9]+.[0-9]+\+openzwork.[0-9]+'
+      - "!v0[0-9]*"
+      - "!v*.0[0-9]*"
+      - "!v*openzwork.0"
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    uses: ./.github/workflows/extended-checks.yml

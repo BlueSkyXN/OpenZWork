@@ -308,6 +308,9 @@ entries:
     paths:
       - .github/workflows/installers.yml
       - .github/workflows/release.yml
+      - .github/workflows/release-ci.yml
+      - .github/workflows/release-extended.yml
+      - .github/workflows/release-installers.yml
       - scripts/automatic-release.mjs
       - scripts/openzwork-version.mjs
       - scripts/publish-github-release.mjs

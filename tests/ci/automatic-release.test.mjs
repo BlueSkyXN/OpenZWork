@@ -2,23 +2,19 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { parse } from "yaml";
+import { OPENZWORK_TAG_PATTERN } from "../../scripts/openzwork-version.mjs";
 import releaseConfig from "../../.release-it.mjs";
 import { Eta } from "eta";
 
 const load = async (file) =>
   parse(await readFile(new URL(`../../.github/workflows/${file}`, import.meta.url), "utf8"));
-const [ci, extended, installers, release] = await Promise.all(
-  ["ci.yml", "extended-checks.yml", "installers.yml", "release.yml"].map(load),
+const [ci, extended, installers, release, installerBuilds] = await Promise.all(
+  ["ci.yml", "extended-checks.yml", "installers.yml", "release.yml", "release-installers.yml"].map(
+    load,
+  ),
 );
 
 test("formal tags run all three existing gates and carry a common release identity", () => {
-  for (const workflow of [ci, extended, installers]) {
-    assert.deepEqual(workflow.on.push.tags, ["v*-openzwork", "v*openzwork.*"]);
-    assert.equal(
-      workflow["run-name"],
-      "${{ github.ref_type == 'tag' && format('Release {0} / {1}', github.ref_name, github.workflow) || '' }}",
-    );
-  }
   const template = new Eta({
     autoEscape: false,
     useWith: true,
@@ -33,7 +29,7 @@ test("formal tags run all three existing gates and carry a common release identi
     assert.equal(template.renderString(releaseConfig.git.tagName, { version }), expected);
   assert.equal(releaseConfig.github.release, false);
   assert.equal(releaseConfig.npm.publish, false);
-  const env = installers.jobs.installer.env;
+  const env = installerBuilds.jobs.installer.env;
   assert.equal(
     env.RELEASE_TAG,
     "${{ inputs.release_tag || (github.ref_type == 'tag' && github.ref_name) || '' }}",
@@ -45,19 +41,77 @@ test("formal tags run all three existing gates and carry a common release identi
   // 三条路由共用一个清单步骤；路由由 IS_RELEASE / IS_BUILD_PRODUCTION 决定，
   // 正式 tag 对应 IS_RELEASE=1（Preview 与 production 仅构建都不写 RELEASE-MANIFEST）。
   assert.equal(
-    installers.jobs.installer.steps.find((step) => step.name === "Record build provenance").env
+    installerBuilds.jobs.installer.steps.find((step) => step.name === "Record build provenance").env
       .IS_RELEASE,
     "${{ (inputs.release_tag || github.ref_type == 'tag') && '1' || '0' }}",
   );
 });
 
-test("release listens for formal tag completions and supports manual recovery", () => {
+test("只有正式 tag 的 push 能经三个独立工作流创建自动 Release", async () => {
   assert.deepEqual(Object.keys(release.on).sort(), ["workflow_dispatch", "workflow_run"]);
+  const sources = [
+    await load("release-ci.yml"),
+    await load("release-extended.yml"),
+    installerBuilds,
+  ];
   assert.deepEqual(release.on.workflow_run, {
-    workflows: ["CI", "Extended checks (non-blocking)", "Installers"],
+    workflows: sources.map((source) => source.name),
     types: ["completed"],
-    branches: ci.on.push.tags,
   });
+  for (const ordinary of [ci, extended, installers]) {
+    assert.ok(!release.on.workflow_run.workflows.includes(ordinary.name));
+    assert.ok(ordinary.on.push.branches.length);
+    assert.equal(ordinary.on.push.tags, undefined);
+  }
+  for (const [index, source] of sources.entries()) {
+    // workflow_call 的完成事件归调用者。只有 push.tags 能独立创建这些运行。
+    assert.deepEqual(
+      Object.keys(source.on).filter((key) => key !== "workflow_call"),
+      ["push"],
+    );
+    assert.deepEqual(Object.keys(source.on.push), ["tags"]);
+    assert.deepEqual(source.on.push.tags, sources[0].on.push.tags);
+    const gateName = [ci, extended, installers][index].name;
+    assert.equal(source.name, "Tag / " + gateName);
+    assert.equal(source["run-name"], "Release ${{ github.ref_name }} / " + gateName);
+    assert.deepEqual(source.permissions, { contents: "read" });
+  }
+  assert.equal(sources[0].jobs.checks.uses, "./.github/workflows/ci.yml");
+  assert.equal(sources[1].jobs.checks.uses, "./.github/workflows/extended-checks.yml");
+  assert.equal(installers.jobs.build.uses, "./.github/workflows/release-installers.yml");
+  assert.deepEqual(Object.keys(sources[2].jobs).sort(), ["agent-node-dist", "installer"]);
+  // 本组 Actions 模式使用字符组、重复 +、转义的加号及不跨目录的 *。负模式按声明顺序覆盖。
+  const filters = sources[0].on.push.tags.map((filter) => {
+    const pattern = filter.replace(/^!/, "").replaceAll(".", "\\.").replaceAll("*", "[^/]*");
+    return { include: !filter.startsWith("!"), regex: new RegExp("^" + pattern + "$") };
+  });
+  const tags = [
+    "main",
+    "codex/test",
+    "v4.2.0-rc1-openzwork",
+    "v4.2.0+openzwork.0",
+    "v4.2.0+openzwork.01",
+    "v4.2.0openzwork.1",
+    "v4.2.0-openzwork.1",
+    "v4.2.0+openzwork.1.0",
+    "v4.2.0+openzwork.a",
+    "v4.2.0+openzwork.1/extra",
+    "v4.2-openzwork",
+    "v4x2x0-openzwork",
+    "v4.2.0-OPENZWORK",
+  ];
+  for (const base of ["0.0.0", "4.2.0", "10.12.30", "01.2.3", "1.02.3", "1.2.03"]) {
+    for (const suffix of ["-openzwork", "+openzwork.1", "+openzwork.120", "+openzwork.00"]) {
+      tags.push("v" + base + suffix);
+    }
+  }
+  for (const tag of tags) {
+    const allowed = filters.reduce(
+      (current, filter) => (filter.regex.test(tag) ? filter.include : current),
+      false,
+    );
+    assert.equal(allowed, OPENZWORK_TAG_PATTERN.test(tag), tag);
+  }
 });
 
 test("automatic release prepares with read-only permissions", () => {
