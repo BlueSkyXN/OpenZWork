@@ -47,7 +47,7 @@ import { bindZbotReportSender, ZbotReportDelivery } from "#src/zbot-openzwork/re
 /** 面板一次展示的已结束委托条数；存储另有上限。 */
 const OVERVIEW_SETTLED = 50;
 const POLL_MS = 30_000;
-/** 每次读总览最多核对的运行中会话数。 */
+/** 每次读总览最多核对的最近会话数。 */
 const ATTENTION_PROBE_LIMIT = 20;
 const TITLE_LIMIT = 80;
 
@@ -413,11 +413,11 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
         archived: "exclude",
         limit: 200,
       });
-      // 修复原因：列表的状态只来自项目树（运行中、空闲、未知），等审批的会话也只是「运行中」，
-      // 所以这里原来一项都列不出来。运行中的本机会话再读一次实时摘要，确认在等你才列入。
+      // 修复原因：列表的状态只由项目树按上一轮结果推出（完成、出错或还没有结果），没有「运行中」
+      // 和「等你」；等审批的会话第一轮还没结束，状态是未知。所以不按列表状态筛选，最近更新的
+      // 本机会话（列表按更新时间倒序）逐条读实时摘要，确认在等你才列入。
       const candidates = page.sessions.filter(
         (entry) =>
-          (entry.status === "running" || entry.status === "needs_attention") &&
           (entry.session.sourceServerId ?? handle.sourceServerId) === handle.sourceServerId &&
           !items.some((item) => item.session.sessionId === entry.session.sessionId),
       );

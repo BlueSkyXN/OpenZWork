@@ -79,8 +79,8 @@ function harness(options: { enabled?: boolean; now?: () => number } = {}) {
         {
           session: ref("other"),
           title: "需要确认的任务",
-          // 真实的列表只给项目树状态；等审批的会话也是「运行中」，由实时摘要确认。
-          status: "running" as const,
+          // 真实列表的状态由项目树按上一轮结果推出：第一轮还没结束是 unknown，由实时摘要确认。
+          status: "unknown" as const,
           availableActions: [],
         },
       ],
@@ -405,20 +405,25 @@ it("跟进到完成时写入预览；待处理事项与其他需要处理的会�
   ]);
 });
 
-it("ZB-05 运行中的会话按实时摘要判断：在等你才列入待处理，空闲和读取失败的不列", async () => {
+it("ZB-05 不看列表状态，最近的会话按实时摘要判断：在等你才列入，读取失败的不列，最多核对 20 条", async () => {
   const { service, control } = harness();
   await service.openCore();
   await service.startCore({ prompt: "开始", requestId: "r1" });
-  control.listSessions.mockResolvedValueOnce({
-    sessions: ["waiting", "busy", "broken", "done"].map((id) => ({
+  // 项目树只按上一轮结果给状态：第一轮还没结束是 unknown，之前完成过的是 idle。
+  const listed = (ids: string[]) => ({
+    sessions: ids.map((id) => ({
       session: ref(id),
       title: id,
-      status: id === "done" ? ("idle" as const) : ("running" as const),
+      status: id.startsWith("first") ? ("unknown" as const) : ("idle" as const),
       availableActions: [],
     })),
     searchScope: { scopes: [], unavailableSources: [] },
   });
-  const live = { waiting: "needs_attention", busy: "running" } as Record<string, string>;
+  const live: Record<string, string> = {
+    "first-waiting": "needs_attention",
+    "again-waiting": "needs_attention",
+    "first-busy": "running",
+  };
   control.readSession.mockImplementation(
     async (_ctx: unknown, input: { session: AppSessionRef }) => {
       const status = live[input.session.sessionId];
@@ -426,13 +431,24 @@ it("ZB-05 运行中的会话按实时摘要判断：在等你才列入待处理�
       return { view: "summary" as const, summary: { status } } as never;
     },
   );
-  expect((await service.getOverview()).attention).toEqual([
-    { session: expect.objectContaining({ sessionId: "waiting" }), title: "waiting" },
-  ]);
-  const probed = control.readSession.mock.calls.map(
-    ([, input]) => (input as { session: AppSessionRef }).session.sessionId,
+  control.listSessions.mockResolvedValueOnce(
+    listed(["first-waiting", "first-busy", "again-waiting", "again-done", "broken"]),
   );
-  expect(probed).not.toContain("done");
+  expect((await service.getOverview()).attention.map((item) => item.session.sessionId)).toEqual([
+    "first-waiting",
+    "again-waiting",
+  ]);
+
+  control.readSession.mockClear();
+  control.listSessions.mockResolvedValueOnce(
+    listed(Array.from({ length: 25 }, (_, index) => `again-${index}`)),
+  );
+  await service.getOverview();
+  // 另有一次是确认核心会话仍在；被核对的列表会话只有前 20 条。
+  const probed = control.readSession.mock.calls
+    .map(([, input]) => (input as { session: AppSessionRef }).session.sessionId)
+    .filter((id) => id.startsWith("again-"));
+  expect(probed).toEqual(Array.from({ length: 20 }, (_, index) => `again-${index}`));
 });
 
 it("ZB-05 Zbot 自己的会话等你审批时也列入待处理", async () => {
@@ -444,7 +460,7 @@ it("ZB-05 Zbot 自己的会话等你审批时也列入待处理", async () => {
       {
         session: ref("core-r1", core.workspacePath),
         title: "Zbot",
-        status: "running" as const,
+        status: "idle" as const,
         availableActions: [],
       },
     ],
