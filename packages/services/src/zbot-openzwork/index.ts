@@ -1,8 +1,8 @@
 export * from "#src/zbot-openzwork/contract.js";
 export { ZbotStore, SETTLED_DELEGATION_LIMIT, PREVIEW_LIMIT } from "#src/zbot-openzwork/store.js";
+export { delegationStatusOf } from "#src/zbot-openzwork/session-refs.js";
 export {
   createZbotService,
-  delegationStatusOf,
   type ZbotCommandEvent,
   type ZbotGlobalAuxiliaryModels,
   type ZbotRuntimePreferences,

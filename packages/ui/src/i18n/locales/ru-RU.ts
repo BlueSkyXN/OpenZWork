@@ -8543,6 +8543,11 @@ const ruRU: Record<string, string> = {
     "Синхронизацию не удалось выполнить на этом устройстве",
   "remoteSync.providers.error.unknown": "Неизвестная ошибка",
   // OpenZWork(OZ-F015)：原生 Zbot 面板
+  "zbot.settings.title": "Zbot",
+  "zbot.settings.enabled": "Включить Zbot",
+  "zbot.settings.enabledDescription":
+    "Ваш личный агент: сам ищет информацию, упорядочивает и пишет документы, а также создаёт, продолжает и ведёт другие разговоры. При выключении пункт в боковой панели скрывается, разговоры и записи сохраняются.",
+  "zbot.settings.saveError": "Не удалось сохранить настройку Zbot. Повторите попытку.",
   "zbot.nav.label": "Zbot",
   "zbot.nav.attention": "Требуют внимания: {count}",
   "zbot.dialog.title": "Zbot",

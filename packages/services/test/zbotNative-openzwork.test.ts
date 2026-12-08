@@ -150,9 +150,13 @@ function harness(options: { enabled?: boolean; now?: () => number } = {}) {
   const applySessionModel = vi.fn(async () => {
     if (models.applyFails) throw new Error("session is not resident");
   });
+  const setPluginEnabled = vi.fn(async (enabled: boolean) => {
+    state.enabled = enabled;
+  });
   service = createZbotService({
     store: async () => store,
     plugin: async () => ({ ...state, rootPath: plugin }),
+    setPluginEnabled,
     appControl: () => handle,
     workspace: createZbotWorkspace(),
     projects,
@@ -169,6 +173,7 @@ function harness(options: { enabled?: boolean; now?: () => number } = {}) {
     control,
     projects,
     state,
+    setPluginEnabled,
     bindings,
     waitResults,
     plugin,
@@ -187,6 +192,26 @@ it("未启用时总览为空，委托不记录", async () => {
   });
   state.enabled = false;
   await expect(service.openCore()).rejects.toThrow(SessionControlError);
+});
+
+it("ZB-01 设置开关：关闭后总览为空、事件通知界面，再开启沿用原核心会话", async () => {
+  const { service, setPluginEnabled } = harness();
+  await service.startCore({ prompt: "开始", requestId: "first" });
+  const before = (await service.openCore()).session?.sessionId;
+  const changes = vi.fn();
+  const subscription = service.onDidChange(changes);
+
+  const off = await service.setEnabled(false);
+  expect(setPluginEnabled).toHaveBeenLastCalledWith(false);
+  expect(off).toEqual({ enabled: false, core: null, delegations: [], attention: [] });
+  await expect(service.openCore()).rejects.toThrow(SessionControlError);
+
+  const on = await service.setEnabled(true);
+  expect(setPluginEnabled).toHaveBeenLastCalledWith(true);
+  expect(on.enabled).toBe(true);
+  expect(on.core?.session?.sessionId).toBe(before);
+  expect(changes).toHaveBeenCalledTimes(2);
+  subscription.dispose();
 });
 
 it("重启恢复仅生成文本的汇报；排队回执不结案，CLI 明确丢弃后换请求并按同一批次送达", async () => {

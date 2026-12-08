@@ -8517,6 +8517,11 @@ const jaJP: Record<string, string> = {
   "remoteSync.providers.error.hostExecutionFailed": "このデバイスで同期を実行できませんでした",
   "remoteSync.providers.error.unknown": "不明なエラー",
   // OpenZWork(OZ-F015)：原生 Zbot 面板
+  "zbot.settings.title": "Zbot",
+  "zbot.settings.enabled": "Zbot を有効にする",
+  "zbot.settings.enabledDescription":
+    "あなた専用のエージェントです。調べもの、整理、文書作成を自分で行い、ほかの会話の作成・継続・管理もできます。オフにするとサイドバーの入口が非表示になり、会話と記録は残ります。",
+  "zbot.settings.saveError": "Zbot の設定を保存できませんでした。もう一度お試しください。",
   "zbot.nav.label": "Zbot",
   "zbot.nav.attention": "対応が必要な項目 {count} 件",
   "zbot.dialog.title": "Zbot",

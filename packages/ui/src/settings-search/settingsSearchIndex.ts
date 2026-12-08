@@ -271,6 +271,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     description: "settings.pluginAutoRecommendationDescription",
     visibility: "all",
   },
+  // OpenZWork(OZ-F015)：Zbot 启用开关。
+  {
+    id: "zbot.settings.enabled",
+    section: "zbot",
+    description: "zbot.settings.enabledDescription",
+    visibility: "all",
+  },
   {
     id: "settings.dynamicWorkflow",
     section: "agentBehavior",

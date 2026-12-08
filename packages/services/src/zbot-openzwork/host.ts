@@ -34,6 +34,7 @@ export interface HostZbotDeps {
   agent: Pick<
     IZCodeAgentService,
     | "listPlugins"
+    | "setPluginEnabled"
     | "readSessionMessages"
     | "sendConversationCommandV4"
     | "listAutomations"
@@ -108,6 +109,17 @@ export function createHostZbot(deps: HostZbotDeps): HostZbot {
       if (options?.fresh || !cached || at - cached.at > PLUGIN_STATE_TTL_MS)
         cached = { at, value: readPlugin() };
       return cached.value;
+    },
+    // 设置 → Zbot 的开关只改用户级启用状态；写完清掉缓存，下一次读取拿到新状态。
+    setPluginEnabled: async (enabled) => {
+      await mkdir(dataRoot, { recursive: true });
+      await deps.agent.setPluginEnabled({
+        workspacePath: dataRoot,
+        pluginId: ZBOT_PLUGIN_ID,
+        enabled,
+        scope: "user",
+      });
+      cached = undefined;
     },
     appControl: () => handle,
     workspace,

@@ -8321,6 +8321,11 @@ const koKR: Record<string, string> = {
   "remoteSync.providers.error.hostExecutionFailed": "이 기기에서 동기화를 실행할 수 없습니다",
   "remoteSync.providers.error.unknown": "알 수 없는 오류",
   // OpenZWork(OZ-F015)：原生 Zbot 面板
+  "zbot.settings.title": "Zbot",
+  "zbot.settings.enabled": "Zbot 사용",
+  "zbot.settings.enabledDescription":
+    "나만의 에이전트입니다. 자료 조사, 정리, 문서 작성을 직접 하고 다른 대화를 만들고 이어 가고 관리할 수 있습니다. 끄면 사이드바 입구가 숨겨지고 대화와 기록은 유지됩니다.",
+  "zbot.settings.saveError": "Zbot 설정을 저장하지 못했습니다. 다시 시도하세요.",
   "zbot.nav.label": "Zbot",
   "zbot.nav.attention": "처리할 항목 {count}개",
   "zbot.dialog.title": "Zbot",

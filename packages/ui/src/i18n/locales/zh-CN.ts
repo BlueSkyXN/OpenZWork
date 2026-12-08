@@ -7946,6 +7946,11 @@ const zhCN: Record<string, string> = {
   "voiceInput.error.proxy":
     "无法通过 HTTP 代理连接语音识别服务。请确认代理支持 WebSocket，或把服务地址加入「不使用代理的地址」后重启应用。",
   // OpenZWork(OZ-F015)：原生 Zbot 面板
+  "zbot.settings.title": "Zbot",
+  "zbot.settings.enabled": "启用 Zbot",
+  "zbot.settings.enabledDescription":
+    "你的个人 agent：自己查资料、整理和写文档，也能替你新建、续办和管理其他对话。关闭后侧栏入口隐藏，对话和记录保留。",
+  "zbot.settings.saveError": "Zbot 开关没有保存，请重试。",
   "zbot.nav.label": "Zbot",
   "zbot.nav.attention": "{count} 项待处理",
   "zbot.dialog.title": "Zbot",

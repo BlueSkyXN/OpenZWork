@@ -99,7 +99,7 @@ it("汇报设置从 Host 读取，用本次改动保存，额度必须是正整�
   await waitFor(() => expect(save).toHaveBeenCalledWith({ reportsEnabled: true, dailyLimit: 3 }));
 });
 
-it("在插件设置里启用后，侧栏入口随插件列表变化出现", async () => {
+it("插件启用状态变化后，侧栏入口随之出现", async () => {
   const service = zbotService({ enabled: false, core: null, delegations: [], attention: [] });
   render(createElement(ZbotNavEntry));
   await waitFor(() => expect(service?.getOverview).toHaveBeenCalled());

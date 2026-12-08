@@ -8359,6 +8359,11 @@ const enUS: Record<string, string> = {
   "voiceInput.error.audio_limit_exceeded":
     "The recording reached the maximum length. The recognized text was kept.",
   // OpenZWork(OZ-F015)：原生 Zbot 面板
+  "zbot.settings.title": "Zbot",
+  "zbot.settings.enabled": "Enable Zbot",
+  "zbot.settings.enabledDescription":
+    "Your personal agent: it researches, organizes, and writes on its own, and can start, continue, and manage your other conversations. Turning it off hides the sidebar entry and keeps its conversations and records.",
+  "zbot.settings.saveError": "Couldn't save the Zbot setting. Try again.",
   "zbot.nav.label": "Zbot",
   "zbot.nav.attention": "{count} items need you",
   "zbot.dialog.title": "Zbot",

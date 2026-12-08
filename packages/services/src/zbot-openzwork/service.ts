@@ -1,6 +1,7 @@
 import type { ModelSelectionView } from "@zcode/provider";
 import { dirname } from "node:path";
 import { lockCompanion } from "#src/zbot-openzwork/companion-workspace.js";
+import { delegationStatusOf, toAppRef, toRef } from "#src/zbot-openzwork/session-refs.js";
 import { Emitter, type Event } from "@zcode/rpc";
 import { resolveWorkspaceKey, type ModelSelection } from "@zcode/shared";
 import {
@@ -78,6 +79,8 @@ export interface ZbotServiceDeps {
   scheduleUsageChanged?: Event<void>;
   /** fresh 时跳过短期缓存，用于本人打开面板等需要当前启用状态的读取。 */
   plugin: (options?: { fresh?: boolean }) => Promise<ZbotPluginState>;
+  /** 写入随包插件的用户级启用状态；完成后 plugin() 读到新状态。 */
+  setPluginEnabled: (enabled: boolean) => Promise<void>;
   appControl: () => AppControlServiceHandle | undefined;
   workspace: ZbotWorkspacePort;
   projects: ZbotProjectPort;
@@ -129,48 +132,9 @@ export interface ZbotServiceInstance extends IZbotService {
   dispose(): void;
 }
 
-/** 引用缺来源时属于当前 Host（session-control 的引用里来源可省略）。 */
-const toRef = (session: AppSessionRef, hostId: string): ZbotSessionRef => ({
-  sourceServerId: session.sourceServerId ?? hostId,
-  workspacePath: session.workspacePath,
-  ...(session.workspaceIdentity ? { workspaceIdentity: session.workspaceIdentity } : {}),
-  sessionId: session.sessionId,
-});
-
-const toAppRef = (session: ZbotSessionRef): AppSessionRef => ({
-  kind: "app",
-  sourceServerId: session.sourceServerId,
-  workspacePath: session.workspacePath,
-  ...(session.workspaceIdentity ? { workspaceIdentity: session.workspaceIdentity } : {}),
-  sessionId: session.sessionId,
-});
-
 function titleOf(prompt: string): string {
   const line = prompt.trim().split(/\r?\n/, 1)[0] ?? "";
   return line.length > TITLE_LIMIT ? `${line.slice(0, TITLE_LIMIT - 1)}…` : line;
-}
-
-/** 操作快照映射为委托状态；unknown 与 idle 不改变已有状态（不能单独结案）。 */
-export function delegationStatusOf(
-  snapshot: OperationSnapshot<AppSessionRef>,
-): ZbotDelegationStatus | undefined {
-  switch (snapshot.status) {
-    case "accepted":
-    case "queued":
-      return "pending";
-    case "running":
-      return "running";
-    case "needs_attention":
-      return "needs_attention";
-    case "completed":
-      return "completed";
-    case "failed":
-      return "failed";
-    case "interrupted":
-      return "interrupted";
-    default:
-      return undefined;
-  }
 }
 
 const SETTLED: readonly ZbotDelegationStatus[] = ["completed", "failed", "interrupted"];
@@ -525,7 +489,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     );
   });
 
-  return {
+  const api: ZbotServiceInstance = {
     onDidChange: changed.event,
 
     async resume() {
@@ -551,8 +515,14 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       return usage;
     },
 
+    async setEnabled(value: boolean): Promise<ZbotOverview> {
+      await deps.setPluginEnabled(value);
+      changed.fire();
+      return api.getOverview();
+    },
+
     async getOverview(): Promise<ZbotOverview> {
-      // 刚在插件设置里启用时，短期缓存仍是旧状态；总览按当前状态读取。
+      // 刚在设置里开启时，短期缓存仍是旧状态；总览按当前状态读取。
       if (!(await enabled(true)))
         return { enabled: false, core: null, delegations: [], attention: [] };
       const store = await deps.store();
@@ -787,6 +757,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       changed.dispose();
     },
   };
+  return api;
 }
 
 export { ZBOT_OPEN_STATUSES };

@@ -1,27 +1,26 @@
-// OZ-F015：Zbot 助理的对话模型（docs/specs/zbot-openzwork.md「助理的模型」ZB-11、ZB-12、ZB-16），
-// 以及网页远控打开同一个 Zbot（ZB-08）、面板在不同宽度、主题与语言下的布局（ZB-09）。
+// OZ-F015：Zbot 默认开启与设置开关（ZB-01），助理的对话模型（docs/specs/zbot-openzwork.md
+// 「助理的模型」ZB-11、ZB-12、ZB-16），以及网页远控打开同一个 Zbot（ZB-08）、面板在不同宽度、
+// 主题与语言下的布局（ZB-09）。
 import { join } from "node:path";
 import { chromium, type Browser } from "playwright-core";
 import {
   TID_CHAT_MODEL_SELECT_GROUP,
   TID_CHAT_MODEL_SELECT_ITEM,
+  TID_SETTINGS_PAGE,
+  TID_SETTINGS_SECTION_NAV,
+  TID_TASK_SETTINGS_BUTTON,
   testId,
 } from "@zcode/shared/test-ids";
 import {
   DEFAULT_WORKSPACE,
   clearAppData,
+  clickTestIdByDom,
   pinE2ELocale,
+  waitForTestIdByDom,
   waitForWorkspaceApp,
 } from "#e2e/helpers/desktop-app";
 import { openMobilePairingPage, seedMobileFixtureLogin } from "#e2e/helpers/mobile-pairing";
-import {
-  clickPluginControl,
-  getPluginList,
-  openPluginSettings,
-  setPluginEnabledThroughUi,
-  setPluginPresentation,
-  waitForPluginCard,
-} from "#e2e/helpers/plugin-management-lifecycle";
+import { getPluginList, setPluginPresentation } from "#e2e/helpers/plugin-management-lifecycle";
 import { obtainUnreadPairingUrl, showMobileTaskHome } from "#e2e/helpers/web-remote-unread";
 import { startDraftFromProject } from "#e2e/helpers/project-sidebar";
 import {
@@ -55,15 +54,36 @@ const FIRST_THOUGHT = "high";
 
 const css = (value: string) => `[data-testid="${value}"]`;
 
-async function enableZbot(): Promise<void> {
-  if (
-    (await getPluginList()).plugins.some((plugin) => plugin.id === ZBOT_PLUGIN_ID && plugin.enabled)
-  )
-    return;
-  await openPluginSettings();
-  await waitForPluginCard(ZBOT_PLUGIN_ID, 60_000);
-  await clickPluginControl("plugin-store-card", { pluginId: ZBOT_PLUGIN_ID });
-  await setPluginEnabledThroughUi(ZBOT_PLUGIN_ID, true);
+async function zbotPluginEnabled(): Promise<boolean> {
+  return (await getPluginList()).plugins.some(
+    (plugin) => plugin.id === ZBOT_PLUGIN_ID && plugin.enabled,
+  );
+}
+
+/** ZB-01：Zbot 默认开启；在「设置 → Zbot」关闭再打开，状态写入插件的用户级启用状态。 */
+async function toggleZbotInSettings(): Promise<void> {
+  if (!(await zbotPluginEnabled())) throw new Error("Zbot 应当默认开启");
+  await clickTestIdByDom(TID_TASK_SETTINGS_BUTTON, {
+    timeout: 15_000,
+    timeoutMsg: "无法打开设置",
+  });
+  await waitForTestIdByDom(TID_SETTINGS_PAGE, { timeout: 15_000 });
+  await clickTestIdByDom(testId(TID_SETTINGS_SECTION_NAV, "zbot"), {
+    timeout: 15_000,
+    timeoutMsg: "设置里没有 Zbot 分区",
+  });
+  const toggle = $(css("zbot-settings-enabled"));
+  for (const enabled of [false, true]) {
+    await browser.waitUntil(
+      async () => (await toggle.getAttribute("aria-checked")) === String(!enabled),
+      { timeout: 15_000, timeoutMsg: "Zbot 开关没有显示当前状态" },
+    );
+    await toggle.click();
+    await browser.waitUntil(async () => (await zbotPluginEnabled()) === enabled, {
+      timeout: 30_000,
+      timeoutMsg: `Zbot 开关没有写入${enabled ? "开启" : "关闭"}`,
+    });
+  }
   await startDraftFromProject(DEFAULT_WORKSPACE);
   await prepareV4ConversationE2E({ skipProvider: true });
 }
@@ -221,7 +241,7 @@ describe("Zbot 助理模型 E2E", () => {
     await pinE2ELocale("en-US");
     await waitForWorkspaceApp(DEFAULT_WORKSPACE, 30_000);
     await ensureUpstreamModelForE2E(UPSTREAM_SECONDARY_MODEL);
-    await enableZbot();
+    await toggleZbotInSettings();
 
     // ZB-11：首次发送前设好自定义对话模型与档位。
     await openZbotModels();

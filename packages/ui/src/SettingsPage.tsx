@@ -73,6 +73,7 @@ import { PluginsSection } from "@/settings/PluginsSection.js";
 import { HooksSection } from "@/settings/HooksSection.js";
 import { WorkspaceFileSearchSection } from "@/settings/WorkspaceFileSearchSection.js";
 import { MemorySettingsPage } from "@/settings/MemorySettingsSection.js";
+import { ZbotSettingsSection } from "@/zbot-openzwork/index.js"; // OpenZWork(OZ-F015)
 import { PersonalizationSection } from "@/settings/PersonalizationSection.js";
 import { BrowserSettingsSection } from "@/settings/BrowserSettingsSection.js";
 import { ShortcutSettingsSection } from "@/settings/ShortcutSettingsSection.js";
@@ -1492,6 +1493,18 @@ export function SettingsPage({
                               workspacePath={activeWorkspacePath}
                               workspaceIdentity={activeWorkspaceIdentity}
                               {...(worktreesTarget ? { initialTarget: worktreesTarget } : {})}
+                            />
+                          ) : activeSection === "zbot" ? (
+                            // OpenZWork(OZ-F015)：与侧栏入口同一套服务解析，网页远控经当前工作区访问桌面。
+                            <ZbotSettingsSection
+                              {...(isWebRemoteControl ? { isWebRemoteControl: true } : {})}
+                              {...(activeWorkspacePath ? { workspacePath: activeWorkspacePath } : {})}
+                              {...(activeWorkspaceIdentity
+                                ? { workspaceIdentity: activeWorkspaceIdentity }
+                                : {})}
+                              {...(activeWorkspaceTab?.remoteSessionId
+                                ? { workspaceRemoteSessionId: activeWorkspaceTab.remoteSessionId }
+                                : {})}
                             />
                           ) : activeSection === "usage" ? (
                             <AppUsageSection />
