@@ -8,7 +8,7 @@ Zbot 是你在 OpenZWork 里的个人 agent，原生功能，默认开启，可�
 2. 点击 Zbot 打开面板。第一次使用时在面板里写下交给 Zbot 的第一件事并发送，Zbot 在自己的专属项目中建立助理会话并打开它。之后点「打开对话」回到这条会话，输入、查看回复、处理助理自己的审批与普通会话相同。
 3. 查资料、整理、写文档这类事 Zbot 自己做，文件写在它的专属项目里。要改项目代码时，它交给那个项目里的会话：先找已有的相关会话续办，没有合适的才新建。面板的「委托」列出每次交出去的工作的状态和交付预览；可以引用某次交付要求修改。
 4. 面板的「待处理」列出委托目标和其他本机会话中等待审批、回答或登录的事项，点「打开会话」到原会话处理。
-5. 面板的「资料」可以填写助理的称呼、岗位要求和补充记忆，保存后下一条消息开始使用。
+5. 面板的「Soul」编辑 Zbot 的 `SOUL.md`：它是谁、负责什么、怎么称呼你、说话风格，保存后下一条消息开始使用。也可以直接对 Zbot 说"以后叫我老板"，它改自己的 `SOUL.md` 不弹审批。Zbot 的记忆按它的专属项目单独保存，「查看记忆」打开记忆设置。
 6. 面板的「模型」可以为助理分别选择对话、后台记忆和上下文压缩总结的模型与思考强度，或继承桌面默认模型和全局设置，见[助理的模型](#助理的模型)。
 7. 交出去的工作做完、卡住或需要你时，Zbot 被唤醒，在自己的对话里告诉你结论，并按你之前的交代接着做。面板的「自动运行」可以调整结果唤醒和定时共用的每日上限、定时最短间隔，并查看今日用量和跳过记录。
 
@@ -20,16 +20,17 @@ Zbot 是你在 OpenZWork 里的个人 agent，原生功能，默认开启，可�
 
 ## 组成与状态所有者
 
-| 内容                                         | 所有者                                                        | 存放位置                                            |
-| -------------------------------------------- | ------------------------------------------------------------- | --------------------------------------------------- |
-| 助理名册、核心会话、委托、助理资料与模型设置 | Host 的 Zbot 服务                                             | `~/.openzwork/v2/zbot.sqlite`，使用 Zbot 自己的迁移 |
-| 会话、回合、审批、普通提问                   | 上游会话服务与 CLI                                            | 原位置                                              |
-| 助理专属工作区、岗位模板、资料文件           | Zbot 服务写入，插件 Hook 只读资料文件                         | `~/.openzwork/zbot/assistants/<助理>/`              |
-| 是否启用                                     | 随包插件的用户级启用状态，默认开启；只由 **设置 → Zbot** 写入 | 插件配置                                            |
-| 项目记忆                                     | CLI 设备记忆                                                  | 原位置                                              |
+| 内容                                                  | 所有者                                                        | 存放位置                                            |
+| ----------------------------------------------------- | ------------------------------------------------------------- | --------------------------------------------------- |
+| 助理名册（含小 bot 的名字）、核心会话、委托与模型设置 | Host 的 Zbot 服务                                             | `~/.openzwork/v2/zbot.sqlite`，使用 Zbot 自己的迁移 |
+| 会话、回合、审批、普通提问                            | 上游会话服务与 CLI                                            | 原位置                                              |
+| 助理专属工作区、岗位模板、`SOUL.md`                   | Zbot 服务准备，你和助理都可以改 `SOUL.md`，插件 Hook 只读     | `~/.openzwork/zbot/assistants/<助理>/`              |
+| 助理的记忆                                            | CLI 项目记忆，按助理的专属项目                                | 原位置                                              |
+| 是否启用                                              | 随包插件的用户级启用状态，默认开启；只由 **设置 → Zbot** 写入 | 插件配置                                            |
+| 项目记忆                                              | CLI 设备记忆                                                  | 原位置                                              |
 
 - Host 只依据 Zbot 服务自己的数据和插件启用状态判断，不读插件私有文件。
-- 随包插件不运行扩展进程，携带岗位模板（`templates/AGENTS.md`）和注入资料的 `UserPromptSubmit` Hook，它的启用状态就是 Zbot 的开关。插件市场和设置里的插件列表不显示 Zbot，开关只在 **设置 → Zbot**。
+- 随包插件不运行扩展进程，携带岗位模板（`templates/AGENTS.md`、`templates/COMPANION.md`）和助理 Hook（附加 `SOUL.md`、放行写入本助理的 `SOUL.md`），它的启用状态就是 Zbot 的开关。插件市场和设置里的插件列表不显示 Zbot，开关只在 **设置 → Zbot**。
 - 设置页的开关经 Zbot 服务写入插件的用户级启用状态，写入后服务重新读取状态并通知界面。
 - Zbot 服务只在桌面本机 Host 运行。网页远控经已配对桌面的 attachment 使用同一服务。
 
@@ -39,8 +40,8 @@ Zbot 是你在 OpenZWork 里的个人 agent，原生功能，默认开启，可�
 flowchart LR
     UI["原生 Zbot 面板（桌面、网页远控）"] --> Z["Host Zbot 服务"]
     Z --> DB[("zbot.sqlite")]
-    Z -- 写岗位模板与资料 --> W["助理专属工作区"]
-    W -. 插件 Hook 每轮附加资料 .-> B
+    Z -- 准备岗位模板与 SOUL.md --> W["助理专属工作区"]
+    W -. 插件 Hook 每轮附加 SOUL.md .-> B
     subgraph CLI["CLI 会话"]
         B["核心助理会话"]
         C["小 bot 会话"]
@@ -63,7 +64,7 @@ flowchart LR
 
 只有核心助理派工。Zbot 启用期间，小 bot 会话新建或续办其他会话时，Host 在提交前拒绝该命令，不创建会话、不记录委托；小 bot 需要其他项目动手时在回复里说明，由本人或核心助理派工。读取其他会话不受影响。逐次审批模式下，这次调用先出现普通审批卡，批准后才被拒绝。Zbot 停用后，小 bot 会话按普通会话处理。
 
-小 bot 默认跟随核心助理的对话模型和思考强度，也可继承桌面默认或单独指定。后台记忆和压缩可分别继承全局、使用自己的对话模型或自定义。在同一面板编辑该助理的资料和记忆，保存时核对修订号。「查看记忆」打开原生记忆设置。
+小 bot 默认跟随核心助理的对话模型和思考强度，也可继承桌面默认或单独指定。后台记忆和压缩可分别继承全局、使用自己的对话模型或自定义。在同一面板编辑它的名字和 `SOUL.md`，保存时核对修订号；创建时填写的岗位写进它的 `SOUL.md`。它的记忆按自己的专属项目单独保存，「查看记忆」打开原生记忆设置。
 
 ```mermaid
 sequenceDiagram
@@ -111,7 +112,7 @@ sequenceDiagram
 
 ## 核心会话
 
-- Zbot 默认开启，但只有发出第一条消息、打开资料或模型时才建立专属工作区和「Zbot」项目；只开着 Zbot、读取总览不会建立。
+- Zbot 默认开启，但只有发出第一条消息、打开 Soul 或模型时才建立专属工作区和「Zbot」项目；只开着 Zbot、读取总览不会建立。
 - 专属工作区每个进程准备一次：建立目录、写入助理标记 `.zbot/assistant.json`、岗位模板只在缺少时写入（之后保留用户编辑），并按目录登记为「Zbot」项目。
 - 还没有核心会话时，本人在面板发出的第一条消息由 Zbot 服务以 Zbot 客户端身份在专属项目中创建会话，会话 ID 当场记录。同一请求 ID 重试只创建一条。
 - 核心会话一旦记录就固定。只有查询确认原会话已删除时才释放绑定，下一条消息重新创建；查询失败或来源不可用不释放。
@@ -194,11 +195,13 @@ sequenceDiagram
 - 面板列出委托目标中等待审批或回答的事项，以及本机 Host 其他需要处理的会话（不含助理会话本身）。
 - 审批、提问和登录都在原会话处理；面板只提供「打开会话」。助理不能代答或代批。
 
-## 助理资料与记忆
+## soul 与记忆
 
-- 资料包含称呼、岗位要求和本人写入的补充记忆。保存时核对读取时的修订号，其他入口已保存的新内容先载入，不覆盖。
-- 保存后，Zbot 服务把资料写入专属工作区的 `.zbot/profile.md`。CLI 只在会话启动和压缩时重读 `AGENTS.md`，因此资料由插件 Hook 在每次提交输入时附加。Hook 只在会话项目根带助理标记时注册，普通项目会话不受影响。
-- 记忆：岗位模板要求助理按当前会话的设备记忆记住、更正、忘记或列出约定，修改后回读文件并说明位置；设备记忆关闭时说明如何开启。
+- 每位助理（Zbot 和每个小 bot）的专属工作区根目录有一个 `SOUL.md`，写它是谁、负责什么、怎么称呼你、说话风格。Zbot 第一次准备工作区时写入初始内容，小 bot 创建时用名字和岗位生成；已有的文件一直保留。
+- 插件 Hook 在每次提交输入时把 `SOUL.md` 附加给对话（CLI 只在会话启动和压缩时重读 `AGENTS.md`），超过 8000 字符的部分不附加并提示。Hook 只在会话项目根带助理标记时注册，小 bot 的标记只对它自己的会话生效，普通项目会话不受影响。
+- 助理按你的话修改自己的 `SOUL.md` 时不弹审批：插件 Hook 只对 `Write`、`Edit` 写入本助理项目根的 `SOUL.md` 放行，目标是符号链接或在其他目录时不放行，其他写入照常按权限模式处理。
+- 面板保存时核对读取时的修订号（名字与内容的哈希）。助理或别处刚改过时返回冲突并载入最新内容，不覆盖。
+- 记忆沿用 OpenZWork 的项目记忆：每位助理有自己的专属项目，记忆因此各自独立，后台自动提炼与整理照常进行，「后台记忆模型」为它选模型。你要求记住、更正、忘记约定时，助理用设备记忆处理，修改后回读并说明位置。
 
 ## 助理的模型
 
@@ -249,7 +252,7 @@ sequenceDiagram
 
 - 桌面和网页远控使用同一组原生组件，遵守 `DESIGN.md`，随主题和界面语言切换。
 - **设置 → Zbot** 是 Zbot 的设置分区，目前提供启用开关，桌面和网页远控都显示。
-- 启用 Zbot 后，侧栏入口显示待处理数量。面板可打开小 bot，查看待处理事项和委托，编辑资料、模型与自动运行的上限。本机桌面另外提供派工授权。
+- 启用 Zbot 后，侧栏入口显示待处理数量。面板可打开小 bot，查看待处理事项和委托，编辑 Soul、模型与自动运行的上限。本机桌面另外提供派工授权。
 - 打开会话复用自动化页的跨项目导航：激活或打开会话所在工作区，再选中会话。
 
 ## 上游接入点
@@ -261,7 +264,7 @@ sequenceDiagram
 | 装配与服务暴露 | `packages/services/src/node.ts`：桌面本机 Host 创建 Zbot，包装 AppControl 观察会话写回执，注册服务；`packages/services/src/index.ts`、`accessor.ts`、`collection.ts`；`packages/client/src/remoteServiceAccess.ts`；`packages/desktop/src/host/windowHostAttachmentRpcPolicy.ts`：网页远控白名单                                                                                                                                                                                    |
 | 原生入口与文案 | `packages/ui/src/project-sidebar/`（`ProjectSidebarNavigation.tsx`、`module.ts`）；`packages/ui/src/i18n/locales/`；`architecture-policy.yaml` 登记模块                                                                                                                                                                                                                                                                                                                             |
 | 设置开关       | 设置分区 `packages/ui/src/lib/settingsNavigation.ts`、`packages/ui/src/settings/settingsPageConfig.ts`、`packages/ui/src/SettingsPage.tsx`、`packages/ui/src/settings-search/settingsSearchIndex.ts`；默认开启 `bootstrap/src/app/official-plugin-definitions.ts`、`packages/shared/src/plugin-marketplaces.ts`；不进插件市场和插件列表 `packages/shared/src/plugin-store-visibility.ts`、`packages/ui/src/settings/pluginCapabilityProjection.ts`                                  |
-| 资料 Hook      | CLI 插件发现 `adapters/src/plugins/index.ts`；Hook 执行链 `core/src/hooks/`、`core/src/runtime/helpers/runtime-tools.ts`、`contracts/src/hooks/index.ts`                                                                                                                                                                                                                                                                                                                            |
+| 助理 Hook      | CLI 插件发现 `adapters/src/plugins/index.ts`；Hook 执行链 `core/src/hooks/`、`core/src/runtime/helpers/runtime-tools.ts`、`contracts/src/hooks/index.ts`                                                                                                                                                                                                                                                                                                                            |
 | 单轮工具限制   | CLI `core/src/runtime/`（`types.ts`、`methods/model.ts`、`turn-loop-state.ts`、`turn-model-step.ts`、`turn-stop.ts`）；`packages/shared/src/zcode-protocol-v4/input-intent.ts`；`packages/session-control/src/contract/app.ts`、`packages/services/src/app-control/execution.ts`。扩展端口可提交只生成文字的一轮，结果回流不再使用                                                                                                                                                  |
 | 派工授权       | CLI `core/src/tool/executor/`（`permission-flow.ts`、`call-runner.ts`）、`core/src/tool/types.ts`、`core/src/tool/session-control/index.ts`、`bootstrap/src/session-control/`；Host 反向 RPC `packages/services/src/app-control/`（`reverseRpc.ts`、`contract.ts`、`index.ts`）；协议 `packages/shared/src/app-control/contract.ts`、`packages/shared/src/zcode-protocol/index.ts`、`packages/session-control/src/contract/common.ts`；签名密钥 `packages/services/src/credential/` |
 | 助理定时       | `packages/services/src/session/automationService.ts`：创建和修改时收窄频率；`automationRepo.ts`：跳过写入运行历史；`packages/services/src/zcode-agent/zcodeAgentService.ts` 传入收窄端口；桌面调度 `packages/desktop/src/scheduler/`、`main/desktopCronScheduler.ts`、`main/desktopHostProcess.ts`、`host/index.ts`；`packages/shared/src/validation.ts`；运行历史文案 `packages/ui/src/settings/AutomationEditView.tsx`                                                            |
@@ -286,9 +289,9 @@ sequenceDiagram
 | ZB-03 | 目标完成、失败、需要审批、断线、重启                                   | 面板显示对应命令的事实；待处理附说明；重启后继续跟进且不重复派工                                                                                            |
 | ZB-04 | 引用完成的交付要求修改                                                 | 原会话收到修改要求；新委托带原委托出处并继续跟进                                                                                                            |
 | ZB-05 | 多个会话出现提问和审批                                                 | 待处理列表列出这些会话，点击打开原会话                                                                                                                      |
-| ZB-06 | 修改资料，两处同时保存                                                 | 下一条消息带新资料；过期修订提示冲突并载入最新内容；普通项目会话不注入                                                                                      |
+| ZB-06 | 在面板改 `SOUL.md`，助理同时也改过；让助理改称呼                       | 下一条消息带新内容；修订号过期时提示冲突并载入最新内容；助理改自己的 `SOUL.md` 不弹审批，改别的文件照常审批；普通项目会话不注入                             |
 | ZB-07 | 删除助理会话后再打开 Zbot                                              | 确认删除后面板回到第一条消息输入；查询失败时保留原会话                                                                                                      |
-| ZB-08 | 网页远控打开 Zbot                                                      | 与桌面显示同一会话、委托与资料                                                                                                                              |
+| ZB-08 | 网页远控打开 Zbot                                                      | 与桌面显示同一会话、委托与 Soul                                                                                                                             |
 | ZB-09 | 480 与 900 宽、浅色与深色、中英文                                      | 无横向滚动；文案、控件和颜色随主题与语言切换                                                                                                                |
 | ZB-10 | 长委托历史、重复启停                                                   | 已结束委托保留 200 项；停用后跟进与订阅释放                                                                                                                 |
 | ZB-11 | 首次发送前设好自定义对话模型与档位                                     | 新建的助理会话第一轮就使用所选模型与档位                                                                                                                    |
@@ -305,7 +308,7 @@ sequenceDiagram
 | ZB-22 | 同名远程会话、停用助理、跳过一次性或周期计划、旧认领迟到               | 只对名册中的本机会话放行或跳过，运行历史和下一次认领各自正确                                                                                                |
 | ZB-23 | 桌面在一条助理会话为本机项目授权、撤销或设置有效期                     | 项目内新建与续办能使用授权，目标移出项目、过期或撤销后需重新确认                                                                                            |
 | ZB-24 | 明确拒绝、强制询问、逐次审批、远端同名、替换授权行、派工途中撤销       | 保留更严格的权限判断，失效的许可在实际提交前被拒绝                                                                                                          |
-| ZB-25 | 创建两个小 bot、从桌面与配对网页打开                                   | 各有独立会话与资料，只接收选择的附加目录，重试沿用同一会话                                                                                                  |
+| ZB-25 | 创建两个小 bot、从桌面与配对网页打开                                   | 各有独立会话与 `SOUL.md`，只接收选择的附加目录，重试沿用同一会话                                                                                            |
 | ZB-26 | 小 bot 继承核心对话模型后修改核心设置，或在小 bot 选择自定义模型与档位 | 跟随的会话同步，单独指定的会话保留自己的选择，后台模型按各自设置                                                                                            |
 | ZB-27 | 核心向小 bot 转交工作，对方提问；随后确认移除                          | 跟进归发起者，审批留在目标会话，绑定计划暂停，历史会话仍可访问                                                                                              |
 | ZB-28 | 小 bot 会话新建或续办其他会话；停用 Zbot 后再试                        | 启用时命令在提交前被拒绝并提示交给核心助理，目标不创建、不记委托；停用后按普通会话执行                                                                      |

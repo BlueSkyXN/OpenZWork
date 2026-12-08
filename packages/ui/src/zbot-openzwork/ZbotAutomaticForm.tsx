@@ -122,7 +122,7 @@ export function ZbotAutomaticForm({ service }: { service: IZbotService }) {
         disabled={saving || !dirty || !valid}
         onClick={() => void save()}
       >
-        {intl.formatMessage({ id: "zbot.profile.save" })}
+        {intl.formatMessage({ id: "common.save" })}
       </Button>
     </div>
   );

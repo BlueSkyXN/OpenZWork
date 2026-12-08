@@ -10,7 +10,7 @@ import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { logger } from "@/logger.js";
 import { setPendingSettingsSection } from "@/lib/settingsNavigation.js";
 import { useTabStoreApi } from "@/store/TabStoreProvider.js";
-import { ZbotProfileForm } from "@/zbot-openzwork/ZbotProfileForm.js";
+import { ZbotSoulForm } from "@/zbot-openzwork/ZbotSoulForm.js";
 import { ZbotModelForm } from "@/zbot-openzwork/ZbotModelForm.js";
 import type {
   IZbotCompanionService,
@@ -165,7 +165,7 @@ export function ZbotCompanions(props: {
             )}
             {edit === bot.id && (
               <div className="grid gap-3">
-                <ZbotProfileForm service={props.service} assistantId={bot.id} />
+                <ZbotSoulForm service={props.service} assistantId={bot.id} />
                 <ZbotModelForm
                   service={props.service}
                   modelSelectionService={props.modelSelectionService}
@@ -184,7 +184,7 @@ export function ZbotCompanions(props: {
         }}
       >
         <label className="grid gap-1">
-          {label("zbot.profile.name")}
+          {label("zbot.soul.name")}
           <Input
             data-testid="zbot-companion-name"
             maxLength={120}
@@ -194,7 +194,7 @@ export function ZbotCompanions(props: {
           />
         </label>
         <label className="grid gap-1">
-          {label("zbot.profile.role")}
+          {label("zbot.companion.role")}
           <Textarea
             data-testid="zbot-companion-role"
             maxLength={12000}

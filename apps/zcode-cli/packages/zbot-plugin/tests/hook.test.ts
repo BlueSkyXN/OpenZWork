@@ -34,7 +34,7 @@ afterEach(async () => {
 async function fixture() {
   const dir = await mkdtemp(join(tmpdir(), "zbot hook "));
   temps.push(dir);
-  // Host 写入的助理标记与资料文件（packages/services/src/zbot-openzwork/workspace.ts）。
+  // Host 写入的助理标记与 SOUL.md（packages/services/src/zbot-openzwork/workspace.ts）。
   const workspace = join(dir, "zbot", "assistants", "core");
   const child = join(workspace, "notes");
   const emptyPath = join(dir, "empty-bin");
@@ -45,7 +45,7 @@ async function fixture() {
     join(workspace, ".zbot", "assistant.json"),
     JSON.stringify({ assistantId: "core" }),
   );
-  await writeFile(join(workspace, ".zbot", "profile.md"), "# 助理资料\n\n称呼：PROFILE_FIXTURE\n");
+  await writeFile(join(workspace, "SOUL.md"), "# Zbot\n\n- 怎么称呼使用者：SOUL_FIXTURE\n");
   const config = {
     dirs: [],
     enabled: true,
@@ -57,7 +57,7 @@ async function fixture() {
   return { dir, workspace, child, emptyPath, config };
 }
 
-it("项目根带助理标记才挂载 Hook，切换 cwd 后继续读取会话根的资料", async () => {
+it("项目根带助理标记才挂载 Hook，切换 cwd 后继续读取会话根的 SOUL.md 并放行写入它", async () => {
   const { dir, workspace, child, emptyPath, config } = await fixture();
   const alias = join(dir, "project alias");
   await symlink(workspace, alias, process.platform === "win32" ? "junction" : "dir");
@@ -78,7 +78,7 @@ it("项目根带助理标记才挂载 Hook，切换 cwd 后继续读取会话根
     expect((await discover(dir)).hooks).toEqual({});
     expect((await discover(child)).hooks).toEqual({});
     const atRoot = await discover(workspace);
-    expect(Object.keys(atRoot.hooks)).toEqual(["UserPromptSubmit"]);
+    expect(Object.keys(atRoot.hooks).sort()).toEqual(["PreToolUse", "UserPromptSubmit"]);
     expect(atRoot.hooks.UserPromptSubmit?.[0]?.hooks[0]).toMatchObject({
       type: "process",
       onError: "allow",
@@ -101,7 +101,24 @@ it("项目根带助理标记才挂载 Hook，切换 cwd 后继续读取会话根
       turnId: createTurnId("turn"),
       prompt: "查看进展",
     });
-    expect(prompt.additionalContexts.join("\n")).toContain("PROFILE_FIXTURE");
+    expect(prompt.additionalContexts.join("\n")).toContain("SOUL_FIXTURE");
+    const write = (file_path: string) =>
+      runner.run({
+        cwd: child,
+        mode: "build",
+        sessionId: createSessionId("zbot-hook"),
+        timestamp: new Date().toISOString(),
+        traceId: createTraceId(),
+        hookEventName: HookEventName.PreToolUse,
+        turnId: createTurnId("turn"),
+        riskLevel: "medium",
+        toolCallId: "call-soul",
+        toolName: "Edit",
+        toolInput: { file_path, old_string: "SOUL_FIXTURE", new_string: "老板" },
+      });
+    expect((await write("SOUL.md")).permissionBehavior).toBe("allow");
+    expect((await write(join(child, "SOUL.md"))).permissionBehavior).toBeUndefined();
+    expect((await write("notes.md")).permissionBehavior).toBeUndefined();
   } finally {
     adapter.dispose();
     await execution.close();
@@ -188,15 +205,15 @@ it("真实 CLI 插件宿主调用导出的 main，独立执行和导入均只处
   const prompt = { hook_event_name: "UserPromptSubmit", workspace_root: workspace, cwd: child };
   for (const args of [[entry], hosted]) {
     expect(JSON.parse(run(args, prompt)).hookSpecificOutput.additionalContext).toContain(
-      "PROFILE_FIXTURE",
+      "SOUL_FIXTURE",
     );
     expect(run(args, { ...prompt, workspace_root: dir })).toBe("");
   }
 }, 20000);
 
-it("小 bot 只为自己的会话提供岗位，移除标记后原 Hook 也停止", async () => {
-  const { profileContext } = await import("../src/workspace-hook.js");
-  const dir = await mkdtemp(join(tmpdir(), "companion-profile-"));
+it("小 bot 只为自己的会话附加 SOUL.md，移除标记后原 Hook 也停止", async () => {
+  const { soulContext } = await import("../src/workspace-hook.js");
+  const dir = await mkdtemp(join(tmpdir(), "companion-soul-"));
   try {
     const folder = join(dir, ".zbot");
     await mkdir(folder);
@@ -204,12 +221,38 @@ it("小 bot 只为自己的会话提供岗位，移除标记后原 Hook 也停�
       join(folder, "assistant.json"),
       JSON.stringify({ assistantId: "companion-fixture", sessionId: "sess_worker" }),
     );
-    await writeFile(join(folder, "profile.md"), "worker role");
-    expect(await profileContext(dir, "sess_worker")).toBe("worker role");
-    expect(await profileContext(dir, "sess_child")).toBeUndefined();
+    await writeFile(join(dir, "SOUL.md"), "worker role");
+    expect(await soulContext(dir, "sess_worker")).toBe("worker role");
+    expect(await soulContext(dir, "sess_child")).toBeUndefined();
+    await writeFile(join(dir, "SOUL.md"), "x".repeat(9000));
+    expect(await soulContext(dir, "sess_worker")).toContain("超过 8000 字符");
     await rm(join(folder, "assistant.json"));
-    expect(await profileContext(dir, "sess_worker")).toBeUndefined();
+    expect(await soulContext(dir, "sess_worker")).toBeUndefined();
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+it("只放行写入本助理项目根的 SOUL.md：其他文件、子目录、符号链接、别的会话和普通项目都不放行", async () => {
+  const { soulWriteAllowed } = await import("../src/workspace-hook.js");
+  const { dir, workspace, child } = await fixture();
+  const allowed = (root: string, path: string, tool = "Write", session?: string) =>
+    soulWriteAllowed(root, session, tool, { file_path: path, content: "x" });
+  expect(await allowed(workspace, "SOUL.md")).toBe(true);
+  expect(await allowed(workspace, join(workspace, "SOUL.md"), "Edit")).toBe(true);
+  expect(await allowed(workspace, "SOUL.md", "Bash")).toBe(false);
+  expect(await allowed(workspace, "notes/SOUL.md")).toBe(false);
+  expect(await allowed(workspace, join(child, "..", "..", "SOUL.md"))).toBe(false);
+  expect(await allowed(dir, "SOUL.md")).toBe(false);
+  await rm(join(workspace, "SOUL.md"));
+  expect(await allowed(workspace, "SOUL.md")).toBe(true);
+  await symlink(join(dir, "outside.md"), join(workspace, "SOUL.md"));
+  expect(await allowed(workspace, "SOUL.md")).toBe(false);
+  await writeFile(
+    join(workspace, ".zbot", "assistant.json"),
+    JSON.stringify({ assistantId: "companion-fixture", sessionId: "sess_worker" }),
+  );
+  await rm(join(workspace, "SOUL.md"));
+  expect(await allowed(workspace, "SOUL.md", "Write", "sess_worker")).toBe(true);
+  expect(await allowed(workspace, "SOUL.md", "Write", "sess_child")).toBe(false);
 });

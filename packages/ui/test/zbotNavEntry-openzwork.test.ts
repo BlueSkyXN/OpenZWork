@@ -49,7 +49,7 @@ function zbotService(
   host.service = {
     getOverview: vi.fn(async () => overview),
     onDidChange: () => ({ dispose: () => undefined }),
-    getProfile: vi.fn(async () => ({ name: "", role: "", memory: "", revision: 0 })),
+    getSoul: vi.fn(async () => ({ name: "", content: "# Zbot\n", revision: "r0" })),
     ...extra,
   };
   return host.service;

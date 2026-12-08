@@ -2,6 +2,7 @@ import type { ModelSelectionView } from "@zcode/provider";
 import { dirname } from "node:path";
 import { lockCompanion } from "#src/zbot-openzwork/companion-workspace.js";
 import { delegationStatusOf, toAppRef, toRef } from "#src/zbot-openzwork/session-refs.js";
+import { CORE_SOUL, soulRevision } from "#src/zbot-openzwork/soul.js";
 import { Emitter, type Event } from "@zcode/rpc";
 import { resolveWorkspaceKey, type ModelSelection } from "@zcode/shared";
 import {
@@ -25,9 +26,9 @@ import {
   type ZbotModelSettings,
   type ZbotModelSettingsSaveInput,
   type ZbotOverview,
-  type ZbotProfile,
-  type ZbotProfileSaveInput,
-  type ZbotProfileSaveResult,
+  type ZbotSoul,
+  type ZbotSoulSaveInput,
+  type ZbotSoulSaveResult,
   type ZbotRevisionInput,
   type ZbotRevisionResult,
   type ZbotStartInput,
@@ -62,11 +63,12 @@ export interface ZbotWorkspacePort {
     assistantId: string,
     sessionId?: string,
   ): Promise<string>;
-  /** 写出插件 Hook 读取的资料文件。 */
-  writeProfile(
-    workspacePath: string,
-    profile: { name: string; role: string; memory: string },
-  ): Promise<void>;
+  /** SOUL.md 不存在时写入初始内容，已有时保留。 */
+  ensureSoul(workspacePath: string, initial: string): Promise<void>;
+  /** 读取 SOUL.md；不存在时为空字符串。 */
+  readSoul(workspacePath: string): Promise<string>;
+  /** 整份写入 SOUL.md（先写临时文件再改名，Hook 读到的总是完整文件）。 */
+  writeSoul(workspacePath: string, content: string): Promise<void>;
 }
 
 export interface ZbotProjectPort {
@@ -225,9 +227,8 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
           "core",
         );
         const projectId = await deps.projects.ensure(workspacePath, "Zbot");
-        const core = store.saveCore({ workspacePath, projectId, now: now() });
-        if (core.profile.revision > 0)
-          await deps.workspace.writeProfile(workspacePath, core.profile);
+        store.saveCore({ workspacePath, projectId, now: now() });
+        await deps.workspace.ensureSoul(workspacePath, CORE_SOUL);
         return { workspacePath, projectId };
       })();
     try {
@@ -245,6 +246,14 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     );
     const core = store.getAssistant("core")!;
     return { workspacePath, projectId, ...(core.session ? { session: core.session } : {}) };
+  }
+
+  async function readSoul(store: ZbotStore, assistantId: string): Promise<ZbotSoul> {
+    const assistant = store.getAssistant(assistantId);
+    if (!assistant) throw new SessionControlError("invalid_input", "Assistant not found");
+    const name = assistant.kind === "companion" ? assistant.profile.name : "";
+    const content = await deps.workspace.readSoul(assistant.workspacePath);
+    return { name, content, revision: soulRevision(name, content) };
   }
 
   async function settle(
@@ -584,40 +593,33 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       return { creation: "created", session: adopted.session ?? session };
     },
 
-    async getProfile(assistantId: string): Promise<ZbotProfile> {
+    async getSoul(assistantId: string): Promise<ZbotSoul> {
       if (!(await enabled())) throw new SessionControlError("unavailable", "Zbot is not enabled");
       const store = await deps.store();
       if (assistantId === "core") await ensureCore(store);
-      const assistant = store.getAssistant(assistantId);
-      if (!assistant) throw new SessionControlError("invalid_input", "Assistant not found");
-      return assistant.profile;
+      return readSoul(store, assistantId);
     },
 
-    async saveProfile(input: ZbotProfileSaveInput): Promise<ZbotProfileSaveResult> {
+    async saveSoul(input: ZbotSoulSaveInput): Promise<ZbotSoulSaveResult> {
       if (!(await enabled())) throw new SessionControlError("unavailable", "Zbot is not enabled");
       const store = await deps.store();
-      const save = async (): Promise<ZbotProfileSaveResult> => {
-        const assistant = store.getAssistant(input.assistantId);
-        if (!assistant) throw new SessionControlError("invalid_input", "Assistant not found");
+      if (input.assistantId === "core") await ensureCore(store);
+      const save = async (): Promise<ZbotSoulSaveResult> => {
+        const current = await readSoul(store, input.assistantId);
+        const assistant = store.getAssistant(input.assistantId)!;
+        const name = assistant.kind === "companion" ? (input.name ?? current.name) : "";
         if (
           assistant.kind === "companion" &&
-          (!input.name.trim() ||
-            input.name.length > 120 ||
-            !input.role.trim() ||
-            input.role.length > 12000)
+          (!name.trim() || name.length > 120 || input.content.length > 12000)
         )
-          throw new SessionControlError("invalid_input", "Assistant name and role are required");
-        const fields = { name: input.name, role: input.role, memory: input.memory };
-        const result = store.saveProfile(
-          input.assistantId,
-          { ...fields, revision: input.revision },
-          now(),
-        );
-        if (!result?.saved)
-          return { status: "conflict", profile: result?.profile ?? assistant.profile };
-        await deps.workspace.writeProfile(assistant.workspacePath, fields);
+          throw new SessionControlError("invalid_input", "Assistant name is required");
+        // 助理可能刚改过自己的 SOUL.md；修订号不一致时不覆盖，返回最新内容。
+        if (current.revision !== input.revision) return { status: "conflict", soul: current };
+        await deps.workspace.writeSoul(assistant.workspacePath, input.content);
+        if (assistant.kind === "companion" && name !== current.name)
+          store.setProfileName(input.assistantId, name, now());
         changed.fire();
-        return { status: "saved", profile: result.profile };
+        return { status: "saved", soul: await readSoul(store, input.assistantId) };
       };
       return input.assistantId === "core"
         ? save()

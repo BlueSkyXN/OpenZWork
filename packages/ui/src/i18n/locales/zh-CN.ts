@@ -7946,6 +7946,13 @@ const zhCN: Record<string, string> = {
   "voiceInput.error.proxy":
     "无法通过 HTTP 代理连接语音识别服务。请确认代理支持 WebSocket，或把服务地址加入「不使用代理的地址」后重启应用。",
   // OpenZWork(OZ-F015)：原生 Zbot 面板
+  "zbot.soul.description":
+    "SOUL.md 写它是谁、负责什么、怎么称呼你、说话风格。每次对话都会带上，改完下一条消息生效；你也可以直接让它改。",
+  "zbot.soul.name": "名字",
+  "zbot.soul.save": "保存",
+  "zbot.soul.saved": "已保存，下一条消息开始使用。",
+  "zbot.soul.conflict":
+    "SOUL.md 刚被改过（可能是助理自己改的），已载入最新内容，请确认后再保存。",
   "zbot.settings.title": "Zbot",
   "zbot.settings.enabled": "启用 Zbot",
   "zbot.settings.enabledDescription":
@@ -7963,7 +7970,7 @@ const zhCN: Record<string, string> = {
   "zbot.session.unreachable": "这个会话不在当前窗口可打开的范围内。",
   "zbot.tabs.attention": "待处理",
   "zbot.tabs.delegations": "委托",
-  "zbot.tabs.profile": "资料",
+  "zbot.tabs.soul": "Soul",
   "zbot.attention.empty": "没有需要你处理的事项。",
   "zbot.attention.approval": "等待审批",
   "zbot.attention.question": "等待回答",
@@ -7980,12 +7987,6 @@ const zhCN: Record<string, string> = {
   "zbot.delegation.revisionSent": "已提交修改要求。",
   "zbot.delegation.revisionRejected": "原会话没有接受这次修改要求：{reason}",
   "zbot.delegation.revisionOf": "返工",
-  "zbot.profile.name": "称呼",
-  "zbot.profile.role": "岗位要求",
-  "zbot.profile.memory": "补充记忆",
-  "zbot.profile.save": "保存",
-  "zbot.profile.saved": "已保存，下一条消息开始使用。",
-  "zbot.profile.conflict": "资料已在别处更新，已载入最新内容，请确认后再保存。",
   "zbot.error.unavailable": "Zbot 暂时不可用，请稍后重试。",
   "zbot.tabs.models": "模型",
   "zbot.tabs.automatic": "自动运行",
@@ -8001,8 +8002,9 @@ const zhCN: Record<string, string> = {
   "zbot.tabs.companions": "小 bot",
   "zbot.models.inheritCore": "继承核心助理",
   "zbot.companion.create": "新建小 bot",
+  "zbot.companion.role": "岗位（写进它的 SOUL.md）",
   "zbot.companion.directories": "项目目录（最多 8 个）",
-  "zbot.companion.edit": "资料与模型",
+  "zbot.companion.edit": "Soul 与模型",
   "zbot.companion.remove": "移除",
   "zbot.companion.confirm": "移除「{name}」并暂停它的计划？",
   "zbot.companion.deleteDir": "同时删除该助理的专属目录",

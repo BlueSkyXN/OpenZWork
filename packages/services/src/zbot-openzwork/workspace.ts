@@ -1,7 +1,8 @@
-import { constants, copyFile, lstat, mkdir, rename, writeFile } from "node:fs/promises";
+import { constants, copyFile, lstat, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { basename, join, normalize } from "node:path";
 import type { IProjectService, VirtualProject } from "#src/project/contract.js";
+import { SOUL_FILE } from "#src/zbot-openzwork/soul.js";
 import type { ZbotProjectPort, ZbotWorkspacePort } from "#src/zbot-openzwork/service.js";
 
 const isMissing = (error: unknown) =>
@@ -26,23 +27,28 @@ async function metadataDirectory(workspace: string) {
   return dir;
 }
 
-/** 资料按非空字段写成 Markdown；全部为空时写空文件，Hook 不注入。 */
-export function profileMarkdown(profile: { name: string; role: string; memory: string }): string {
-  const lines = [
-    profile.name.trim() && `称呼：${profile.name.trim()}`,
-    profile.role.trim() && `岗位要求：\n${profile.role.trim()}`,
-    profile.memory.trim() && `本人写入的补充记忆：\n${profile.memory.trim()}`,
-  ].filter(Boolean);
-  return lines.length ? `# 助理资料\n\n${lines.join("\n\n")}\n` : "";
+async function readText(path: string): Promise<string> {
+  try {
+    return await readFile(path, "utf8");
+  } catch (error) {
+    if (isMissing(error)) return "";
+    throw error;
+  }
 }
 
 /** 专属工作区：每次都确保目录与标记存在；岗位模板只在缺少时写入，之后保留用户编辑。 */
 export function createZbotWorkspace(): ZbotWorkspacePort {
   return {
-    async writeProfile(workspacePath, profile) {
-      const dir = await metadataDirectory(normalize(workspacePath));
-      await writeAtomic(join(dir, "profile.md"), profileMarkdown(profile));
+    async ensureSoul(workspacePath, initial) {
+      try {
+        await writeFile(join(normalize(workspacePath), SOUL_FILE), initial, { flag: "wx" });
+      } catch (error) {
+        if ((error as { code?: unknown } | null)?.code !== "EEXIST") throw error;
+      }
     },
+    readSoul: (workspacePath) => readText(join(normalize(workspacePath), SOUL_FILE)),
+    writeSoul: (workspacePath, content) =>
+      writeAtomic(join(normalize(workspacePath), SOUL_FILE), content),
     async prepare(path, templateRoot, assistantId, sessionId) {
       const workspace = normalize(path);
       await metadataDirectory(workspace);

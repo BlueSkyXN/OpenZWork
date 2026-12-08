@@ -27,7 +27,9 @@ import { ZbotAutomaticForm } from "@/zbot-openzwork/ZbotAutomaticForm.js";
 import { ZbotGrantForm } from "@/zbot-openzwork/ZbotGrantForm.js";
 import { ZbotCompanions } from "@/zbot-openzwork/ZbotCompanions.js";
 import { ZbotModelForm } from "@/zbot-openzwork/ZbotModelForm.js";
-import { ZbotProfileForm } from "@/zbot-openzwork/ZbotProfileForm.js";
+import { ZbotSoulForm } from "@/zbot-openzwork/ZbotSoulForm.js";
+import { setPendingSettingsSection } from "@/lib/settingsNavigation.js";
+import { useTabStoreApi } from "@/store/TabStoreProvider.js";
 import { useOpenZbotSession } from "@/zbot-openzwork/useZbot.js";
 
 export interface ZbotDialogProps {
@@ -104,6 +106,7 @@ export function ZbotDialog({
 }: ZbotDialogProps) {
   const { intl } = useZCodeIntl();
   const openSession = useOpenZbotSession();
+  const tabs = useTabStoreApi();
   const open = (session: ZbotSessionRef) => {
     if (openSession(session)) onOpenChange(false);
     else toast(intl.formatMessage({ id: "zbot.session.unreachable" }), { variant: "warning" });
@@ -148,8 +151,8 @@ export function ZbotDialog({
             <TabsTrigger value="delegations">
               {intl.formatMessage({ id: "zbot.tabs.delegations" })}
             </TabsTrigger>
-            <TabsTrigger value="profile">
-              {intl.formatMessage({ id: "zbot.tabs.profile" })}
+            <TabsTrigger value="profile" data-testid="zbot-tab-soul">
+              {intl.formatMessage({ id: "zbot.tabs.soul" })}
             </TabsTrigger>
             <TabsTrigger value="models" data-testid="zbot-tab-models">
               {intl.formatMessage({ id: "zbot.tabs.models" })}
@@ -210,7 +213,20 @@ export function ZbotDialog({
             />
           </TabsContent>
           <TabsContent value="profile" className="min-h-0 overflow-y-auto">
-            <ZbotProfileForm service={service} />
+            <ZbotSoulForm service={service} />
+            <div className="flex justify-end px-2 pb-2">
+              <Button
+                variant="outline"
+                data-testid="zbot-open-memory"
+                onClick={() => {
+                  onOpenChange(false);
+                  setPendingSettingsSection("memory");
+                  tabs.getState().openSettingsTab();
+                }}
+              >
+                {intl.formatMessage({ id: "zbot.companion.memory" })}
+              </Button>
+            </div>
           </TabsContent>
           <TabsContent value="models" className="min-h-0 overflow-y-auto">
             <ZbotModelForm service={service} modelSelectionService={modelSelectionService} />

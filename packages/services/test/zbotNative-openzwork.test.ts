@@ -442,7 +442,7 @@ it("原核心会话确认删除后释放，下一条消息重新创建；查询�
   ).toBe("core-second");
 });
 
-it("资料按修订号保存并写入专属工作区，过期修订返回冲突", async () => {
+it("ZB-06 SOUL.md：准备时写入初始内容，按修订号保存，助理刚改过时返回冲突不覆盖", async () => {
   const { service } = harness();
   const core = await service.openCore();
   expect(
@@ -450,30 +450,32 @@ it("资料按修订号保存并写入专属工作区，过期修订返回冲突"
   ).toEqual({
     assistantId: "core",
   });
-  const first = await service.getProfile("core");
-  expect(first).toEqual({ name: "", role: "", memory: "", revision: 0 });
-  const saved = await service.saveProfile({
+  const soulPath = join(core.workspacePath, "SOUL.md");
+  const first = await service.getSoul("core");
+  expect(first).toMatchObject({ name: "", content: expect.stringContaining("# Zbot") });
+  expect(await readFile(soulPath, "utf8")).toBe(first.content);
+  const saved = await service.saveSoul({
     assistantId: "core",
-    name: "小助",
-    role: "跟进 CI",
-    memory: "",
-    revision: 0,
+    content: "# Zbot\n\n- 怎么称呼使用者：老板\n",
+    revision: first.revision,
   });
-  expect(saved).toEqual({
-    status: "saved",
-    profile: { name: "小助", role: "跟进 CI", memory: "", revision: 1 },
-  });
-  expect(await readFile(join(core.workspacePath, ".zbot", "profile.md"), "utf8")).toBe(
-    "# 助理资料\n\n称呼：小助\n\n岗位要求：\n跟进 CI\n",
-  );
-  const stale = await service.saveProfile({
+  expect(saved.status).toBe("saved");
+  expect(await readFile(soulPath, "utf8")).toBe("# Zbot\n\n- 怎么称呼使用者：老板\n");
+  // 已有的 SOUL.md 在之后的准备中保留。
+  await service.openCore();
+  expect(await readFile(soulPath, "utf8")).toBe("# Zbot\n\n- 怎么称呼使用者：老板\n");
+  // 助理按本人的话改了文件，界面拿着旧修订号保存：返回冲突与最新内容，不覆盖。
+  await writeFile(soulPath, "# Zbot\n\n- 说话风格：先说结论\n");
+  const stale = await service.saveSoul({
     assistantId: "core",
-    name: "旧",
-    role: "",
-    memory: "",
-    revision: 0,
+    content: "旧",
+    revision: saved.soul.revision,
   });
-  expect(stale).toEqual({ status: "conflict", profile: saved.profile });
+  expect(stale).toMatchObject({
+    status: "conflict",
+    soul: { content: "# Zbot\n\n- 说话风格：先说结论\n" },
+  });
+  expect(await readFile(soulPath, "utf8")).toBe("# Zbot\n\n- 说话风格：先说结论\n");
 });
 
 it("已结束的委托只保留最近的固定条数", () => {

@@ -14,7 +14,7 @@ export type {
   ZbotDelegation,
   ZbotModelSettings,
   ZbotOverview,
-  ZbotProfile,
+  ZbotSoul,
   ZbotSessionRef,
 } from "@zcode/services";
 

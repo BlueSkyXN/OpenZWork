@@ -25,6 +25,7 @@ import type {
   ZbotPluginState,
 } from "#src/zbot-openzwork/service.js";
 import type { ZbotStore } from "#src/zbot-openzwork/store.js";
+import { companionSoul } from "#src/zbot-openzwork/soul.js";
 
 export interface CompanionDeps {
   root: string;
@@ -89,7 +90,7 @@ export function createZbotCompanions(deps: CompanionDeps): IZbotCompanionService
     const path = join(deps.root, key(row.id));
     if (path !== row.workspacePath) throw new Error("zbot.companion.changed");
     await deps.workspace.prepare(path, plugin.rootPath, row.id, row.reservedSession);
-    await deps.workspace.writeProfile(path, { name: row.name, role: row.role, memory: "" });
+    await deps.workspace.ensureSoul(path, companionSoul(row.name, row.role));
     const project = await deps.projects.ensure(path, row.name, true);
     store.companions.project(row.id, project);
     const chat = effectiveChatModel(
