@@ -194,6 +194,15 @@ it("未启用时总览为空，委托不记录", async () => {
   await expect(service.openCore()).rejects.toThrow(SessionControlError);
 });
 
+it("ZB-01 默认开启但没用过时，读总览不建立专属项目；第一条消息才建立", async () => {
+  const { service, projects } = harness();
+  expect(await service.getOverview()).toMatchObject({ enabled: true, core: null });
+  expect(projects.ensure).not.toHaveBeenCalled();
+  await service.startCore({ prompt: "开始", requestId: "first" });
+  expect(projects.ensure).toHaveBeenCalledTimes(1);
+  expect((await service.getOverview()).core?.projectId).toBe("project-zbot");
+});
+
 it("ZB-01 设置开关：关闭后总览为空、事件通知界面，再开启沿用原核心会话", async () => {
   const { service, setPluginEnabled } = harness();
   await service.startCore({ prompt: "开始", requestId: "first" });

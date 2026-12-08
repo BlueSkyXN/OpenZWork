@@ -382,7 +382,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
 
   async function attentionItems(
     open: readonly ZbotDelegation[],
-    core: ZbotCore,
+    core: ZbotCore | null,
   ): Promise<ZbotAttentionItem[]> {
     const items: ZbotAttentionItem[] = open
       .filter((entry) => entry.status === "needs_attention")
@@ -402,7 +402,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
         if (entry.status !== "needs_attention") continue;
         if ((entry.session.sourceServerId ?? handle.sourceServerId) !== handle.sourceServerId)
           continue;
-        if (core.session && entry.session.sessionId === core.session.sessionId) continue;
+        if (core?.session && entry.session.sessionId === core.session.sessionId) continue;
         if (items.some((item) => item.session.sessionId === entry.session.sessionId)) continue;
         items.push({ session: toRef(entry.session, handle.sourceServerId), title: entry.title });
       }
@@ -526,7 +526,10 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       if (!(await enabled(true)))
         return { enabled: false, core: null, delegations: [], attention: [] };
       const store = await deps.store();
-      const core = await ensureCore(store);
+      // Zbot 默认开启后，侧栏入口一加载就会读总览。这里只读已有的核心：专属目录和「Zbot」项目
+      // 在发第一条消息或打开资料、模型时才建立，没用过 Zbot 的桌面不会凭空多出一个项目
+      // （按项目列出的页面如工作流总览也因此多出一组，桌面 E2E 暴露了这一点）。
+      const core = store.getAssistant("core") ? await ensureCore(store) : null;
       const open = store.openDelegations();
       if (open.length) ensureTracking();
       if (store.automatic.nextDue() !== undefined) reports.wake();
