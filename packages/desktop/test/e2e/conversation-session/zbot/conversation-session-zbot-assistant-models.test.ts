@@ -117,19 +117,32 @@ async function openZbotDialog(): Promise<void> {
   const entry = $(css("zbot-sidebar-open"));
   const sidebar = $('[data-workspace-sidebar-panel="true"] > aside');
   const toggle = $('button[aria-label="Toggle sidebar"], button[aria-label="切换侧边栏"]');
-  // 窄窗口下侧栏默认收起，像用户一样先展开侧栏。修复原因：窗口刚缩小时侧栏还在 200ms 淡出中，
-  // 入口仍判定为可见，只判断一次会漏掉展开，淡出结束后入口再也点不到；改为轮询，入口可点就继续，
-  // 侧栏已收起（aside 的 aria-hidden 随收起立即设置）就点展开。
+  // 窄窗口下侧栏默认收起，像用户一样先展开侧栏。修复原因：窗口刚缩小时侧栏还在 200ms 的宽度与
+  // 淡出过渡中，入口一时判定为可点，点下去却落在主区时间线上（element click intercepted），或者
+  // 淡出结束后再也点不到。改为轮询：侧栏过渡结束后再判断；入口可点就点，被拦截时下一轮重试
+  // （拦截时 WebDriver 不会点到别的元素）；侧栏已收起（aside 的 aria-hidden 随收起立即设置）就点展开。
   await browser.waitUntil(
     async () => {
-      if (await entry.isClickable()) return true;
+      const animating = await browser.execute(
+        () =>
+          (document.querySelector('[data-workspace-sidebar-panel="true"]')?.getAnimations()
+            .length ?? 0) > 0,
+      );
+      if (animating) return false;
+      if (await entry.isClickable()) {
+        try {
+          await entry.click();
+          return true;
+        } catch {
+          return false;
+        }
+      }
       if ((await sidebar.getAttribute("aria-hidden")) === "true" && (await toggle.isClickable()))
-        await toggle.click();
+        await toggle.click().catch(() => undefined);
       return false;
     },
     { timeout: 30_000, interval: 500, timeoutMsg: "侧栏没有出现 Zbot 入口" },
   );
-  await entry.click();
   await $(css("zbot-dialog")).waitForDisplayed({ timeout: 15_000 });
 }
 
