@@ -457,6 +457,16 @@ jobs:
       - name: Install dependencies (frozen lockfile, with scripts)
         run: pnpm install --frozen-lockfile
 
+      # Electron 的 Chromium 补丁未必发布 Linux 驱动（152.0.7977.130 没有）：按同 MAJOR.MINOR.BUILD
+      # 预取可用的 ChromeDriver，再经 CHROMEDRIVER_PATH 交给 wdio，与容器 E2E 用同一脚本。
+      - name: Prepare ChromeDriver (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          node packages/desktop/scripts/chromedriver-preflight.mjs prepare "$RUNNER_TEMP/chromedriver"
+          driver="$(node packages/desktop/scripts/chromedriver-preflight.mjs path "$RUNNER_TEMP/chromedriver")"
+          test -x "$driver"
+          echo "CHROMEDRIVER_PATH=$driver" >> "$GITHUB_ENV"
+
       # 复用桌面 Agent 的统一构建链（hub 用例经真实内置 CLI 读取工作流）。
       - name: Build CLI and required MCP runtimes
         run: node scripts/build-desktop-agent-cli.mjs
