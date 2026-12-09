@@ -12,7 +12,7 @@ import {
   attachSessionRuntimePreferencesResponder,
   requestResult,
   workspace,
-} from "./zcode-protocol-fixture.js";
+} from "./zbot-protocol-fixture-openzwork.js";
 
 const memory: ModelSelection = {
   providerId: "test",

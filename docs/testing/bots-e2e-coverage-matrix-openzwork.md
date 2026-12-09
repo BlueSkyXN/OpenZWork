@@ -964,3 +964,7 @@ Provider 单测覆盖 checkpoint 前、调用后、删除和窗口内必需卡�
 
 身份投影定位回归：CLI 单测覆盖相同正文、原生 @ 前后位置交换、同一目标重复出现和多消息
 批次；TP-04 实际模型请求断言有序 text/mention 结构及自身/他人关联，不暴露 targetId。
+
+## 损坏的 Bot 存储
+
+候选用例 `packages/desktop/test/e2e/bots/runtime/manual-review/pending/bot-corrupt-storage.test.ts` 检查损坏文件的留存、恢复确认、备份，以及恢复后的 Bot 创建。原生 Zbot 的状态使用独立存储，验收入口见[Zbot 回归](zbot-e2e-openzwork.md)。

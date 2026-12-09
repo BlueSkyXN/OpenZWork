@@ -16,9 +16,12 @@ export interface ComposerDraftHandoff {
 
 type DraftReader = () => Omit<ComposerDraftHandoff, "sourceWorkspaceKey">;
 const draftReaders = new Map<string, DraftReader>();
+type DraftAttachments =
+  | Pick<ComposerDraftHandoff, "attachments">
+  | { openFilePaths: readonly string[] };
 const incomingAttachments = new Map<
   string,
-  { draftFocusVersion: number; attachments: readonly ChatComposerAttachment[] }
+  { draftFocusVersion: number; input: DraftAttachments }
 >();
 
 /** 读取编辑器当前值，避免把尚未到持久化时点的文字丢在旧工作区。 */
@@ -55,21 +58,28 @@ export function stageV4ComposerDraftAttachments(
   workspacePath: string,
   workspaceIdentity: string | undefined,
   draftFocusVersion: number,
-  handoff: ComposerDraftHandoff,
+  input: DraftAttachments,
 ): void {
   const targetKey = getWorkspaceKey(workspacePath, workspaceIdentity);
   // 同目录的新项目也有独立的附件 scope；显式创建交接不能因 cwd 相同而跳过。
-  incomingAttachments.set(targetKey, { draftFocusVersion, attachments: handoff.attachments });
+  incomingAttachments.set(targetKey, { draftFocusVersion, input });
 }
 
 export function consumeV4ComposerDraftAttachments(
   workspaceKey: string,
   draftFocusVersion: number,
-): readonly ChatComposerAttachment[] | null {
+  canReceiveOpenFiles: boolean,
+): DraftAttachments | null {
   const pending = incomingAttachments.get(workspaceKey);
+  // OW-P068：旧输入框可能在目标草稿之前执行 effect。只清除本代或已经过期的交接。
+  if (!pending || pending.draftFocusVersion > draftFocusVersion) return null;
+  if (
+    pending.draftFocusVersion === draftFocusVersion &&
+    "openFilePaths" in pending.input &&
+    !canReceiveOpenFiles
+  ) return null;
   incomingAttachments.delete(workspaceKey);
-  // 目标草稿若已换代，晚挂载的输入区不能接收旧命令。
-  return pending?.draftFocusVersion === draftFocusVersion ? pending.attachments : null;
+  return pending.draftFocusVersion === draftFocusVersion ? pending.input : null;
 }
 
 interface ComposerDraftWorkspaceTransferRequest {

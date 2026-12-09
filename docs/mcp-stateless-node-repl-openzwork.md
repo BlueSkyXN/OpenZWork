@@ -191,3 +191,5 @@ BrowserControl/desktop guest manager: tab/page authority
 - `js` 结果不追加任何无进展或调用量提示。
 - main 与 subagent Browser Use 都可用；subagent 与当前对话共用 tab，结束后 tab 保留；返回 main 后原 tab/page 可继续。
 - modern/legacy 第三方 MCP 协商回归、focused tests、Desktop pending E2E、`pnpm typecheck`、`pnpm lint` 通过。
+
+  4.2.0 的工具说明将浏览器操作指引放在 Browser Use 技能中。每次调用在新的内核中执行，浏览器和标签页句柄需要在当前调用内取得。

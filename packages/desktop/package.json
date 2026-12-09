@@ -36,6 +36,7 @@
     "test:browser-screenshot-surface-smoke": "electron scripts/browser-screenshot-surface-smoke.mjs",
     "pretest:browser-webm-recording-smoke": "tsup",
     "test:browser-webm-recording-smoke": "electron scripts/browser-webm-recording-smoke.mjs",
+    "test:chrome-extension-bridge-smoke": "tsx scripts/chrome-extension-bridge-smoke.ts",
     "pretest:e2e": "pnpm --filter @zcode/e2e-report build:node",
     "test:e2e": "node scripts/run-windows-e2e-shards.mjs",
     "test:e2e:all:coverage": "node scripts/run-all-e2e-coverage.mjs",

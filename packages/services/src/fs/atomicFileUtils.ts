@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { renameSync } from "node:fs";
 import {
   chmod,
   lstat,
@@ -31,7 +32,10 @@ export interface AtomicWriteTextOptions {
   tempFileStaleMs?: number;
   useFileLock?: boolean;
   beforeRename?: () => void | Promise<void>;
-  runRename?: (renameFile: () => Promise<void>) => Promise<void>;
+  runRename?: (
+    renameFile: () => Promise<void>,
+    renameFileOnceSync: () => void,
+  ) => void | Promise<void>;
 }
 
 /** OW-P036：设置页与分类导入按同一个用户、分类串行提交，覆盖名称变化和文件改名。 */
@@ -217,7 +221,15 @@ export async function atomicWriteText(
     // 仍然把真实权限问题原样抛出，避免静默丢失会话快照。
     const renameFile = () => renameWithRetry(tempFile, filePath, options?.renameRetryDelaysMs);
     if (options?.runRename) {
-      await options.runRename(renameFile);
+      let attempted = false;
+      await options.runRename(renameFile, () => {
+        if (attempted) throw new Error("Atomic rename already attempted");
+        attempted = true;
+        maybeThrowInjectedFsFault({ operation: "rename", path: filePath });
+        // 数据目录迁移与同 Host 的 DatabaseSync 写者共用事件循环。这里只同步替换准备好的指针；
+        // 等待异步 rename 会让业务写入在 SQLite 写锁上阻塞，反过来卡住释放锁的回调。
+        renameSync(tempFile, filePath);
+      });
     } else {
       await renameFile();
     }

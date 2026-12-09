@@ -16,7 +16,7 @@ import {
   createTopicResourcePeers,
 } from "@zcode/services/node";
 import { IZCodeAgentService } from "@zcode/services";
-import { ZCODE_APP_VERSION_ENV, ZCODE_VERSION } from "@zcode/shared";
+import { ZCODE_APP_VERSION_ENV, ZCODE_VERSION, type SourceServerRunningTask } from "@zcode/shared";
 import { createCoreHttpServer } from "./http.js";
 import { createIngressToken } from "./ingressToken.js";
 import { installParentDisconnectHandler } from "./parentDisconnect.js";
@@ -112,6 +112,10 @@ async function serveCore(generation: number): Promise<string> {
   const credentialCipherProvider = legacyUpdateOwner
     ? await createLegacyServerCredentialCipher({ filePath: getCredentialsFilePath() })
     : undefined;
+  // 正在进行的受管 worktree 操作会被 Core 停止中断（docs/git/worktree.md §6.4）：与运行中的会话列在
+  // 同一份清单里，远端更新、停止与重启前的确认因此会提示。服务先于 tracker 创建，回调晚绑定。
+  let worktreeActivities: readonly SourceServerRunningTask[] = [];
+  let onWorktreeActivity: () => void = () => {};
   const { services, workspaceIdentityMapper, migrationFailedPathCount } =
     await createServerHostServices({
       sourceServerId,
@@ -119,6 +123,12 @@ async function serveCore(generation: number): Promise<string> {
       providerProvisioningTargetEnabled: true,
       credentialCipherProvider,
       topicResourceRelayChannel: (request) => topicResourcePeers.getChannel(request),
+      worktreeActivityReporter: {
+        onDidChangeWorktreeActivities: (activities) => {
+          worktreeActivities = activities.map(({ kind, path }) => ({ kind, path }));
+          onWorktreeActivity();
+        },
+      },
     });
   let http: Awaited<ReturnType<typeof createCoreHttpServer>>;
   try {
@@ -136,6 +146,10 @@ async function serveCore(generation: number): Promise<string> {
     throw error;
   }
   const taskActivityTracker = createTaskActivityTracker(services.getOptional(IZCodeAgentService));
+  const readRunningTasks = (): SourceServerRunningTask[] => [
+    ...taskActivityTracker.readRunningTasks(),
+    ...worktreeActivities,
+  ];
   // ready.version 的语义是 Core 版本；不能误发 Node runtime 版本常量
   // （22.16.0），否则消费方读取会拿到错误值。
   await send({
@@ -149,41 +163,31 @@ async function serveCore(generation: number): Promise<string> {
     generation,
   });
   let shutdownStarted = false;
-  let lastRunningTaskCount = taskActivityTracker.readRunningTaskCount();
-  const activitySubscription = taskActivityTracker.onDidChangeRunningTaskCount(
-    (runningTaskCount) => {
-      lastRunningTaskCount = runningTaskCount;
-      void send({
-        type: "task-activity",
-        runningTasks: taskActivityTracker.readRunningTasks(),
-        runningTaskCount,
-      });
-    },
-  );
+  let lastRunningTaskCount = readRunningTasks().length;
+  // 会话数量或 worktree 操作清单变化时发送（两处来源都只在变化时触发）。
+  const publishActivity = () => {
+    const runningTasks = readRunningTasks();
+    lastRunningTaskCount = runningTasks.length;
+    void send({ type: "task-activity", runningTasks, runningTaskCount: runningTasks.length });
+  };
+  onWorktreeActivity = publishActivity;
+  const activitySubscription = taskActivityTracker.onDidChangeRunningTaskCount(publishActivity);
   let heartbeatInFlight: Promise<void> | undefined;
   const heartbeat = setInterval(() => {
     if (heartbeatInFlight) return;
-    heartbeatInFlight = Promise.resolve(taskActivityTracker.readRunningTaskCount())
-      .then((runningTaskCount) => {
+    heartbeatInFlight = Promise.resolve(readRunningTasks())
+      .then((runningTasks) => {
+        const runningTaskCount = runningTasks.length;
         if (runningTaskCount !== lastRunningTaskCount) {
           lastRunningTaskCount = runningTaskCount;
-          void send({
-            type: "task-activity",
-            runningTasks: taskActivityTracker.readRunningTasks(),
-            runningTaskCount,
-          });
+          void send({ type: "task-activity", runningTasks, runningTaskCount });
         }
-        void send({
-          type: "heartbeat",
-          runningTasks: taskActivityTracker.readRunningTasks(),
-          at: Date.now(),
-          runningTaskCount,
-        });
+        void send({ type: "heartbeat", runningTasks, at: Date.now(), runningTaskCount });
       })
       .catch(() => {
         void send({
           type: "heartbeat",
-          runningTasks: taskActivityTracker.readRunningTasks(),
+          runningTasks: readRunningTasks(),
           at: Date.now(),
           runningTaskCount: lastRunningTaskCount,
         });

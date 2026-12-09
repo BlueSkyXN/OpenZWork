@@ -233,11 +233,13 @@ export function createSettingService(): ISettingService {
  * applyPendingDataBaseDirMigration 由 Main 直接执行（见该函数注释），此处不消费。
  */
 export function createSettingServiceWithMigrations(
-  _dependencies: {
+  dependencies: {
+    desktopDataDirectoryManaged?: boolean;
     shareCredentialKeyWithDataRoot?: (targetBaseDir: string) => Promise<void>;
   } = {},
 ): {
   service: ISettingService;
+  migrateDesktopDataBaseDir: ISettingService["updateDataBaseDir"];
   setWorkspaceProjection: (
     reader: (settings: AppSettings) => Promise<WorkspaceSettingsProjection>,
   ) => void;
@@ -337,6 +339,9 @@ export function createSettingServiceWithMigrations(
     },
 
     async update(patch, options): Promise<void> {
+      if (dependencies.desktopDataDirectoryManaged && Object.hasOwn(patch, "dataBaseDir")) {
+        throw new Error("Use the Desktop data directory migration command");
+      }
       const runUpdate = async (shouldCommit: () => boolean, enterCommitPhase: () => void) => {
         const validatedPatch = appSettingsPatchSchema.parse(normalizeSettingsPatch(patch));
         const current = await readSettings();
@@ -444,6 +449,8 @@ export function createSettingServiceWithMigrations(
 
   return {
     service,
+    // 桌面 IPC 只保存待迁移计划，重启后的排他门禁统一执行复制和指针切换。
+    migrateDesktopDataBaseDir: (newDir) => service.updateDataBaseDir(newDir),
     setWorkspaceProjection(reader) {
       if (workspaceProjection) throw new Error("settings.workspace-projection-already-bound");
       workspaceProjection = reader;

@@ -240,15 +240,16 @@ describe("项目管理", () => {
     await expect($('[data-testid="settings-section-nav-projects"]')).toHaveText("项目管理");
     const main = $('main:has([data-testid="project-management"])');
     expect(await main.getText()).toContain("会话仍保留在最近和搜索中");
-    // 设置导航入口位于归档管理之前。
+    // OW-P072：4.2.0 在桌面项目管理后新增工作树入口。项目管理仍位于归档之前。
     const nav = await browser.execute(() =>
       [...document.querySelectorAll('[data-testid^="settings-section-nav-"]')].map(
         (el) => el.getAttribute("data-testid")!,
       ),
     );
-    expect(nav.indexOf("settings-section-nav-projects")).toBe(
-      nav.indexOf("settings-section-nav-archives") - 1,
-    );
+    const projectsIndex = nav.indexOf("settings-section-nav-projects");
+    expect(projectsIndex).toBeGreaterThanOrEqual(0);
+    expect(nav[projectsIndex + 1]).toBe("settings-section-nav-worktrees");
+    expect(nav.indexOf("settings-section-nav-archives")).toBeGreaterThan(projectsIndex + 1);
     // 已移除项目不在主列表；设置导航入口同样可达。
     expect(await row("pjm-removed").isExisting()).toBe(false);
     await $('[data-testid="settings-section-nav-archives"]').click();

@@ -357,10 +357,9 @@ test("interactive E2E job names every spec and fixture and re-verifies the run s
     identity.specs,
     "./test/e2e/git/worktrees/task-index-workspace-identity-isolation.test.ts",
   );
-  // BD（2026-11-17 J3 逐 spec 重构）：5 spec 各自成组、共 12 必需 case（含 design-mode
-  // 的「再点一次「选择元素」退出点选…」——旧 11 条清单漏列该 case）。
+  // BD（2026-11-17 J3 逐 spec 重构）：5 份 spec 独立列出；设计模式覆盖预览路径变化后的只读界面。
   const bdGroups = [
-    ["bd-design-mode", "./test/e2e/browser/design/browser-design-mode.test.ts", 7],
+    ["bd-design-mode", "./test/e2e/browser/design/browser-design-mode.test.ts", 8],
     ["bd-design-page-tools", "./test/e2e/browser/design/browser-design-page-tools.test.ts", 1],
     [
       "bd-capture-guest-timeout",

@@ -13,14 +13,15 @@ entries:
     checked: 4.0.0
     status: active
   - id: OZK-DIF-002
-    title: 预演合并要基于当前 origin/main
+    title: 在实际接收上游的提交上预演合并
     when: 评估合入上游新版本的冲突。
-    do: 执行 pnpm openzwork:scan --upstream <上游提交>，或 git merge-tree --write-tree --name-only --no-messages origin/main <上游提交>。
+    do: 普通整版同步使用最新 origin/main。升级 PR 堆叠在融合 PR 上时，先将子 PR 合入融合分支，再从其最终 HEAD 执行 pnpm openzwork:scan --upstream <上游提交> 并保存 --entries 基线。
     why: v3.17.2 的初版评估基于旧分支，冲突判断与实际不符；对当前 main 预演才得到 33 个冲突文件。
     evidence:
       - PR #65
+      - docs/openzwork/upstream/v4.2.0-integration.md
     since: 2026-11-05
-    checked: 4.0.0
+    checked: 4.2.0
     status: active
   - id: OZK-DIF-003
     title: 格式差异要逐字节判定

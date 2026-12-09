@@ -20,6 +20,17 @@ function indexOfAll(text: string, needle: string): number[] {
 }
 
 describe("installer.nsh cross-name control flow", () => {
+  it("loads the generated process helper only in the installer stage", () => {
+    // OW-P066：编译卸载器不依赖 afterPack 写入的架构头文件，安装器仍在使用处要求 helper。
+    const declarations = nsh.slice(0, nsh.indexOf("!ifndef ZCODE_INSTALL_MANIFEST_NAME"));
+    expect(declarations).toMatch(
+      /!ifndef BUILD_UNINSTALLER\s+(?:;[^\n]*\s+)?!ifndef ZCODE_INSTALLER_PROCESS_HELPER[\s\S]*?generated\\zcode-process-helper-x64\.nsh"\s+!endif\s+!endif\s+!endif/,
+    );
+    expect(nsh).toContain(
+      '!error "Installer process helper requires ZCODE_INSTALLER_PROCESS_HELPER or generated define"',
+    );
+  });
+
   it("detects both .zcode and .openzwork before descending into children", () => {
     const fnStart = nsh.indexOf("Function ZCodeFindNestedDataDir");
     const fnEnd = nsh.indexOf("FunctionEnd", fnStart);
@@ -44,15 +55,17 @@ describe("installer.nsh cross-name control flow", () => {
   });
 
   it("reads ownership manifest with the legacy name fallback", () => {
-    const removeStart = nsh.indexOf("zcodeManifestRead:");
-    const openNew = nsh.indexOf('FileOpen $R0 "$INSTDIR\\${ZCODE_INSTALL_MANIFEST_NAME}" r');
-    const openLegacy = nsh.indexOf(
-      'FileOpen $R0 "$INSTDIR\\${ZCODE_LEGACY_INSTALL_MANIFEST_NAME}" r',
+    const select = nsh.indexOf('StrCpy $ZCodeOwnedManifestName "${ZCODE_INSTALL_MANIFEST_NAME}"');
+    const fallback = nsh.indexOf(
+      'StrCpy $ZCodeOwnedManifestName "${ZCODE_LEGACY_INSTALL_MANIFEST_NAME}"',
+      select,
     );
-    expect(openNew).toBeGreaterThan(-1);
-    expect(openLegacy).toBeGreaterThan(-1);
-    expect(openNew).toBeLessThan(openLegacy);
-    expect(openLegacy).toBeLessThan(removeStart);
+    const opened = nsh.indexOf("kernel32::CreateFileW", fallback);
+    expect(select).toBeGreaterThan(-1);
+    expect(fallback).toBeGreaterThan(select);
+    expect(opened).toBeGreaterThan(fallback);
+    expect(nsh.slice(select, fallback)).toContain('${If} $R3 == "missing"');
+    expect(nsh.slice(fallback, opened)).toContain("ZCodeCheckOwnedPath");
   });
 
   it("handles the old uninstaller writing the legacy log name", () => {

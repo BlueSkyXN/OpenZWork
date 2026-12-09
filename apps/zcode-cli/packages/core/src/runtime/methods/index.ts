@@ -64,7 +64,7 @@ import {
 } from "./session-fork.js";
 import { applyWorkspaceFileRewind, previewWorkspaceFileRewind } from "./file-rewind.js";
 import {scheduleTools, executeTools, emitToolScheduledEvents, emitFileMutationCheckpoint, emitPermissionRequest, resolvePermission} from "./tools.js";
-import {cancelBackgroundTask, cancelRunningRuntimeBackgroundTasks, hasRunningBackgroundTasks, stopBackgroundTask, buildBackgroundTaskPayload} from "./background.js";
+import {cancelBackgroundTask, cancelRunningRuntimeBackgroundTasks, hasRunningBackgroundTasks, hasRuntimeTask, stopBackgroundTask, buildBackgroundTaskPayload} from "./background.js";
 import { readBackgroundBashOutput } from "./background-bash-output.js";
 import {createEvent, appendEvent, notifyEventSinks, ensureSessionPersisted, isSessionPersisted} from "./events.js";
 import {buildCompactTimelinePayload, persistCompactTimeline, finishCompactTimelineFailure, recoverInterruptedCompactTimelines, persistCompactSummary} from "./compact-persistence.js";
@@ -259,6 +259,7 @@ export function installAgentRuntimeMethods(ctor: AgentRuntimeConstructor): void 
   proto.stopBackgroundTask = stopBackgroundTask;
   proto.cancelRunningRuntimeBackgroundTasks = cancelRunningRuntimeBackgroundTasks;
   proto.hasRunningBackgroundTasks = hasRunningBackgroundTasks;
+  proto.hasRuntimeTask = hasRuntimeTask;
   proto.buildBackgroundTaskPayload = buildBackgroundTaskPayload;
   proto.createEvent = createEvent;
   proto.appendEvent = appendEvent;

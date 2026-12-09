@@ -15,7 +15,8 @@ OpenZWork is an AI coding workspace with desktop, browser, and terminal interfac
 
 ## Updates
 
-- **2026-11-24** The source now tracks ZCode v4.0.0, integrating workspace plugin directory trust, Hook script content binding, product Git invocation hardening, neutral preinstalled document tools support, and same-machine Server credential isolation. [Integration notes](docs/openzwork/upstream/v4.0.0-integration.md)
+- **2026-12-08** Integrated attachment previews, worktree management, the browser extension connection, and session recovery from ZCode v4.2.0 alongside native Zbot. [Integration notes](docs/openzwork/upstream/v4.2.0-integration.md)
+- 2026-11-24 The source now tracks ZCode v4.0.0, integrating workspace plugin directory trust, Hook script content binding, product Git invocation hardening, neutral preinstalled document tools support, and same-machine Server credential isolation. [Integration notes](docs/openzwork/upstream/v4.0.0-integration.md)
 - **2026-11-19** The source now tracks ZCode v3.18.2. When the desktop app moves its data directory, it also transfers the key needed to read saved credentials. [Integration notes](docs/openzwork/upstream/v3.18.2-integration.md)
 - **2026-11-15**: Updated to ZCode v3.18.1 (local memory diagnostics, mobile history navigation, Windows installer and streaming presentation fixes; see the [integration spec](docs/openzwork/upstream/v3.18.1-integration.md)).
 - **2026-11-11**: Updated to ZCode v3.18.0.

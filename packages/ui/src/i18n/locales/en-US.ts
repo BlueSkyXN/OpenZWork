@@ -1345,7 +1345,7 @@ const enUS: Record<string, string> = {
   "extensions.logs.level.error": "Errors only",
   "extensions.logs.autoScroll": "Auto-scroll to the end",
   "extensions.logs.copy": "Copy logs",
-  "extensions.logs.copied": "Copied {count, plural, one {# log line} other {# log lines}}",
+  "extensions.logs.copied": "Log lines copied: {count}",
   "extensions.logs.copyFailed": "Copy failed: {error}",
   "extensions.logs.clear": "Clear view",
   "extensions.logs.loading": "Loading logs…",
@@ -2510,7 +2510,7 @@ const enUS: Record<string, string> = {
   "codeViewer.pptx.exportPdfFailed": "Failed to export PDF",
   "codeViewer.empty": "File is empty",
   "codeViewer.fileTooLarge":
-    "This file exceeds the 256 KB preview limit. Open it in another editor to view the full contents.",
+    "This file exceeds the 512 KB preview limit. Open it in another editor to view the full contents.",
   "codeViewer.viewCode": "View code",
   "codeViewer.viewDiff": "View diff",
   "codeViewer.openSourcePreview": "Source preview",
@@ -3615,8 +3615,8 @@ const enUS: Record<string, string> = {
   "chat.changeSummary.rewindDialog.reason.fileReadFailed": "current file unreadable",
   "chat.changeSummary.rewindDialog.reason.unsupportedCheckpoint":
     "old checkpoint cannot be safely restored",
-  "chat.edit.resetConversationAndFiles": "Reset chat + files",
-  "chat.edit.resetConversationAndFiles.tooltip": "Reset with files",
+  "chat.edit.resetConversationAndFiles": "Also reset files",
+  "chat.edit.resetConversationAndFiles.tooltip": "Revert this turn’s file changes when sending",
   "chat.edit.resetConversationAndFiles.available":
     "Restore this turn's files, reset the conversation, and send",
   "chat.edit.resetConversationAndFiles.noFiles": "This turn has no reversible file changes",
@@ -3897,7 +3897,7 @@ const enUS: Record<string, string> = {
     "When notifications are enabled, you can mute the task notification sound separately.",
   "settings.mobilePush": "Mobile push notifications",
   "settings.mobilePushDescription":
-    "When you are away from this desktop, completed, failed, or waiting tasks are pushed to the signed-in ZCode App.",
+    "When a task completes, fails, or needs your confirmation, a notification is sent to the mobile app signed in to this account.",
   "notification.taskWithTitle": "Task: {title}",
   "notification.taskWaiting": "Task waiting for your confirmation",
   "notification.completed": "Task completed",
@@ -4130,9 +4130,9 @@ const enUS: Record<string, string> = {
   "resourceManager.storage.confirmDescription.backups":
     "These copies allow recovery if an upgrade or migration goes wrong; deleting them cannot be undone.",
   "settings.browser.title": "Browser Use",
-  "settings.browser.control.title": "Enable built-in browser control",
+  "settings.browser.control.title": "Enable browser control",
   "settings.browser.control.description":
-    "Enable the official Browser Use plugin so new sessions can access and control web pages in the built-in browser.",
+    "Enable the official Browser Use plugin so new sessions can access and control web pages through a browser.",
   "settings.browser.control.enabledToast": "Built-in browser control enabled",
   "settings.browser.control.disabledToast": "Built-in browser control disabled",
   "settings.browser.open.section": "Opening files",
@@ -5637,7 +5637,8 @@ const enUS: Record<string, string> = {
   "settings.subagents.form.systemPrompt.label": "System prompt",
   "settings.subagents.form.systemPrompt.placeholder": "Describe this subagent's role and rules...",
   "settings.subagents.form.validation.nameLength": "Length must be between {min} and {max}",
-  "settings.subagents.form.validation.nameCharacters": "Only letters, numbers, and hyphens allowed",
+  "settings.subagents.form.validation.nameCharacters":
+    "Only English letters, digits, and hyphens (-) are allowed; no spaces, underscores, or other characters",
   "settings.subagents.form.validation.descriptionRequired": "Description is required",
   "settings.subagents.form.validation.promptRequired": "System prompt is required",
   "settings.subagents.form.validation.modelUnavailable": "Select an available model before saving",
@@ -6686,8 +6687,8 @@ const enUS: Record<string, string> = {
   "chat.toolCall.session.ReadSession.running": "Reading",
   "chat.toolCall.session.SendToSession.running": "Sending",
   "chat.toolCall.session.WaitSessions.running": "Waiting",
-  "chat.toolCall.session.found": "Found {count, plural, one {# session} other {# sessions}}",
-  "chat.toolCall.session.count": "{count, plural, one {# session} other {# sessions}}",
+  "chat.toolCall.session.found": "Sessions found: {count}",
+  "chat.toolCall.session.count": "Sessions: {count}",
   "chat.toolCall.session.unknown": "Outcome unknown",
   "chat.toolCall.session.idle": "Idle",
   "chat.toolCall.session.running": "Running",
@@ -7998,7 +7999,8 @@ const enUS: Record<string, string> = {
   "forms.validation.namePattern": "Name can only contain letters, numbers, and hyphens",
   "forms.validation.descriptionRequired": "Description is required",
   "forms.validation.systemPromptRequired": "System prompt is required",
-  "forms.validation.agentNameHint": "Letters, numbers, and hyphens only, 3-50 characters",
+  "forms.validation.agentNameHint":
+    "English letters, digits, and hyphens (-) only, 3–50 characters",
   "forms.validation.agentDescriptionHint": "Briefly describe the subagent's purpose",
   "forms.validation.agentSystemPromptHint": "Define the subagent's behavior and capabilities",
   "forms.validation.fileExists": "File {fileName} already exists",
@@ -8442,6 +8444,216 @@ const enUS: Record<string, string> = {
   "auxiliaryModels.inheritSession": "Inherit session model",
   "auxiliaryModels.reasoning": "Reasoning effort",
   "auxiliaryModels.saveFailed": "Not saved. Try again.",
+  "newTab.unavailable": "Unavailable in this environment",
+  "newTab.open": "Open",
+  "newTab.recent": "Recently opened",
+  "newTab.searchPlaceholder": "Search files or enter a URL",
+  "newTab.filesPlaceholder": "Search files",
+  "newTab.openWebsite": "Open website",
+  "newTab.results": "Search results",
+  "newTab.loading": "Searching files…",
+  "newTab.searchError": "Could not search files",
+  "newTab.retry": "Retry",
+  "newTab.noResults": "No results",
+  "newTab.noRecent": "No recently opened websites",
+  "newTab.remove": "Remove from recent",
+  "newTab.showMore": "Show more",
+  "newTab.showLess": "Show less",
+  "chat.capsule.files.one": "{count} file changed",
+  "chat.capsule.activity.finished": "Finished",
+  "chat.capsule.activity.history": "Activity history",
+  "git.managedWorktree.error.unborn-head":
+    "This repository has no commits. Create an empty initial commit to continue; staged files won't be committed.",
+  "git.managedWorktree.creation.initialize": "Create empty commit and continue",
+  "archives.reason.identity-mismatch":
+    "Couldn't verify the session belongs to this device and project. Its history wasn't deleted.",
+  "git.managedWorktree.error.source-offline":
+    "The device that hosts this project isn't connected. Connect it and try again.",
+  "git.managedWorktree.manage.unsupportedDevice":
+    "This device's ZCode version can't manage worktrees. Update the remote service first.",
+  "git.managedWorktree.manage.summary.one": "{count} worktree · about {size}",
+  "git.managedWorktree.manage.summaryCount.one": "{count} worktree",
+  "git.managedWorktree.manage.nav": "Worktrees",
+  "git.managedWorktree.manage.summary": "{count} worktrees · about {size}",
+  "git.managedWorktree.manage.summaryCount": "{count} worktrees",
+  "git.managedWorktree.manage.allProjects": "All projects",
+  "git.managedWorktree.manage.projectFilter": "Filter by project",
+  "git.managedWorktree.manage.unassigned": "No project",
+  "git.managedWorktree.manage.refresh": "Refresh",
+  "git.managedWorktree.manage.loadFailed": "Couldn't load worktrees",
+  "git.managedWorktree.manage.empty": "No worktrees yet",
+  "git.managedWorktree.manage.emptyFiltered": "This project has no worktrees",
+  "git.managedWorktree.manage.detached": "detached @ {sha}",
+  "git.managedWorktree.manage.created": "Created {time}",
+  "git.managedWorktree.manage.modified": "Modified {time}",
+  "git.managedWorktree.manage.measuring": "Calculating…",
+  "git.managedWorktree.manage.sizeEstimate":
+    "Estimated from file sizes. Hard links and copy-on-write files can be counted twice.",
+  "git.managedWorktree.manage.status.dirty": "Modified",
+  "git.managedWorktree.manage.status.missing": "Directory missing",
+  "git.managedWorktree.manage.status.sourceMissing": "Source repository missing",
+  "git.managedWorktree.manage.status.removalLeftover": "Removal incomplete",
+  "git.managedWorktree.manage.status.noTasks": "No tasks",
+  "git.managedWorktree.manage.status.creating": "Creating",
+  "git.managedWorktree.manage.status.removing": "Deleting",
+  "git.managedWorktree.manage.status.removeFailed": "Delete failed",
+  "git.managedWorktree.manage.openTask": "Open task",
+  "git.managedWorktree.manage.untitledTask": "Untitled task",
+  "git.managedWorktree.manage.archived": "Archived",
+  "git.managedWorktree.manage.more": "More actions",
+  "git.managedWorktree.manage.delete": "Delete",
+  "git.managedWorktree.manage.prune": "Remove record",
+  "git.managedWorktree.manage.pruneFailed": "Couldn't remove the record",
+  "git.managedWorktree.manage.openInEditorFailed": "Couldn't open in {editor}",
+  "git.managedWorktree.manage.confirm.title": "Delete worktree {name}?",
+  "git.managedWorktree.manage.confirm.directory": "The worktree directory will be deleted.",
+  "git.managedWorktree.manage.confirm.ignored":
+    "Ignored files, such as dependencies and build output, are also deleted.",
+  "git.managedWorktree.manage.confirm.tasks":
+    "Tasks that use it are kept, but they become read-only.",
+  "git.managedWorktree.manage.confirm.discardChanges":
+    "Uncommitted changes and untracked files will be permanently deleted. ZCode cannot restore them.",
+  "git.managedWorktree.manage.confirm.sourceMissing":
+    "The source repository no longer exists, so uncommitted changes can't be checked. You can't undo this.",
+  "git.managedWorktree.manage.confirm.removalLeftover":
+    "The last removal did not finish. The remaining folder will be deleted.",
+  "git.managedWorktree.manage.confirm.background":
+    "Deletion runs in the background. You can keep working.",
+  "git.managedWorktree.manage.error.dirty": "The worktree has uncommitted changes",
+  "git.managedWorktree.manage.error.running": "A task is running",
+  "git.managedWorktree.manage.error.terminal":
+    "Close the terminals running in this directory first",
+  "git.managedWorktree.manage.error.creating": "This worktree is still being created",
+  "git.managedWorktree.manage.error.generic": "Couldn't delete the worktree",
+  "git.managedWorktree.manage.error.tasks": "A task is using this worktree",
+  "git.managedWorktree.manage.error.removing": "This worktree is being deleted",
+  "git.managedWorktree.manage.error.sessionClose":
+    "Couldn't unload the tasks using this worktree. The worktree was kept.",
+  "remote.error.sourceServerReleaseDnsFailed":
+    "Unable to resolve the remote service download address",
+  "remote.error.sourceServerReleaseDnsFailed.reason":
+    "Check this device’s network or the ZCode proxy settings.",
+  "remote.runningTask.worktreeCreating": "Task starting in a new worktree",
+  "remote.runningTask.worktreeRemoving": "Worktree being deleted",
+  "workspace.context.pendingSyncChanges": "Pending sync",
+  "workspace.context.noUpstream": "No upstream branch",
+  "workspace.context.commitPush": "Commit & Push",
+  "bots.storageRecovery.title": "Bot data needs recovery",
+  "bots.storageRecovery.description":
+    "{files} is damaged. Back it up and rebuild it to continue adding bots.",
+  "bots.storageRecovery.action": "Back up and restore",
+  "bots.storageRecovery.confirmTitle": "Back up and restore Bot data?",
+  "bots.storageRecovery.configImpact":
+    "The config file is damaged. Existing bots must be added again after recovery.",
+  "bots.storageRecovery.stateImpact":
+    "The state file is damaged. Bot configuration is kept, but current task associations, group authorizations and message cursors are reset. Start new sessions or authorize groups again.",
+  "bots.storageRecovery.backupDescription":
+    "Damaged files are backed up in their original directory first. Failed backups stop recovery. Credentials and task history are kept.",
+  "bots.storageRecovery.confirm": "Confirm recovery",
+  "bots.storageRecovery.success":
+    "Backed up and restored. You can add bots again. Backups are in the original file directory.",
+  "bots.storageRecovery.failed":
+    "Recovery did not finish. Check directory permissions and free disk space, then retry. If data changed, review recovery again.",
+  "sidePane.attachmentPreview": "Attachment",
+  "subagentDirectory.status.parked": "Waiting on background work",
+  "sidePane.agentReview": "Agent changes",
+  "sidePane.repositoryReview": "Git changes",
+  "git.branchComparison.truncated": "Too many changed files. Only {shown} files are shown.",
+  "git.branchComparison.truncatedHelp.title": "Why only some files are shown",
+  "git.branchComparison.truncatedHelp.body":
+    "The current branch and its upstream differ in too many files. To keep the panel responsive, Git output is not read after {limit}, so the other files are not shown.",
+  "git.branchComparison.truncatedHelp.hint":
+    "If the upstream branch is wrong, change the tracking branch and refresh. You can also run git diff --stat in a terminal to see all changes.",
+  "git.branchComparison.help.shownLabel": "Shown",
+  "git.branchComparison.help.shownOfTotal": "{shown} / {total} files",
+  "git.branchComparison.help.shownOnly": "{shown} files",
+  "git.branchComparison.help.compareLabel": "Compared",
+  "git.branchComparison.noCommonHistory.title": "Cannot compare with the upstream branch",
+  "git.branchComparison.noCommonHistory.description":
+    "The current branch has no common commit history with {upstream}.",
+  "git.branchComparison.noCommonHistory.helpTitle": "Why the comparison is not possible",
+  "git.branchComparison.noCommonHistory.helpBody":
+    '"All branch changes" needs a common commit between the current branch and its upstream. {branch} tracks {upstream}, which has no common history with {branch}. Common causes:',
+  "git.branchComparison.noCommonHistory.reasonWrongUpstream":
+    "The branch tracks the wrong upstream",
+  "git.branchComparison.noCommonHistory.reasonForcePush":
+    "The upstream was force-pushed with different history",
+  "git.branchComparison.noCommonHistory.reasonShallow":
+    "A shallow clone (--depth) does not have the common commit",
+  "git.branchComparison.noCommonHistory.helpHint":
+    "Change the tracking branch and refresh. Unstaged and staged changes are not affected.",
+  "git.help.open": "Show details",
+  "git.branchComparison.truncatedShort": "Diff too large",
+  "codeViewer.partialPreview": "Showing first 512 KB",
+  "codeViewer.partialPreviewHint":
+    "This file is large, so only the first 512 KB is shown. Use Open to view the full contents.",
+  "codeViewer.partialPreviewBanner": "File exceeds the preview limit. Open it with another tool.",
+  "appHeader.editorName.explorer": "File Explorer",
+  "settings.dataBaseDirMigrationCorrupt":
+    "The database failed its integrity check. The path and original files were not changed.",
+  "settings.dataBaseDirMigrationSymlink":
+    "The source data directory contains a symbolic link. The path was not changed. Replace the links you want to migrate with actual files or folders, then try again.",
+  "settings.dataBaseDirMigrationUnverified":
+    "The migration could not be verified. The path was not changed. Keep the original files and try again after checking them, or choose another folder.",
+  "settings.browser.otherBrowser.defaultBrowser": "Default browser",
+  "settings.browser.otherBrowser.defaultBrowserDescription":
+    "Choose the built-in browser or an external browser, such as Google Chrome.",
+  "settings.browser.otherBrowser.option.iab": "Built-in browser",
+  "settings.browser.otherBrowser.option.chrome": "Google Chrome",
+  "settings.browser.otherBrowser.option.edge": "Microsoft Edge",
+  "settings.browser.otherBrowser.saveError": "Couldn't save the default browser setting.",
+  "settings.browser.otherBrowser.control.chrome": "Control my Google Chrome",
+  "settings.browser.otherBrowser.control.edge": "Control my Microsoft Edge",
+  "settings.browser.otherBrowser.connected": "Connected",
+  "settings.browser.otherBrowser.notInstalled":
+    "Extension not detected. Install the ZCode Browser Bridge extension in {browser}.",
+  "settings.browser.otherBrowser.steps.chrome":
+    'To install: open {url} in your browser, turn on "Developer mode" in the top-right corner, then click "Load unpacked" in the top-left corner and select the folder below.',
+  "settings.browser.otherBrowser.steps.edge":
+    'To install: open {url} in your browser, turn on "Developer mode" at the bottom of the left sidebar, then click "Load Unpacked" under "Developer options" at the top of the page and select the folder below.',
+  "settings.browser.otherBrowser.extensionsPageCopied":
+    "Copied. Paste it into your browser to open it.",
+  "settings.browser.otherBrowser.extensionsPageFailed":
+    "Couldn't open the extensions page. Type {url} in your browser's address bar.",
+  "settings.browser.otherBrowser.openFolder": "Open extension folder",
+  "settings.browser.otherBrowser.openFailed": "Couldn't open the extension folder.",
+  "settings.browser.otherBrowser.unavailable":
+    "The connection port is busy. Close extra ZCode windows or instances and restart ZCode.",
+  "settings.mcp.form.jsonMultipleServers": "JSON mode can only edit one MCP server at a time",
+  "settings.mcp.form.jsonInvalidServerConfig":
+    "The JSON isn't a valid MCP server configuration object",
+  "settings.mcp.form.jsonMissingServerName": "JSON mode requires a server name",
+  "settings.mcp.form.shareProcess": "Share process across sessions in this project",
+  "settings.mcp.form.shareProcessHint": "Stateful servers may share state between sessions",
+  "settings.modelProvider.apiFormat.title.googleInteractions": "Google Interactions",
+  "settings.modelProvider.apiFormat.title.googleGenerateContent": "Google generateContent",
+  "settings.subagents.model.defaultBuiltIn": "Default",
+  "settings.subagents.model.defaultBuiltIn.tooltip":
+    "Uses GLM-5.3-Flash when the session runs GLM-5.4 / GLM-5.3 on Coding Plan; otherwise follows the main model",
+  "settings.subagents.model.followMain": "Follow main model",
+  "settings.hooks.review.scriptUnbound":
+    "Trust covers only this command, not the scripts it runs. If a script changes, you won't be asked to trust it again. Call the workspace script directly by its relative path to bind its content (on Windows, use the process type).",
+  "chat.changeSummary.latest": "Most recent file changes",
+  "chat.changeSummary.retry": "Could not load changes. Retry",
+  "chat.changeSummary.separateEdits": "Separate edits",
+  "chat.goal.emptyObjective": "Enter a goal after /goal.",
+  "chat.goal.unsupportedCommand":
+    "This Goal command is not supported here. Use /goal <objective> or /goal resume.",
+  "chat.attachments.unreadable.missingContent":
+    "Attachment {filename} has no readable content. Please add it again.",
+  "chat.attachments.unreadable.malformedData":
+    "Attachment {filename} contains invalid data. Please add it again.",
+  "chat.attachments.unreadable.readFailed":
+    "Couldn't read attachment {filename}. Please add it again.",
+  "chat.attachments.clipboardText.unsupported":
+    "Pasting text as an attachment isn't supported on this platform",
+  "chat.attachments.preview.openFile": "Open file preview",
+  "chat.attachments.preview.attachmentUnavailable":
+    "This attachment is no longer available to preview.",
+  "chat.error.runtimeRecycledReconnectFailed":
+    "The ZCode agent runtime was recycled and reconnecting failed",
+  "remoteSync.subagents.builtInModelFollowMain": "Built-in · Follow main model",
+  "remoteSync.subagents.targetModelFollowMain": "Remote: Follow main model",
 };
 
 export default enUS;

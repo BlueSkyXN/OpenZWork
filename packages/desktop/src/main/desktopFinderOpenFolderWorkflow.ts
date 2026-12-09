@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
-import { toZhOrEnLocale, type Locale } from "@zcode/shared";
+import { type Locale } from "@zcode/shared";
 
 const WORKFLOW_NAME = "Open in OpenZWork.workflow";
 const WORKFLOW_BUNDLE_ID = "work.openzwork.app.finder-open-workflow";
@@ -13,6 +13,11 @@ const SERVICES_MENU_LABELS: Record<Locale, string> = {
   "ja-JP": "OpenZWork で開く",
   "ru-RU": "Открыть в OpenZWork",
   "ko-KR": "OpenZWork에서 열기",
+  "es-ES": "Abrir en OpenZWork",
+  "pt-BR": "Abrir no OpenZWork",
+  "hi-IN": "OpenZWork में खोलें",
+  "id-ID": "Buka di OpenZWork",
+  "tr-TR": "OpenZWork ile aç",
 };
 
 
@@ -40,7 +45,7 @@ function escapeXml(value: string): string {
 }
 
 function getServicesMenuLabel(locale: Locale): string {
-  return SERVICES_MENU_LABELS[toZhOrEnLocale(locale)];
+  return SERVICES_MENU_LABELS[locale];
 }
 
 function buildInfoPlist(locale: Locale): string {

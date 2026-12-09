@@ -9,6 +9,15 @@ import { fileURLToPath } from "node:url";
 
 const desktop = new URL("../../packages/desktop/", import.meta.url);
 
+test("the Chrome extension smoke entry loads with the workspace dependencies", async () => {
+  // OW-P067：加载真实入口，确保干净安装后能解析依赖。浏览器交互由独立 smoke 命令执行。
+  const { tsImport } = await import("tsx/esm/api");
+  await tsImport(
+    "../../packages/desktop/scripts/chrome-extension-bridge-smoke.ts",
+    import.meta.url,
+  );
+});
+
 test("only E2E windows opt into sizes beyond the macOS work area", async () => {
   // OW-P029：核心检查守住主窗口选项的启用范围，真实尺寸由页面工具和双端会话 E2E 验证。
   const source = await readFile(new URL("src/main/desktopWindowChrome.ts", desktop), "utf8");

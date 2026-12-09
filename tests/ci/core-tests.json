@@ -126,6 +126,7 @@
       "capability": "project-ui-and-composer",
       "files": [
         "packages/ui/test/composerThoughtControl.test.ts",
+        "packages/ui/test/composerWorkspaceOpenFiles.test.ts",
         "packages/ui/test/floatingLayerHitRegions.test.ts"
       ]
     },
@@ -179,6 +180,7 @@
         "packages/provider-node/test/standard-provider-config.test.ts",
         "packages/services/test/dataDirectoryMigration.test.ts",
         "packages/desktop/test/credentialMigrationDataRootShare.test.ts",
+        "packages/desktop/test/windowsInstallerNshStructure.test.ts",
         "packages/services/test/settingsLocalePersistence.test.ts"
       ]
     },

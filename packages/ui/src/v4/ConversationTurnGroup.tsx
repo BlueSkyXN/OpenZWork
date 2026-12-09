@@ -1176,9 +1176,11 @@ function ConversationTurnGroupImpl({
     : unit.assistantWorkRows.length > 0 ||
       unit.workSegments?.some((segment) => segment.workStatus?.state === "running") === true ||
       unit.workStatus?.state === "running";
+  // checkpoint 为胶囊实时更新文件事实；消息轮尾摘要必须等本轮终态，不能随首次修改提前出现。
+  const showFileSummary = !isOfficeMode && !unit.isRunning && Boolean(unit.header?.fileChanges);
   const hasAssistantTurnContent =
     hasAssistantWorkContent ||
-    Boolean(unit.header?.fileChanges) ||
+    showFileSummary ||
     canRenderAssistantActions ||
     hasHookActions ||
     workflowTurnDigests.length > 0;
@@ -1232,7 +1234,7 @@ function ConversationTurnGroupImpl({
         data-turn-id={unit.turnId}
         data-turn-key={unit.key}
         className={cn(
-          "relative mx-auto flex w-full flex-col gap-5 px-4 @md/conversation:px-6 pb-5",
+          "relative mx-auto flex w-full flex-col gap-5 px-[var(--v4-message-inline-padding,16px)] @md/conversation:px-[var(--v4-message-inline-padding,24px)] pb-5",
           // 状态入口迁至输入框后，Timeline 不再提供顶部避让；highspeed 紫色流光属净化域，不并入。
           startsWithoutUserBubble ? "pt-0" : "pt-14",
         )}
@@ -1313,7 +1315,7 @@ function ConversationTurnGroupImpl({
             {/* 修复原因：CronCreate/CronUpdate 工具本身仍按普通工具行展示；成功卡片属于整轮
               完成后的结果摘要，必须等回复结束再跟随最终 assistant 正文收尾。 */}
             <CronAutomationTurnCards cards={cronAutomationTurnCards} context={context} />
-            {!isOfficeMode && unit.header?.fileChanges ? (
+            {showFileSummary && unit.header ? (
               <ConversationFileSummaryPanel
                 header={unit.header}
                 context={context}

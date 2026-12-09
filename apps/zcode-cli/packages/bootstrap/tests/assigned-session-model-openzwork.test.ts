@@ -10,7 +10,7 @@ import {
   attachSessionRuntimePreferencesResponder,
   requestResult,
   workspace,
-} from "./zcode-protocol-fixture.js";
+} from "./zbot-protocol-fixture-openzwork.js";
 
 async function resumeWith(assignedModel: ModelSelection | undefined) {
   const store = await createSqliteSessionStore({ dbPath: ":memory:" });

@@ -210,6 +210,8 @@ export async function recoverPartialAssistantOutputFailure(input: {
   assistantCreatedAt: number;
   discardedReasoningBytes: number;
   discardedTextBytes: number;
+  /** 未提交工具调用的参数增量；只参与「是否有 tail 可丢弃」判断，不进 discarded 事件。 */
+  discardedToolInputBytes?: number;
   error: unknown;
   options: {
     assistantMessageId: MessageId;
@@ -222,7 +224,10 @@ export async function recoverPartialAssistantOutputFailure(input: {
   turnAbortListener: () => void;
 }): Promise<boolean> {
   if (
-    input.discardedReasoningBytes + input.discardedTextBytes <= 0 ||
+    input.discardedReasoningBytes +
+      input.discardedTextBytes +
+      (input.discardedToolInputBytes ?? 0) <=
+      0 ||
     !isRetryableStreamRecoveryFailure(input.error)
   ) {
     return false;

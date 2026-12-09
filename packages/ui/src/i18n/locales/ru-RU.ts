@@ -2351,7 +2351,7 @@ const ruRU: Record<string, string> = {
   "codeViewer.pptx.exportPdfFailed": "Не удалось экспортировать PDF",
   "codeViewer.empty": "Файл пуст",
   "codeViewer.fileTooLarge":
-    "Файл превышает лимит предпросмотра 256 KB. Откройте его в другом редакторе, чтобы увидеть полностью.",
+    "Файл превышает лимит предпросмотра 512 KB. Откройте его в другом редакторе, чтобы увидеть полностью.",
   "codeViewer.viewCode": "Код",
   "codeViewer.viewDiff": "Diff",
   "codeViewer.openSourcePreview": "Предпросмотр исходника",
@@ -3462,8 +3462,9 @@ const ruRU: Record<string, string> = {
   "chat.changeSummary.rewindDialog.reason.fileReadFailed": "текущий файл не читается",
   "chat.changeSummary.rewindDialog.reason.unsupportedCheckpoint":
     "старую контрольную точку нельзя безопасно восстановить",
-  "chat.edit.resetConversationAndFiles": "Сбросить чат и файлы",
-  "chat.edit.resetConversationAndFiles.tooltip": "Сбросить вместе с файлами",
+  "chat.edit.resetConversationAndFiles": "Также восстановить файлы",
+  "chat.edit.resetConversationAndFiles.tooltip":
+    "При отправке отменить изменения файлов за этот ход",
   "chat.edit.resetConversationAndFiles.available":
     "Восстановить файлы этого хода, сбросить диалог и отправить",
   "chat.edit.resetConversationAndFiles.noFiles": "В этом ходе нет обратимых изменений файлов",
@@ -3754,7 +3755,7 @@ const ruRU: Record<string, string> = {
     "При включённых уведомлениях можно отдельно отключить звук уведомлений о задачах.",
   "settings.mobilePush": "Push-уведомления на телефон",
   "settings.mobilePushDescription":
-    "Когда вы не у компьютера, уведомления о завершении, ошибке или ожидании подтверждения задачи отправляются в ZCode App, где выполнен вход.",
+    "Когда задача завершена, завершилась с ошибкой или ждёт подтверждения, уведомление отправляется в мобильное приложение, где выполнен вход в этот аккаунт.",
   "notification.taskWithTitle": "Задача: {title}",
   "notification.taskWaiting": "Задача ждёт вашего подтверждения",
   "notification.completed": "Задача завершена",
@@ -4000,9 +4001,9 @@ const ruRU: Record<string, string> = {
   "resourceManager.storage.confirmDescription.backups":
     "Эти копии позволяют восстановиться при неудачном обновлении или миграции; удаление нельзя отменить.",
   "settings.browser.title": "Browser Use",
-  "settings.browser.control.title": "Разрешить управление встроенным браузером",
+  "settings.browser.control.title": "Разрешить управление браузером",
   "settings.browser.control.description":
-    "Включить официальный плагин Browser Use, чтобы новые сеансы могли открывать веб-страницы во встроенном браузере и управлять ими.",
+    "Включить официальный плагин Browser Use, чтобы новые сеансы могли открывать веб-страницы в браузере и управлять ими.",
   "settings.browser.control.enabledToast": "Управление встроенным браузером включено",
   "settings.browser.control.disabledToast": "Управление встроенным браузером выключено",
   "settings.browser.open.section": "Открытие файлов",
@@ -5508,7 +5509,8 @@ const ruRU: Record<string, string> = {
   "settings.subagents.form.systemPrompt.label": "Системный промпт",
   "settings.subagents.form.systemPrompt.placeholder": "Опишите роль и правила этого субагента...",
   "settings.subagents.form.validation.nameLength": "Длина должна быть от {min} до {max}",
-  "settings.subagents.form.validation.nameCharacters": "Допускаются только буквы, цифры и дефисы",
+  "settings.subagents.form.validation.nameCharacters":
+    "Допускаются только латинские буквы, цифры и дефисы (-); пробелы, подчёркивания и другие символы не поддерживаются",
   "settings.subagents.form.validation.descriptionRequired": "Описание обязательно",
   "settings.subagents.form.validation.promptRequired": "Системный промпт обязателен",
   "settings.subagents.form.validation.modelUnavailable":
@@ -8195,7 +8197,7 @@ const ruRU: Record<string, string> = {
   "forms.validation.namePattern": "Имя может содержать только буквы, цифры и дефисы",
   "forms.validation.descriptionRequired": "Описание обязательно",
   "forms.validation.systemPromptRequired": "Системный промпт обязателен",
-  "forms.validation.agentNameHint": "Только буквы, цифры и дефисы, 3–50 символов",
+  "forms.validation.agentNameHint": "Только латинские буквы, цифры и дефисы (-), 3–50 символов",
   "forms.validation.agentDescriptionHint": "Кратко опишите назначение субагента",
   "forms.validation.agentSystemPromptHint": "Определите поведение и возможности субагента",
   "forms.validation.fileExists": "Файл {fileName} уже существует",
@@ -8626,6 +8628,124 @@ const ruRU: Record<string, string> = {
   "auxiliaryModels.inheritSession": "Наследовать модель сессии",
   "auxiliaryModels.reasoning": "Уровень рассуждений",
   "auxiliaryModels.saveFailed": "Не сохранено. Повторите попытку.",
+  "newTab.unavailable": "Недоступно в этой среде",
+  "newTab.open": "Открыть",
+  "newTab.recent": "Недавно открытые сайты",
+  "newTab.searchPlaceholder": "Найти файл или ввести URL",
+  "newTab.filesPlaceholder": "Поиск файлов",
+  "newTab.openWebsite": "Открыть сайт",
+  "newTab.results": "Результаты поиска",
+  "newTab.loading": "Поиск файлов…",
+  "newTab.searchError": "Не удалось найти файлы",
+  "newTab.retry": "Повторить",
+  "newTab.noResults": "Нет результатов",
+  "newTab.noRecent": "Нет недавно открытых сайтов",
+  "newTab.remove": "Удалить из недавних",
+  "newTab.showMore": "Показать больше",
+  "newTab.showLess": "Свернуть",
+  "chat.capsule.files.one": "Изменено файлов: {count}",
+  "chat.capsule.activity.finished": "Завершено",
+  "chat.capsule.activity.history": "История активности",
+  "remote.error.sourceServerReleaseDnsFailed":
+    "Не удалось разрешить адрес загрузки удалённого сервиса",
+  "remote.error.sourceServerReleaseDnsFailed.reason":
+    "Проверьте сеть этого устройства или настройки прокси ZCode.",
+  "sidePane.attachmentPreview": "Вложение",
+  "subagentDirectory.status.parked": "Ожидает фоновые задачи",
+  "sidePane.agentReview": "Изменения агента",
+  "sidePane.repositoryReview": "Изменения Git",
+  "git.branchComparison.truncated":
+    "Изменено слишком много файлов. Показано только {shown} файлов.",
+  "git.branchComparison.truncatedHelp.title": "Почему показаны не все файлы",
+  "git.branchComparison.truncatedHelp.body":
+    "Текущая ветка и её upstream различаются слишком многими файлами. Чтобы панель оставалась отзывчивой, вывод Git не читается после {limit}, поэтому остальные файлы не показаны.",
+  "git.branchComparison.truncatedHelp.hint":
+    "Если upstream указан неверно, измените отслеживаемую ветку и обновите панель. Все изменения можно посмотреть командой git diff --stat в терминале.",
+  "git.branchComparison.help.shownLabel": "Показано",
+  "git.branchComparison.help.shownOfTotal": "{shown} / {total} файлов",
+  "git.branchComparison.help.shownOnly": "{shown} файлов",
+  "git.branchComparison.help.compareLabel": "Сравнение",
+  "git.branchComparison.noCommonHistory.title": "Не удаётся сравнить с upstream-веткой",
+  "git.branchComparison.noCommonHistory.description":
+    "У текущей ветки нет общей истории коммитов с {upstream}.",
+  "git.branchComparison.noCommonHistory.helpTitle": "Почему сравнение невозможно",
+  "git.branchComparison.noCommonHistory.helpBody":
+    "Для «Всех изменений ветки» нужен общий коммит текущей ветки и её upstream. {branch} отслеживает {upstream}, у которой нет общей истории с {branch}. Частые причины:",
+  "git.branchComparison.noCommonHistory.reasonWrongUpstream": "Ветка отслеживает неверный upstream",
+  "git.branchComparison.noCommonHistory.reasonForcePush": "Upstream перезаписан через force push",
+  "git.branchComparison.noCommonHistory.reasonShallow":
+    "В поверхностном клоне (--depth) нет общего коммита",
+  "git.branchComparison.noCommonHistory.helpHint":
+    "Измените отслеживаемую ветку и обновите панель. Неподготовленные и подготовленные изменения не затронуты.",
+  "git.help.open": "Подробнее",
+  "git.branchComparison.truncatedShort": "Слишком большие различия",
+  "codeViewer.partialPreview": "Показаны первые 512 KB",
+  "codeViewer.partialPreviewHint":
+    "Файл большой, поэтому показаны только первые 512 KB. Чтобы увидеть всё содержимое, используйте «Открыть».",
+  "codeViewer.partialPreviewBanner":
+    "Файл превышает лимит предпросмотра. Откройте его в другом приложении.",
+  "appHeader.editorName.explorer": "Проводник",
+  "settings.browser.otherBrowser.defaultBrowser": "Браузер по умолчанию",
+  "settings.browser.otherBrowser.defaultBrowserDescription":
+    "Выберите встроенный браузер или внешний браузер, например Google Chrome.",
+  "settings.browser.otherBrowser.option.iab": "Встроенный браузер",
+  "settings.browser.otherBrowser.option.chrome": "Google Chrome",
+  "settings.browser.otherBrowser.option.edge": "Microsoft Edge",
+  "settings.browser.otherBrowser.saveError":
+    "Не удалось сохранить настройку браузера по умолчанию.",
+  "settings.browser.otherBrowser.control.chrome": "Управлять моим Google Chrome",
+  "settings.browser.otherBrowser.control.edge": "Управлять моим Microsoft Edge",
+  "settings.browser.otherBrowser.connected": "Подключено",
+  "settings.browser.otherBrowser.notInstalled":
+    "Расширение не обнаружено. Установите расширение ZCode Browser Bridge в {browser}.",
+  "settings.browser.otherBrowser.steps.chrome":
+    "Как установить: откройте в браузере {url}, включите «Режим разработчика» в правом верхнем углу, затем нажмите «Загрузить распакованное расширение» в левом верхнем углу и выберите папку ниже.",
+  "settings.browser.otherBrowser.steps.edge":
+    "Как установить: откройте в браузере {url}, включите «Режим разработчика» внизу левой боковой панели, затем в разделе «Параметры разработчика» вверху страницы нажмите «Загрузить распакованное» и выберите папку ниже.",
+  "settings.browser.otherBrowser.extensionsPageCopied":
+    "Скопировано. Вставьте адрес в браузер, чтобы открыть страницу.",
+  "settings.browser.otherBrowser.extensionsPageFailed":
+    "Не удалось открыть страницу расширений. Введите {url} в адресной строке браузера.",
+  "settings.browser.otherBrowser.openFolder": "Открыть папку расширения",
+  "settings.browser.otherBrowser.openFailed": "Не удалось открыть папку расширения.",
+  "settings.browser.otherBrowser.unavailable":
+    "Порт подключения занят. Закройте лишние экземпляры ZCode и перезапустите ZCode.",
+  "settings.mcp.form.jsonMultipleServers":
+    "В режиме JSON можно редактировать только один MCP-сервер за раз",
+  "settings.mcp.form.jsonInvalidServerConfig":
+    "Содержимое JSON не является допустимым объектом конфигурации MCP-сервера",
+  "settings.mcp.form.jsonMissingServerName": "В режиме JSON нужно указать имя сервера",
+  "settings.mcp.form.shareProcess": "Общий процесс для сеансов этого проекта",
+  "settings.mcp.form.shareProcessHint":
+    "Серверы с состоянием могут разделять состояние между сеансами",
+  "settings.modelProvider.apiFormat.title.googleInteractions": "Google Interactions",
+  "settings.modelProvider.apiFormat.title.googleGenerateContent": "Google generateContent",
+  "settings.subagents.model.defaultBuiltIn": "По умолчанию",
+  "settings.subagents.model.defaultBuiltIn.tooltip":
+    "GLM-5.3-Flash, если в сессии GLM-5.4 / GLM-5.3 по Coding Plan; иначе — как основная модель",
+  "settings.subagents.model.followMain": "Как основная модель",
+  "settings.hooks.review.scriptUnbound":
+    "Доверие распространяется только на эту команду, а не на вызываемые ею скрипты. При изменении скрипта повторное подтверждение не потребуется. Чтобы привязать содержимое, вызывайте скрипт рабочей области напрямую по относительному пути (в Windows — через тип process).",
+  "chat.changeSummary.latest": "Последние изменения файлов",
+  "chat.changeSummary.retry": "Не удалось загрузить. Повторить",
+  "chat.changeSummary.separateEdits": "Отдельные изменения",
+  "chat.goal.emptyObjective": "Введите цель после /goal.",
+  "chat.goal.unsupportedCommand":
+    "Эта команда Goal здесь не поддерживается. Используйте /goal <цель> или /goal resume.",
+  "chat.attachments.unreadable.missingContent":
+    "Во вложении {filename} нет читаемого содержимого. Добавьте его снова.",
+  "chat.attachments.unreadable.malformedData":
+    "Данные вложения {filename} имеют неверный формат. Добавьте его снова.",
+  "chat.attachments.unreadable.readFailed":
+    "Не удалось прочитать вложение {filename}. Добавьте его снова.",
+  "chat.attachments.clipboardText.unsupported":
+    "На этой платформе нельзя превратить вставленный текст во вложение",
+  "chat.attachments.preview.openFile": "Открыть превью файла",
+  "chat.attachments.preview.attachmentUnavailable": "Это вложение больше недоступно для просмотра.",
+  "chat.error.runtimeRecycledReconnectFailed":
+    "Среда выполнения агента ZCode была освобождена, переподключиться не удалось",
+  "remoteSync.subagents.builtInModelFollowMain": "Встроенный · Как основная модель",
+  "remoteSync.subagents.targetModelFollowMain": "Удалённо: как основная модель",
 };
 
 export default ruRU;

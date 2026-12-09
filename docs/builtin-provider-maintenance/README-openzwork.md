@@ -21,3 +21,5 @@ node scripts/model-capability-rules.mjs --source-ref v3.17.1 --write
 ```
 
 首条只预览并校验；第二条同步生产、测试配置与公开渠道验收 fixture。内容不变时 revision 不变。原厂模板中的能力按精确型号＋协议导入，聚合与渠道专有覆盖保留精确 endpoint；成员启用标记、连接、账号与鉴权字段不导入。验收 fixture 只用于测试，不向用户添加模型。
+
+4.2.0 支持为自定义连接选择 Gemini Interactions 和 Generative Language 原生协议。模型能力规则为这两种协议提供思考档位与输出预算映射，连接模板和内置 Provider 清单沿用 OpenZWork 的中性配置。

@@ -1,6 +1,13 @@
 import { FolderOpen, LoaderCircle } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { getBlockingManagedWorktrees, isDataBaseDirForbiddenWindowsInstallDirError } from "@zcode/shared";
+import {
+  DATA_BASE_DIR_MIGRATION_CORRUPT_ERROR_CODE,
+  DATA_BASE_DIR_MIGRATION_SYMLINK_ERROR_CODE,
+  DATA_BASE_DIR_MIGRATION_UNVERIFIED_ERROR_CODE,
+  getBlockingManagedWorktrees,
+  getDataBaseDirMigrationErrorCode,
+  isDataBaseDirForbiddenWindowsInstallDirError,
+} from "@zcode/shared";
 import {
   TID_SETTINGS_DATA_BASE_DIR_BROWSE,
   TID_SETTINGS_DATA_BASE_DIR_INPUT,
@@ -10,6 +17,12 @@ import {
 import { Button } from "@/components/ui/button.js";
 import { Input } from "@/components/ui/input.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
+
+const migrationErrorMessages = {
+  [DATA_BASE_DIR_MIGRATION_CORRUPT_ERROR_CODE]: "settings.dataBaseDirMigrationCorrupt",
+  [DATA_BASE_DIR_MIGRATION_SYMLINK_ERROR_CODE]: "settings.dataBaseDirMigrationSymlink",
+  [DATA_BASE_DIR_MIGRATION_UNVERIFIED_ERROR_CODE]: "settings.dataBaseDirMigrationUnverified",
+};
 
 export function DataBaseDirControl({
   dataBaseDir,
@@ -30,10 +43,9 @@ export function DataBaseDirControl({
   const [failure, setFailure] = useState<{ id: string; worktrees?: string[] }>({ id: "settings.dataBaseDirCopyFailed" });
 
   useEffect(() => {
-    if (saveState !== "saved") {
-      setLocalDataBaseDir(effectiveDir);
-    }
-  }, [effectiveDir, saveState]);
+    // 保存失败后重选会把状态切回 idle；不能在这个状态变化时把刚选好的草稿覆盖成生效路径。
+    setLocalDataBaseDir(effectiveDir);
+  }, [effectiveDir]);
 
   const isDirty = localDataBaseDir.trim() !== effectiveDir;
   const isSaving = saveState === "saving";
@@ -50,13 +62,11 @@ export function DataBaseDirControl({
       // 这里改成只接受系统目录弹窗返回的真实文件夹路径，先更新草稿值，再由“保存”统一触发迁移，
       // 避免把“浏览目录”和“执行数据迁移”这两个风险不同的动作混在一起。
       setLocalDataBaseDir(selectedDir);
-      if (saveState !== "idle") {
-        setSaveState("idle");
-      }
+      setSaveState("idle");
     } finally {
       setIsPickingDataBaseDir(false);
     }
-  }, [onSelectDataBaseDir, saveState]);
+  }, [onSelectDataBaseDir]);
 
   const handleSave = useCallback(async () => {
     const trimmed = localDataBaseDir.trim();
@@ -67,8 +77,9 @@ export function DataBaseDirControl({
       setSaveState("saved");
     } catch (error) {
       const worktrees = getBlockingManagedWorktrees(error);
+      const code = getDataBaseDirMigrationErrorCode(error);
       setFailure(worktrees ? { id: "settings.dataBaseDirManagedWorktrees", worktrees } : {
-        id: isDataBaseDirForbiddenWindowsInstallDirError(error)
+        id: code ? migrationErrorMessages[code] : isDataBaseDirForbiddenWindowsInstallDirError(error)
           ? "settings.dataBaseDirForbiddenInstallDir"
           : "settings.dataBaseDirCopyFailed",
       });

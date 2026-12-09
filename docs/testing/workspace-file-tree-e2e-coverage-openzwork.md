@@ -34,3 +34,7 @@
 - 远程 workspace / Web remote 的 watcher 行为不由本地桌面文件树用例证明。
 - 操作系统底层 `fs.watch` 漏事件后的兜底轮询不是本轮语义。
 - 大量展开目录的 watcher 上限和资源退避另行评估。
+
+### 大文本预览与吸顶目录
+
+候选用例 `packages/desktop/test/e2e/workspace/files/manual-review/pending/workspace-file-preview-large-text-partial.test.ts` 验证大文本预览的分段读取。紧凑目录层级的回归还覆盖吸顶表面、分隔线以及深浅主题。

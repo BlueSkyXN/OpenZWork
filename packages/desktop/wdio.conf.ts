@@ -108,6 +108,7 @@ import { resetDraftRegenerationResend } from "#e2e/helpers/draft-regeneration-re
 import { installHookTrustWorktreeFixture } from "./test/e2e/helpers/hook-trust-worktree-fixture.js";
 import { runMeasuredE2ELifecyclePhase } from "./test/e2e/helpers/e2e-lifecycle-measurement.js";
 import { createE2ERunnerFinalizationGuard } from "./test/e2e/helpers/e2e-runner-finalization-guard.js";
+import { installPdfPageLimitPdfinfoShim } from "./test/e2e/helpers/pdf-page-limit-fixture.js";
 import {
   applyE2EWorkerReplayProxyEnv,
   replaceChromeUserDataDirArg,
@@ -169,6 +170,7 @@ import {
   DEFAULT_E2E_ELECTRON_INSTALL_TIMEOUT_MS,
   resolveE2EElectronBinary,
 } from "./test/e2e/helpers/e2e-electron-binary.js";
+import { seedTurnNavigatorHistory } from "./test/e2e/helpers/turn-navigator-history-fixture.js";
 
 const DESKTOP_DIR = import.meta.dirname;
 
@@ -306,6 +308,10 @@ const SUBAGENT_RUNTIME_CATALOG_PROVIDER_ID = "e2e-claude-runtime-catalog";
 const SUBAGENT_RUNTIME_CATALOG_PROVIDER_NAME = "Claude Runtime Catalog E2E";
 const SUBAGENT_RUNTIME_CATALOG_MODEL = "claude-opus-4-8";
 const SUBAGENT_RUNTIME_CATALOG_AGENT_NAME = "e2e-claude-catalog-reviewer";
+const APP_CONTROL_CREATE_SESSION_REASONING_LEVEL_SPEC =
+  "app-control-create-session-reasoning-level.test.ts";
+const PLUGIN_EXTENSION_SESSIONS_REASONING_LEVEL_SPEC =
+  "plugin-extension-sessions-reasoning-level.test.ts";
 const MODEL_PROVIDER_PLAN_SURFACE_SPEC = "conversation-session-model-provider-plan-surface.test.ts";
 const SUBAGENT_TEAM_SCOPE_SPEC = "conversation-session-subagent-team-scope.test.ts";
 const TOOL_ERROR_SURFACE_SPEC = "conversation-session-tool-error-surface.test.ts";
@@ -767,6 +773,56 @@ function isBuiltInSubagentModelSelectionOverridesSpec(specs: string[] = []) {
 function isSubagentRuntimeCatalogReasoningSpec(specs: string[] = []) {
   return specs.some((spec) => spec.includes(SUBAGENT_RUNTIME_CATALOG_REASONING_SPEC));
 }
+
+function isReasoningLevelCatalogSpec(specs: string[] = []) {
+  return (
+    isSubagentRuntimeCatalogReasoningSpec(specs) ||
+    // 所选档位要写进请求参数，通用夹具的 high/max 加空 Map 无法区分“点名 low”和“取最高档”。
+    specs.some((spec) => spec.includes(APP_CONTROL_CREATE_SESSION_REASONING_LEVEL_SPEC)) ||
+    specs.some((spec) => spec.includes(PLUGIN_EXTENSION_SESSIONS_REASONING_LEVEL_SPEC))
+  );
+}
+
+const BUILT_IN_SUBAGENT_DEFAULTS_REVISION_SPEC =
+  "settings-subagent-built-in-defaults-revision.test.ts";
+
+/**
+ * 模拟升级前的老用户存储：带内置覆盖和插件覆盖，但没有 builtInModelDefaultsRevision。
+ * 启动时的存储迁移应清空内置覆盖并写入标记（SE-REV）。文件已存在时不重写，避免 reloadSession 覆盖迁移结果。
+ */
+function seedE2EBuiltInSubagentDefaultsRevision(specs: string[] = []) {
+  if (!specs.some((spec) => spec.includes(BUILT_IN_SUBAGENT_DEFAULTS_REVISION_SPEC))) return;
+  if (existsSync(E2E_AGENTS_STATE_FILE)) return;
+  mkdirSync(E2E_APP_CONFIG_DIR, { recursive: true });
+  writeFileSync(
+    E2E_AGENTS_STATE_FILE,
+    JSON.stringify(
+      {
+        builtInModelSelectionOverrides: {
+          Explore: {
+            providerId: E2E_PROVIDER_ALTERNATE_PROVIDER_ID,
+            modelId: E2E_PROVIDER_SECONDARY_MODEL,
+          },
+          "general-purpose": {
+            providerId: e2eProviderPreset.providerId,
+            modelId: e2eProviderPreset.model,
+            options: { reasoningLevel: "high" },
+          },
+        },
+        pluginAgentModelSelectionOverrides: {
+          "plugin:e2e-defaults-revision@e2e-fixture:reviewer": {
+            providerId: E2E_PROVIDER_ALTERNATE_PROVIDER_ID,
+            modelId: E2E_PROVIDER_SECONDARY_MODEL,
+          },
+        },
+        disabledAgentIds: ["user:user:e2e-defaults-revision"],
+      },
+      null,
+      2,
+    ),
+    "utf-8",
+  );
+}
 function isModelProviderPlanSurfaceSpec(specs: string[] = []) {
   return specs.some((spec) => spec.includes(MODEL_PROVIDER_PLAN_SURFACE_SPEC));
 }
@@ -1035,7 +1091,7 @@ async function seedUpstreamE2EModelConfig(specs: string[] = []) {
     settingsSubagentCreateEditPersistenceSpec ||
     specs.some((spec) => spec.includes("plugin-subagent-override-cold.test.ts")) ||
     isSubagentCodingPlanLoginCatalogStaleSpec(specs);
-  const subagentRuntimeCatalogReasoningSpec = isSubagentRuntimeCatalogReasoningSpec(specs);
+  const reasoningLevelCatalogSpec = isReasoningLevelCatalogSpec(specs);
   // 原因：pending 目录曾统一使用 240/80，导致普通续发插入无关 Compact，
   // 并在转正移动文件后改变测试语义。只有显式自动压缩场景使用小窗口。
   const autoCompactSpec = specs.some((spec) =>
@@ -1125,7 +1181,7 @@ async function seedUpstreamE2EModelConfig(specs: string[] = []) {
           }),
         ]
       : []),
-    ...(subagentRuntimeCatalogReasoningSpec
+    ...(reasoningLevelCatalogSpec
       ? [
           provider({
             id: SUBAGENT_RUNTIME_CATALOG_PROVIDER_ID,
@@ -2425,6 +2481,13 @@ export async function resetE2EHome(specs: string[]) {
       workspacePath: resolve(E2E_HOME_DIR, E2E_AGENT_WORKSPACE_NAME),
     });
   }
+  if (specs.some((spec) => spec.endsWith("conversation-session-v4-turn-navigator.test.ts"))) {
+    await seedTurnNavigatorHistory({
+      cliEntryPoint: ZCODE_CLI_ENTRYPOINT,
+      e2eHomeDir: E2E_HOME_DIR,
+      workspacePath: resolve(E2E_HOME_DIR, "OpenZWorkProject"),
+    });
+  }
   if (usesProviderReadinessColdStartFixture(specs) || usesGitReviewEntryFixture(specs)) {
     // SP13 必须在 Host 打开 tasks-index 前同时预置真实 task row 与可打开的
     // CLI session；测试内临时注入会绕过 Header 与 status panel 的真实 task/service 解析链路。
@@ -2471,6 +2534,7 @@ export async function resetE2EHome(specs: string[]) {
   await seedE2EWorkspacePluginState(specs);
   await seedE2EBuiltinWorkspacePluginDisable(specs);
   seedE2EBuiltInSubagentModelOverrides(specs);
+  seedE2EBuiltInSubagentDefaultsRevision(specs);
   seedE2ESubagentProfiles(specs);
   // WT04 第一次打开项目就读取 Git 状态，仓库基线必须在 Electron 启动前准备好。
   if (specs.some((spec) => spec.endsWith("git-worktree-remote-view.test.ts"))) {
@@ -3114,6 +3178,9 @@ function resolveMochaTimeout(specs: string[]): number {
                 "conversation-session-remote-workspace-folder-unresponsive-ssh.test.ts",
               ) ||
               spec.endsWith("conversation-session-ssh-unsupported-target-errors.test.ts") ||
+              // Bug 原因：拆出的 openssh spec 未登记，单文件运行时外层退回 120 秒，
+              // before 的浏览器准备和两个真实 SSH 场景都可能被截断。与用例内 15 分钟预算一致。
+              spec.endsWith("conversation-session-ssh-unsupported-target-errors-openssh.test.ts") ||
               spec.endsWith("conversation-session-remote-shared-root-peer-host-ssh.test.ts") ||
               spec.endsWith("conversation-session-remote-server-root-replaced-ssh.test.ts") ||
               spec.endsWith("conversation-session-web-remote-terminal.test.ts") ||
@@ -3365,6 +3432,11 @@ export const config: WebdriverIO.Config = {
           // primaryHoverType=1 可稳定复现“v4 fork 按钮没有出现”）。E2E 模拟的是带鼠标的桌面用户，
           // 这里显式声明 hover/fine pointer，让各平台 runner 的媒体特性一致。
           "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
+          // 修复原因：Electron 44 在 Linux 上按 XDG_SESSION_TYPE / WAYLAND_DISPLAY 自动选 Wayland。测试池 worker
+          // 继承了桌面会话的这两个变量，xvfb-run 起的 Xvfb 被绕过，窗口开到真实 GNOME 桌面上：开窗即被最大化，
+          // setContentSize 不生效（renderer viewport 固定在工作区大小），多个槽位的窗口还共用同一个键盘焦点。
+          // 有 X display（Xvfb，或桌面上的 Xwayland）时固定走 X11，和 CI 容器里的 --ozone-platform=x11 一致。
+          ...(process.platform === "linux" && process.env.DISPLAY ? ["--ozone-platform=x11"] : []),
         ],
         appBinaryPath: ELECTRON_APP_BINARY_PATH,
       },
@@ -3731,6 +3803,12 @@ export const config: WebdriverIO.Config = {
         // resetHome 之后、Electron 启动之前安装，Main -> Host -> Agent 才会同时继承
         // case-owned PATH；其他 spec 由 helper 保持 no-op。
         await installBashPrefixPermissionPnpmShim({
+          environment: process.env,
+          homeDir: E2E_HOME_DIR,
+          specs,
+        });
+        // 同一时机、同一继承链：PDF 页数用例的确定性 pdfinfo。
+        await installPdfPageLimitPdfinfoShim({
           environment: process.env,
           homeDir: E2E_HOME_DIR,
           specs,

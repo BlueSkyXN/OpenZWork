@@ -15,7 +15,8 @@ OpenZWork 是 AI 编程工作台，提供桌面应用、浏览器界面和终端
 
 ## 更新
 
-- **2026-11-24**　源码同步至 ZCode v4.0.0，整合工作区插件手动信任、Hook 入口脚本内容绑定、产品 Git 调用加固、预装文档工具中立框架与同机 Server 凭据隔离。 [整合说明](docs/openzwork/upstream/v4.0.0-integration.md)
+- **2026-12-08**　整合 ZCode v4.2.0 的附件预览、工作树管理、浏览器扩展连接及会话恢复，并保留原生 Zbot。 [整合说明](docs/openzwork/upstream/v4.2.0-integration.md)
+- 2026-11-24　源码同步至 ZCode v4.0.0，整合工作区插件手动信任、Hook 入口脚本内容绑定、产品 Git 调用加固、预装文档工具中立框架与同机 Server 凭据隔离。 [整合说明](docs/openzwork/upstream/v4.0.0-integration.md)
 - **2026-11-19**　源码同步至 ZCode v3.18.2。桌面端切换数据目录时会一并迁移已存凭据所需的密钥。 [整合说明](docs/openzwork/upstream/v3.18.2-integration.md)
 - **2026-11-15**：更新至 ZCode v3.18.1 版本（本地内存诊断、手机历史导航、Windows 安装与流式呈现修复；OpenZWork 裁剪口径见 [整合规范](docs/openzwork/upstream/v3.18.1-integration.md)）。
 - **2026-11-11**：更新至 ZCode v3.18.0 版本。
