@@ -529,6 +529,13 @@ jobs:
           pnpm --filter @zcode/desktop exec wdio run wdio.conf.ts
           --spec ./test/e2e/conversation-session/zbot/conversation-session-zbot-assistant-models.test.ts
 
+      - name: Verify all Zbot E2E scenarios completed
+        if: always() && steps.zbot_e2e.outcome != 'skipped'
+        run: >
+          node scripts/verify-e2e-summary.mjs
+          --summary packages/desktop/.e2e-artifacts/desktop-e2e-zbot/summary.json
+          --require-file tests/ci/desktop-zbot-cases.json
+
       - name: Upload E2E artifacts
         if: always() && steps.hub_e2e.outcome != 'skipped'
         uses: actions/upload-artifact@v7.0.1

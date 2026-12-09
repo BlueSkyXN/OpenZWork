@@ -21,7 +21,7 @@
 | App server          | `core appserver (<platform>)` | 远程 server bundle 构建、远程链路冒烟、身份与远程路径行为                                                       | `packages/server/**`、`packages/zcode-server-cli/**`、`packages/services/**`、`packages/client/**`、CLI 与共享包                                 |
 | 桌面 GUI            | `desktop e2e (<platform>)`    | 工作流中枢、项目与插件重启、Zbot 与网页远控三组桌面 E2E                                                         | `packages/desktop/**`、`packages/ui/**`、`packages/web/**`、`packages/services/**`、`packages/server/**`、`packages/e2e-report/**`、CLI 与共享包 |
 
-全局路径（`.github/**`、`scripts/**`、`tests/ci/**`、根目录的 package、lockfile、workspace、mise、tsconfig、turbo、vitest 配置）触发全部组件。只改文档（`docs/**`、Markdown、`local/**`、`.agents/**`）时只跑静态检查。
+全局路径（`.github/**`、`scripts/**`、`tests/ci/**`、根目录的 package、lockfile、workspace、mise、tsconfig、turbo、vitest 配置）触发全部组件。只改文档（`docs/**`、`local/**`、根目录 Markdown、`.agents/**` 和 `.claude/**` 下的 Markdown、`apps/zcode-cli/docs/**`，以及包级 `README`/`AGENTS`/`CLAUDE` 或模块 `CONTRACT.md`）时只跑静态检查；`.agents/` 下的脚本和配置，以及 `apps/`、`packages/` 下的运行时模板、内置技能/命令与测试夹具 Markdown 仍按所属组件或全部组件触发。
 
 每条 core lane 仍各自安装依赖、生成根声明（`pnpm typecheck`）、准备 Agent workspace、构建 CLI/MCP runtime：核心单测与 CLI 回归依赖这些产物（例如 e2e-report 的运行时入口来自 tsc 输出）。Lint、格式、schema、许可、架构和工作流配置回归只在 `static checks` 跑一次。
 
@@ -66,7 +66,7 @@ CI workflow 拥有层级、lane 分配与门禁；分组规则由 `scripts/ci-pl
 
 台账 `OZ-F012` 维护 CI 调度、报告、桌面 runner 和已有验证材料。各步骤的命令、用例、pool、worker、单步超时和失败退出策略沿用原值：SQLite 冷恢复、插件与 ToolSearch runtime 回归采用单 worker、文件串行；ToolSearch hydration 会真实创建、写入并重开 SQLite，五文件并行时触发过默认 5 秒超时，保留全部断言与期限，只收紧该步骤的文件并发。
 
-常规桌面重启回归在独立的报告目录核对四份 spec 的必跑标题，漏跑、跳过或失败会阻断对应的桌面任务。Office 面板在 cli lane 执行单测与表格面板的浏览器回放。
+常规桌面重启回归与 Zbot 桌面 E2E 分别在各自独立的报告目录核对 `tests/ci/desktop-restart-cases.json` 与 `tests/ci/desktop-zbot-cases.json` 中的必跑标题，漏跑、跳过或失败会阻断对应的桌面任务。Office 面板在 cli lane 执行单测与表格面板的浏览器回放。
 
 ## 验收
 

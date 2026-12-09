@@ -495,3 +495,85 @@ test("interactive E2E matrix required-cases cross-check real spec it() titles (b
     }
   }
 });
+
+test("workflows-hub-e2e verifies Zbot E2E summary completeness before uploading artifacts", () => {
+  const job = ci.jobs["workflows-hub-e2e"];
+  const zbotIndex = job.steps.findIndex((step) => step.id === "zbot_e2e");
+  const verifyIndex = job.steps.findIndex(
+    (step) => step.name === "Verify all Zbot E2E scenarios completed",
+  );
+  const uploadIndex = job.steps.findIndex((step) =>
+    step.uses?.startsWith("actions/upload-artifact"),
+  );
+  assert.ok(zbotIndex >= 0, "zbot_e2e step exists");
+  assert.ok(verifyIndex > zbotIndex, "Zbot summary verification runs strictly after zbot_e2e");
+  assert.ok(
+    uploadIndex > verifyIndex,
+    "Zbot summary verification runs strictly before Upload E2E artifacts",
+  );
+
+  const verify = job.steps[verifyIndex];
+  assert.equal(verify.if, "always() && steps.zbot_e2e.outcome != 'skipped'");
+  assert.notEqual(verify["continue-on-error"], true);
+  assert.match(verify.run, /node\s+scripts\/verify-e2e-summary\.mjs/u);
+  assert.match(
+    verify.run,
+    /--summary\s+packages\/desktop\/\.e2e-artifacts\/desktop-e2e-zbot\/summary\.json/u,
+  );
+  assert.match(verify.run, /--require-file\s+tests\/ci\/desktop-zbot-cases\.json/u);
+});
+
+test("desktop E2E required-cases manifests cross-check real spec it() titles (both directions)", async () => {
+  const hubSteps = ci.jobs["workflows-hub-e2e"].steps;
+  for (const [manifestRelPath, stepId] of [
+    ["../../tests/ci/desktop-restart-cases.json", "restart_e2e"],
+    ["../../tests/ci/desktop-zbot-cases.json", "zbot_e2e"],
+  ]) {
+    const manifest = JSON.parse(await readFile(new URL(manifestRelPath, import.meta.url), "utf8"));
+    assert.ok(
+      Array.isArray(manifest.specs) && manifest.specs.length > 0,
+      `${manifestRelPath}: specs`,
+    );
+
+    const step = hubSteps.find((candidate) => candidate.id === stepId);
+    assert.ok(step, `${stepId} step exists in workflows-hub-e2e`);
+    const stepSpecs = [...String(step.run ?? "").matchAll(/--spec\s+([^\s]+)/gu)].map((match) =>
+      match[1].replace(/^\.\//u, ""),
+    );
+    const manifestSpecs = manifest.specs.map((entry) => entry.spec.replace(/^\.\//u, ""));
+    assert.deepEqual(
+      manifestSpecs,
+      stepSpecs,
+      `${manifestRelPath}: manifest specs match ${stepId} --spec arguments`,
+    );
+
+    for (const entry of manifest.specs) {
+      assert.ok(
+        Array.isArray(entry.cases) && entry.cases.length > 0,
+        `${entry.spec}: required cases`,
+      );
+      const specPath = new URL(
+        `../../packages/desktop/${entry.spec.replace(/^\.\//u, "")}`,
+        import.meta.url,
+      );
+      const source = await readFile(specPath, "utf8");
+      const titles = [
+        ...source.matchAll(/\bit(?:\.[a-zA-Z]+)?\(\s*(["'])((?:\\.|(?!\1).)*)\1/gu),
+      ].map((match) => match[2]);
+      assert.ok(titles.length > 0, `${entry.spec}: no it() titles parsed`);
+      const hasDynamicTitles = /\bit(?:\.[a-zA-Z]+)?\(\s*`/u.test(source);
+      for (const required of entry.cases) {
+        assert.ok(
+          hasDynamicTitles || titles.some((title) => title.includes(required)),
+          `${entry.spec}: required case matches no it() title: ${required}`,
+        );
+      }
+      for (const title of titles) {
+        assert.ok(
+          entry.cases.some((required) => title.includes(required)),
+          `${entry.spec}: it() title not covered by required-cases: ${title}`,
+        );
+      }
+    }
+  }
+});

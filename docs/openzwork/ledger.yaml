@@ -368,6 +368,7 @@ entries:
       - pane-runtime-identity-e2e
     paths:
       - tests/ci/desktop-restart-cases.json
+      - tests/ci/desktop-zbot-cases.json
       - scripts/ci-plan.mjs
       - tests/ci/ci-plan.test.mjs
       - scripts/colab-e2e/**

@@ -18,11 +18,49 @@ test("只改文档时只跑静态检查，不调度 core 与桌面 E2E", () => {
     "packages/services/src/zbot-openzwork/CONTRACT.md",
     ".agents/skills/x/SKILL.md",
     "local/notes.txt",
+    "packages/ui/AGENTS.md",
+    "packages/formal-proof/README.md",
+    "apps/zcode-cli/packages/zbot-plugin/src/CONTRACT.md",
+    "apps/zcode-cli/docs/design/v2/zbot-openzwork.md",
+    "apps/zcode-cli/.agents/skills/opentui/SKILL.md",
+    "packages/desktop/test/runner/CONTRACT.md",
   ]);
   assert.equal(plan.scope, "pr");
   assert.deepEqual(plan.groups, []);
   assert.deepEqual(plan.core, []);
   assert.deepEqual(plan.e2e, []);
+});
+
+test(".agents 脚本配置与运行时模板/技能/夹具 Markdown 不得按纯文档跳过", () => {
+  for (const file of [
+    ".agents/skills/openzwork-maintenance/scripts/scan.mjs",
+    ".agents/skills/openzwork-maintenance/knowledge/pitfalls.yaml",
+    ".agents/skills/architecture-governance/scripts/context-package.mjs",
+    "apps/zcode-cli/packages/zbot-plugin/templates/AGENTS.md",
+    "apps/zcode-cli/packages/zbot-plugin/templates/COMPANION.md",
+    "apps/zcode-cli/packages/documents-plugin/skills/docx/SKILL.md",
+    "apps/zcode-cli/packages/android-emulator-plugin/templates/compose-app/README.md",
+    "apps/zcode-cli/packages/core/tests/fixtures/memory/dream-prompt.md",
+  ]) {
+    const plan = pr([file]);
+    assert.deepEqual(plan.groups, ["unit", "cli", "appserver", "desktop"], file);
+    assert.deepEqual(
+      lanes(plan),
+      ["unit@linux-amd64", "cli@linux-amd64", "appserver@linux-amd64"],
+      file,
+    );
+    assert.deepEqual(plan.e2e, [{ platform: "linux-amd64", os: "ubuntu-latest" }], file);
+  }
+
+  for (const file of [
+    "packages/desktop/test/e2e/fixtures/fs/conversation-session/conversation-session-open-file-attachment/sample.md",
+    "packages/desktop/test/e2e/fixtures/plugin-mcp-skill/e2e-plugin-mcp-ping/skills/plugin-mcp-ping/SKILL.md",
+  ]) {
+    const plan = pr([file]);
+    assert.deepEqual(plan.groups, ["unit", "desktop"], file);
+    assert.deepEqual(lanes(plan), ["unit@linux-amd64"], file);
+    assert.deepEqual(plan.e2e, [{ platform: "linux-amd64", os: "ubuntu-latest" }], file);
+  }
 });
 
 test("PR 层只在 Linux 上跑受影响的组件", () => {

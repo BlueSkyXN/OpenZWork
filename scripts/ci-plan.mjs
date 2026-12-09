@@ -19,7 +19,19 @@ export const LANES = ["unit", "cli", "appserver"];
 const ALL_GROUPS = [...LANES, "desktop"];
 
 /** 只改这些路径时只跑静态检查。 */
-const DOC_PATHS = [/^docs\//, /^local\//, /^\.agents\//, /^\.claude\//, /\.mdx?$/i, /^LICENSE/i];
+const DOC_PATHS = [
+  /^docs\//,
+  /^local\//,
+  /^LICENSE/i,
+  /^[^/]+\.mdx?$/i,
+  /^\.(?:agents|claude)\/.*\.mdx?$/i,
+  /^apps\/zcode-cli\/docs\//,
+  /^apps\/zcode-cli\/\.agents\/.*\.mdx?$/i,
+  /^(?:apps|packages)\/[^/]+\/(?:AGENTS|CLAUDE|README(?:\.[^/]+)?)\.mdx?$/,
+  /^apps\/zcode-cli\/(?:packages|tools|dependencies)\/[^/]+\/(?:README(?:_CN|\.[^/]+)?|CONTRACT)\.mdx?$/,
+  /^(?:apps|packages)\/(?:.*\/)?src\/(?:.*\/)?CONTRACT\.md$/,
+  /^packages\/desktop\/test\/runner\/CONTRACT\.md$/,
+];
 
 /** 全局配置与构建脚本：影响全部组件。 */
 const GLOBAL_PATHS = [
