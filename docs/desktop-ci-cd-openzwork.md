@@ -6,12 +6,12 @@
 
 <!-- OpenZWork 使用 GitHub Actions 而非上游 GitLab CI；上游 .gitlab/ci/* 发布流水线（OSS 上传、CDN 预热、灰度/正式发布 API、飞书发布通知）依赖官方发布基础设施，属净化域，不随上游引入 -->
 
-| 文件                                    | 触发                                               | 职责                                                                             |
-| --------------------------------------- | -------------------------------------------------- | -------------------------------------------------------------------------------- |
-| `.github/workflows/ci.yml`              | PR、`main` / 正式 tag push、手动                   | 核心类型检查、代码质量、CLI/SEA 打包隔离回归与工作流中枢 E2E（手动可选交互 E2E） |
-| `.github/workflows/installers.yml`      | 手动、`main` / `wp**` 分支或正式 tag push          | macOS、Windows、Linux 安装包与独立 CLI 归档构建及 PK01 包内核验                  |
-| `.github/workflows/extended-checks.yml` | PR、`main` / 正式 tag push、手动                   | 全量套件分片测试、Windows 修复回归与桌面主进程审计，独立汇总报告                 |
-| `.github/workflows/release.yml`         | 三大门禁工作流完成（`workflow_run`）、手动干跑校验 | 核验正式 tag 构建与测试结果后自动发布 GitHub Release                             |
+| 文件                                    | 触发                                               | 职责                                                                                                                                                                                   |
+| --------------------------------------- | -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.github/workflows/ci.yml`              | PR、`main` / 正式 tag push、每日定时、手动         | 分层与组件分组：PR 只在 Linux 跑受影响的组件，完整层三平台（[编排规范](openzwork/ci/ci-job-orchestration.md)）；静态检查、核心单测、CLI、App server 回归与桌面 E2E（手动可选交互 E2E） |
+| `.github/workflows/installers.yml`      | 手动、`main` / `wp**` 分支或正式 tag push          | macOS、Windows、Linux 安装包与独立 CLI 归档构建及 PK01 包内核验                                                                                                                        |
+| `.github/workflows/extended-checks.yml` | PR、`main` / 正式 tag push、每日定时、手动         | 全量套件分片（PR 加 `ci:full` 标签才跑）、Windows 修复回归与桌面主进程审计，独立汇总报告                                                                                               |
+| `.github/workflows/release.yml`         | 三大门禁工作流完成（`workflow_run`）、手动干跑校验 | 核验正式 tag 构建与测试结果后自动发布 GitHub Release                                                                                                                                   |
 
 以工作流中的 matrix、脚本与 artifact 配置为准。构建完成后检查对应 job 结果与上传产物；安装包的实际安装和产品验收单独执行。
 

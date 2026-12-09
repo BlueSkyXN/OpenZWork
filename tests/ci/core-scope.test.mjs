@@ -6,6 +6,7 @@ import { join, relative, sep } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { planCi } from "../../scripts/ci-plan.mjs";
 import { parseDocument } from "yaml";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -59,7 +60,8 @@ test("core CI cannot be hidden behind historical collection or optional outcomes
   );
   assert.equal(host?.if, "runner.os == 'Windows' && matrix.lane == 'unit'");
   assert.ok(steps.indexOf(host) < steps.indexOf(core[0]));
-  assert.equal(ci.jobs.checks.needs, undefined);
+  // 只依赖 plan（分层与组件分组），不排在任何历史汇总之后。
+  assert.equal(ci.jobs.checks.needs, "plan");
   assert.ok(!steps.some((step) => /vitest list|pnpm (?:run )?test:unit/.test(step.run ?? "")));
 });
 
@@ -68,10 +70,10 @@ test("repository Node regressions run in the blocking platform checks", async ()
   const steps = ci.jobs.checks.steps;
   const scriptSteps = steps.filter((step) => step.run === "pnpm test:repo-scripts");
   assert.equal(scriptSteps.length, 1);
-  assert.equal(scriptSteps[0].if, "matrix.lane == 'regressions' && runner.os != 'Windows'");
+  assert.equal(scriptSteps[0].if, "matrix.lane == 'unit' && runner.os != 'Windows'");
   assert.equal(scriptSteps[0]["continue-on-error"], undefined);
   const windows = steps.find((step) => step.name === "Windows repository script regressions");
-  assert.equal(windows?.if, "matrix.lane == 'regressions' && runner.os == 'Windows'");
+  assert.equal(windows?.if, "matrix.lane == 'unit' && runner.os == 'Windows'");
   assert.equal(windows.shell, "pwsh");
   assert.match(windows.run, /LeaveDebugMode\(\)[\s\S]+pnpm test:repo-scripts/);
   assert.equal(windows["continue-on-error"], undefined);
@@ -117,7 +119,7 @@ test("system prompt regressions run in core and independent CLI gates", async ()
   // 两个命令分属独立 step，避免 Windows shell 用后一次成功掩盖前一次失败。
   for (const step of [context, protocol]) {
     assert.ok(step);
-    assert.equal(step.if, "matrix.lane == 'regressions'");
+    assert.equal(step.if, "matrix.lane == 'cli'");
     assert.equal(step["continue-on-error"], undefined);
     assert.ok(step.run.includes("--bail=1"));
   }
@@ -154,7 +156,7 @@ test("legacy memory isolation runs through real CLI startup in blocking CI", asy
   const steps = (await workflow("ci.yml")).jobs.checks.steps;
   const step = steps.find((candidate) => candidate.name === "Legacy memory isolation regression");
   assert.ok(step);
-  assert.equal(step.if, "matrix.lane == 'regressions'");
+  assert.equal(step.if, "matrix.lane == 'cli'");
   assert.equal(step["continue-on-error"], undefined);
   assert.match(step.run, /@zcode\/bootstrap.*tests\/memory-isolation\.test\.ts --bail=1$/);
 });
@@ -167,7 +169,7 @@ test("model capability rules and final requests have blocking CI coverage", asyn
     (step) => step.name === "Model capability request mapping regression",
   );
   assert.ok(build >= 0 && index > build);
-  assert.equal(steps[index].if, "matrix.lane == 'regressions'");
+  assert.equal(steps[index].if, "matrix.lane == 'cli'");
   assert.equal(steps[index]["continue-on-error"], undefined);
   assert.match(
     steps[index].run,
@@ -210,7 +212,7 @@ for (const [name, stepName, files] of [
     const steps = (await workflow("ci.yml")).jobs.checks.steps;
     const step = steps.find((entry) => entry.name === stepName);
     assert.ok(step);
-    assert.equal(step.if, "matrix.lane == 'regressions'");
+    assert.equal(step.if, "matrix.lane == 'cli'");
     assert.equal(step["continue-on-error"], undefined);
     assert.deepEqual(step.run.match(/tests\/[^ ]+\.test\.ts/g), files);
     assert.match(step.run, /--no-file-parallelism(?: |$)/);
@@ -262,28 +264,36 @@ test("extended checks keep real failures and run independently with Electron pre
   );
 });
 
-test("Core lanes retain independent prerequisites and a fail-closed named gate", async () => {
+test("Core lanes retain independent prerequisites and a fail-closed CI result", async () => {
   const ci = await workflow("ci.yml");
   const checks = ci.jobs.checks;
-  assert.deepEqual(checks.strategy.matrix.platform, [
-    "macos-arm64",
-    "windows-amd64",
-    "linux-amd64",
-  ]);
-  assert.deepEqual(checks.strategy.matrix.lane, ["regressions", "unit"]);
+  // 矩阵由 plan 生成：完整层为三平台 × unit、cli、appserver（docs/openzwork/ci/ci-job-orchestration.md）。
+  assert.equal(checks.strategy.matrix, "${{ fromJSON(needs.plan.outputs.core) }}");
+  assert.equal(checks.if, "needs.plan.outputs.has_core == 'true'");
+  const full = planCi({ eventName: "push" }).core;
+  assert.deepEqual(
+    [...new Set(full.map((entry) => entry.platform))],
+    ["macos-arm64", "windows-amd64", "linux-amd64"],
+  );
+  assert.deepEqual([...new Set(full.map((entry) => entry.lane))], ["unit", "cli", "appserver"]);
   assert.equal(checks.name, "core ${{ matrix.lane }} (${{ matrix.platform }})");
   const steps = checks.steps;
   const coreIndex = steps.findIndex((step) => step.id === "core_tests");
-  for (const name of [
-    "Install dependencies (frozen lockfile, no scripts)",
-    "Application typecheck",
-    "Agent workspace typecheck (turbo)",
-    "Build CLI and required MCP runtimes",
-    "Build remote server bundle",
+  for (const [name, condition] of [
+    ["Install dependencies (frozen lockfile, no scripts)", undefined],
+    ["Application typecheck", undefined],
+    ["Agent workspace typecheck (turbo)", undefined],
+    ["Build CLI and required MCP runtimes", undefined],
+    ["Build remote server bundle", "matrix.lane == 'unit' || matrix.lane == 'appserver'"],
   ]) {
     const index = steps.findIndex((step) => step.name === name);
     assert.ok(index >= 0 && index < coreIndex, name);
-    assert.equal(steps[index].if, undefined, name);
+    assert.equal(steps[index].if, condition, name);
+  }
+  // 每个步骤都属于某条 lane 或所有 lane 共有的前置，没有因拆分而落空的条件。
+  for (const step of steps) {
+    if (step.if === undefined) continue;
+    assert.match(step.if, /matrix\.lane == '(?:unit|cli|appserver)'/, step.name ?? step.uses);
   }
   const upload = steps.find((step) => step.name === "Upload core test results");
   assert.equal(
@@ -291,26 +301,47 @@ test("Core lanes retain independent prerequisites and a fail-closed named gate",
     "always() && matrix.lane == 'unit' && steps.core_tests.outcome != 'skipped'",
   );
   assert.equal(upload.with.name, "core-tests-${{ matrix.platform }}");
-  const gate = ci.jobs["check-results"];
-  assert.equal(gate.name, "checks (${{ matrix.platform }})");
-  assert.deepEqual(gate.needs, ["checks", "workflows-hub-e2e"]);
-  assert.equal(gate.if, "always()");
+  const gate = ci.jobs["ci-result"];
+  assert.equal(gate.name, "CI result");
+  assert.deepEqual(gate.needs, ["plan", "static", "checks", "workflows-hub-e2e"]);
+  assert.match(gate.if, /^always\(\) && /);
   assert.equal(gate["runs-on"], "ubuntu-latest");
-  assert.deepEqual(gate.strategy.matrix.platform, checks.strategy.matrix.platform);
   assert.equal(gate.steps.length, 1);
   const step = gate.steps[0];
-  assert.equal(step.env.CHECKS_RESULT, "${{ needs.checks.result }}");
   assert.equal(step.shell, "bash");
-  assert.equal(step.env.DESKTOP_RESULT, "${{ needs.workflows-hub-e2e.result }}");
-  assert.equal(step.run, 'test "$CHECKS_RESULT" = success && test "$DESKTOP_RESULT" = success');
+  assert.equal(step.env.NEEDS, "${{ toJSON(needs) }}");
   if (process.platform !== "win32") {
     const exec = promisify(execFile);
-    for (const status of ["success", "failure", "skipped", "cancelled", ""]) {
-      const run = exec("bash", ["-e", "-c", step.run], {
-        env: { ...process.env, CHECKS_RESULT: status, DESKTOP_RESULT: "success" },
+    const needs = (overrides) =>
+      JSON.stringify(
+        Object.fromEntries(
+          Object.entries({
+            plan: "success",
+            static: "success",
+            checks: "success",
+            "workflows-hub-e2e": "success",
+            ...overrides,
+          }).map(([key, result]) => [key, { result, outputs: {} }]),
+        ),
+      );
+    const cases = [
+      [{}, true],
+      [{ checks: "skipped", "workflows-hub-e2e": "skipped" }, true],
+      [{ checks: "failure" }, false],
+      [{ checks: "cancelled" }, false],
+      [{ "workflows-hub-e2e": "failure" }, false],
+      [{ "workflows-hub-e2e": "cancelled" }, false],
+      [{ static: "failure" }, false],
+      [{ static: "skipped" }, false],
+      [{ plan: "failure", checks: "skipped", "workflows-hub-e2e": "skipped" }, false],
+      [{ plan: "skipped" }, false],
+    ];
+    for (const [overrides, ok] of cases) {
+      const run = exec("bash", ["-e", "-o", "pipefail", "-c", step.run], {
+        env: { ...process.env, NEEDS: needs(overrides) },
       });
-      if (status === "success") await run;
-      else await assert.rejects(run, { code: 1 });
+      if (ok) await run;
+      else await assert.rejects(run, JSON.stringify(overrides));
     }
   }
   for (const job of Object.values(ci.jobs)) {
@@ -325,7 +356,7 @@ test("OZ-C016 Office 回归 lane 构建并运行实际表格面板回放", async
     (item) => item.name === "Office panel manual refresh regression",
   );
   assert.ok(step);
-  assert.equal(step.if, "matrix.lane == 'regressions'");
+  assert.equal(step.if, "matrix.lane == 'cli'");
   assert.ok(!step["continue-on-error"]);
   assert.deepEqual(
     step.run

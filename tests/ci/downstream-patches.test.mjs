@@ -162,8 +162,11 @@ function expandStepCommands(stepRun, scripts = {}) {
 }
 
 // 桌面场景由独立的必跑任务启动 Electron。只认完整 spec，按用例标题筛选的步骤无法保证整份回归。
+// 按 plan 门控的桌面任务仍算必跑：完整层每次都跑，PR 层触及桌面组件时也跑
+// （docs/openzwork/ci/ci-job-orchestration.md）；其他条件的任务不算。
+const PLAN_GATED_DESKTOP = "needs.plan.outputs.has_e2e == 'true'";
 function requiredDesktopSpecs(job) {
-  if (!job || job.if || job["continue-on-error"]) return [];
+  if (!job || (job.if && job.if !== PLAN_GATED_DESKTOP) || job["continue-on-error"]) return [];
   const specs = [];
   for (const step of job.steps) {
     if (step.if || step["continue-on-error"] || typeof step.run !== "string") continue;

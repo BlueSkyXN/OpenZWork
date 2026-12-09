@@ -413,6 +413,56 @@ test("runCheck 拦截 ci.yml 点名但已不存在的测试文件", () => {
   assert.equal(ci.runs("tests/echo.test.ts"), false);
 });
 
+test("plan 门控的核心作业与 plan 生成的 lane 仍认领测试，其他条件不认领", () => {
+  // docs/openzwork/ci/ci-job-orchestration.md：core 矩阵由 plan 生成，lane 取 scripts/ci-plan.mjs 的 LANES。
+  const repo = fixture();
+  repo.write("scripts/ci-plan.mjs", 'export const LANES = ["unit", "cli"];\n');
+  repo.write("src/unit.test.ts", "export {};\n");
+  repo.write("src/cli.test.ts", "export {};\n");
+  repo.write("src/other-lane.test.ts", "export {};\n");
+  repo.write("src/e2e.test.ts", "export {};\n");
+  repo.write("src/manual.test.ts", "export {};\n");
+  repo.write(
+    ".github/workflows/ci.yml",
+    [
+      "name: CI",
+      "jobs:",
+      "  checks:",
+      "    needs: plan",
+      "    if: needs.plan.outputs.has_core == 'true'",
+      "    strategy:",
+      "      matrix: ${{ fromJSON(needs.plan.outputs.core) }}",
+      "    steps:",
+      "      - name: unit",
+      "        if: matrix.lane == 'unit'",
+      "        run: pnpm exec vitest run src/unit.test.ts",
+      "      - name: cli",
+      "        if: matrix.lane == 'cli'",
+      "        run: pnpm exec vitest run src/cli.test.ts",
+      "      - name: undeclared lane",
+      "        if: matrix.lane == 'gui'",
+      "        run: pnpm exec vitest run src/other-lane.test.ts",
+      "  e2e:",
+      "    needs: plan",
+      "    if: needs.plan.outputs.has_e2e == 'true'",
+      "    steps:",
+      "      - run: pnpm exec vitest run src/e2e.test.ts",
+      "  manual:",
+      "    if: github.event_name == 'workflow_dispatch'",
+      "    steps:",
+      "      - run: pnpm exec vitest run src/manual.test.ts",
+      "",
+    ].join("\n"),
+  );
+  repo.commit("plan-gated ci");
+  const ci = loadCiTests(classify(repo.dir, repo.v2));
+  assert.equal(ci.runs("src/unit.test.ts"), true);
+  assert.equal(ci.runs("src/cli.test.ts"), true);
+  assert.equal(ci.runs("src/e2e.test.ts"), true);
+  assert.equal(ci.runs("src/other-lane.test.ts"), false);
+  assert.equal(ci.runs("src/manual.test.ts"), false);
+});
+
 test("runCheck 要求台账上游版本有整合文档", () => {
   const repo = fixture();
   repo.write("src/fmt.ts", "export const fmt = 1;   \n");

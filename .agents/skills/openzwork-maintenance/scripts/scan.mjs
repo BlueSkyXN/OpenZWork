@@ -29,6 +29,7 @@ const VARIANT_KINDS = new Set(["purge", "identity", "content"]);
 const VARIANT_ROLES = new Set(["tool", "rule", "maintained", "pending"]);
 export const README_PATH = "docs/openzwork/README.md";
 const CI_WORKFLOW_PATH = ".github/workflows/ci.yml";
+const CI_PLAN_PATH = "scripts/ci-plan.mjs";
 const CORE_TESTS_PATH = "tests/ci/core-tests.json";
 const ENGINEERING_TESTS_PATH = "scripts/engineering-test-files.json";
 const INTEGRATION_DOC = (version) => `docs/openzwork/upstream/v${version}-integration.md`;
@@ -565,17 +566,34 @@ export function loadCiTests(context) {
             out.push(...expand(scripts[match[1]], depth + 1));
       return out;
     };
+    // 按 plan 门控的核心作业仍算核心 CI：完整层每次都跑，PR 层触及对应组件时也跑
+    // （docs/openzwork/ci/ci-job-orchestration.md）。其他条件的作业不认领。
+    const planGated = new Set([
+      "needs.plan.outputs.has_core == 'true'",
+      "needs.plan.outputs.has_e2e == 'true'",
+    ]);
+    // plan 生成的 core 矩阵，lane 取同一提交里 scripts/ci-plan.mjs 的 LANES。
+    const planLanes = [
+      ...(
+        /export const LANES = \[([^\]]*)\]/.exec(readAt(repo, head, CI_PLAN_PATH) ?? "")?.[1] ?? ""
+      ).matchAll(/"([^"]+)"/g),
+    ].map((match) => match[1]);
     for (const [jobId, job] of Object.entries(workflow.jobs ?? {})) {
-      if (job.if || job["continue-on-error"]) continue;
+      if ((job.if && !planGated.has(job.if)) || job["continue-on-error"]) continue;
       for (const step of job?.steps ?? []) {
         if (typeof step?.run !== "string" || step["continue-on-error"]) continue;
         // 核心矩阵允许按已定义的 lane 分配回归，手动或可跳过的条件不能认领整文件。
         if (step.if) {
           const lane = /^matrix\.lane\s*==\s*'([^']+)'$/.exec(step.if)?.[1];
           const matrix = job.strategy?.matrix;
+          const fromPlan = typeof matrix === "string" && matrix.includes("needs.plan.outputs.core");
           if (
             !lane ||
-            !(matrix?.lane?.includes(lane) || matrix?.include?.some((item) => item.lane === lane))
+            !(
+              matrix?.lane?.includes(lane) ||
+              matrix?.include?.some((item) => item.lane === lane) ||
+              (fromPlan && planLanes.includes(lane))
+            )
           )
             continue;
         }

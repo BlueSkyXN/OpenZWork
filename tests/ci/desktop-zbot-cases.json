@@ -1,0 +1,12 @@
+{
+  "specs": [
+    {
+      "spec": "test/e2e/conversation-session/zbot/conversation-session-zbot-assistant-models.test.ts",
+      "cases": [
+        "ZB-11/12/16：自定义模型与档位用于第一条消息；会话开着时修改，下一条消息使用新模型",
+        "ZB-05：在 Zbot 里就地允许另一条会话的写文件审批，原会话随之继续",
+        "ZB-09/08：面板在不同宽度、主题与语言下不超宽；网页远控打开同一个 Zbot"
+      ]
+    }
+  ]
+}
