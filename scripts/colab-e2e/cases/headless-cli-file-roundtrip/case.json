@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "caseId": "headless-cli-file-roundtrip",
+  "caseVersion": 1,
+  "action": "读取随机文件并写出副本",
+  "targetKinds": ["release", "local-package"],
+  "requires": ["linux-x86_64", "target-node"],
+  "driver": "@builtin",
+  "verify": "@builtin",
+  "inputs": ["challenge.txt"],
+  "requiredAssertions": [
+    "release_version",
+    "cli_exit_zero",
+    "tool_sequence",
+    "agent_completed",
+    "original_matches_input",
+    "copy_matches_input",
+    "new_file_in_workspace"
+  ],
+  "evidence": ["report.json", "source.txt", "copy.txt", "observations.json"]
+}

@@ -117,7 +117,7 @@ const officialPluginPackages = [
     stagedPath: "packages/zbot-plugin",
     requiresRuntime: true,
     requiredRuntimePaths: ["dist/workspace-hook.js"],
-    requiredSeedPaths: ["templates/AGENTS.md", "hooks/hooks.json"],
+    requiredSeedPaths: ["templates/AGENTS.md", "templates/COMPANION.md", "hooks/hooks.json"],
     runtimeBuildScript: "scripts/build.mjs",
   },
   {

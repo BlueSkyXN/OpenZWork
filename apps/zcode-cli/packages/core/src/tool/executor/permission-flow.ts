@@ -140,7 +140,7 @@ export async function resolveToolPermission(
   traceContext: TraceContext,
   signal?: AbortSignal,
   preparedContext?: ToolRuntimePermissionCapabilityContext,
-): Promise<PermissionFlowResult> {
+): Promise<PermissionFlowResult & {dispatchPermit?: string}> {
   const context = resolvePermissionFlowContext(deps, mode, preparedContext);
   let projectRules: PermissionRuleset | null;
   try {
@@ -239,6 +239,13 @@ export async function resolveToolPermission(
           ruleId: decision.ruleId,
         }),
       };
+    }
+
+    // OpenZWork(OZ-F015)：仅在普通确认处查询本人授权，显式拒绝、强制询问和 Hook 询问仍走原规则。
+    if (decision.decision === "ask" && decision.ruleId === "mode.build.sideEffect" && mode === "build" && !deps.sessionModePort?.isPlanEnabled?.() && !decision.alwaysAsk && decision.approvalMode !== "user-once" && !preToolHookResult.permissionBehavior &&
+        (toolCall.name === "CreateSession" || toolCall.name === "SendToSession") && deps.sessionControl?.kind === "app") {
+      const permit = await deps.sessionControl.authorizeDispatch?.(toolCall.name, executionInput, toolCall.id, traceContext.turnId, signal);
+      if (permit) return { allowed: true, executionInput, permissionWaitMs, dispatchPermit: permit };
     }
 
     // 工具预览只能控制普通审批，不能覆盖 Guarded 的单次确认。

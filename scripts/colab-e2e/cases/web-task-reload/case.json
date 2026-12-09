@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "caseId": "web-task-reload",
+  "caseVersion": 1,
+  "action": "从 Web 输入框发起任务并刷新后重开",
+  "targetKinds": ["release", "local-package"],
+  "requires": ["linux-x86_64", "target-node", "chromium"],
+  "driver": "@builtin",
+  "optionalEvidence": ["failure.png"],
+  "verify": "@builtin",
+  "inputs": ["challenge.txt"],
+  "requiredAssertions": [
+    "composer_ready",
+    "same_task",
+    "answer_before",
+    "answer_after",
+    "read_once"
+  ],
+  "evidence": ["report.json", "observations.json", "before.png", "after.png"]
+}

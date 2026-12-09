@@ -214,6 +214,10 @@ async function settleDispatchResult(
     });
   };
 
+  if (msg.failureKind === "skipped") {
+    await repo.skipClaimedZbotRun(msg.runId, msg.error ?? "zbot.schedule.unbound"); // OpenZWork(OZ-F015)
+    return;
+  }
   if (msg.ok) {
     if (trigger === "manual") {
       await repo.markManualRunDispatched({

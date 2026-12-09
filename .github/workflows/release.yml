@@ -2,7 +2,8 @@ name: Release
 
 on:
   workflow_run:
-    workflows: ["CI", "Extended checks (non-blocking)", "Installers"]
+    # 只订阅 tag 入口，日常工作流完成时同名分支也不会触发 Release。
+    workflows: ["Tag / CI", "Tag / Extended checks (non-blocking)", "Tag / Installers"]
     types: [completed]
   workflow_dispatch:
     inputs:

@@ -28,6 +28,13 @@
       "source": "synthetic",
       "timingPolicy": "fast-text",
       "syntheticReason": "核心断言在请求的 model 与思考档位；响应只需稳定完成并包含约定文本。"
+    },
+    {
+      "id": "zbot-companion-direct",
+      "kind": "main",
+      "source": "synthetic",
+      "timingPolicy": "fast-text",
+      "syntheticReason": "断言检查实际请求中的继承模型和岗位说明，固定文本响应完成该轮。"
     }
   ]
 }

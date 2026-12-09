@@ -1,6 +1,8 @@
 import type { ModelSelectionView } from "@zcode/provider";
+import { dirname } from "node:path";
+import { lockCompanion } from "#src/zbot-openzwork/companion-workspace.js";
 import { Emitter, type Event } from "@zcode/rpc";
-import type { ModelSelection } from "@zcode/shared";
+import { resolveWorkspaceKey, type ModelSelection } from "@zcode/shared";
 import {
   SessionControlError,
   type AppSessionRef,
@@ -38,6 +40,7 @@ import {
   zbotModelSettingsSchema,
 } from "#src/zbot-openzwork/models.js";
 import type { ZbotStore } from "#src/zbot-openzwork/store.js";
+import { bindZbotReportSender, ZbotReportDelivery } from "#src/zbot-openzwork/report-delivery.js";
 
 /** 面板一次展示的已结束委托条数；存储另有上限。 */
 const OVERVIEW_SETTLED = 50;
@@ -52,7 +55,12 @@ export interface ZbotPluginState {
 
 export interface ZbotWorkspacePort {
   /** 建立专属工作区与助理标记，并在缺少时写入岗位模板；返回规范化后的目录。 */
-  prepare(path: string, templateRoot: string | undefined, assistantId: string): Promise<string>;
+  prepare(
+    path: string,
+    templateRoot: string | undefined,
+    assistantId: string,
+    sessionId?: string,
+  ): Promise<string>;
   /** 写出插件 Hook 读取的资料文件。 */
   writeProfile(
     workspacePath: string,
@@ -62,11 +70,12 @@ export interface ZbotWorkspacePort {
 
 export interface ZbotProjectPort {
   /** 按目录查找或新建项目，返回项目 ID。项目库是唯一事实源。 */
-  ensure(workspacePath: string, name: string): Promise<string>;
+  ensure(workspacePath: string, name: string, dedicated?: boolean): Promise<string>;
 }
 
 export interface ZbotServiceDeps {
   store: () => Promise<ZbotStore>;
+  scheduleUsageChanged?: Event<void>;
   /** fresh 时跳过短期缓存，用于本人打开面板等需要当前启用状态的读取。 */
   plugin: (options?: { fresh?: boolean }) => Promise<ZbotPluginState>;
   appControl: () => AppControlServiceHandle | undefined;
@@ -103,6 +112,8 @@ export interface ZbotRuntimePreferences {
 }
 
 export interface ZbotServiceInstance extends IZbotService {
+  /** AppControl 已就绪时恢复持久化的跟进与汇报，即使此时还没有打开面板。 */
+  resume(): Promise<void>;
   /** AppControl 接纳会话写命令后调用；只记录名册中会话发出的、已接纳或接纳未知的命令。 */
   recordCommand(event: ZbotCommandEvent): Promise<void>;
   /**
@@ -166,6 +177,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
   const now = deps.now ?? Date.now;
   const pollMs = deps.pollMs ?? POLL_MS;
   const changed = new Emitter<void>();
+  const scheduleChanges = deps.scheduleUsageChanged?.(() => changed.fire());
   let disposed = false;
   let generation = 0;
   let pump: Promise<void> | undefined;
@@ -200,6 +212,18 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       return false;
     }
   }
+
+  const reports = new ZbotReportDelivery({
+    store: deps.store,
+    enabled: () => enabled(true),
+    now,
+    changed: () => changed.fire(),
+    warn: (error) => deps.logger.warn(undefined, `zbot report deferred (${(error as Error).name})`),
+    sender: async (signal) => {
+      const { handle, context } = await client(true, signal);
+      return bindZbotReportSender(handle, context);
+    },
+  });
 
   /** 核心会话确认删除时返回 true；查询失败或来源不可用不算删除。 */
   async function coreMissing(session: ZbotSessionRef): Promise<boolean> {
@@ -266,12 +290,16 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     if (status === "completed") {
       preview = await deps.readLatestReply(delegation.target).catch(() => undefined);
     }
-    store.updateDelegation(delegation.id, {
-      status,
-      attention: null,
-      settledAt: now(),
-      ...(preview ? { preview } : {}),
-    });
+    store.updateDelegation(
+      delegation.id,
+      {
+        status,
+        attention: null,
+        settledAt: now(),
+        ...(preview ? { preview } : {}),
+      },
+      now(),
+    );
   }
 
   async function apply(
@@ -299,15 +327,23 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
         attention?.kind !== delegation.attention?.kind ||
         attention?.message !== delegation.attention?.message
       ) {
-        store.updateDelegation(delegation.id, {
-          status,
-          attention: attention
-            ? { kind: attention.kind, ...(attention.message ? { message: attention.message } : {}) }
-            : null,
-        });
+        store.updateDelegation(
+          delegation.id,
+          {
+            status,
+            attention: attention
+              ? {
+                  kind: attention.kind,
+                  ...(attention.message ? { message: attention.message } : {}),
+                }
+              : null,
+          },
+          now(),
+        );
         dirty = true;
       }
     }
+    if (dirty) reports.wake();
     return dirty;
   }
 
@@ -421,7 +457,11 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       const store = await deps.store();
       const assistant = store.getAssistant(assistantId);
       if (!assistant?.session) return;
-      const effective = effectiveChatModel(assistant.models, await deps.models.getView());
+      const effective = effectiveChatModel(
+        assistant.models,
+        await deps.models.getView(),
+        store.getAssistant("core")?.models,
+      );
       if (disposed || !effective || sameSelection(effective, assistant.chatApplied)) return;
       try {
         await deps.applySessionModel(assistant.session, effective);
@@ -451,6 +491,8 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     const store = await deps.store();
     const assistant = store.findAssistantByWorkspace(target.workspacePath);
     if (!assistant) return {};
+    if (assistant.kind === "companion" && assistant.session?.sessionId !== target.sessionId)
+      return {};
     const memory = auxiliaryOverride(assistant.models.memory);
     const compaction = auxiliaryOverride(assistant.models.compaction);
     const auxiliaryModels = {
@@ -458,7 +500,11 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       compaction: compaction === undefined ? global.compaction : compaction,
     };
     if (assistant.session?.sessionId !== target.sessionId) return { auxiliaryModels };
-    const assigned = effectiveChatModel(assistant.models, await deps.models.getView());
+    const assigned = effectiveChatModel(
+      assistant.models,
+      await deps.models.getView(),
+      store.getAssistant("core")?.models,
+    );
     if (!assigned || sameSelection(assigned, assistant.chatApplied)) return { auxiliaryModels };
     // 交出即记为已交出：CLI 恢复后切换，失败时保留原模型并记录，不再反复下发同一值。
     store.setChatApplied(assistant.id, target.sessionId, assigned);
@@ -480,6 +526,29 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
   return {
     onDidChange: changed.event,
 
+    async resume() {
+      if (disposed) return;
+      const store = await deps.store();
+      if (disposed) return;
+      if (store.openDelegations().length) ensureTracking();
+      if (store.automatic.nextDue() !== undefined) reports.wake();
+    },
+
+    async getAutomaticUsage() {
+      if (!(await enabled(true)))
+        throw new SessionControlError("unavailable", "Zbot is not enabled");
+      return (await deps.store()).automatic.usage(now());
+    },
+
+    async updateAutomaticSettings(input) {
+      if (!(await enabled(true)))
+        throw new SessionControlError("unavailable", "Zbot is not enabled");
+      const usage = (await deps.store()).automatic.configure(input, now());
+      reports.wake();
+      changed.fire();
+      return usage;
+    },
+
     async getOverview(): Promise<ZbotOverview> {
       // 刚在插件设置里启用时，短期缓存仍是旧状态；总览按当前状态读取。
       if (!(await enabled(true)))
@@ -488,6 +557,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       const core = await ensureCore(store);
       const open = store.openDelegations();
       if (open.length) ensureTracking();
+      if (store.automatic.nextDue() !== undefined) reports.wake();
       return {
         enabled: true,
         core,
@@ -551,19 +621,32 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     async saveProfile(input: ZbotProfileSaveInput): Promise<ZbotProfileSaveResult> {
       if (!(await enabled())) throw new SessionControlError("unavailable", "Zbot is not enabled");
       const store = await deps.store();
-      const assistant = store.getAssistant(input.assistantId);
-      if (!assistant) throw new SessionControlError("invalid_input", "Assistant not found");
-      const fields = { name: input.name, role: input.role, memory: input.memory };
-      const result = store.saveProfile(
-        input.assistantId,
-        { ...fields, revision: input.revision },
-        now(),
-      );
-      if (!result?.saved)
-        return { status: "conflict", profile: result?.profile ?? assistant.profile };
-      await deps.workspace.writeProfile(assistant.workspacePath, fields);
-      changed.fire();
-      return { status: "saved", profile: result.profile };
+      const save = async (): Promise<ZbotProfileSaveResult> => {
+        const assistant = store.getAssistant(input.assistantId);
+        if (!assistant) throw new SessionControlError("invalid_input", "Assistant not found");
+        if (
+          assistant.kind === "companion" &&
+          (!input.name.trim() ||
+            input.name.length > 120 ||
+            !input.role.trim() ||
+            input.role.length > 12000)
+        )
+          throw new SessionControlError("invalid_input", "Assistant name and role are required");
+        const fields = { name: input.name, role: input.role, memory: input.memory };
+        const result = store.saveProfile(
+          input.assistantId,
+          { ...fields, revision: input.revision },
+          now(),
+        );
+        if (!result?.saved)
+          return { status: "conflict", profile: result?.profile ?? assistant.profile };
+        await deps.workspace.writeProfile(assistant.workspacePath, fields);
+        changed.fire();
+        return { status: "saved", profile: result.profile };
+      };
+      return input.assistantId === "core"
+        ? save()
+        : lockCompanion(dirname(deps.coreWorkspacePath), input.assistantId, save);
     },
 
     async getModelSettings(assistantId: string): Promise<ZbotModelSettings> {
@@ -578,7 +661,10 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     async saveModelSettings(input: ZbotModelSettingsSaveInput): Promise<ZbotModelSettings> {
       if (!(await enabled())) throw new SessionControlError("unavailable", "Zbot is not enabled");
       const parsed = zbotModelSettingsSchema.safeParse(input.settings);
-      if (!parsed.success)
+      if (
+        !parsed.success ||
+        (input.assistantId === "core" && parsed.data.chat.mode === "inherit-core")
+      )
         throw new SessionControlError("invalid_input", "Model settings are invalid");
       const store = await deps.store();
       if (input.assistantId === "core") await ensureCore(store);
@@ -586,6 +672,11 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
         throw new SessionControlError("invalid_input", "Assistant not found");
       changed.fire();
       await syncChatModel(input.assistantId);
+      if (input.assistantId === "core") {
+        for (const assistant of store.listAssistants())
+          if (assistant.kind === "companion" && assistant.models.chat.mode === "inherit-core")
+            await syncChatModel(assistant.id);
+      }
       return store.getAssistant(input.assistantId)!.models;
     },
 
@@ -639,7 +730,11 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       if (!hostId) return;
       const store = await deps.store();
       const assistant = store.findAssistantBySession(root.sourceServerId ?? hostId, root.sessionId);
-      if (!assistant) return;
+      if (
+        !assistant?.session ||
+        resolveWorkspaceKey(assistant.session) !== resolveWorkspaceKey(root)
+      )
+        return;
       const { inserted } = store.insertDelegation({
         assistantId: assistant.id,
         target: toRef(operation.session, hostId),
@@ -660,7 +755,9 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     dispose() {
       disposed = true;
       generation++;
+      reports.dispose();
       modelSubscription.dispose();
+      scheduleChanges?.dispose();
       pumpController?.abort();
       changed.dispose();
     },

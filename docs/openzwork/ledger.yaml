@@ -308,6 +308,9 @@ entries:
     paths:
       - .github/workflows/installers.yml
       - .github/workflows/release.yml
+      - .github/workflows/release-ci.yml
+      - .github/workflows/release-extended.yml
+      - .github/workflows/release-installers.yml
       - scripts/automatic-release.mjs
       - scripts/openzwork-version.mjs
       - scripts/publish-github-release.mjs
@@ -352,8 +355,9 @@ entries:
     kind: feature
     status: active
     title: CI 与桌面验证工程
-    summary: Core/Extended 编排、分片报告校验、桌面 runner 及已有候选回放材料的维护归属。
+    summary: Core/Extended 编排、分片报告校验、桌面 runner、候选回放材料及按需运行的 Colab Linux E2E。
     spec:
+      - docs/openzwork/ci/colab-e2e.md
       - docs/openzwork/ci/ci-job-orchestration.md
       - docs/openzwork/ci/extended-ci-parallel.md
       - docs/testing/conversation-session-e2e-development-workflow-openzwork.md
@@ -364,6 +368,8 @@ entries:
       - pane-runtime-identity-e2e
     paths:
       - tests/ci/desktop-restart-cases.json
+      - scripts/colab-e2e/**
+      - tests/ci/colab_e2e_offline.py
       - .github/workflows/ci.yml
       - .github/workflows/extended-checks.yml
       - apps/zcode-cli/packages/bootstrap/tsconfig.bot-turn-openzwork.json
@@ -383,6 +389,7 @@ entries:
       - packages/desktop/test/e2e/helpers/direct-attachment-association.ts
     tests:
       - tests/ci/actions-runtime.test.mjs
+      - tests/ci/colab-e2e.test.mjs
       - scripts/test/verify-agent-node-dist.test.mjs
       - scripts/test/verify-e2e-summary.test.mjs
       - tests/ci/core-scope.test.mjs
@@ -487,10 +494,11 @@ entries:
     kind: feature
     status: active
     title: Zbot 个人工作助理
-    summary: 原生功能：Host 持有助理、委托、资料与模型设置，桌面和网页远控共用面板；随包插件只作启用开关，携带岗位模板与资料 Hook。
+    summary: Host 管理核心与小 bot 的普通会话、模型、岗位资料、委托、派工授权、定时放行和自动汇报。两类自动运行共用每日额度。桌面与网页远控共用面板，随包插件提供开关、岗位模板和资料 Hook。
     spec: docs/specs/zbot-openzwork.md
     modules: [zbot-native, zbot-ui, zbot-plugin]
     paths:
+      - packages/shared/src/app-control/zbot-dispatch-openzwork.ts
       - apps/zcode-cli/packages/zbot-plugin/.zcode-plugin/**
       - apps/zcode-cli/packages/zbot-plugin/package.json
       - apps/zcode-cli/packages/zbot-plugin/scripts/**
@@ -504,6 +512,21 @@ entries:
       - apps/zcode-cli/docs/design/v2/zbot-openzwork.md
       - docs/testing/zbot-e2e-openzwork.md
     hooks:
+      - apps/zcode-cli/packages/bootstrap/src/session-control/contract.ts
+      - apps/zcode-cli/packages/bootstrap/src/session-control/index.ts
+      - apps/zcode-cli/packages/core/src/tool/executor/call-runner.ts
+      - apps/zcode-cli/packages/core/src/tool/executor/permission-flow.ts
+      - apps/zcode-cli/packages/core/src/tool/session-control/contract.ts
+      - apps/zcode-cli/packages/core/src/tool/session-control/index.ts
+      - apps/zcode-cli/packages/core/src/tool/types.ts
+      - packages/services/src/app-control/contract.ts
+      - packages/services/src/app-control/index.ts
+      - packages/services/src/app-control/reverseRpc.ts
+      - packages/services/src/collection.ts
+      - packages/services/src/credential/credential.ts
+      - packages/services/src/credential/credentialService.ts
+      - packages/session-control/src/contract/common.ts
+      - packages/shared/src/app-control/contract.ts
       - apps/zcode-cli/packages/adapters/src/plugins/index.ts
       - apps/zcode-cli/packages/bootstrap/src/app/official-plugin-definitions.ts
       - apps/zcode-cli/packages/bootstrap/src/zcode-protocol/server-operations.ts
@@ -519,10 +542,17 @@ entries:
       - apps/zcode-cli/packages/core/src/runtime/methods/model.ts
       - apps/zcode-cli/packages/core/src/runtime/methods/turn-loop-state.ts
       - apps/zcode-cli/packages/core/src/runtime/methods/turn-model-step.ts
+      - apps/zcode-cli/packages/core/src/runtime/methods/turn-stop.ts
       - apps/zcode-cli/packages/core/src/runtime/methods/turn-tool-visibility.ts
       - apps/zcode-cli/packages/core/src/runtime/methods/turn.ts
       - apps/zcode-cli/packages/core/src/runtime/types.ts
       - packages/client/src/remoteServiceAccess.ts
+      - packages/desktop/src/host/index.ts
+      - packages/desktop/src/main/desktopHostProcess.ts
+      - packages/desktop/src/main/desktopCronScheduler.ts
+      - packages/desktop/src/scheduler/index.ts
+      - packages/desktop/src/scheduler/schedulerProtocol.ts
+      - packages/desktop/src/scheduler/schedulerProtocol.d.ts
       - packages/desktop/scripts/prepare-agent-node-bundle.mjs
       - packages/desktop/src/host/windowHostAttachmentRpcPolicy.ts
       - packages/desktop/test/e2e/helpers/web-remote-control-auth-gate-fixture.ts
@@ -530,10 +560,14 @@ entries:
       - packages/server/src/remote/zcodeAgentOfficialPluginAssets.ts
       - packages/services/src/accessor.ts
       - packages/services/src/app-control/execution.ts
+      - packages/services/src/session/automationRepo.ts
+      - packages/services/src/session/automationService.ts
       - packages/services/src/index.ts
       - packages/services/src/node.ts
       - packages/services/src/zcode-agent/zcodeAgentService.ts
       - packages/session-control/src/contract/app.ts
+      - packages/shared/src/validation.ts
+      - packages/ui/src/settings/AutomationEditView.tsx
       - packages/shared/src/zcode-protocol/index.ts
       - packages/shared/src/zcode-protocol-v4/input-intent.ts
       - packages/ui/src/i18n/locales/en-US.ts
@@ -546,7 +580,12 @@ entries:
       - packages/ui/src/v4/composer/useDraftConfigControl.ts
       - scripts/build-desktop-agent-cli.mjs
     tests:
+      - packages/services/test/zbotCompanions-openzwork.test.ts
+      - packages/services/test/zbotGrants-openzwork.test.ts
+      - apps/zcode-cli/packages/core/tests/zbot-dispatch-permission-openzwork.test.ts
       - packages/services/test/zbotNative-openzwork.test.ts
+      - packages/services/test/zbotReports-openzwork.test.ts
+      - packages/services/test/zbotSchedules-openzwork.test.ts
       - packages/ui/test/zbotNavEntry-openzwork.test.ts
       - packages/ui/test/zbotModelForm-openzwork.test.ts
       - packages/ui/test/sessionModelFollow-openzwork.test.ts
@@ -1070,13 +1109,18 @@ entries:
     status: active
     title: 官方套餐、加速卡与闲时任务
     summary: 移除 Coding Plan、Start Plan、Highspeed 加速卡与闲时任务。
-    spec: docs/specs/scheduled-task-copy-openzwork.md
+    spec:
+      - docs/specs/scheduled-task-copy-openzwork.md
+      - docs/conversation-session-case-catalog-openzwork.md
     hooks:
       - .agents/skills/feature-boundary-planner/references/zcode-feature-graph-openzwork.yaml
       - packages/ui/src/settings/AutomationDesignPrimitives.tsx
       - packages/ui/src/settings/AutomationsSection.tsx
+      - packages/ui/src/v4/composer/V4ComposerToolbar.tsx
     tests:
       - packages/ui/test/automationKeepAwakeCopy.test.ts
+      - packages/ui/test/composerThoughtControl.test.ts
+      - packages/desktop/test/e2e/conversation-session/composer/conversation-session-v4-composer-toolbar.test.ts
     paths:
       - packages/services/src/coding-plan-subscription/**
       - packages/services/src/highspeed/**

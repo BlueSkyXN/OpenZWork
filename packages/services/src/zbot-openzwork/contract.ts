@@ -124,6 +124,7 @@ export type ZbotProfileSaveResult =
 /** 对话模型：继承桌面默认模型，或自定义模型与思考强度。 */
 export type ZbotChatModelSetting =
   | { mode: "inherit-default" }
+  | { mode: "inherit-core" }
   | { mode: "custom"; selection: ModelSelection };
 
 /** 后台记忆与上下文压缩：继承全局设置、使用助理的对话模型（即会话模型），或自定义。 */
@@ -149,6 +150,18 @@ export interface ZbotModelSettingsSaveInput {
   settings: ZbotModelSettings;
 }
 
+export interface ZbotAutomaticSettings {
+  reportsEnabled: boolean;
+  dailyLimit: number;
+  minimumIntervalMinutes: number;
+}
+
+export interface ZbotAutomaticUsage extends ZbotAutomaticSettings {
+  day: string;
+  used: number;
+  skipped: Array<{ at: number; label: string; reason: "limit" | "interval" | "disabled" }>;
+}
+
 export interface IZbotService {
   getOverview(): Promise<ZbotOverview>;
   /** 启用时确保核心助理的专属工作区与项目存在；已有核心会话时一并返回，供标准会话界面打开。 */
@@ -162,8 +175,12 @@ export interface IZbotService {
   getModelSettings(assistantId: string): Promise<ZbotModelSettings>;
   /** 整份保存；对话模型的变化随即交给助理会话（会话未加载时在下次加载时切换）。 */
   saveModelSettings(input: ZbotModelSettingsSaveInput): Promise<ZbotModelSettings>;
+  getAutomaticUsage(): Promise<ZbotAutomaticUsage>;
+  updateAutomaticSettings(input: Partial<ZbotAutomaticSettings>): Promise<ZbotAutomaticUsage>;
   /** 委托、待处理事项或启用状态变化。 */
   readonly onDidChange: Event<void>;
 }
 
 export const IZbotService = createServiceDescriptor<IZbotService>("zbot");
+
+export * from "#src/zbot-openzwork/grant-contract.js";

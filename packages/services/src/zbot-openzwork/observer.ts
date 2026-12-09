@@ -35,6 +35,7 @@ export function observeZbotCommands(
   };
   return {
     control: observed,
+    nativeDispatchPermit: service.nativeDispatchPermit,
     bind: (binding) => service.bind(binding),
     bindClient: (binding) => service.bindClient(binding),
   };

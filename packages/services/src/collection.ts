@@ -1,8 +1,10 @@
 import { ProxyChannel, type IChannelServer } from "@zcode/rpc";
 import type { ServiceDescriptor } from "./descriptors.js";
 import { ICredentialService, scopeCredentialServiceForRpc } from "./credential/credential.js";
+import { IZbotGrantService } from "./zbot-openzwork/contract.js"; // OpenZWork(OZ-F015)
 
 export interface ServiceExposurePolicy {
+  readonly zbotGrantManagement?: "local-desktop"; // OpenZWork(OZ-F015)
   readonly allowedChannels?: ReadonlySet<string>;
   /** 仅本机 Desktop MessagePort 的发布点可显式开启；网络/远端发布默认拒绝。 */
   readonly credentialStoreRecovery?: "local-desktop";
@@ -40,6 +42,7 @@ export class ServiceCollection {
     exposurePolicy?: ServiceExposurePolicy,
   ): void {
     for (const [channelName, instance] of this._services) {
+      if (channelName === IZbotGrantService.channelName && exposurePolicy?.zbotGrantManagement !== "local-desktop") continue; // OpenZWork(OZ-F015)
       if (exposurePolicy?.allowedChannels && !exposurePolicy.allowedChannels.has(channelName))
         continue;
       const selected = overrides.get(channelName) ?? instance;

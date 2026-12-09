@@ -299,6 +299,23 @@ describe("v4 M5 门禁：composer 工具条与 slash 候选面板", () => {
     await clearAppData();
   });
 
+  it("新任务首页只显示一个思考档位，Ctrl+T 更新模型按钮", async () => {
+    await prepareV4ConversationE2E();
+    await startNewV4Draft();
+    await switchV4Model(UPSTREAM_PROVIDER_ID, UPSTREAM_SECONDARY_MODEL, "high");
+
+    const model = $(`[data-testid="${TID_CHAT_MODEL_SELECT_TRIGGER}"]`);
+    const label = model.$("[data-composer-thought-label]");
+    await expect(label).toHaveText(/^(High|高)$/);
+    expect(await $(`[data-testid="${TID_CHAT_THOUGHT_LEVEL_SELECT_TRIGGER}"]`).isExisting()).toBe(
+      false,
+    );
+
+    await browser.keys(["Control", "t"]);
+    await browser.waitUntil(async () => (await getV4ModelConfig()).thought === "max");
+    await expect(label).toHaveText(/^(Max|最高)$/);
+  });
+
   it("slash 面板：/ 触发目录候选，过滤后选中插入命令", async () => {
     await prepareV4ConversationE2E();
 

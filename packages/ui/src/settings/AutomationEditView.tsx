@@ -2745,6 +2745,7 @@ export function AutomationEditView({
                   <tbody>
                     {pagedRuns.map((run) => {
                       const status = resolveRunStatus(run);
+                      const zbotSkip = status === "skipped" && run.error?.startsWith("zbot.schedule.") ? intl.formatMessage({ id: run.error }) : undefined; // OpenZWork(OZ-F015)
                       const statusLabel = intl.formatMessage({
                         id: `automations.runs.status.${status}`,
                       });
@@ -2777,7 +2778,7 @@ export function AutomationEditView({
                             })}
                           </td>
                           <td className="px-4">
-                            {status === "failed" ? (
+                            {status === "failed" || zbotSkip ? (
                               <TooltipProvider>
                                 <Tooltip>
                                   <TooltipTrigger asChild>{statusBadge}</TooltipTrigger>
@@ -2787,7 +2788,7 @@ export function AutomationEditView({
                                     sideOffset={6}
                                     className="max-w-96 whitespace-normal break-words"
                                   >
-                                    {run.error?.trim() ||
+                                    {zbotSkip || run.error?.trim() ||
                                       intl.formatMessage({
                                         id: "automations.runs.errorUnavailable",
                                       })}

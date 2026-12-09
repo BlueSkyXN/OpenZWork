@@ -21,12 +21,13 @@ import {
   credentialValueSchema,
   isCredentialDecryptError,
 } from "@zcode/shared";
-import type { ICredentialService } from "./credential.js";
+import { ZBOT_SIGNING_KEY_PREFIX, type ICredentialService } from "./credential.js"; // OpenZWork(OZ-F015)
 import { type CredentialCipherProvider } from "./providers/credentialCipherProvider.js";
 import { createServiceLogger } from "../logger/serviceLogger.js";
 import { getCredentialsFilePath } from "../paths.js";
 
 const logger = createServiceLogger("credentialService");
+const publicKey = credentialKeySchema.refine((key) => !key.startsWith(ZBOT_SIGNING_KEY_PREFIX), "Host-private credential"); // OpenZWork(OZ-F015)
 
 function getCredentialsFile() {
   return getCredentialsFilePath();
@@ -375,7 +376,7 @@ export function createCredentialService(
     async load(key: string): Promise<string | null> {
       const credentialsFile = getCredentialsFile();
       const cipherProvider = cipherForFile(credentialsFile);
-      const validatedKey = credentialKeySchema.parse(key);
+      const validatedKey = publicKey.parse(key);
       const creds = await readCurrent(credentialsFile);
       const rawValue = creds[validatedKey];
       if (rawValue === undefined) {
@@ -387,7 +388,7 @@ export function createCredentialService(
 
     async save(key: string, value: string, assertCurrent?: () => void): Promise<void> {
       const credentialsFile = getCredentialsFile();
-      const validatedKey = credentialKeySchema.parse(key);
+      const validatedKey = publicKey.parse(key);
       // 加密前领取代次，通知在作用域外，原因见 deleteUnreadable。
       await withCredentialGeneration(credentialsFile, async () => {
         const cipherProvider = cipherForFile(credentialsFile);
@@ -408,7 +409,7 @@ export function createCredentialService(
 
     async delete(key: string, assertCurrent?: () => void): Promise<void> {
       const credentialsFile = getCredentialsFile();
-      const validatedKey = credentialKeySchema.parse(key);
+      const validatedKey = publicKey.parse(key);
       await withCredentialFileMutation(credentialsFile, async () => {
         const creds = await readCurrentLocked(credentialsFile);
         assertCurrent?.();

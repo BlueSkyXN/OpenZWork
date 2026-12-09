@@ -124,7 +124,10 @@
     },
     {
       "capability": "project-ui-and-composer",
-      "files": ["packages/ui/test/floatingLayerHitRegions.test.ts"]
+      "files": [
+        "packages/ui/test/composerThoughtControl.test.ts",
+        "packages/ui/test/floatingLayerHitRegions.test.ts"
+      ]
     },
     {
       "capability": "relay-and-source-contracts",
@@ -276,6 +279,10 @@
       "capability": "zbot-native",
       "files": [
         "packages/services/test/zbotNative-openzwork.test.ts",
+        "packages/services/test/zbotReports-openzwork.test.ts",
+        "packages/services/test/zbotSchedules-openzwork.test.ts",
+        "packages/services/test/zbotGrants-openzwork.test.ts",
+        "packages/services/test/zbotCompanions-openzwork.test.ts",
         "packages/ui/test/zbotNavEntry-openzwork.test.ts",
         "packages/ui/test/zbotModelForm-openzwork.test.ts",
         "packages/ui/test/sessionModelFollow-openzwork.test.ts"

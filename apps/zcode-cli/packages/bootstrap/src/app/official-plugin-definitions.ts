@@ -130,11 +130,11 @@ export const OFFICIAL_PLUGIN_DEFINITIONS: readonly OfficialPluginDefinition[] = 
   // OpenZWork(OZ-F015)：Zbot 的启用开关，携带岗位模板与资料 Hook；功能本体在 Host。
   {
     name: "zbot",
-    version: "0.4.0",
+    version: "0.5.0",
     rootCandidates: [
       "packages/zbot-plugin", "../zbot-plugin", "../../zbot-plugin", "../../../zbot-plugin",
     ],
-    requiredSeedPaths: ["dist/workspace-hook.js", "templates/AGENTS.md", "hooks/hooks.json"],
+    requiredSeedPaths: ["dist/workspace-hook.js", "templates/AGENTS.md", "templates/COMPANION.md", "hooks/hooks.json"],
     listing: {
       displayName: "Zbot",
       author: { name: "OpenZWork" },

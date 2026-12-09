@@ -373,7 +373,8 @@ import { createCredentialService } from "./credential/credentialService.js";
 import { createBroadcastService } from "./broadcast/broadcastService.js";
 import { createZCodeAgentService } from "./zcode-agent/zcodeAgentService.js";
 import { IAppUsageService } from "./app-usage/appUsage.js";
-import { createHostZbot, IZbotService } from "./zbot-openzwork/index.js"; // OpenZWork(OZ-F015)
+import { createHostZbot, IZbotService, IZbotGrantService, IZbotCompanionService } from "./zbot-openzwork/index.js"; // OpenZWork(OZ-F015)
+export { ZbotScheduleSkipped, type ZbotSchedulePort } from "./zbot-openzwork/index.js"; // OpenZWork(OZ-F015)
 import { buildAppUsageToolReport, createAppUsageService } from "./app-usage/appUsageService.js";
 import {
   getInProcessPluginUserOptionsReader,
@@ -655,6 +656,7 @@ export function createLocalServices(options: {
    * docs/plugins/extension-host.md §17.2）。它不注册进 ServiceCollection，也不在任何 RPC 频道上。
    */
   onAppControlServiceCreated?: (handle: AppControlServiceHandle) => void;
+  onZbotSchedulesCreated?: (port: import("./zbot-openzwork/index.js").ZbotSchedulePort) => void; // OpenZWork(OZ-F015)：仅供本机定时派发使用。
   /** browser-use 执行桥（host→main WebContentsView+CDP）；desktop host 注入，缺省则 browser 不可用。 */
   browserControlExecutor?: {
     list(input: {
@@ -1018,6 +1020,7 @@ export function createLocalServices(options: {
       return !(await taskIndexRepo.getProjectRepository()).hasProjectWorkspace(target);
     },
     prepareProjectExecution,
+    adjustAutomationSchedule: async (target, input) => zbot ? zbot.schedules.adjustSchedule(target, input) : input, // OpenZWork(OZ-F015)
     prepareForkCreation: async (target) => {
       (await taskIndexRepo.getProjectRepository()).reserveCreatedTask({
         task: { ...target, taskId: target.sessionId },
@@ -1306,8 +1309,9 @@ export function createLocalServices(options: {
     settingService,
   });
   // OpenZWork(OZ-F015)：Zbot 只在桌面本机 Host 运行，观察 AppControl 的会话写回执。
-  const zbot = options.agentRuntimeContext?.runtimeSurface === "desktop_local_host" && options.serviceAuthorityMode === "desktop-local" ? createHostZbot({ agent: zcodeAgentService, projects: projectService, models: providerRuntime.modelSelection }) : undefined;
+  const zbot = options.agentRuntimeContext?.runtimeSurface === "desktop_local_host" && options.serviceAuthorityMode === "desktop-local" ? createHostZbot({ agent: zcodeAgentService, projects: projectService, models: providerRuntime.modelSelection, credentials: credentialService }) : undefined;
   appControlService = createAppControlService({
+    nativeDispatchPermit: zbot?.dispatch.permit, // OpenZWork(OZ-F015)
     sourceServerId: options?.projectStorageHostId ?? "local",
     projects: projectService,
     discovery: createAppControlDiscoveryDirectory({
@@ -1341,6 +1345,7 @@ export function createLocalServices(options: {
     },
   });
   if (zbot) { appControlService = zbot.observe(appControlService); zbot.attach({ service: appControlService, sourceServerId: options?.projectStorageHostId ?? "local" }); } // OpenZWork(OZ-F015)
+  if (zbot) options?.onZbotSchedulesCreated?.(zbot.schedules); // OpenZWork(OZ-F015)
   options?.onAppControlServiceCreated?.({
     service: appControlService,
     sourceServerId: options?.projectStorageHostId ?? "local",
@@ -1499,6 +1504,8 @@ export function createLocalServices(options: {
     }));
   }
   if (zbot) { services.register(IZbotService, zbot.service); sqliteReposToClose.push({ close: () => zbot.dispose() }); } // OpenZWork(OZ-F015)
+  if (zbot) services.register(IZbotGrantService, zbot.dispatch.settings); // OpenZWork(OZ-F015)
+  if (zbot) services.register(IZbotCompanionService, zbot.companions); // OpenZWork(OZ-F015)
   providerProvisioningSources.set(services, providerProvisioningSource);
   providerProvisioningTriggerDisposers.set(services, providerProvisioningDisposers);
   // desktop-attached-remote 的组织态在远端 Host 库里，由远端自己的扫描器归档；本机不扫。

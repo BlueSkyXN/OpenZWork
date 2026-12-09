@@ -1346,4 +1346,5 @@ patches:
       - packages/desktop/src/scheduler/index.ts
     regression:
       - packages/services/test/automationManualClaimOwner-openzwork.test.ts
+      - packages/services/test/zbotSchedules-openzwork.test.ts
     retire: 上游能够在超时重领后隔离旧运行的续租与释放操作。

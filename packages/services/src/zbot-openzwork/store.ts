@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { GRANT_SQL, ZbotGrantStore } from "#src/zbot-openzwork/grant-store.js";
+import { COMPANION_SQL, ZbotCompanionStore } from "#src/zbot-openzwork/companion-store.js";
 import { mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname } from "node:path";
@@ -14,6 +16,11 @@ import type {
   ZbotSessionRef,
 } from "#src/zbot-openzwork/contract.js";
 import { parseStoredModelSettings, parseStoredSelection } from "#src/zbot-openzwork/models.js";
+import {
+  AUTOMATIC_SQL,
+  inZbotTransaction,
+  ZbotAutomaticStore,
+} from "#src/zbot-openzwork/automatic-store.js";
 
 const require = createRequire(import.meta.url);
 const { DatabaseSync } = require("node:sqlite") as typeof import("node:sqlite");
@@ -170,7 +177,14 @@ function toDelegation(row: Row): ZbotDelegation {
 
 /** zbot.sqlite 的唯一写入方。所有方法同步执行，调用方按 Host 单进程串行使用。 */
 export class ZbotStore {
-  private constructor(private readonly db: DatabaseSyncType) {}
+  readonly automatic: ZbotAutomaticStore;
+  readonly grants: ZbotGrantStore;
+  readonly companions: ZbotCompanionStore;
+  private constructor(private readonly db: DatabaseSyncType) {
+    this.automatic = new ZbotAutomaticStore(db);
+    this.grants = new ZbotGrantStore(db);
+    this.companions = new ZbotCompanionStore(db);
+  }
 
   static async open(path: string, backupDirectory: string): Promise<ZbotStore> {
     await mkdir(dirname(path), { recursive: true });
@@ -185,6 +199,34 @@ export class ZbotStore {
             appVersion: "4.0.0-openzwork",
             touchedTables: ["zbot_assistants", "zbot_delegations"],
             sql: CORE_SQL,
+          },
+          {
+            id: "0002_zbot_reports",
+            appVersion: "4.0.0-openzwork",
+            touchedTables: ["zbot_automatic_settings", "zbot_automatic_turns", "zbot_reports"],
+            sql: AUTOMATIC_SQL,
+          },
+          {
+            id: "0003_zbot_schedules",
+            appVersion: "4.0.0-openzwork",
+            touchedTables: ["zbot_automatic_settings", "zbot_automatic_turns"],
+            sql: `ALTER TABLE zbot_automatic_settings ADD COLUMN minimum_interval INTEGER NOT NULL DEFAULT 15;
+              ALTER TABLE zbot_automatic_turns ADD COLUMN schedule_id TEXT;
+              ALTER TABLE zbot_automatic_turns ADD COLUMN scheduled_at INTEGER;
+              ALTER TABLE zbot_automatic_turns ADD COLUMN schedule_sends INTEGER NOT NULL DEFAULT 0;
+              CREATE INDEX zbot_schedule_slots ON zbot_automatic_turns(schedule_id,scheduled_at) WHERE skipped=0 AND schedule_id IS NOT NULL;`,
+          },
+          {
+            id: "0004_zbot_dispatch_grants",
+            appVersion: "4.0.0-openzwork",
+            touchedTables: ["zbot_dispatch_grants"],
+            sql: GRANT_SQL,
+          },
+          {
+            id: "0005_zbot_companions",
+            appVersion: "4.0.0-openzwork",
+            touchedTables: ["zbot_assistants"],
+            sql: COMPANION_SQL,
           },
         ],
         { database: "zbot", backupDirectories: [backupDirectory] },
@@ -201,21 +243,25 @@ export class ZbotStore {
   }
 
   getAssistant(id: string): ZbotAssistantRow | undefined {
-    const row = this.db.prepare("SELECT * FROM zbot_assistants WHERE id = ?").get(id);
+    const row = this.db
+      .prepare("SELECT * FROM zbot_assistants WHERE id = ? AND lifecycle='ready'")
+      .get(id);
     return row ? toAssistant(row as Row) : undefined;
   }
 
   /** 名册中会话对应的助理；会话不在名册时返回 undefined。 */
   findAssistantBySession(sourceServerId: string, sessionId: string): ZbotAssistantRow | undefined {
     const row = this.db
-      .prepare("SELECT * FROM zbot_assistants WHERE source_server_id = ? AND session_id = ?")
+      .prepare(
+        "SELECT * FROM zbot_assistants WHERE source_server_id = ? AND session_id = ? AND lifecycle='ready'",
+      )
       .get(sourceServerId, sessionId);
     return row ? toAssistant(row as Row) : undefined;
   }
 
   listAssistants(): ZbotAssistantRow[] {
     return this.db
-      .prepare("SELECT * FROM zbot_assistants ORDER BY created_at")
+      .prepare("SELECT * FROM zbot_assistants WHERE lifecycle='ready' ORDER BY created_at")
       .all()
       .map((row) => toAssistant(row as Row));
   }
@@ -224,7 +270,7 @@ export class ZbotStore {
   findAssistantByWorkspace(workspacePath: string): ZbotAssistantRow | undefined {
     const row = this.db
       .prepare(
-        "SELECT * FROM zbot_assistants WHERE workspace_path = ? OR session_workspace_path = ? LIMIT 1",
+        "SELECT * FROM zbot_assistants WHERE lifecycle='ready' AND (workspace_path = ? OR session_workspace_path = ?) LIMIT 1",
       )
       .get(workspacePath, workspacePath);
     return row ? toAssistant(row as Row) : undefined;
@@ -232,7 +278,9 @@ export class ZbotStore {
 
   saveModelSettings(assistantId: string, settings: ZbotModelSettings, now: number): boolean {
     const result = this.db
-      .prepare("UPDATE zbot_assistants SET model_settings = ?, updated_at = ? WHERE id = ?")
+      .prepare(
+        "UPDATE zbot_assistants SET model_settings = ?, updated_at = ? WHERE id = ? AND lifecycle='ready'",
+      )
       .run(JSON.stringify(settings), now, assistantId);
     return result.changes === 1;
   }
@@ -265,7 +313,7 @@ export class ZbotStore {
       .prepare(
         `UPDATE zbot_assistants SET profile_name = @name, profile_role = @role, profile_memory = @memory,
            profile_revision = profile_revision + 1, updated_at = @now
-         WHERE id = @id AND profile_revision = @revision`,
+         WHERE id = @id AND lifecycle='ready' AND profile_revision = @revision`,
       )
       .run({ id: assistantId, ...input, now });
     const current = this.getAssistant(assistantId);
@@ -335,7 +383,11 @@ export class ZbotStore {
   }
 
   /** 已结束的委托不再改变状态，只允许补写预览。 */
-  updateDelegation(id: string, patch: DelegationPatch): boolean {
+  updateDelegation(id: string, patch: DelegationPatch, time = Date.now()): boolean {
+    return inZbotTransaction(this.db, () => this.writeDelegation(id, patch, time));
+  }
+
+  private writeDelegation(id: string, patch: DelegationPatch, time: number): boolean {
     const current = this.getDelegation(id);
     if (!current) return false;
     const settled = current.settledAt !== undefined;
@@ -348,6 +400,10 @@ export class ZbotStore {
         patch.preview !== undefined ? patch.preview.slice(0, PREVIEW_LIMIT) : current.preview,
       settledAt: settled ? current.settledAt : patch.settledAt,
     };
+    const reportable =
+      next.status !== current.status ||
+      next.attention?.kind !== current.attention?.kind ||
+      next.attention?.message !== current.attention?.message;
     const result = this.db
       .prepare(
         `UPDATE zbot_delegations SET status = @status, attention_kind = @kind, attention_message = @message,
@@ -363,6 +419,10 @@ export class ZbotStore {
         preview: next.preview ?? null,
         settled: next.settledAt ?? null,
       });
+    if (result.changes === 1 && reportable) {
+      const recipient = this.getAssistant(current.assistantId)?.session;
+      if (recipient) this.automatic.enqueue({ ...current, ...next }, recipient, time);
+    }
     return result.changes === 1;
   }
 

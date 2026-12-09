@@ -6,7 +6,7 @@
 
 根 `pnpm release` 沿用 release-it 的版本与 CHANGELOG 更新、commit/tag/push，按完整发行号选择对应 tag；GitHub Release 仍由 CI/CD 创建。CLI 子包的独立版本入口不变。tag push 的 `before` 为零 SHA，核心工作流不将其传入显式架构基线，沿用检查器的默认分支基线发现。
 
-CI、Extended 和 Installers 在 tag 上各运行一次。Release 工作流由这三者的完成事件触发，只有同一 tag、同一源码 SHA 的三项最新运行全部成功，才调用既有发布器。Extended 的 non-blocking 名称只描述日常核心检查的独立性；它是正式发布的必需门禁，包括完整单测和 Main/E2E 类型审计。
+正式 tag 的 push 分别启动 CI、Extended 和 Installers 三次独立运行。`Release` 只订阅三个 tag 专用工作流的完成事件。普通分支、名字与正式 tag 相同的分支、PR、预发布标签、零修订号及带前导零的版本均不创建自动 Release 运行。三项最新运行必须来自同一 tag 和源码 SHA，全部成功后才调用发布器。正式发布必须通过 Extended 的完整单测和 Main/E2E 类型审计。
 
 Extended 的七组单测按[平台与分片并行规范](../ci/extended-ci-parallel.md)执行。每个平台汇总其全部分片（macOS 两个、Linux 三个、Windows 四个）后仍输出 `extended-tests-<platform>`；发布器继续验证同源码来源、完整七组 summary 和逐组 JSON。缺失、失败或来源不一致的分片会使汇总及工作流失败。
 
@@ -41,10 +41,10 @@ HTTP 入口优先使用 `ZCODE_CREDENTIALS_FILE` 指定的绝对路径，否则�
 ## 所有者与事件顺序
 
 - 正式桌面构建显式检出完整的 tag ref，将标签本身取入浅克隆。源码校验对照标签指向、实际 HEAD 和请求的完整 SHA。
-- 三份原工作流拥有测试和构建步骤；通过明确的运行标题 `Release <tag> / <workflow>` 标识 tag 运行，不复用同提交的分支 Preview。
+- 三个 tag 入口分别复用日常 CI、Extended 和安装包构建步骤，各自保留独立的运行 ID、产物和重跑入口。安装包构建只读，手动按运行 ID 发布仍由 Installers 持有。tag 运行沿用标题 `Release <tag> / <workflow>`。
 - CLI 构建 job 解包并运行实际的终端与 Web 启动验收，随后将报告及压缩包归档。发布器从同一次 Installers 运行读取三个 CLI 归档，核对源码、平台、报告、文件大小与摘要，再写入 `PROVENANCE.json` 和 `SHA256SUMS`。
 - 工作流身份按固定的 workflow 文件路径核对。GitHub 的 run `name` 可能返回静态工作流名，也可能返回完整运行标题；两种均可接受，但 tag 选择仍须同时匹配完整 `display_title`、`head_branch === tag`、源码 SHA、仓库与 push 事件。缺失或不匹配的 ref 不作为发行门禁；同 SHA、同标题的 main 运行也不能代替 tag 运行。
-- 自动完成事件先核对 `head_branch` 与标题解析出的 tag，一致后才读取 tag 和发行状态。手动恢复继续选择真实 tag 运行；更晚的无关分支运行不覆盖既有 tag 门禁，真正的新 tag 运行失败仍阻止发布。
+- 自动完成事件先核对 tag 专用入口路径、标题和 `head_branch`。手动恢复也支持旧 tag 从原三份工作流生成的运行。更晚的无关分支运行不覆盖既有 tag 门禁，真正的新 tag 运行失败仍阻止发布。
 - `Release` 的只读准备 job 从事件或手动输入解析 tag，回读当前 tag SHA、根版本与最新运行，输出唯一一组来源编号。普通分支、PR、外仓运行不进入发布选择。
 - 发布 job 仅执行受信工作流提交中的脚本，不执行下载 artifact 中的代码。`workflow_run` 使用默认分支上的工作流，checkout 保持事件工作流来源，不 checkout 触发者提供的分支。
 - 所有发布入口共用仓库级并发组且不取消正在上传的任务。最终写入仍由 `publish-github-release.mjs` 负责；读取运行、逐份验证报告、归档和安装文件后，才创建或续传草稿。
@@ -52,9 +52,9 @@ HTTP 入口优先使用 `ZCODE_CREDENTIALS_FILE` 指定的绝对路径，否则�
 
 ```mermaid
 flowchart TD
-    T[推送正式版本 tag] --> C[CI 三平台核心检查]
-    T --> E[Extended 三平台全量与类型审计]
-    T --> B[Installers 桌面与独立 CLI 构建]
+    T[正式版本 push.tags] --> C[Tag CI 复用核心检查]
+    T --> E[Tag Extended 复用全量与类型审计]
+    T --> B[Tag Installers 运行只读安装包构建]
     C --> P[Release 只读准备 job]
     E --> P
     B --> P
@@ -88,7 +88,8 @@ flowchart TD
 - 在 `scripts/test/automatic-release.test.mjs` 模拟创建成功和创建响应丢失后的列表延迟、查询失败及恢复，核对创建次数、回读间隔和草稿 ID。覆盖回读耗尽后的错误与重放提示，以及同 tag 重复时立即终止。
 - 验证正式 tag 在空下载根下构建独立 CLI，macOS arm64、Linux x64 和 Windows x64 均从解包目录启动 TUI。发行前校验缺失的平台附件、根版本或源码不一致、失败的启动报告和摘要错误。
 - 桌面包核验的合成项目清单和包内元数据使用同一套固定夹具版本。
-- YAML 回归检查 tag 触发、production 输入、默认分支执行、只读准备与最小发布权限、并发组及失败传播；执行 actionlint、typecheck、lint、架构检查和提交门禁。
+- 入口回归按 ref 类型和名称核对三个 tag 工作流。两种正式版本可进入，普通与同名分支、PR、`v4.2.0-rc1-openzwork`、`v4.2.0+openzwork.0` 和带前导零的版本都不能创建自动 Release 运行。重跑任一正式门禁会重新评估同 tag 的三项结果。
+- YAML 回归还覆盖 production 输入、默认分支执行、只读准备与最小发布权限、并发组及失败传播。执行 actionlint、typecheck、lint、架构检查和提交门禁。
 - 全量门禁中的本地资源样本 RPC 夹具必须等待服务端实际订阅，再发送一次性样本。固定睡眠 20ms 会在队列延迟超过该时间时丢失事件；使用 Emitter 的首个监听器回调确认就绪，并覆盖即时与 50ms 队列延迟，保持样本字段断言和原测试时限。
 - 完成事件的调度顺序不固定，不要求恰好出现两次 waiting 和一次 ready。验收以门禁未齐不发布、失败可见、全部成功后可发布、重复事件幂等为准。
 - 在 GitHub 对已有正式 tag 执行 `verify_only`，验证工作流装载、只读 API 与已发布幂等路径。全新 tag 的自动构建到公开链路由下一次实际发行验收；不为验收创建虚假正式版本或移动已有 tag。

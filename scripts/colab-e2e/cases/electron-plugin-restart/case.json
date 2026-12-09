@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "caseId": "electron-plugin-restart",
+  "caseVersion": 1,
+  "action": "冷重启 Electron 并核对插件持久化",
+  "targetKinds": ["source"],
+  "requires": ["linux-x86_64", "target-node", "xvfb", "electron", "chromedriver"],
+  "driver": "@builtin",
+  "optionalEvidence": ["wdio-diagnostics.txt"],
+  "verify": "@builtin",
+  "inputs": [],
+  "requiredAssertions": ["selected_spec", "required_case_passed"],
+  "evidence": ["report.json", "observations.json", "wdio-summary.json"]
+}

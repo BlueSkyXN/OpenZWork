@@ -1087,6 +1087,7 @@ interface CreateZCodeAgentServiceBaseOptions extends Omit<
    */
   resolveReplyLanguage?: () => string | null;
   sessionRuntimePreferencesAuthority?: "local" | "external";
+  adjustAutomationSchedule?: ConstructorParameters<typeof AutomationService>[2]; // OpenZWork(OZ-F015)
   prepareProjectExecution?: (
     projectId: string,
   ) => Promise<import("@zcode/shared").ProjectExecutionSnapshot>;
@@ -1198,7 +1199,7 @@ export function createZCodeAgentService(
   const processManager = new ZCodeAgentProcessManager(options);
   // AutomationRepo 也持有 tasks-index.sqlite 连接，disposeAll 需一并收口（见下方 disposeAll 注释）
   const automationRepo = new AutomationRepo();
-  const automationService = new AutomationService(automationRepo, options?.prepareProjectExecution);
+  const automationService = new AutomationService(automationRepo, options?.prepareProjectExecution, options?.adjustAutomationSchedule); // OpenZWork(OZ-F015)
   const automationTaskIndexRepo = new TaskIndexRepo();
   const pluginProcessManager = new ZCodeAgentProcessManager({
     commandResolver: options?.commandResolver,
