@@ -153,7 +153,6 @@ export function ZbotCompanions(props: {
                 {label("zbot.companion.remove")}
               </Button>
             </div>
-            {bot.role && <p className="break-words text-ui-sm text-muted-foreground">{bot.role}</p>}
             {bot.directories.length > 0 && (
               <ul>
                 {bot.directories.map((dir) => (

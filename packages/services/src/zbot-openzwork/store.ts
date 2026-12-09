@@ -71,7 +71,7 @@ CREATE TABLE zbot_delegations (
 CREATE INDEX zbot_delegations_settled ON zbot_delegations (settled_at);
 `;
 
-/** 名册里的资料列。小 bot 的名字在 name；岗位和补充记忆列来自旧版资料表，soul 改存 SOUL.md 后不再写入。 */
+/** 名册里的资料列。小 bot 的名字同时保存在 name 与 profile_name；岗位和补充记忆列来自旧版资料表，soul 改存 SOUL.md 后不再写入。 */
 interface ZbotProfile {
   name: string;
   role: string;
@@ -310,11 +310,11 @@ export class ZbotStore {
     return this.getAssistant("core")!;
   }
 
-  /** 小 bot 改名：只写名册里的名字。 */
+  /** 小 bot 改名：同时同步 name 与 profile_name，避免派工目标等读取 name 的位置保留旧名字。 */
   setProfileName(assistantId: string, name: string, now: number): void {
     this.db
       .prepare(
-        "UPDATE zbot_assistants SET profile_name = @name, updated_at = @now WHERE id = @id AND lifecycle='ready'",
+        "UPDATE zbot_assistants SET name = @name, profile_name = @name, updated_at = @now WHERE id = @id AND lifecycle='ready'",
       )
       .run({ id: assistantId, name, now });
   }

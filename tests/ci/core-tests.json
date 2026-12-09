@@ -288,6 +288,7 @@
         "packages/ui/test/zbotNavEntry-openzwork.test.ts",
         "packages/ui/test/zbotSettingsSection-openzwork.test.ts",
         "packages/ui/test/zbotSoulForm-openzwork.test.ts",
+        "packages/ui/test/zbotCompanions-openzwork.test.ts",
         "packages/ui/test/zbotInteraction-openzwork.test.ts",
         "packages/ui/test/zbotModelForm-openzwork.test.ts",
         "packages/ui/test/sessionModelFollow-openzwork.test.ts"

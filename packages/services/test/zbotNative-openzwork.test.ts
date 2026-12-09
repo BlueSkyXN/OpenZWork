@@ -893,3 +893,47 @@ it("ZB-28 小 bot 只能操作自己的会话：分叉、中断、改名、归�
   expect(writes.renameSession).toHaveBeenCalledTimes(1);
   expect(writes.setSessionPinned).toHaveBeenCalledTimes(1);
 });
+
+it("小 bot 经 saveSoul 改名后，名册 name 与 profile.name 同步更新", async () => {
+  const { service } = harness();
+  await service.openCore();
+  const assistantId = "companion-0123456789abcdef0123456789abcdef";
+  const workerPath = join(root, assistantId);
+  const worker = ref("sess_companion_rename", workerPath);
+  store.companions.reserve(
+    assistantId,
+    {
+      requestId: "companion-rename",
+      name: "资料",
+      role: "整理",
+      directories: [],
+      chat: { mode: "inherit-core" },
+    },
+    workerPath,
+    HOST,
+    "test-rename",
+    1,
+  );
+  store.companions.activate(
+    assistantId,
+    { sourceServerId: HOST, workspacePath: workerPath, sessionId: worker.sessionId },
+    1,
+  );
+  await mkdir(workerPath, { recursive: true });
+  await writeFile(join(workerPath, "SOUL.md"), "# 资料\n\n整理资料\n");
+
+  const before = await service.getSoul(assistantId);
+  expect(before.name).toBe("资料");
+
+  const saved = await service.saveSoul({
+    assistantId,
+    name: "新名字",
+    content: "# 新名字\n\n整理资料\n",
+    revision: before.revision,
+  });
+  expect(saved).toMatchObject({ status: "saved", soul: { name: "新名字" } });
+  expect(store.getAssistant(assistantId)?.name).toBe("新名字");
+  expect(store.getAssistant(assistantId)?.profile.name).toBe("新名字");
+  expect(store.listAssistants().find((a) => a.id === assistantId)?.name).toBe("新名字");
+  expect((await service.getSoul(assistantId)).name).toBe("新名字");
+});
