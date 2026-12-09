@@ -33,6 +33,15 @@ vi.mock("@/i18n/IntlProvider.js", () => ({
   }),
 }));
 vi.mock("@/components/ui/toast.js", () => ({ toast: vi.fn() }));
+// 就地处理的数据面另有测试（zbotInteraction-openzwork.test.ts）；这里只看列表的展开与收起。
+vi.mock("@/zbot-openzwork/ZbotInteraction.js", () => ({
+  ZbotInteraction: (props: { session: { sessionId: string }; onSettled?: () => unknown }) =>
+    createElement(
+      "button",
+      { "data-testid": "zbot-interaction-stub", onClick: () => void props.onSettled?.() },
+      props.session.sessionId,
+    ),
+}));
 
 afterEach(() => {
   cleanup();
@@ -49,7 +58,7 @@ function zbotService(
   host.service = {
     getOverview: vi.fn(async () => overview),
     onDidChange: () => ({ dispose: () => undefined }),
-    getProfile: vi.fn(async () => ({ name: "", role: "", memory: "", revision: 0 })),
+    getSoul: vi.fn(async () => ({ name: "", content: "# Zbot\n", revision: "r0" })),
     ...extra,
   };
   return host.service;
@@ -64,16 +73,15 @@ it("未启用或服务不可用时不显示入口", async () => {
   expect(screen.queryByTestId("zbot-sidebar-open")).toBeNull();
 });
 
-it("汇报设置从 Host 读取，用本次改动保存，额度必须是正整数", async () => {
+it("自动运行的上限从 Host 读取，用本次改动保存，额度必须是正整数", async () => {
   const usage = {
-    reportsEnabled: false,
     dailyLimit: 50,
     minimumIntervalMinutes: 15,
     day: "2026-12-07",
     used: 3,
     skipped: [],
   };
-  const save = vi.fn(async () => ({ ...usage, reportsEnabled: true, dailyLimit: 3 }));
+  const save = vi.fn(async () => ({ ...usage, dailyLimit: 3 }));
   zbotService(
     {
       enabled: true,
@@ -88,18 +96,17 @@ it("汇报设置从 Host 读取，用本次改动保存，额度必须是正整�
   );
   render(createElement(ZbotNavEntry));
   fireEvent.click(await screen.findByTestId("zbot-sidebar-open"));
-  fireEvent.mouseDown(await screen.findByTestId("zbot-tab-reports"), { button: 0 });
+  fireEvent.mouseDown(await screen.findByTestId("zbot-tab-automatic"), { button: 0 });
   const input = (await screen.findByTestId("zbot-automatic-limit")) as HTMLInputElement;
   expect(input.value).toBe("50");
   fireEvent.change(input, { target: { value: "0" } });
   expect((screen.getByTestId("zbot-automatic-save") as HTMLButtonElement).disabled).toBe(true);
   fireEvent.change(input, { target: { value: "3" } });
-  fireEvent.click(screen.getByTestId("zbot-reports-enabled"));
   fireEvent.click(screen.getByTestId("zbot-automatic-save"));
-  await waitFor(() => expect(save).toHaveBeenCalledWith({ reportsEnabled: true, dailyLimit: 3 }));
+  await waitFor(() => expect(save).toHaveBeenCalledWith({ dailyLimit: 3 }));
 });
 
-it("在插件设置里启用后，侧栏入口随插件列表变化出现", async () => {
+it("插件启用状态变化后，侧栏入口随之出现", async () => {
   const service = zbotService({ enabled: false, core: null, delegations: [], attention: [] });
   render(createElement(ZbotNavEntry));
   await waitFor(() => expect(service?.getOverview).toHaveBeenCalled());
@@ -176,4 +183,60 @@ it("已有核心会话时打开对话，委托列表按状态展示", async () =
   expect(list.textContent).toContain("zbot.status.completed");
   fireEvent.click(screen.getByTestId("zbot-open-chat"));
   expect(host.activeTask).toHaveBeenCalledWith("/zbot/core", "core-1", undefined);
+});
+
+it("打开面板后才读到待处理时切到「需要你」分页", async () => {
+  const empty: ZbotOverview = {
+    enabled: true,
+    core: { workspacePath: "/zbot/core", projectId: "p", session: coreSession },
+    delegations: [],
+    attention: [],
+  };
+  let current = empty;
+  zbotService(empty, { getOverview: vi.fn(async () => current) });
+  render(createElement(ZbotNavEntry));
+  const entry = await screen.findByTestId("zbot-sidebar-open");
+  // 入口挂载时还没有待处理；本人点开前，另一条会话停在了审批。
+  current = {
+    ...empty,
+    attention: [
+      { session: { ...coreSession, workspacePath: "/work/app", sessionId: "t1" }, title: "等审批" },
+    ],
+  };
+  fireEvent.click(entry);
+  expect((await screen.findByTestId("zbot-attention-list")).textContent).toContain("等审批");
+  expect(screen.getByTestId("zbot-tab-attention").getAttribute("aria-selected")).toBe("true");
+});
+
+it("待处理事项可以在这里处理：打开面板时重读列表，处理完再重读，展开后可以收起", async () => {
+  const service = zbotService({
+    enabled: true,
+    core: { workspacePath: "/zbot/core", projectId: "p", session: coreSession },
+    delegations: [],
+    attention: [
+      {
+        session: { ...coreSession, workspacePath: "/work/app", sessionId: "t1" },
+        title: "等待审批的任务",
+        attention: { kind: "approval", message: "允许写入？" },
+      },
+    ],
+  });
+  render(createElement(ZbotNavEntry));
+  const entry = await screen.findByTestId("zbot-sidebar-open");
+  await waitFor(() => expect(service.getOverview).toHaveBeenCalled());
+  // 其他会话的待处理变化不发变化事件：打开面板时重读一次。
+  const beforeOpen = vi.mocked(service.getOverview!).mock.calls.length;
+  fireEvent.click(entry);
+  await waitFor(() => expect(service.getOverview).toHaveBeenCalledTimes(beforeOpen + 1));
+  const handle = await screen.findByTestId("zbot-attention-handle");
+  expect(screen.queryByTestId("zbot-interaction-stub")).toBeNull();
+  fireEvent.click(handle);
+  const inline = await screen.findByTestId("zbot-interaction-stub");
+  expect(inline.textContent).toBe("t1");
+  expect(handle.getAttribute("aria-expanded")).toBe("true");
+  // 就地处理完，面板重读列表和侧栏数量。
+  fireEvent.click(inline);
+  await waitFor(() => expect(service.getOverview).toHaveBeenCalledTimes(beforeOpen + 2));
+  fireEvent.click(handle);
+  expect(screen.queryByTestId("zbot-interaction-stub")).toBeNull();
 });

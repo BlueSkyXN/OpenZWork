@@ -12,7 +12,7 @@ import {
   type OperationSnapshot,
   type SendToSessionResult,
 } from "@zcode/session-control/contracts";
-import type { AppControlServiceHandle } from "../src/app-control/contract.js";
+import type { AppControlService, AppControlServiceHandle } from "../src/app-control/contract.js";
 import {
   SETTLED_DELEGATION_LIMIT,
   ZBOT_PLUGIN_ID,
@@ -20,6 +20,7 @@ import {
   type ZbotModelSettings,
   createZbotService,
   createZbotWorkspace,
+  observeZbotCommands,
   type ZbotServiceInstance,
 } from "../src/zbot-openzwork/index.js";
 
@@ -78,7 +79,8 @@ function harness(options: { enabled?: boolean; now?: () => number } = {}) {
         {
           session: ref("other"),
           title: "需要确认的任务",
-          status: "needs_attention" as const,
+          // 真实列表的状态由项目树按上一轮结果推出：第一轮还没结束是 unknown，由实时摘要确认。
+          status: "unknown" as const,
           availableActions: [],
         },
       ],
@@ -96,7 +98,10 @@ function harness(options: { enabled?: boolean; now?: () => number } = {}) {
         commandId: "cmd-core",
       },
     })),
-    readSession: vi.fn(async () => ({ view: "summary" })),
+    readSession: vi.fn(async () => ({
+      view: "summary" as const,
+      summary: { status: "needs_attention" as const },
+    })),
     waitSessions: vi.fn(async () => ({
       status: "completed" as const,
       operations: waitResults.shift() ?? [],
@@ -149,9 +154,13 @@ function harness(options: { enabled?: boolean; now?: () => number } = {}) {
   const applySessionModel = vi.fn(async () => {
     if (models.applyFails) throw new Error("session is not resident");
   });
+  const setPluginEnabled = vi.fn(async (enabled: boolean) => {
+    state.enabled = enabled;
+  });
   service = createZbotService({
     store: async () => store,
     plugin: async () => ({ ...state, rootPath: plugin }),
+    setPluginEnabled,
     appControl: () => handle,
     workspace: createZbotWorkspace(),
     projects,
@@ -168,6 +177,7 @@ function harness(options: { enabled?: boolean; now?: () => number } = {}) {
     control,
     projects,
     state,
+    setPluginEnabled,
     bindings,
     waitResults,
     plugin,
@@ -188,11 +198,40 @@ it("未启用时总览为空，委托不记录", async () => {
   await expect(service.openCore()).rejects.toThrow(SessionControlError);
 });
 
-it("重启恢复仅生成文本的汇报；排队回执不结案，CLI 明确丢弃后换请求并按同一批次送达", async () => {
+it("ZB-01 默认开启但没用过时，读总览不建立专属项目；第一条消息才建立", async () => {
+  const { service, projects } = harness();
+  expect(await service.getOverview()).toMatchObject({ enabled: true, core: null });
+  expect(projects.ensure).not.toHaveBeenCalled();
+  await service.startCore({ prompt: "开始", requestId: "first" });
+  expect(projects.ensure).toHaveBeenCalledTimes(1);
+  expect((await service.getOverview()).core?.projectId).toBe("project-zbot");
+});
+
+it("ZB-01 设置开关：关闭后总览为空、事件通知界面，再开启沿用原核心会话", async () => {
+  const { service, setPluginEnabled } = harness();
+  await service.startCore({ prompt: "开始", requestId: "first" });
+  const before = (await service.openCore()).session?.sessionId;
+  const changes = vi.fn();
+  const subscription = service.onDidChange(changes);
+
+  const off = await service.setEnabled(false);
+  expect(setPluginEnabled).toHaveBeenLastCalledWith(false);
+  expect(off).toEqual({ enabled: false, core: null, delegations: [], attention: [] });
+  await expect(service.openCore()).rejects.toThrow(SessionControlError);
+
+  const on = await service.setEnabled(true);
+  expect(setPluginEnabled).toHaveBeenLastCalledWith(true);
+  expect(on.enabled).toBe(true);
+  expect(on.core?.session?.sessionId).toBe(before);
+  expect(changes).toHaveBeenCalledTimes(2);
+  subscription.dispose();
+});
+
+it("重启后恢复结果唤醒：唤醒轮不限工具；排队回执不结案，CLI 明确丢弃后换请求并按同一批次送达", async () => {
   let clock = new Date(2026, 5, 1, 12).getTime();
   const h = harness({ now: () => clock });
   const assistant = await h.service.startCore({ prompt: "工作助理", requestId: "recovery" });
-  await h.service.updateAutomaticSettings({ reportsEnabled: true, dailyLimit: 1 });
+  await h.service.updateAutomaticSettings({ dailyLimit: 1 });
   const { id } = store.insertDelegation({
     assistantId: "core",
     target: { workspacePath: "/project", sessionId: "task", sourceServerId: HOST },
@@ -221,10 +260,11 @@ it("重启恢复仅生成文本的汇报；排队回执不结案，CLI 明确丢
   await vi.waitFor(() => expect(h.control.sendToSession).toHaveBeenCalledTimes(1));
   const original = h.control.sendToSession.mock.calls[0]![1];
   expect(original).toMatchObject({
-    textOnly: true,
     session: { sessionId: assistant.session!.sessionId },
     prompt: expect.stringContaining("已完成"),
   });
+  // 结果回流的一轮使用助理当前的权限模式和全部工具（spec「结果回流与每日上限」）。
+  expect(original).not.toHaveProperty("textOnly");
   expect((await h.service.getAutomaticUsage()).used).toBe(1);
   clock += 60_000;
   h.waitResults.push([
@@ -239,7 +279,8 @@ it("重启恢复仅生成文本的汇报；排队回执不结案，CLI 明确丢
   await h.service.resume();
   await vi.waitFor(() => expect(h.control.sendToSession).toHaveBeenCalledTimes(2));
   const retried = h.control.sendToSession.mock.calls[1]![1];
-  expect(retried).toMatchObject({ textOnly: true, prompt: expect.stringContaining("已完成") });
+  expect(retried).toMatchObject({ prompt: expect.stringContaining("已完成") });
+  expect(retried).not.toHaveProperty("textOnly");
   expect(retried).toMatchObject({ ...original, requestId: expect.not.stringMatching(/^$/) });
   expect(retried.requestId).not.toBe(original.requestId);
   expect((await h.service.getAutomaticUsage()).used).toBe(1);
@@ -364,6 +405,72 @@ it("跟进到完成时写入预览；待处理事项与其他需要处理的会�
   ]);
 });
 
+it("ZB-05 不看列表状态，最近的会话按实时摘要判断：在等你才列入，读取失败的不列，最多核对 20 条", async () => {
+  const { service, control } = harness();
+  await service.openCore();
+  await service.startCore({ prompt: "开始", requestId: "r1" });
+  // 项目树只按上一轮结果给状态：第一轮还没结束是 unknown，之前完成过的是 idle。
+  const listed = (ids: string[]) => ({
+    sessions: ids.map((id) => ({
+      session: ref(id),
+      title: id,
+      status: id.startsWith("first") ? ("unknown" as const) : ("idle" as const),
+      availableActions: [],
+    })),
+    searchScope: { scopes: [], unavailableSources: [] },
+  });
+  const live: Record<string, string> = {
+    "first-waiting": "needs_attention",
+    "again-waiting": "needs_attention",
+    "first-busy": "running",
+  };
+  control.readSession.mockImplementation(
+    async (_ctx: unknown, input: { session: AppSessionRef }) => {
+      const status = live[input.session.sessionId];
+      if (!status) throw new Error("unavailable");
+      return { view: "summary" as const, summary: { status } } as never;
+    },
+  );
+  control.listSessions.mockResolvedValueOnce(
+    listed(["first-waiting", "first-busy", "again-waiting", "again-done", "broken"]),
+  );
+  expect((await service.getOverview()).attention.map((item) => item.session.sessionId)).toEqual([
+    "first-waiting",
+    "again-waiting",
+  ]);
+
+  control.readSession.mockClear();
+  control.listSessions.mockResolvedValueOnce(
+    listed(Array.from({ length: 25 }, (_, index) => `again-${index}`)),
+  );
+  await service.getOverview();
+  // 另有一次是确认核心会话仍在；被核对的列表会话只有前 20 条。
+  const probed = control.readSession.mock.calls
+    .map(([, input]) => (input as { session: AppSessionRef }).session.sessionId)
+    .filter((id) => id.startsWith("again-"));
+  expect(probed).toEqual(Array.from({ length: 20 }, (_, index) => `again-${index}`));
+});
+
+it("ZB-05 Zbot 自己的会话等你审批时也列入待处理", async () => {
+  const { service, control } = harness();
+  const core = await service.openCore();
+  await service.startCore({ prompt: "开始", requestId: "r1" });
+  control.listSessions.mockResolvedValueOnce({
+    sessions: [
+      {
+        session: ref("core-r1", core.workspacePath),
+        title: "Zbot",
+        status: "idle" as const,
+        availableActions: [],
+      },
+    ],
+    searchScope: { scopes: [], unavailableSources: [] },
+  });
+  expect((await service.getOverview()).attention).toEqual([
+    { session: expect.objectContaining({ sessionId: "core-r1" }), title: "Zbot" },
+  ]);
+});
+
 it("返工以 Zbot 客户端身份提交到原会话，新委托带原委托出处", async () => {
   const { service, control, bindings } = harness();
   await service.openCore();
@@ -405,7 +512,7 @@ it("原核心会话确认删除后释放，下一条消息重新创建；查询�
   ).toBe("core-second");
 });
 
-it("资料按修订号保存并写入专属工作区，过期修订返回冲突", async () => {
+it("ZB-06 SOUL.md：准备时写入初始内容，按修订号保存，助理刚改过时返回冲突不覆盖", async () => {
   const { service } = harness();
   const core = await service.openCore();
   expect(
@@ -413,30 +520,42 @@ it("资料按修订号保存并写入专属工作区，过期修订返回冲突"
   ).toEqual({
     assistantId: "core",
   });
-  const first = await service.getProfile("core");
-  expect(first).toEqual({ name: "", role: "", memory: "", revision: 0 });
-  const saved = await service.saveProfile({
+  const soulPath = join(core.workspacePath, "SOUL.md");
+  const first = await service.getSoul("core");
+  expect(first).toMatchObject({ name: "", content: expect.stringContaining("# Zbot") });
+  expect(await readFile(soulPath, "utf8")).toBe(first.content);
+  const saved = await service.saveSoul({
     assistantId: "core",
-    name: "小助",
-    role: "跟进 CI",
-    memory: "",
-    revision: 0,
+    content: "# Zbot\n\n- 怎么称呼使用者：老板\n",
+    revision: first.revision,
   });
-  expect(saved).toEqual({
-    status: "saved",
-    profile: { name: "小助", role: "跟进 CI", memory: "", revision: 1 },
-  });
-  expect(await readFile(join(core.workspacePath, ".zbot", "profile.md"), "utf8")).toBe(
-    "# 助理资料\n\n称呼：小助\n\n岗位要求：\n跟进 CI\n",
-  );
-  const stale = await service.saveProfile({
+  expect(saved.status).toBe("saved");
+  expect(await readFile(soulPath, "utf8")).toBe("# Zbot\n\n- 怎么称呼使用者：老板\n");
+  // 已有的 SOUL.md 在之后的准备中保留。
+  await service.openCore();
+  expect(await readFile(soulPath, "utf8")).toBe("# Zbot\n\n- 怎么称呼使用者：老板\n");
+  // 助理按本人的话改了文件，界面拿着旧修订号保存：返回冲突与最新内容，不覆盖。
+  await writeFile(soulPath, "# Zbot\n\n- 说话风格：先说结论\n");
+  const stale = await service.saveSoul({
     assistantId: "core",
-    name: "旧",
-    role: "",
-    memory: "",
-    revision: 0,
+    content: "旧",
+    revision: saved.soul.revision,
   });
-  expect(stale).toEqual({ status: "conflict", profile: saved.profile });
+  expect(stale).toMatchObject({
+    status: "conflict",
+    soul: { content: "# Zbot\n\n- 说话风格：先说结论\n" },
+  });
+  expect(await readFile(soulPath, "utf8")).toBe("# Zbot\n\n- 说话风格：先说结论\n");
+  // 核心助理同样有长度上限，超长时报长度错误，不写入。
+  const latest = await service.getSoul("core");
+  await expect(
+    service.saveSoul({
+      assistantId: "core",
+      content: "x".repeat(12001),
+      revision: latest.revision,
+    }),
+  ).rejects.toMatchObject({ code: "invalid_input", message: expect.stringContaining("12000") });
+  expect(await readFile(soulPath, "utf8")).toBe("# Zbot\n\n- 说话风格：先说结论\n");
 });
 
 it("已结束的委托只保留最近的固定条数", () => {
@@ -625,12 +744,9 @@ it("ZB-26 继承核心的已打开小 bot 随核心切换，单独指定模型�
   ).rejects.toThrow();
 });
 
-it("ZB-27 小 bot 的派工按发起会话和工作区归属，核心向小 bot 发送时归核心跟进", async () => {
-  const { service } = harness();
-  const core = await service.openCore();
-  await service.startCore({ prompt: "开始", requestId: "r1" });
-  const path = join(root, "worker"),
-    worker = ref("sess_worker", path);
+/** 在名册中登记一位已建好会话的小 bot。 */
+function addWorker(path: string): AppSessionRef {
+  const worker = ref("sess_worker", path);
   store.companions.reserve(
     "worker",
     {
@@ -650,6 +766,15 @@ it("ZB-27 小 bot 的派工按发起会话和工作区归属，核心向小 bot 
     { sourceServerId: HOST, workspacePath: path, sessionId: worker.sessionId },
     1,
   );
+  return worker;
+}
+
+it("ZB-27 核心向小 bot 发送时归核心跟进，其他工作区的同 ID 会话不记录", async () => {
+  const { service } = harness();
+  const core = await service.openCore();
+  await service.startCore({ prompt: "开始", requestId: "r1" });
+  const path = join(root, "worker"),
+    worker = addWorker(path);
   const send = async (sessionId: string, workspace: string, target: AppSessionRef, id: string) =>
     service.recordCommand({
       context: sessionCaller(sessionId, workspace),
@@ -664,13 +789,151 @@ it("ZB-27 小 bot 的派工按发起会话和工作区归属，核心向小 bot 
       },
     });
   await send("core-r1", core.workspacePath, worker, "transfer");
-  await send(worker.sessionId, path, ref("sess_project"), "project");
   await send(worker.sessionId, "/other", ref("sess_project"), "wrong");
-  expect(store.openDelegations().map((d) => [d.assistantId, d.commandId])).toEqual(
-    expect.arrayContaining([
-      ["core", "transfer"],
-      ["worker", "project"],
-    ]),
+  expect(store.openDelegations().map((d) => [d.assistantId, d.commandId])).toEqual([
+    ["core", "transfer"],
+  ]);
+});
+
+it("ZB-28 只有核心派工：小 bot 的新建和续办在提交前被拒绝，停用后按普通会话执行", async () => {
+  const { service, control, state } = harness();
+  const core = await service.openCore();
+  await service.startCore({ prompt: "开始", requestId: "r1" });
+  const path = join(root, "worker"),
+    worker = addWorker(path);
+  const observed = observeZbotCommands(
+    { control, bind: vi.fn(), bindClient: vi.fn() } as unknown as AppControlService,
+    () => service,
+    () => {},
+  ).control;
+  const fromWorker = sessionCaller(worker.sessionId, path);
+  const createCalls = control.createSession.mock.calls.length;
+
+  await expect(
+    observed.sendToSession(fromWorker, {
+      session: ref("sess_project"),
+      prompt: "改代码",
+      requestId: "w-send",
+    } as never),
+  ).rejects.toMatchObject({ code: "forbidden" });
+  await expect(
+    observed.createSession(fromWorker, {
+      project: "/work/project",
+      prompt: "新任务",
+      requestId: "w-create",
+    } as never),
+  ).rejects.toMatchObject({ code: "forbidden" });
+  expect(control.sendToSession).not.toHaveBeenCalled();
+  expect(control.createSession).toHaveBeenCalledTimes(createCalls);
+
+  // 同一会话 ID 但不在小 bot 工作区，不按名册拦截。
+  await observed.sendToSession(sessionCaller(worker.sessionId, "/other"), {
+    session: ref("sess_project"),
+    prompt: "普通会话",
+    requestId: "other",
+  } as never);
+  await observed.sendToSession(sessionCaller("core-r1", core.workspacePath), {
+    session: worker,
+    prompt: "整理",
+    requestId: "transfer",
+  } as never);
+  expect(control.sendToSession).toHaveBeenCalledTimes(2);
+  expect(store.openDelegations().map((d) => d.assistantId)).toEqual(["core"]);
+
+  state.enabled = false;
+  await observed.sendToSession(fromWorker, {
+    session: ref("sess_project"),
+    prompt: "停用后",
+    requestId: "w-disabled",
+  } as never);
+  expect(control.sendToSession).toHaveBeenCalledTimes(3);
+});
+
+it("ZB-28 小 bot 只能操作自己的会话：分叉、中断、改名、归档、置顶其他会话在提交前被拒绝", async () => {
+  const { service, control } = harness();
+  const core = await service.openCore();
+  await service.startCore({ prompt: "开始", requestId: "r1" });
+  const path = join(root, "worker"),
+    worker = addWorker(path);
+  const writes = {
+    forkSession: vi.fn(async () => ({})),
+    interruptSession: vi.fn(async () => ({})),
+    renameSession: vi.fn(async () => ({})),
+    setSessionArchived: vi.fn(async () => ({})),
+    setSessionPinned: vi.fn(async () => ({})),
+  };
+  const observed = observeZbotCommands(
+    { control: { ...control, ...writes }, bind: vi.fn(), bindClient: vi.fn() } as never,
+    () => service,
+    () => {},
+  ).control;
+  const fromWorker = sessionCaller(worker.sessionId, path);
+  const other = { session: ref("sess_project"), requestId: "w" };
+  for (const run of [
+    () => observed.forkSession(fromWorker, other as never),
+    () => observed.interruptSession(fromWorker, other as never),
+    () => observed.renameSession(fromWorker, { ...other, title: "改名" } as never),
+    () => observed.setSessionArchived(fromWorker, { ...other, archived: true } as never),
+    () =>
+      observed.setSessionPinned(fromWorker, { sessionId: "sess_project", pinned: true } as never),
+  ])
+    await expect(run()).rejects.toMatchObject({ code: "forbidden" });
+  for (const mock of Object.values(writes)) expect(mock).not.toHaveBeenCalled();
+
+  // 操作自己的会话照常执行；核心助理不受限。
+  await observed.renameSession(fromWorker, {
+    session: worker,
+    title: "整理",
+    requestId: "own",
+  } as never);
+  await observed.setSessionPinned(sessionCaller("core-r1", core.workspacePath), {
+    ...other,
+    pinned: true,
+  } as never);
+  expect(writes.renameSession).toHaveBeenCalledTimes(1);
+  expect(writes.setSessionPinned).toHaveBeenCalledTimes(1);
+});
+
+it("小 bot 经 saveSoul 改名后，名册 name 与 profile.name 同步更新", async () => {
+  const { service } = harness();
+  await service.openCore();
+  const assistantId = "companion-0123456789abcdef0123456789abcdef";
+  const workerPath = join(root, assistantId);
+  const worker = ref("sess_companion_rename", workerPath);
+  store.companions.reserve(
+    assistantId,
+    {
+      requestId: "companion-rename",
+      name: "资料",
+      role: "整理",
+      directories: [],
+      chat: { mode: "inherit-core" },
+    },
+    workerPath,
+    HOST,
+    "test-rename",
+    1,
   );
-  expect(store.openDelegations()).toHaveLength(2);
+  store.companions.activate(
+    assistantId,
+    { sourceServerId: HOST, workspacePath: workerPath, sessionId: worker.sessionId },
+    1,
+  );
+  await mkdir(workerPath, { recursive: true });
+  await writeFile(join(workerPath, "SOUL.md"), "# 资料\n\n整理资料\n");
+
+  const before = await service.getSoul(assistantId);
+  expect(before.name).toBe("资料");
+
+  const saved = await service.saveSoul({
+    assistantId,
+    name: "新名字",
+    content: "# 新名字\n\n整理资料\n",
+    revision: before.revision,
+  });
+  expect(saved).toMatchObject({ status: "saved", soul: { name: "新名字" } });
+  expect(store.getAssistant(assistantId)?.name).toBe("新名字");
+  expect(store.getAssistant(assistantId)?.profile.name).toBe("新名字");
+  expect(store.listAssistants().find((a) => a.id === assistantId)?.name).toBe("新名字");
+  expect((await service.getSoul(assistantId)).name).toBe("新名字");
 });

@@ -10,6 +10,7 @@ import type {
   ZCodePluginScope,
 } from "@zcode/shared";
 import { compareDocumentPluginPriority, isPluginCommand, isUserCommand } from "@zcode/shared";
+import { isNativeFeaturePlugin } from "@zcode/shared"; // OpenZWork(OZ-F015)
 import { pluginSearchMatches } from "@/settings/pluginSearch.js";
 
 function canonicalPluginName(value: string): string {
@@ -84,7 +85,8 @@ export function selectPluginsForScope(
   // User / Workspace 已经由 plugins/list(configScope) 返回各自的配置投影。
   // 这里不能再按 enabledSource/rootSource 做“归属”过滤，否则 Workspace 会丢掉继承 User
   // 的 Host inventory，User 也会被当前 Workspace override 污染后的来源字段误删。
-  return [...plugins];
+  // OpenZWork(OZ-F015)：原生功能的承载插件（Zbot）不在插件、技能、命令、MCP 页露出，开关在「设置 → Zbot」。
+  return plugins.filter((plugin) => !isNativeFeaturePlugin(plugin.id));
 }
 
 export function selectSkillsForScope(

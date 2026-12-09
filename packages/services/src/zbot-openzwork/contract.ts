@@ -100,26 +100,29 @@ export interface ZbotStartResult {
   reason?: string;
 }
 
-/** 助理资料：每轮输入前由插件 Hook 注入。revision 用于保存时核对。 */
-export interface ZbotProfile {
+/**
+ * 助理的 soul：工作区根目录的 SOUL.md，每轮由插件 Hook 附加给对话；本人或助理都可以改。
+ * name 是小 bot 在名册里的名字（核心为空）。revision 是名字与内容的哈希，保存时核对。
+ */
+export interface ZbotSoul {
   name: string;
-  role: string;
-  memory: string;
-  revision: number;
+  content: string;
+  revision: string;
 }
 
-export interface ZbotProfileSaveInput {
+export interface ZbotSoulSaveInput {
   assistantId: string;
-  name: string;
-  role: string;
-  memory: string;
-  /** 读取时拿到的修订号；与当前不一致时返回 conflict，不覆盖。 */
-  revision: number;
+  /** 只对小 bot 生效。 */
+  name?: string;
+  content: string;
+  /** 读取时拿到的修订号；与当前不一致（例如助理刚改过）时返回 conflict，不覆盖。 */
+  revision: string;
 }
 
-export type ZbotProfileSaveResult =
-  | { status: "saved"; profile: ZbotProfile }
-  | { status: "conflict"; profile: ZbotProfile };
+export interface ZbotSoulSaveResult {
+  status: "saved" | "conflict";
+  soul: ZbotSoul;
+}
 
 /** 对话模型：继承桌面默认模型，或自定义模型与思考强度。 */
 export type ZbotChatModelSetting =
@@ -150,8 +153,8 @@ export interface ZbotModelSettingsSaveInput {
   settings: ZbotModelSettings;
 }
 
+/** 自动运行（结果唤醒与助理定时）共用的安全阀。结果回流始终开启，没有开关。 */
 export interface ZbotAutomaticSettings {
-  reportsEnabled: boolean;
   dailyLimit: number;
   minimumIntervalMinutes: number;
 }
@@ -164,14 +167,16 @@ export interface ZbotAutomaticUsage extends ZbotAutomaticSettings {
 
 export interface IZbotService {
   getOverview(): Promise<ZbotOverview>;
+  /** 设置 → Zbot 的启用开关：写入随包插件的用户级启用状态，返回写入后的总览。 */
+  setEnabled(enabled: boolean): Promise<ZbotOverview>;
   /** 启用时确保核心助理的专属工作区与项目存在；已有核心会话时一并返回，供标准会话界面打开。 */
   openCore(): Promise<ZbotCore>;
   /** 还没有核心会话时，用本人的第一条消息在专属项目中创建它；已有时直接返回。 */
   startCore(input: ZbotStartInput): Promise<ZbotStartResult>;
   /** 引用某次交付要求返工：向原会话提交，记为新的委托。 */
   requestRevision(input: ZbotRevisionInput): Promise<ZbotRevisionResult>;
-  getProfile(assistantId: string): Promise<ZbotProfile>;
-  saveProfile(input: ZbotProfileSaveInput): Promise<ZbotProfileSaveResult>;
+  getSoul(assistantId: string): Promise<ZbotSoul>;
+  saveSoul(input: ZbotSoulSaveInput): Promise<ZbotSoulSaveResult>;
   getModelSettings(assistantId: string): Promise<ZbotModelSettings>;
   /** 整份保存；对话模型的变化随即交给助理会话（会话未加载时在下次加载时切换）。 */
   saveModelSettings(input: ZbotModelSettingsSaveInput): Promise<ZbotModelSettings>;

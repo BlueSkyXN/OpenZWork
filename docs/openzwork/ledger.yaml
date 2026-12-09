@@ -494,7 +494,7 @@ entries:
     kind: feature
     status: active
     title: Zbot 个人工作助理
-    summary: Host 管理核心与小 bot 的普通会话、模型、岗位资料、委托、派工授权、定时放行和自动汇报。两类自动运行共用每日额度。桌面与网页远控共用面板，随包插件提供开关、岗位模板和资料 Hook。
+    summary: Zbot 是原生的个人 agent，默认开启，开关在「设置 → Zbot」；查资料、整理、写文档自己做，改项目代码交给项目里的会话。Host 管理核心与小 bot 的普通会话、模型、SOUL.md、委托、派工授权、定时放行和结果回流（委托有结果时唤醒发起的助理），两类自动运行共用每日上限。桌面与网页远控共用面板，随包插件携带岗位模板和资料 Hook，不进插件市场。
     spec: docs/specs/zbot-openzwork.md
     modules: [zbot-native, zbot-ui, zbot-plugin]
     paths:
@@ -580,6 +580,13 @@ entries:
       - packages/ui/src/project-sidebar/module.ts
       - packages/ui/src/v4/composer/useDraftConfigControl.ts
       - scripts/build-desktop-agent-cli.mjs
+      - packages/shared/src/plugin-marketplaces.ts
+      - packages/shared/src/plugin-store-visibility.ts
+      - packages/ui/src/settings/pluginCapabilityProjection.ts
+      - packages/ui/src/lib/settingsNavigation.ts
+      - packages/ui/src/settings/settingsPageConfig.ts
+      - packages/ui/src/SettingsPage.tsx
+      - packages/ui/src/settings-search/settingsSearchIndex.ts
     tests:
       - packages/services/test/zbotCompanions-openzwork.test.ts
       - packages/services/test/zbotGrants-openzwork.test.ts
@@ -588,6 +595,10 @@ entries:
       - packages/services/test/zbotReports-openzwork.test.ts
       - packages/services/test/zbotSchedules-openzwork.test.ts
       - packages/ui/test/zbotNavEntry-openzwork.test.ts
+      - packages/ui/test/zbotSettingsSection-openzwork.test.ts
+      - packages/ui/test/zbotSoulForm-openzwork.test.ts
+      - packages/ui/test/zbotCompanions-openzwork.test.ts
+      - packages/ui/test/zbotInteraction-openzwork.test.ts
       - packages/ui/test/zbotModelForm-openzwork.test.ts
       - packages/ui/test/sessionModelFollow-openzwork.test.ts
       - packages/desktop/test/e2e/conversation-session/zbot/conversation-session-zbot-assistant-models.test.ts

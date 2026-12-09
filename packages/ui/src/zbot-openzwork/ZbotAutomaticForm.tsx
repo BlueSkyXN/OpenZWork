@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button.js";
 import { Input } from "@/components/ui/input.js";
-import { Switch } from "@/components/ui/switch.js";
 import { toast } from "@/components/ui/toast.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { logger } from "@/logger.js";
@@ -10,7 +9,6 @@ import type { IZbotService, ZbotAutomaticUsage } from "@/zbot-openzwork/contract
 export function ZbotAutomaticForm({ service }: { service: IZbotService }) {
   const { intl } = useZCodeIntl();
   const [usage, setUsage] = useState<ZbotAutomaticUsage | null>(null);
-  const [enabledEdit, setEnabledEdit] = useState<boolean>();
   const [limitEdit, setLimitEdit] = useState<string>();
   const [intervalEdit, setIntervalEdit] = useState<string>();
   const [saving, setSaving] = useState(false);
@@ -46,7 +44,6 @@ export function ZbotAutomaticForm({ service }: { service: IZbotService }) {
         {intl.formatMessage({ id: "zbot.auto.retry" })}
       </Button>
     ) : null;
-  const enabled = enabledEdit ?? usage.reportsEnabled;
   const limitText = limitEdit ?? String(usage.dailyLimit);
   const limit = Number(limitText);
   const intervalText = intervalEdit ?? String(usage.minimumIntervalMinutes);
@@ -54,21 +51,16 @@ export function ZbotAutomaticForm({ service }: { service: IZbotService }) {
   const limitValid = Number.isSafeInteger(limit) && limit > 0;
   const intervalValid = Number.isInteger(interval) && interval >= 1 && interval <= 200;
   const valid = limitValid && intervalValid;
-  const dirty =
-    enabled !== usage.reportsEnabled ||
-    limit !== usage.dailyLimit ||
-    interval !== usage.minimumIntervalMinutes;
+  const dirty = limit !== usage.dailyLimit || interval !== usage.minimumIntervalMinutes;
   const save = async () => {
     if (!valid || !dirty || saving) return;
     setSaving(true);
     try {
       const next = await service.updateAutomaticSettings({
-        ...(enabled !== usage.reportsEnabled ? { reportsEnabled: enabled } : {}),
         ...(limit !== usage.dailyLimit ? { dailyLimit: limit } : {}),
         ...(interval !== usage.minimumIntervalMinutes ? { minimumIntervalMinutes: interval } : {}),
       });
       setUsage(next);
-      setEnabledEdit(undefined);
       setLimitEdit(undefined);
       setIntervalEdit(undefined);
     } catch (error) {
@@ -80,15 +72,6 @@ export function ZbotAutomaticForm({ service }: { service: IZbotService }) {
   };
   return (
     <div className="grid gap-3">
-      <label className="flex items-center justify-between gap-3">
-        {intl.formatMessage({ id: "zbot.auto.enable" })}
-        <Switch
-          data-testid="zbot-reports-enabled"
-          checked={enabled}
-          disabled={saving}
-          onCheckedChange={setEnabledEdit}
-        />
-      </label>
       <label className="grid gap-1">
         {intl.formatMessage({ id: "zbot.auto.limit" })}
         <Input
@@ -139,7 +122,7 @@ export function ZbotAutomaticForm({ service }: { service: IZbotService }) {
         disabled={saving || !dirty || !valid}
         onClick={() => void save()}
       >
-        {intl.formatMessage({ id: "zbot.profile.save" })}
+        {intl.formatMessage({ id: "common.save" })}
       </Button>
     </div>
   );

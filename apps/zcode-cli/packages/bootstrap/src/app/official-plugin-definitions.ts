@@ -128,22 +128,15 @@ export const OFFICIAL_DESIGN_REQUIRED_SEED_PATHS = [
 
 export const OFFICIAL_PLUGIN_DEFINITIONS: readonly OfficialPluginDefinition[] = [
   // OpenZWork(OZ-F015)：Zbot 的启用开关，携带岗位模板与资料 Hook；功能本体在 Host。
+  // 原生功能：默认开启，无 listing 不进市场，开关在「设置 → Zbot」。Hook 只在助理目录注册，内容型可默认开。
   {
+    defaultEnabled: true,
     name: "zbot",
     version: "0.5.0",
     rootCandidates: [
       "packages/zbot-plugin", "../zbot-plugin", "../../zbot-plugin", "../../../zbot-plugin",
     ],
     requiredSeedPaths: ["dist/workspace-hook.js", "templates/AGENTS.md", "templates/COMPANION.md", "hooks/hooks.json"],
-    listing: {
-      displayName: "Zbot",
-      author: { name: "OpenZWork" },
-      category: "productivity",
-      description_i18n: {
-        "zh-CN": "启用个人工作助理：交办跨项目工作，跟进结果和待处理事项。",
-        "en-US": "Turn on the personal assistant: delegate work across projects and track outcomes.",
-      },
-    },
   },
   {
     // 无 listing：宿主不进市场、不对用户露出。它必须始终可用，因为 node_repl 的注册门禁

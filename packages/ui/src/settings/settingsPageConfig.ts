@@ -27,6 +27,7 @@ import {
   FileSearch,
   RefreshCw,
   User,
+  Sparkles, // OpenZWork(OZ-F015)
 } from "lucide-react";
 import { isSettingsSectionEnabled, type SettingsSectionId } from "@/lib/settingsNavigation.js";
 import type { Theme } from "@/useTheme.js";
@@ -112,6 +113,13 @@ const BASE_SETTINGS_SECTIONS: SettingsSectionDefinition[] = [
     id: "subagents",
     icon: Bot,
     titleId: "settings.subagents.title",
+    groupId: "agentCapabilities",
+  },
+  // OpenZWork(OZ-F015)：Zbot 原生功能的开关与设置，与侧栏入口同一图标。
+  {
+    id: "zbot",
+    icon: Sparkles,
+    titleId: "zbot.settings.title",
     groupId: "agentCapabilities",
   },
   {

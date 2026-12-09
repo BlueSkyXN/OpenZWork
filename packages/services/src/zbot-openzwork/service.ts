@@ -1,6 +1,8 @@
 import type { ModelSelectionView } from "@zcode/provider";
 import { dirname } from "node:path";
 import { lockCompanion } from "#src/zbot-openzwork/companion-workspace.js";
+import { delegationStatusOf, toAppRef, toRef } from "#src/zbot-openzwork/session-refs.js";
+import { CORE_SOUL, soulRevision } from "#src/zbot-openzwork/soul.js";
 import { Emitter, type Event } from "@zcode/rpc";
 import { resolveWorkspaceKey, type ModelSelection } from "@zcode/shared";
 import {
@@ -24,9 +26,9 @@ import {
   type ZbotModelSettings,
   type ZbotModelSettingsSaveInput,
   type ZbotOverview,
-  type ZbotProfile,
-  type ZbotProfileSaveInput,
-  type ZbotProfileSaveResult,
+  type ZbotSoul,
+  type ZbotSoulSaveInput,
+  type ZbotSoulSaveResult,
   type ZbotRevisionInput,
   type ZbotRevisionResult,
   type ZbotStartInput,
@@ -45,6 +47,8 @@ import { bindZbotReportSender, ZbotReportDelivery } from "#src/zbot-openzwork/re
 /** 面板一次展示的已结束委托条数；存储另有上限。 */
 const OVERVIEW_SETTLED = 50;
 const POLL_MS = 30_000;
+/** 每次读总览最多核对的最近会话数。 */
+const ATTENTION_PROBE_LIMIT = 20;
 const TITLE_LIMIT = 80;
 
 export interface ZbotPluginState {
@@ -61,11 +65,12 @@ export interface ZbotWorkspacePort {
     assistantId: string,
     sessionId?: string,
   ): Promise<string>;
-  /** 写出插件 Hook 读取的资料文件。 */
-  writeProfile(
-    workspacePath: string,
-    profile: { name: string; role: string; memory: string },
-  ): Promise<void>;
+  /** SOUL.md 不存在时写入初始内容，已有时保留。 */
+  ensureSoul(workspacePath: string, initial: string): Promise<void>;
+  /** 读取 SOUL.md；不存在时为空字符串。 */
+  readSoul(workspacePath: string): Promise<string>;
+  /** 整份写入 SOUL.md（先写临时文件再改名，Hook 读到的总是完整文件）。 */
+  writeSoul(workspacePath: string, content: string): Promise<void>;
 }
 
 export interface ZbotProjectPort {
@@ -78,6 +83,8 @@ export interface ZbotServiceDeps {
   scheduleUsageChanged?: Event<void>;
   /** fresh 时跳过短期缓存，用于本人打开面板等需要当前启用状态的读取。 */
   plugin: (options?: { fresh?: boolean }) => Promise<ZbotPluginState>;
+  /** 写入随包插件的用户级启用状态；完成后 plugin() 读到新状态。 */
+  setPluginEnabled: (enabled: boolean) => Promise<void>;
   appControl: () => AppControlServiceHandle | undefined;
   workspace: ZbotWorkspacePort;
   projects: ZbotProjectPort;
@@ -111,9 +118,17 @@ export interface ZbotRuntimePreferences {
   assignedModel?: ModelSelection;
 }
 
+/** 写命令的目标会话；新建和分叉省略。 */
+export interface ZbotCommandTarget {
+  sessionId: string;
+  sourceServerId?: string;
+}
+
 export interface ZbotServiceInstance extends IZbotService {
   /** AppControl 已就绪时恢复持久化的跟进与汇报，即使此时还没有打开面板。 */
   resume(): Promise<void>;
+  /** 会话写命令提交前调用；Zbot 启用时名册中小 bot 只能操作它自己的会话，新建和分叉都拒绝。 */
+  admitCommand(context: AppTrustedContext, target?: ZbotCommandTarget): Promise<void>;
   /** AppControl 接纳会话写命令后调用；只记录名册中会话发出的、已接纳或接纳未知的命令。 */
   recordCommand(event: ZbotCommandEvent): Promise<void>;
   /**
@@ -127,48 +142,9 @@ export interface ZbotServiceInstance extends IZbotService {
   dispose(): void;
 }
 
-/** 引用缺来源时属于当前 Host（session-control 的引用里来源可省略）。 */
-const toRef = (session: AppSessionRef, hostId: string): ZbotSessionRef => ({
-  sourceServerId: session.sourceServerId ?? hostId,
-  workspacePath: session.workspacePath,
-  ...(session.workspaceIdentity ? { workspaceIdentity: session.workspaceIdentity } : {}),
-  sessionId: session.sessionId,
-});
-
-const toAppRef = (session: ZbotSessionRef): AppSessionRef => ({
-  kind: "app",
-  sourceServerId: session.sourceServerId,
-  workspacePath: session.workspacePath,
-  ...(session.workspaceIdentity ? { workspaceIdentity: session.workspaceIdentity } : {}),
-  sessionId: session.sessionId,
-});
-
 function titleOf(prompt: string): string {
   const line = prompt.trim().split(/\r?\n/, 1)[0] ?? "";
   return line.length > TITLE_LIMIT ? `${line.slice(0, TITLE_LIMIT - 1)}…` : line;
-}
-
-/** 操作快照映射为委托状态；unknown 与 idle 不改变已有状态（不能单独结案）。 */
-export function delegationStatusOf(
-  snapshot: OperationSnapshot<AppSessionRef>,
-): ZbotDelegationStatus | undefined {
-  switch (snapshot.status) {
-    case "accepted":
-    case "queued":
-      return "pending";
-    case "running":
-      return "running";
-    case "needs_attention":
-      return "needs_attention";
-    case "completed":
-      return "completed";
-    case "failed":
-      return "failed";
-    case "interrupted":
-      return "interrupted";
-    default:
-      return undefined;
-  }
 }
 
 const SETTLED: readonly ZbotDelegationStatus[] = ["completed", "failed", "interrupted"];
@@ -259,9 +235,8 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
           "core",
         );
         const projectId = await deps.projects.ensure(workspacePath, "Zbot");
-        const core = store.saveCore({ workspacePath, projectId, now: now() });
-        if (core.profile.revision > 0)
-          await deps.workspace.writeProfile(workspacePath, core.profile);
+        store.saveCore({ workspacePath, projectId, now: now() });
+        await deps.workspace.ensureSoul(workspacePath, CORE_SOUL);
         return { workspacePath, projectId };
       })();
     try {
@@ -279,6 +254,14 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     );
     const core = store.getAssistant("core")!;
     return { workspacePath, projectId, ...(core.session ? { session: core.session } : {}) };
+  }
+
+  async function readSoul(store: ZbotStore, assistantId: string): Promise<ZbotSoul> {
+    const assistant = store.getAssistant(assistantId);
+    if (!assistant) throw new SessionControlError("invalid_input", "Assistant not found");
+    const name = assistant.kind === "companion" ? assistant.profile.name : "";
+    const content = await deps.workspace.readSoul(assistant.workspacePath);
+    return { name, content, revision: soulRevision(name, content) };
   }
 
   async function settle(
@@ -414,10 +397,8 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     });
   }
 
-  async function attentionItems(
-    open: readonly ZbotDelegation[],
-    core: ZbotCore,
-  ): Promise<ZbotAttentionItem[]> {
+  /** 需要本人处理的事项：委托目标，以及本机 Host 上其他等你处理的会话（含助理自己的会话）。 */
+  async function attentionItems(open: readonly ZbotDelegation[]): Promise<ZbotAttentionItem[]> {
     const items: ZbotAttentionItem[] = open
       .filter((entry) => entry.status === "needs_attention")
       .map((entry) => ({
@@ -432,14 +413,31 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
         archived: "exclude",
         limit: 200,
       });
-      for (const entry of page.sessions) {
-        if (entry.status !== "needs_attention") continue;
-        if ((entry.session.sourceServerId ?? handle.sourceServerId) !== handle.sourceServerId)
-          continue;
-        if (core.session && entry.session.sessionId === core.session.sessionId) continue;
-        if (items.some((item) => item.session.sessionId === entry.session.sessionId)) continue;
-        items.push({ session: toRef(entry.session, handle.sourceServerId), title: entry.title });
-      }
+      // 修复原因：列表的状态只由项目树按上一轮结果推出（完成、出错或还没有结果），没有「运行中」
+      // 和「等你」；等审批的会话第一轮还没结束，状态是未知。所以不按列表状态筛选，最近更新的
+      // 本机会话（列表按更新时间倒序）逐条读实时摘要，确认在等你才列入。
+      const candidates = page.sessions.filter(
+        (entry) =>
+          (entry.session.sourceServerId ?? handle.sourceServerId) === handle.sourceServerId &&
+          !items.some((item) => item.session.sessionId === entry.session.sessionId),
+      );
+      const waiting = await Promise.all(
+        candidates.slice(0, ATTENTION_PROBE_LIMIT).map(async (entry) => {
+          try {
+            const live = await handle.service.control.readSession(context, {
+              session: entry.session,
+              view: "summary",
+            });
+            return live.view === "summary" && live.summary.status === "needs_attention";
+          } catch {
+            return false;
+          }
+        }),
+      );
+      candidates.forEach((entry, index) => {
+        if (waiting[index])
+          items.push({ session: toRef(entry.session, handle.sourceServerId), title: entry.title });
+      });
     } catch (error) {
       deps.logger.debug(undefined, `zbot attention listing skipped (${(error as Error).name})`);
     }
@@ -523,7 +521,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     );
   });
 
-  return {
+  const api: ZbotServiceInstance = {
     onDidChange: changed.event,
 
     async resume() {
@@ -549,12 +547,21 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       return usage;
     },
 
+    async setEnabled(value: boolean): Promise<ZbotOverview> {
+      await deps.setPluginEnabled(value);
+      changed.fire();
+      return api.getOverview();
+    },
+
     async getOverview(): Promise<ZbotOverview> {
-      // 刚在插件设置里启用时，短期缓存仍是旧状态；总览按当前状态读取。
+      // 刚在设置里开启时，短期缓存仍是旧状态；总览按当前状态读取。
       if (!(await enabled(true)))
         return { enabled: false, core: null, delegations: [], attention: [] };
       const store = await deps.store();
-      const core = await ensureCore(store);
+      // Zbot 默认开启后，侧栏入口一加载就会读总览。这里只读已有的核心：专属目录和「Zbot」项目
+      // 在发第一条消息或打开资料、模型时才建立，没用过 Zbot 的桌面不会凭空多出一个项目
+      // （按项目列出的页面如工作流总览也因此多出一组，桌面 E2E 暴露了这一点）。
+      const core = store.getAssistant("core") ? await ensureCore(store) : null;
       const open = store.openDelegations();
       if (open.length) ensureTracking();
       if (store.automatic.nextDue() !== undefined) reports.wake();
@@ -562,7 +569,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
         enabled: true,
         core,
         delegations: [...open.reverse(), ...store.recentSettled(OVERVIEW_SETTLED)],
-        attention: await attentionItems(open, core),
+        attention: await attentionItems(open),
       };
     },
 
@@ -609,40 +616,36 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       return { creation: "created", session: adopted.session ?? session };
     },
 
-    async getProfile(assistantId: string): Promise<ZbotProfile> {
+    async getSoul(assistantId: string): Promise<ZbotSoul> {
       if (!(await enabled())) throw new SessionControlError("unavailable", "Zbot is not enabled");
       const store = await deps.store();
       if (assistantId === "core") await ensureCore(store);
-      const assistant = store.getAssistant(assistantId);
-      if (!assistant) throw new SessionControlError("invalid_input", "Assistant not found");
-      return assistant.profile;
+      return readSoul(store, assistantId);
     },
 
-    async saveProfile(input: ZbotProfileSaveInput): Promise<ZbotProfileSaveResult> {
+    async saveSoul(input: ZbotSoulSaveInput): Promise<ZbotSoulSaveResult> {
       if (!(await enabled())) throw new SessionControlError("unavailable", "Zbot is not enabled");
       const store = await deps.store();
-      const save = async (): Promise<ZbotProfileSaveResult> => {
-        const assistant = store.getAssistant(input.assistantId);
-        if (!assistant) throw new SessionControlError("invalid_input", "Assistant not found");
-        if (
-          assistant.kind === "companion" &&
-          (!input.name.trim() ||
-            input.name.length > 120 ||
-            !input.role.trim() ||
-            input.role.length > 12000)
-        )
-          throw new SessionControlError("invalid_input", "Assistant name and role are required");
-        const fields = { name: input.name, role: input.role, memory: input.memory };
-        const result = store.saveProfile(
-          input.assistantId,
-          { ...fields, revision: input.revision },
-          now(),
-        );
-        if (!result?.saved)
-          return { status: "conflict", profile: result?.profile ?? assistant.profile };
-        await deps.workspace.writeProfile(assistant.workspacePath, fields);
+      if (input.assistantId === "core") await ensureCore(store);
+      const save = async (): Promise<ZbotSoulSaveResult> => {
+        const current = await readSoul(store, input.assistantId);
+        const assistant = store.getAssistant(input.assistantId)!;
+        const name = assistant.kind === "companion" ? (input.name ?? current.name) : "";
+        // 长度上限对核心和小 bot 都生效；原来只在小 bot 分支检查，且超长时误报缺名字。
+        if (input.content.length > 12000)
+          throw new SessionControlError(
+            "invalid_input",
+            "SOUL.md must be 12000 characters or fewer",
+          );
+        if (assistant.kind === "companion" && (!name.trim() || name.length > 120))
+          throw new SessionControlError("invalid_input", "Assistant name must be 1-120 characters");
+        // 助理可能刚改过自己的 SOUL.md；修订号不一致时不覆盖，返回最新内容。
+        if (current.revision !== input.revision) return { status: "conflict", soul: current };
+        await deps.workspace.writeSoul(assistant.workspacePath, input.content);
+        if (assistant.kind === "companion" && name !== current.name)
+          store.setProfileName(input.assistantId, name, now());
         changed.fire();
-        return { status: "saved", profile: result.profile };
+        return { status: "saved", soul: await readSoul(store, input.assistantId) };
       };
       return input.assistantId === "core"
         ? save()
@@ -717,6 +720,30 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       return { admission: result.admission, delegationId: id };
     },
 
+    async admitCommand(context: AppTrustedContext, target?: ZbotCommandTarget): Promise<void> {
+      // 只有核心助理控制其他对话（spec「小 bot」）。小 bot 也是产品根会话，Host 会给它会话工具，
+      // 所以在命令提交前按名册拒绝；停用后小 bot 会话按普通会话处理。
+      if (context.caller === "client") return;
+      if (!(await enabled())) return;
+      const hostId = deps.appControl()?.sourceServerId;
+      if (!hostId) return;
+      const root = context.rootSession;
+      const rootSource = root.sourceServerId ?? hostId;
+      const ownSession =
+        target?.sessionId === root.sessionId && (target.sourceServerId ?? hostId) === rootSource;
+      if (ownSession) return;
+      const assistant = (await deps.store()).findAssistantBySession(rootSource, root.sessionId);
+      if (
+        assistant?.kind === "companion" &&
+        assistant.session &&
+        resolveWorkspaceKey(assistant.session) === resolveWorkspaceKey(root)
+      )
+        throw new SessionControlError(
+          "forbidden",
+          "Zbot companions cannot create or control other sessions. Ask the user or the core Zbot assistant to handle this.",
+        );
+    },
+
     async recordCommand(event: ZbotCommandEvent): Promise<void> {
       const { context, result } = event;
       if (context.caller === "client") return;
@@ -762,6 +789,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       changed.dispose();
     },
   };
+  return api;
 }
 
 export { ZBOT_OPEN_STATUSES };

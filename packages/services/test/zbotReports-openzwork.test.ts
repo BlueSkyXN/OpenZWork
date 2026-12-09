@@ -45,11 +45,9 @@ function claim(store: ZbotStore, time: number): ClaimedReport {
   return claimed;
 }
 
-it("默认关闭；打开后 60 秒内的进展持久合批，重复快照不产生新事件，紧急事项立即投递", () => {
+it("结果回流始终开启：60 秒内的进展持久合批，重复快照不产生新事件，紧急事项立即投递", () => {
   const a = delegate("alpha");
-  first.updateDelegation(a, { status: "running" }, start);
   expect(first.automatic.nextDue()).toBeUndefined();
-  first.automatic.configure({ reportsEnabled: true }, start);
   const b = delegate("beta");
   second.updateDelegation(b, { status: "running" }, start);
   first.updateDelegation(b, { status: "running" }, start + 1);
@@ -68,7 +66,7 @@ it("默认关闭；打开后 60 秒内的进展持久合批，重复快照不产
 });
 
 it("失去回执、跨日和 Host 重启后复用相同的正文与请求，不重复扣费，迟到的认领不能结案", async () => {
-  first.automatic.configure({ reportsEnabled: true, dailyLimit: 1 }, start);
+  first.automatic.configure({ dailyLimit: 1 }, start);
   first.updateDelegation(delegate("first"), { status: "needs_attention" }, start);
   const previous = claim(first, start);
   first.close();
@@ -91,7 +89,7 @@ it("失去回执、跨日和 Host 重启后复用相同的正文与请求，不�
 
 it("明确拒绝退回预占，已拒绝的传输请求可换号重试；达到限额只更新面板", () => {
   const time = start - 10 * minute;
-  first.automatic.configure({ reportsEnabled: true, dailyLimit: 1 }, time);
+  first.automatic.configure({ dailyLimit: 1 }, time);
   first.updateDelegation(delegate("one"), { status: "needs_attention" }, time);
   const initial = claim(first, time);
   second.automatic.finish(initial, "rejected", time);
@@ -109,12 +107,7 @@ it("明确拒绝退回预占，已拒绝的传输请求可换号重试；达到�
   expect(first.automatic.nextDue()).toBeUndefined();
 });
 
-it("关闭汇报或更换已删除的助理会话，不把旧事件发给新会话", () => {
-  first.automatic.configure({ reportsEnabled: true }, start);
-  first.updateDelegation(delegate("cancel"), { status: "completed", settledAt: start }, start);
-  second.automatic.configure({ reportsEnabled: false }, start);
-  first.automatic.configure({ reportsEnabled: true }, start);
-  expect(first.automatic.nextDue()).toBeUndefined();
+it("更换已删除的助理会话后，不把旧事件发给新会话", () => {
   first.updateDelegation(delegate("stale"), { status: "needs_attention" }, start);
   second.releaseSession("core", core.sessionId, start);
   second.adoptSession("core", { ...core, sessionId: "replacement" }, start);
@@ -122,8 +115,8 @@ it("关闭汇报或更换已删除的助理会话，不把旧事件发给新会�
   expect(second.automatic.usage(start).used).toBe(0);
 });
 
-it("两个窗口各认领一批时只有最后一个名额，关闭后迟到的拒绝仍退款且不复活批次", () => {
-  first.automatic.configure({ reportsEnabled: true, dailyLimit: 1 }, start);
+it("两个窗口各认领一批时只有最后一个名额，迟到的拒绝退回额度", () => {
+  first.automatic.configure({ dailyLimit: 1 }, start);
   first.updateDelegation(delegate("a"), { status: "needs_attention" }, start);
   second.updateDelegation(delegate("b"), { status: "needs_attention" }, start);
   const a = first.automatic.claim(start);
@@ -131,10 +124,8 @@ it("两个窗口各认领一批时只有最后一个名额，关闭后迟到的�
   if (!a || a === "skipped" || !b || b === "skipped") throw new Error("expected two claims");
   expect(first.automatic.beginSubmission(a, start)).toBe(true);
   expect(second.automatic.beginSubmission(b, start)).toBe(false);
-  second.automatic.configure({ reportsEnabled: false }, start);
-  second.automatic.configure({ reportsEnabled: true }, start);
-  expect(first.automatic.beginSubmission(a, start)).toBe(false);
   first.automatic.finish(a, "rejected", start);
   expect(first.automatic.usage(start)).toMatchObject({ used: 0, skipped: [{ label: "b" }] });
-  expect(first.automatic.nextDue()).toBeUndefined();
+  // 明确拒绝后同一批次回到待发，换传输请求重试（见上一个用例）。
+  expect(first.automatic.nextDue()).toBeDefined();
 });

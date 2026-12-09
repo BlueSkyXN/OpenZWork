@@ -350,3 +350,40 @@ it("名册小 bot 单独授权，移出有效名册后原许可立即失效", as
   store.companions.retiring("worker", false, now);
   expect(await a.permit(binding, job)).toBeNull();
 });
+
+it("小 bot 改名后，授权列表的目标与已授权限同步展示新名字", async () => {
+  const path = "/worker-rename";
+  const session = { sourceServerId: "local", workspacePath: path, sessionId: "sess_worker_rename" };
+  const form = {
+    requestId: "fixture-rename",
+    name: "资料",
+    role: "整理",
+    directories: [],
+    chat: { mode: "inherit-core" as const },
+  };
+  store.companions.reserve("worker_rename", form, path, "local", "fixture-rename", now);
+  store.companions.project("worker_rename", "q");
+  store.companions.activate("worker_rename", session, now);
+  tree.tasks.push({
+    ...tree.tasks[0]!,
+    workspacePath: path,
+    taskId: session.sessionId,
+    projectId: "q",
+  });
+
+  const a = dispatch();
+  await a.settings.allow({ ...projectGrant, kind: "assistant", targetId: session.sessionId });
+  store.setProfileName("worker_rename", "新名字", now + 1);
+
+  const listed = await a.settings.list();
+  expect(listed.targets.find((t) => t.kind === "assistant" && t.id === session.sessionId)).toEqual({
+    kind: "assistant",
+    id: session.sessionId,
+    name: "新名字",
+  });
+  expect(listed.grants).toEqual([
+    expect.objectContaining({
+      target: { kind: "assistant", id: session.sessionId, name: "新名字" },
+    }),
+  ]);
+});

@@ -111,9 +111,9 @@ it("两窗口同一创建身份只建立一个会话，附加目录、岗位和�
   });
   expect(createSession.mock.calls[1]?.[3]).toEqual(coreModel);
   expect(second.session?.sessionId).not.toBe(first.session?.sessionId);
-  expect(
-    await readFile(join(first.session!.workspacePath, ".zbot", "profile.md"), "utf8"),
-  ).toContain("整理资料");
+  expect(await readFile(join(first.session!.workspacePath, "SOUL.md"), "utf8")).toBe(
+    "# Notes\n\n整理资料\n",
+  );
   expect((await app(a).list()).companions).toHaveLength(2);
 });
 

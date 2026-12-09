@@ -28,7 +28,9 @@ export type SettingsSectionId =
   | "hooks"
   | "workspaceFileSearch"
   | "automations"
-  | "shortcuts";
+  | "shortcuts"
+  // OpenZWork(OZ-F015)：Zbot 原生功能的设置分区。
+  | "zbot";
 
 type SettingsPluginTabTarget = "plugins" | "mcps" | "skills" | "commands";
 type SettingsPluginNavigationOrigin = "plugin-store";
@@ -110,7 +112,8 @@ function isSettingsSectionId(value: string): value is SettingsSectionId {
     value === "hooks" ||
     value === "workspaceFileSearch" ||
     value === "automations" ||
-    value === "shortcuts"
+    value === "shortcuts" ||
+    value === "zbot" // OpenZWork(OZ-F015)
   );
 }
 
