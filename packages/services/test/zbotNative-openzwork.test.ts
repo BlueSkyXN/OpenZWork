@@ -946,8 +946,8 @@ it("ZB-05 委托在就地处理解除待处理后，getOverview 立即刷新列�
   const fromCore = sessionCaller("core-inline-settle", core.workspacePath);
   waitResults.push(
     [snapshot("t-inline", "c-inline", "needs_attention", { kind: "approval", message: "确认？" })],
-    [snapshot("t-inline", "c-inline", "running")],
-    [snapshot("t-inline", "c-inline", "completed")],
+    [{ ...snapshot("t-inline", "c-inline", "running"), revision: 2 }],
+    [{ ...snapshot("t-inline", "c-inline", "completed"), revision: 3 }],
   );
   await service.recordCommand({
     context: fromCore,
@@ -1010,40 +1010,30 @@ it("ZB-19 结果回流遇到目标会话已删（forbidden）时退还当日额�
   expect(h.control.sendToSession).toHaveBeenCalledTimes(1);
 });
 
-it("ZB-10 待处理委托长轮询超过 11 次不泄漏 AbortSignal 监听器", async () => {
-  const warnings: Error[] = [];
-  const onWarning = (warning: Error) => {
-    if (warning.name === "MaxListenersExceededWarning") warnings.push(warning);
-  };
-  process.on("warning", onWarning);
-  try {
-    const { service, control } = harness({ pollMs: 1 });
-    const core = await service.openCore();
-    await service.startCore({ prompt: "开始", requestId: "leak-check" });
-    const fromCore = sessionCaller("core-leak-check", core.workspacePath);
-    control.waitSessions.mockResolvedValue({
-      status: "completed",
-      operations: [
-        snapshot("t-leak", "c-leak", "needs_attention", { kind: "approval", message: "等待" }),
-      ],
-    });
-    await service.recordCommand({
-      context: fromCore,
-      kind: "send",
-      prompt: "长等待",
-      result: {
-        requestId: "r-leak",
-        session: ref("t-leak"),
-        operation: { session: ref("t-leak"), sessionId: "t-leak", commandId: "c-leak" },
-        admission: "accepted",
-        delivery: "start_now",
-      },
-    });
-    await vi.waitFor(() =>
-      expect(control.waitSessions.mock.calls.length).toBeGreaterThanOrEqual(15),
-    );
-    expect(warnings).toEqual([]);
-  } finally {
-    process.off("warning", onWarning);
-  }
+it("ZB-10 读取总览期间 Host 关闭，以 cancelled 结束在途调用", async () => {
+  const h = harness();
+  const { id } = store.insertDelegation({
+    assistantId: "core",
+    target: ref("closing"),
+    commandId: "closing",
+    kind: "send",
+    title: "close",
+    createdAt: 1,
+  });
+  store.updateDelegation(id, { status: "needs_attention" });
+  const entered = Promise.withResolvers<void>(),
+    finish = Promise.withResolvers<void>();
+  h.control.waitSessions.mockImplementationOnce(async () => {
+    entered.resolve();
+    await finish.promise;
+    return { status: "completed", operations: [] };
+  });
+  const pending = h.service.getOverview();
+  await entered.promise;
+  h.service.dispose();
+  store.close();
+  // Host 关闭连接后才返回快照，原请求仍持有已关闭的那条连接。
+  store = await ZbotStore.open(join(root, "zbot.sqlite"), join(root, "backup"));
+  finish.resolve();
+  await expect(pending).rejects.toMatchObject({ code: "cancelled" });
 });

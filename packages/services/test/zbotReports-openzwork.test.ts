@@ -151,3 +151,22 @@ it("目标会话不可访问（dropped）时立即移除死信批次，仅在尚
   expect(first.automatic.usage(time).used).toBe(1);
   expect(first.automatic.nextDue()).toBeUndefined();
 });
+
+it("Host 退出前已提交但回执未落库，接手后遇到 forbidden 仍保留原扣费日的额度", async () => {
+  const time = start - 10 * minute;
+  first.automatic.configure({ dailyLimit: 1 }, time);
+  first.updateDelegation(delegate("sent-before-exit"), { status: "needs_attention" }, time);
+  const sent = claim(first, time);
+  first.close();
+  first = await open();
+  const retry = claim(second, time + 2 * minute);
+  expect(retry.requestId).toBe(sent.requestId);
+  expect(retry.commandId).toBeUndefined();
+  second.automatic.finish(retry, "dropped", time + 2 * minute);
+  expect(first.automatic.nextDue()).toBeUndefined();
+  expect(first.automatic.usage(time).used).toBe(1);
+  first.updateDelegation(delegate("next"), { status: "needs_attention" }, time + 2 * minute);
+  const next = second.automatic.claim(time + 2 * minute);
+  if (!next || next === "skipped") throw new Error("expected next batch");
+  expect(second.automatic.beginSubmission(next, time + 2 * minute)).toBe(false);
+});

@@ -147,15 +147,15 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
   const pollMs = deps.pollMs ?? POLL_MS;
   const changed = new Emitter<void>();
   const scheduleChanges = deps.scheduleUsageChanged?.(() => changed.fire());
-  let disposed = false;
+  const lifetime = new AbortController();
   let generation = 0;
 
-  const assertCurrent = (gen: number) => () => {
-    if (disposed || gen !== generation)
+  const assertCurrent = (gen = generation) => {
+    if (lifetime.signal.aborted || gen !== generation)
       throw new SessionControlError("cancelled", "Zbot service generation changed");
   };
 
-  async function client(write: boolean, signal: AbortSignal = new AbortController().signal) {
+  async function client(write: boolean, signal: AbortSignal = lifetime.signal) {
     const handle = deps.appControl();
     if (!handle) throw new SessionControlError("unavailable", "Session control is unavailable");
     const gen = generation;
@@ -166,7 +166,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       sourceServerId: handle.sourceServerId,
       ...(write ? { inputSource: { kind: "extension" as const, pluginId: ZBOT_PLUGIN_ID } } : {}),
       signal,
-      assertCurrent: assertCurrent(gen),
+      assertCurrent: () => assertCurrent(gen),
     });
     return { handle, context };
   }
@@ -210,6 +210,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
   async function verifyCore(store: ZbotStore): Promise<void> {
     const core = store.getAssistant("core");
     if (!core?.session || !(await coreMissing(core.session))) return;
+    assertCurrent();
     store.releaseSession("core", core.session.sessionId, now());
     deps.logger.info(undefined, "zbot core session released: original session deleted");
   }
@@ -226,6 +227,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
           "core",
         );
         const projectId = await deps.projects.ensure(workspacePath, "Zbot");
+        assertCurrent();
         store.saveCore({ workspacePath, projectId, now: now() });
         await deps.workspace.ensureSoul(workspacePath, CORE_SOUL);
         return { workspacePath, projectId };
@@ -240,9 +242,11 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
 
   async function ensureCore(store: ZbotStore, refresh = false): Promise<ZbotCore> {
     const { workspacePath, projectId } = await prepareCore(store, refresh);
+    assertCurrent();
     await verifyCore(store).catch((error) =>
       deps.logger.warn(undefined, `zbot core verification skipped (${(error as Error).name})`),
     );
+    assertCurrent();
     const core = store.getAssistant("core")!;
     return { workspacePath, projectId, ...(core.session ? { session: core.session } : {}) };
   }
@@ -274,7 +278,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
   let modelSync: Promise<void> = Promise.resolve();
   function syncChatModel(assistantId: string): Promise<void> {
     const run = modelSync.then(async () => {
-      if (disposed || !(await enabled())) return;
+      if (lifetime.signal.aborted || !(await enabled())) return;
       const store = await deps.store();
       const assistant = store.getAssistant(assistantId);
       if (!assistant?.session) return;
@@ -283,7 +287,8 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
         await deps.models.getView(),
         store.getAssistant("core")?.models,
       );
-      if (disposed || !effective || sameSelection(effective, assistant.chatApplied)) return;
+      if (lifetime.signal.aborted || !effective || sameSelection(effective, assistant.chatApplied))
+        return;
       try {
         await deps.applySessionModel(assistant.session, effective);
       } catch (error) {
@@ -293,7 +298,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
         );
         return;
       }
-      if (disposed) return;
+      if (lifetime.signal.aborted) return;
       store.setChatApplied(assistantId, assistant.session.sessionId, effective);
       deps.logger.info(undefined, `zbot chat model applied assistant=${assistantId}`);
     });
@@ -308,7 +313,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     target: { workspacePath: string; sessionId: string },
     global: ZbotGlobalAuxiliaryModels,
   ): Promise<ZbotRuntimePreferences> {
-    if (disposed || !(await enabled())) return {};
+    if (lifetime.signal.aborted || !(await enabled())) return {};
     const store = await deps.store();
     const assistant = store.findAssistantByWorkspace(target.workspacePath);
     if (!assistant) return {};
@@ -333,10 +338,10 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
   }
 
   const modelSubscription = deps.models.onDidChange(() => {
-    if (disposed) return;
+    if (lifetime.signal.aborted) return;
     void (async () => {
       const store = await deps.store();
-      if (disposed) return;
+      if (lifetime.signal.aborted) return;
       for (const assistant of store.listAssistants())
         if (assistant.session) await syncChatModel(assistant.id);
     })().catch((error) =>
@@ -348,9 +353,9 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     onDidChange: changed.event,
 
     async resume() {
-      if (disposed) return;
+      if (lifetime.signal.aborted) return;
       const store = await deps.store();
-      if (disposed) return;
+      if (lifetime.signal.aborted) return;
       if (store.openDelegations().length) tracker.ensure();
       if (store.automatic.nextDue() !== undefined) reports.wake();
     },
@@ -378,22 +383,26 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
 
     async getOverview(): Promise<ZbotOverview> {
       // 刚在设置里开启时，短期缓存仍是旧状态；总览按当前状态读取。
-      if (!(await enabled(true)))
-        return { enabled: false, core: null, delegations: [], attention: [] };
+      assertCurrent();
+      const isEnabled = await enabled(true);
+      assertCurrent();
+      if (!isEnabled) return { enabled: false, core: null, delegations: [], attention: [] };
       const store = await deps.store();
+      assertCurrent();
       // Zbot 默认开启后，侧栏入口一加载就会读总览。这里只读已有的核心：专属目录和「Zbot」项目
       // 在发第一条消息或打开资料、模型时才建立，没用过 Zbot 的桌面不会凭空多出一个项目
       // （按项目列出的页面如工作流总览也因此多出一组，桌面 E2E 暴露了这一点）。
       const core = store.getAssistant("core") ? await ensureCore(store) : null;
-      const open = await tracker.refreshAttention(store, store.openDelegations());
+      assertCurrent();
+      await tracker.refreshAttention(store);
+      assertCurrent();
+      const open = store.openDelegations();
       if (open.length) tracker.ensure();
       if (store.automatic.nextDue() !== undefined) reports.wake();
-      return {
-        enabled: true,
-        core,
-        delegations: [...open.reverse(), ...store.recentSettled(OVERVIEW_SETTLED)],
-        attention: await tracker.attentionItems(open),
-      };
+      const delegations = [...open.reverse(), ...store.recentSettled(OVERVIEW_SETTLED)];
+      const attention = await tracker.attentionItems(open);
+      assertCurrent();
+      return { enabled: true, core, delegations, attention };
     },
 
     async openCore(): Promise<ZbotCore> {
@@ -539,7 +548,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
         createdAt: now(),
       });
       changed.fire();
-      tracker.ensure();
+      tracker.ensure(true);
       return { admission: result.admission, delegationId: id };
     },
 
@@ -599,12 +608,12 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
         `zbot delegation recorded kind=${event.kind} session=${operation.sessionId}`,
       );
       changed.fire();
-      tracker.ensure();
+      tracker.ensure(true);
     },
 
     dispose() {
-      disposed = true;
       generation++;
+      lifetime.abort();
       reports.dispose();
       modelSubscription.dispose();
       scheduleChanges?.dispose();

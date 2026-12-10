@@ -110,6 +110,17 @@ export interface DelegationPatch {
   settledAt?: number;
 }
 
+export interface TrackedDelegation extends ZbotDelegation {
+  observedEpoch: string | null;
+  observedRevision: number | null;
+}
+
+interface ObservationVersion {
+  previousEpoch: string | null;
+  epoch: string;
+  revision: number;
+}
+
 /** 同一目标来源、会话和命令只对应一条委托。 */
 export function delegationId(target: ZbotSessionRef, commandId: string): string {
   return createHash("sha256")
@@ -234,6 +245,13 @@ export class ZbotStore {
             appVersion: "4.0.0-openzwork",
             touchedTables: ["zbot_assistants"],
             sql: COMPANION_SQL,
+          },
+          {
+            id: "0006_zbot_observation_version",
+            appVersion: "4.2.0-openzwork",
+            touchedTables: ["zbot_delegations"],
+            sql: `ALTER TABLE zbot_delegations ADD COLUMN observed_epoch TEXT;
+              ALTER TABLE zbot_delegations ADD COLUMN observed_revision INTEGER;`,
           },
         ],
         { database: "zbot", backupDirectories: [backupDirectory] },
@@ -382,14 +400,32 @@ export class ZbotStore {
   }
 
   /** 已结束的委托不再改变状态，只允许补写预览。 */
-  updateDelegation(id: string, patch: DelegationPatch, time = Date.now()): boolean {
-    return inZbotTransaction(this.db, () => this.writeDelegation(id, patch, time));
+  updateDelegation(
+    id: string,
+    patch: DelegationPatch,
+    time = Date.now(),
+    version?: ObservationVersion,
+  ): boolean {
+    return inZbotTransaction(this.db, () => this.writeDelegation(id, patch, time, version));
   }
 
-  private writeDelegation(id: string, patch: DelegationPatch, time: number): boolean {
-    const current = this.getDelegation(id);
-    if (!current) return false;
+  private writeDelegation(
+    id: string,
+    patch: DelegationPatch,
+    time: number,
+    version?: ObservationVersion,
+  ): boolean {
+    const row = this.db.prepare("SELECT * FROM zbot_delegations WHERE id=?").get(id);
+    if (!row) return false;
+    const current = toDelegation(row);
     const settled = current.settledAt !== undefined;
+    // 总览与后台可能来自不同窗口。沿用本代际的递增序号，换代只接受基于当前代际发起的观察。
+    if (version) {
+      if (settled) return false;
+      if (row.observed_epoch === version.epoch) {
+        if (Number(row.observed_revision) >= version.revision) return false;
+      } else if (row.observed_epoch !== version.previousEpoch) return false;
+    }
     const next = {
       status: settled ? current.status : (patch.status ?? current.status),
       attention:
@@ -406,7 +442,8 @@ export class ZbotStore {
     const result = this.db
       .prepare(
         `UPDATE zbot_delegations SET status = @status, attention_kind = @kind, attention_message = @message,
-           title = @title, preview = @preview, settled_at = @settled
+           title = @title, preview = @preview, settled_at = @settled,
+           observed_epoch = @epoch, observed_revision = @revision
          WHERE id = @id`,
       )
       .run({
@@ -417,19 +454,34 @@ export class ZbotStore {
         title: next.title,
         preview: next.preview ?? null,
         settled: next.settledAt ?? null,
+        epoch: version?.epoch ?? row.observed_epoch ?? null,
+        revision: version?.revision ?? row.observed_revision ?? null,
       });
     if (result.changes === 1 && reportable) {
       const recipient = this.getAssistant(current.assistantId)?.session;
       if (recipient) this.automatic.enqueue({ ...current, ...next }, recipient, time);
     }
-    return result.changes === 1;
+    return result.changes === 1 && (!version || reportable);
+  }
+
+  private openRows(status?: "needs_attention") {
+    return this.db
+      .prepare(
+        "SELECT * FROM zbot_delegations WHERE settled_at IS NULL AND (? IS NULL OR status=?) ORDER BY created_at, rowid",
+      )
+      .all(status ?? null, status ?? null);
   }
 
   openDelegations(): ZbotDelegation[] {
-    return this.db
-      .prepare("SELECT * FROM zbot_delegations WHERE settled_at IS NULL ORDER BY created_at")
-      .all()
-      .map((row) => toDelegation(row as Row));
+    return this.openRows().map(toDelegation);
+  }
+
+  openForTracking(status?: "needs_attention"): TrackedDelegation[] {
+    return this.openRows(status).map((row) => ({
+      ...toDelegation(row),
+      observedEpoch: text(row.observed_epoch) ?? null,
+      observedRevision: typeof row.observed_revision === "number" ? row.observed_revision : null,
+    }));
   }
 
   recentSettled(limit: number): ZbotDelegation[] {

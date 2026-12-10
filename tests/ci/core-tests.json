@@ -281,6 +281,7 @@
       "capability": "zbot-native",
       "files": [
         "packages/services/test/zbotNative-openzwork.test.ts",
+        "packages/services/test/zbotTracking-openzwork.test.ts",
         "packages/services/test/zbotReports-openzwork.test.ts",
         "packages/services/test/zbotSchedules-openzwork.test.ts",
         "packages/services/test/zbotGrants-openzwork.test.ts",

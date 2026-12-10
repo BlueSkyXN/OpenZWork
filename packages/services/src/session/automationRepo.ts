@@ -1258,7 +1258,8 @@ export class AutomationRepo {
       const run = db.prepare("SELECT * FROM automation_runs WHERE run_id=? AND dispatch_status='claimed'").get(runId) as unknown as AutomationRunRow | undefined;
       if (run) {
         db.prepare("UPDATE automation_runs SET dispatch_status='skipped', error=?, updated_at=? WHERE run_id=?").run(reason, now, runId);
-        const row = db.prepare("SELECT * FROM automations WHERE automation_id=? AND workspace_key=? AND running=1").get(run.automation_id, run.workspace_key) as unknown as AutomationRow | undefined;
+        // OW-P064：手动持有者可能已经释放；按原槽位结算定时回执，手动释放仍按 runId 校验。
+        const row = db.prepare("SELECT * FROM automations WHERE automation_id=? AND workspace_key=?").get(run.automation_id, run.workspace_key) as unknown as AutomationRow | undefined;
         if (row && run.trigger === "manual") {
           // OW-P064：迟到的回执不能释放另一轮手动认领。
           db.prepare("UPDATE automations SET running=0, claimed_at=NULL, manual_claim_run_id=NULL, updated_at=? WHERE automation_id=? AND manual_claim_run_id=?").run(now, row.automation_id, runId);

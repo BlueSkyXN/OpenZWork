@@ -597,6 +597,7 @@ entries:
       - packages/services/test/zbotGrants-openzwork.test.ts
       - apps/zcode-cli/packages/core/tests/zbot-dispatch-permission-openzwork.test.ts
       - packages/services/test/zbotNative-openzwork.test.ts
+      - packages/services/test/zbotTracking-openzwork.test.ts
       - packages/services/test/zbotReports-openzwork.test.ts
       - packages/services/test/zbotSchedules-openzwork.test.ts
       - packages/ui/test/zbotNavEntry-openzwork.test.ts

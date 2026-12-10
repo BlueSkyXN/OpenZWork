@@ -65,6 +65,7 @@ export interface ClaimedReport {
   targetSession: string;
   requestId: string;
   events: ReportEvent[];
+  previouslyReserved: boolean;
   commandId?: string;
 }
 
@@ -194,8 +195,8 @@ export class ZbotAutomaticStore {
   claim(time: number): ClaimedReport | "skipped" | undefined {
     return inZbotTransaction(this.db, () => {
       const row = this.db
-        .prepare(`SELECT * FROM zbot_reports WHERE ${activeReports}
-        AND due_at<=? AND lease_until<=? ORDER BY rowid LIMIT 1`)
+        .prepare(`SELECT r.*, EXISTS(SELECT 1 FROM zbot_automatic_turns t WHERE t.id=r.id) AS previously_reserved
+        FROM zbot_reports r WHERE ${activeReports} AND due_at<=? AND lease_until<=? ORDER BY rowid LIMIT 1`)
         .get(time, time);
       if (!row) return undefined;
       const id = String(row.id);
@@ -221,6 +222,8 @@ export class ZbotAutomaticStore {
         targetSession: String(row.target_session),
         requestId: `zbot-report/${id}/${row.attempt}`,
         events,
+        // 旧持有者可能在 CLI 接纳后、写回 commandId 前退出。以认领时已有的额度记录识别这次恢复。
+        previouslyReserved: Boolean(row.previously_reserved),
         ...(typeof row.command_id === "string" ? { commandId: row.command_id } : {}),
       };
     });
@@ -264,9 +267,11 @@ export class ZbotAutomaticStore {
         .prepare("SELECT state FROM zbot_reports WHERE id=? AND owner=?")
         .get(report.id, report.owner);
       if (!row) return;
-      // 修复原因：目标助理会话已删除或失权（dropped）时，若本批次从未送入 CLI（无 commandId），
-      // 须退还提交前预占的当日额度并终止死信批次，避免空耗额度与 60 秒无限重试。
-      if (outcome === "rejected" || (outcome === "dropped" && !report.commandId))
+      // 首次发送前被拒时退还预占；接手时已有扣费或命令回执，须保留原扣费日的额度。
+      if (
+        outcome === "rejected" ||
+        (outcome === "dropped" && !report.previouslyReserved && !report.commandId)
+      )
         this.db.prepare("DELETE FROM zbot_automatic_turns WHERE id=?").run(report.id);
       if (row.state === "cancelled" || outcome === "dropped") {
         this.db.prepare("DELETE FROM zbot_reports WHERE id=?").run(report.id);

@@ -313,3 +313,43 @@ it("OW-P064 截止时间收口与 Zbot 迟到跳过回执均不释放仍在途�
     repo.close();
   }
 });
+
+it("OW-P064 手动运行先释放锁，迟到的定时跳过回执仍结算原重试槽位一次", async () => {
+  const repo = new AutomationRepo(join(root, "tasks.sqlite"));
+  try {
+    const now = new Date(2026, 0, 6, 12).getTime();
+    const created = await plan(repo, now);
+    const { automationId, workspaceKey } = created;
+    const claim = {
+      automationId,
+      workspaceKey,
+      runId: automationId + ":" + now,
+      scheduledAt: now,
+      trigger: "schedule" as const,
+    };
+    await repo.claimDue(now);
+    await repo.upsertRunClaimed(claim);
+    await repo.markDispatchFailed(automationId, {
+      kind: "transient",
+      error: "retry",
+      failedAt: now + 1,
+    });
+    const retryAt = (await repo.get(automationId))!.retryAt!;
+    await repo.claimDue(retryAt);
+    await repo.upsertRunClaimed(claim);
+    const later = retryAt + CLAIM_STALE_MS + 1;
+    const manual = (await repo.runNow(automationId, { now: later }))!.run;
+    await repo.markManualRunDispatched({ runId: manual.runId, dispatchedAt: later + 1 });
+    await repo.releaseManualClaim(automationId, workspaceKey, manual.runId);
+    await repo.skipClaimedZbotRun(claim.runId, "zbot.schedule.unbound", later + 2);
+    const after = await repo.get(automationId);
+    expect((await repo.getRun(claim.runId))?.dispatchStatus).toBe("skipped");
+    expect(after?.nextRunAt).toBeGreaterThan(later);
+    expect(after?.dispatchAttempts).toBe(0);
+    expect(await repo.claimDue(later + 3)).toEqual([]);
+    await repo.skipClaimedZbotRun(claim.runId, "duplicate", later + 4);
+    expect((await repo.get(automationId))?.nextRunAt).toBe(after?.nextRunAt);
+  } finally {
+    repo.close();
+  }
+});

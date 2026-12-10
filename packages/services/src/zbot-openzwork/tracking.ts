@@ -1,3 +1,5 @@
+import { setTimeout as delay } from "node:timers/promises";
+import { SessionControlError } from "@zcode/session-control/contracts";
 import type {
   AppSessionRef,
   AppTrustedContext,
@@ -12,10 +14,11 @@ import type {
   ZbotSessionRef,
 } from "#src/zbot-openzwork/contract.js";
 import { delegationStatusOf, toAppRef, toRef } from "#src/zbot-openzwork/session-refs.js";
-import type { ZbotStore } from "#src/zbot-openzwork/store.js";
+import type { TrackedDelegation, ZbotStore } from "#src/zbot-openzwork/store.js";
 
 /** 每次读总览最多核对的最近会话数。 */
 const ATTENTION_PROBE_LIMIT = 20;
+const WAIT_BATCH_SIZE = 100;
 const SETTLED: readonly ZbotDelegationStatus[] = ["completed", "failed", "interrupted"];
 
 export interface ZbotTrackerPorts {
@@ -34,8 +37,8 @@ export interface ZbotTrackerPorts {
 }
 
 export interface ZbotDelegationTracker {
-  ensure(): void;
-  refreshAttention(store: ZbotStore, open: readonly ZbotDelegation[]): Promise<ZbotDelegation[]>;
+  ensure(restartWait?: boolean): void;
+  refreshAttention(store: ZbotStore): Promise<void>;
   attentionItems(open: readonly ZbotDelegation[]): Promise<ZbotAttentionItem[]>;
   dispose(): void;
 }
@@ -45,187 +48,228 @@ const operations = (items: readonly ZbotDelegation[]) =>
 
 /** 负责未结束委托的后台跟进、总览前待处理复核，以及本机近期会话的待处理列表组装。 */
 export function createZbotDelegationTracker(ports: ZbotTrackerPorts): ZbotDelegationTracker {
-  let disposed = false;
+  const lifetime = new AbortController();
   let pump: Promise<void> | undefined;
-  let pumpController: AbortController | undefined;
-  // 修复原因：原 sleep 未传 { once: true } 且定时器到期未移除 abort 监听，导致长等待泄漏监听器并触发
-  // MaxListenersExceededWarning；同时暴露 wakeSleep，便于 getOverview 发现待处理已解除时立即唤醒跟进循环。
-  let wakeSleep: (() => void) | undefined;
+  let round: AbortController | undefined;
+  let requested = false;
+  let waitOffset = 0;
 
-  const sleep = (ms: number, signal: AbortSignal) =>
-    new Promise<void>((resolve) => {
-      if (signal.aborted) {
-        resolve();
-        return;
-      }
-      let settled = false;
-      const finish = () => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        signal.removeEventListener("abort", finish);
-        if (wakeSleep === finish) wakeSleep = undefined;
-        resolve();
-      };
-      const timer = setTimeout(finish, ms);
-      wakeSleep = finish;
-      signal.addEventListener("abort", finish, { once: true });
-    });
+  type Client = Awaited<ReturnType<ZbotTrackerPorts["client"]>>;
+  type Snapshot = OperationSnapshot<AppSessionRef>;
 
-  async function settle(
-    store: ZbotStore,
-    delegation: ZbotDelegation,
-    status: ZbotDelegationStatus,
-  ) {
-    let preview: string | undefined;
-    if (status === "completed") {
-      preview = await ports.readLatestReply(delegation.target).catch(() => undefined);
+  async function pause(signal: AbortSignal) {
+    try {
+      await delay(ports.pollMs, undefined, { signal });
+    } catch (error) {
+      if (!signal.aborted) throw error;
     }
-    store.updateDelegation(
-      delegation.id,
-      {
-        status,
-        attention: null,
-        settledAt: ports.now(),
-        ...(preview ? { preview } : {}),
-      },
-      ports.now(),
-    );
+  }
+
+  // AppControl 先鉴权整批再返回快照。隔离失权的目标，保留其他委托的独立结果。
+  async function probe(
+    client: Client,
+    batch: TrackedDelegation[],
+    signal: AbortSignal,
+  ): Promise<Snapshot[]> {
+    if (signal.aborted) return [];
+    try {
+      const result = await client.handle.service.control.waitSessions(client.context, {
+        operations: operations(batch),
+        mode: "any",
+        timeoutMs: 0,
+      });
+      return result.operations;
+    } catch (error) {
+      if (signal.aborted) return [];
+      if (!(error instanceof SessionControlError && error.code === "forbidden")) throw error;
+      if (batch.length === 1) return [];
+      const mid = Math.ceil(batch.length / 2);
+      const left = await probe(client, batch.slice(0, mid), signal);
+      return left.concat(await probe(client, batch.slice(mid), signal));
+    }
   }
 
   async function apply(
     store: ZbotStore,
-    open: readonly ZbotDelegation[],
-    snapshots: readonly OperationSnapshot<AppSessionRef>[],
-  ): Promise<boolean> {
-    let dirty = false;
+    batch: TrackedDelegation[],
+    snapshots: Snapshot[],
+    signal: AbortSignal,
+    hostId: string,
+  ) {
+    let changed = false;
+    const waitable: TrackedDelegation[] = [];
     for (const snapshot of snapshots) {
-      const delegation = open.find(
-        (entry) =>
-          entry.commandId === snapshot.operation.commandId &&
-          entry.target.sessionId === snapshot.operation.sessionId,
+      if (signal.aborted) break;
+      const { operation } = snapshot;
+      const entry = batch.find(
+        (item) =>
+          item.commandId === operation.commandId &&
+          item.target.sessionId === operation.sessionId &&
+          item.target.sourceServerId === (operation.session.sourceServerId ?? hostId),
       );
       const status = delegationStatusOf(snapshot);
-      if (!delegation || !status) continue;
-      if (SETTLED.includes(status)) {
-        await settle(store, delegation, status);
-        dirty = true;
+      if (!entry || !status) continue;
+      if (status === "pending" || status === "running")
+        waitable.push({
+          ...entry,
+          observedEpoch: snapshot.epoch,
+          observedRevision: snapshot.revision,
+        });
+      // 同一轮重复收到相同快照时直接沿用订阅。新版本仍由 SQLite 跨窗口仲裁。
+      if (entry.observedEpoch === snapshot.epoch && entry.observedRevision === snapshot.revision)
         continue;
+      let preview: string | undefined;
+      if (status === "completed") {
+        preview = await ports.readLatestReply(entry.target).catch(() => undefined);
+        if (signal.aborted) break;
       }
       const attention = status === "needs_attention" ? snapshot.attention : undefined;
-      if (
-        status !== delegation.status ||
-        attention?.kind !== delegation.attention?.kind ||
-        attention?.message !== delegation.attention?.message
-      ) {
-        store.updateDelegation(
-          delegation.id,
-          {
-            status,
-            attention: attention
-              ? {
-                  kind: attention.kind,
-                  ...(attention.message ? { message: attention.message } : {}),
-                }
-              : null,
-          },
-          ports.now(),
-        );
-        dirty = true;
-      }
+      const time = ports.now();
+      const wrote = store.updateDelegation(
+        entry.id,
+        {
+          status,
+          attention: attention
+            ? { kind: attention.kind, ...(attention.message ? { message: attention.message } : {}) }
+            : null,
+          ...(SETTLED.includes(status) ? { settledAt: time } : {}),
+          ...(preview ? { preview } : {}),
+        },
+        time,
+        { previousEpoch: entry.observedEpoch, epoch: snapshot.epoch, revision: snapshot.revision },
+      );
+      changed ||= wrote;
     }
-    if (dirty && !disposed) ports.onReportWake();
-    return dirty;
+    return { changed, waitable };
   }
 
-  /**
-   * 跟进未结束的委托。每轮先取一次即时快照；随后只等待不在待处理状态的命令，
-   * 避免待处理命令让 any 模式的等待立即返回而空转。
-   */
-  async function track(signal: AbortSignal): Promise<void> {
+  async function readBatches(
+    store: ZbotStore,
+    entries: TrackedDelegation[],
+    client: Client,
+    signal: AbortSignal,
+  ) {
+    const waiting: TrackedDelegation[] = [];
+    let changed = false;
+    try {
+      for (let offset = 0; offset < entries.length && !signal.aborted; offset += WAIT_BATCH_SIZE) {
+        const batch = entries.slice(offset, offset + WAIT_BATCH_SIZE);
+        const snapshots = await probe(client, batch, signal);
+        const result = await apply(store, batch, snapshots, signal, client.handle.sourceServerId);
+        changed ||= result.changed;
+        waiting.push(...result.waitable);
+      }
+    } finally {
+      if (changed && !lifetime.signal.aborted) notify(store);
+    }
+    return { waiting, changed };
+  }
+
+  function notify(store: ZbotStore) {
+    store.pruneSettled();
+    ports.onReportWake();
+    ports.onChanged();
+  }
+
+  async function track() {
     const store = await ports.store();
-    const stopped = () => signal.aborted || disposed;
-    while (!stopped()) {
-      if (!(await ports.enabled()) || stopped()) return;
-      const open = store.openDelegations();
+    while (!lifetime.signal.aborted) {
+      requested = false;
+      if (!(await ports.enabled()) || lifetime.signal.aborted) return;
+      const open = store.openForTracking();
       if (!open.length) return;
-      const batch = open.slice(0, 100);
+      round = new AbortController();
+      const { signal } = round;
       try {
-        const { handle, context } = await ports.client(false, signal);
-        const snapshot = await handle.service.control.waitSessions(context, {
+        const client = await ports.client(false, signal);
+        const { waiting } = await readBatches(store, open, client, signal);
+        if (signal.aborted) continue;
+        if (!waiting.length) {
+          await pause(signal);
+          continue;
+        }
+        // 每轮已核对全部快照。长等待在大集合中轮换，只订阅有在途事实的命令。
+        if (waitOffset >= waiting.length) waitOffset = 0;
+        const batch = waiting.slice(waitOffset, waitOffset + WAIT_BATCH_SIZE);
+        waitOffset = (waitOffset + batch.length) % waiting.length;
+        const result = await client.handle.service.control.waitSessions(client.context, {
           operations: operations(batch),
           mode: "any",
-          timeoutMs: 0,
+          timeoutMs: ports.pollMs,
         });
-        if (stopped()) return;
-        if (await apply(store, batch, snapshot.operations)) ports.onChanged();
-        if (stopped()) return;
-        const waiting = store
-          .openDelegations()
-          .slice(0, 100)
-          .filter((entry) => entry.status !== "needs_attention");
-        if (waiting.length) {
-          const result = await handle.service.control.waitSessions(context, {
-            operations: operations(waiting),
-            mode: "any",
-            timeoutMs: ports.pollMs,
-          });
-          if (stopped()) return;
-          if (await apply(store, waiting, result.operations)) ports.onChanged();
-        } else {
-          await sleep(ports.pollMs, signal);
-        }
+        if (signal.aborted) continue;
+        const applied = await apply(
+          store,
+          batch,
+          result.operations,
+          signal,
+          client.handle.sourceServerId,
+        );
+        if (signal.aborted) continue;
+        if (applied.changed) notify(store);
+        if (
+          result.status === "unknown" ||
+          result.status === "cancelled" ||
+          (result.status === "completed" && !applied.changed)
+        )
+          await pause(signal);
       } catch (error) {
-        if (stopped()) return;
-        ports.logger.warn(undefined, `zbot tracking paused (${(error as Error).name})`);
-        await sleep(ports.pollMs, signal);
+        if (!signal.aborted) {
+          ports.logger.warn(undefined, `zbot tracking paused (${(error as Error).name})`);
+          await pause(signal);
+        }
+      } finally {
+        round.abort();
+        round = undefined;
       }
-      if (stopped()) return;
-      store.pruneSettled();
     }
+  }
+
+  function ensure(restartWait = false): void {
+    if (lifetime.signal.aborted) return;
+    if (pump) {
+      if (restartWait) {
+        requested = true;
+        round?.abort();
+      }
+      return;
+    }
+    requested = false;
+    pump = track()
+      .catch((error) => {
+        if (!lifetime.signal.aborted)
+          ports.logger.warn(undefined, `zbot tracking stopped (${(error as Error).name})`);
+      })
+      .finally(() => {
+        pump = undefined;
+        if (requested) ensure();
+      });
   }
 
   return {
-    ensure(): void {
-      if (pump || disposed) return;
-      pumpController = new AbortController();
-      pump = track(pumpController.signal).finally(() => {
-        pump = undefined;
-        pumpController = undefined;
-      });
-    },
-
-    /**
-     * 修复原因：就地处理委托后 ZbotInteraction 会触发 getOverview，但 track() 过滤掉了 needs_attention
-     * 并在 30 秒 sleep 中等待，导致卡片和侧栏角标滞留。读总览前对处于 needs_attention 的委托做一次
-     * 非阻塞快照核对，状态已推进时当场落库、发变化事件并唤醒后台跟进。
-     */
-    async refreshAttention(
-      store: ZbotStore,
-      open: readonly ZbotDelegation[],
-    ): Promise<ZbotDelegation[]> {
-      if (disposed) return [...open];
-      const waiting = open.filter((entry) => entry.status === "needs_attention").slice(0, 100);
-      if (!waiting.length) return [...open];
-      try {
-        const { handle, context } = await ports.client(false);
-        const snapshot = await handle.service.control.waitSessions(context, {
-          operations: operations(waiting),
-          mode: "any",
-          timeoutMs: 0,
-        });
-        if (disposed) return store.openDelegations();
-        if (await apply(store, waiting, snapshot.operations)) {
-          store.pruneSettled();
-          if (!disposed) {
-            ports.onChanged();
-            wakeSleep?.();
-          }
+    ensure,
+    async refreshAttention(store) {
+      const signal = lifetime.signal;
+      const assertOpen = () => {
+        if (signal.aborted) throw new SessionControlError("cancelled", "Zbot tracker closed");
+      };
+      assertOpen();
+      const waiting = store.openForTracking("needs_attention");
+      if (waiting.length) {
+        try {
+          const client = await ports.client(false, signal);
+          const result = await readBatches(store, waiting, client, signal);
+          // 待处理解除会改变订阅集合，长轮询和休眠都必须立即退出。
+          if (result.changed && !signal.aborted) round?.abort();
+        } catch (error) {
+          if (!signal.aborted)
+            ports.logger.debug(
+              undefined,
+              `zbot attention refresh skipped (${(error as Error).name})`,
+            );
         }
-      } catch (error) {
-        ports.logger.debug(undefined, `zbot attention refresh skipped (${(error as Error).name})`);
       }
-      return store.openDelegations();
+      assertOpen();
     },
 
     /** 需要本人处理的事项：委托目标，以及本机 Host 上其他等你处理的会话（含助理自己的会话）。 */
@@ -239,7 +283,7 @@ export function createZbotDelegationTracker(ports: ZbotTrackerPorts): ZbotDelega
           ...(entry.attention ? { attention: entry.attention } : {}),
         }));
       try {
-        const { handle, context } = await ports.client(false);
+        const { handle, context } = await ports.client(false, lifetime.signal);
         const page = await handle.service.control.listSessions(context, {
           archived: "exclude",
           limit: 200,
@@ -279,8 +323,8 @@ export function createZbotDelegationTracker(ports: ZbotTrackerPorts): ZbotDelega
     },
 
     dispose(): void {
-      disposed = true;
-      pumpController?.abort();
+      lifetime.abort();
+      round?.abort();
     },
   };
 }
