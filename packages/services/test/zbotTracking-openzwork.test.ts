@@ -73,7 +73,7 @@ function observe(waitSessions: Wait, db = store, extra: Partial<ZbotTrackerPorts
   const tracker = createZbotDelegationTracker({
     store: async () => db,
     enabled: async () => true,
-    readLatestReply: async () => "done",
+    readCommandReply: async () => "done",
     now: Date.now,
     pollMs: 30_000,
     logger: { warn: vi.fn(), debug: vi.fn() },
@@ -89,7 +89,12 @@ function observe(waitSessions: Wait, db = store, extra: Partial<ZbotTrackerPorts
   return { tracker, refresh: () => tracker.refreshAttention(db) };
 }
 
-it.each(["总览", "后台"])("%s 隔离已删除的目标，并复核第 101 项之后的委托", async (mode) => {
+it.each([
+  ["总览", "forbidden"],
+  ["后台", "forbidden"],
+  ["总览", "ENOENT"],
+  ["后台", "session_unavailable"],
+])("%s 隔离 %s 目标，并复核第 101 项之后的委托", async (mode, fault) => {
   const removed = delegate("0");
   const live = Array.from({ length: 103 }, (_, i) => delegate(String(i + 1)));
   const sizes: number[] = [];
@@ -103,12 +108,17 @@ it.each(["总览", "后台"])("%s 隔离已删除的目标，并复核第 101 �
     ...ports.app,
     access: {
       authorize: async (ctx, req) => {
-        if (req.session?.sessionId === "sess_0")
+        if (req.session?.sessionId === "sess_0" && fault === "forbidden")
           throw new SessionControlError("forbidden", "removed");
         return ports.app.access.authorize(ctx, req);
       },
     },
-    observations: { open: async (_ctx, op) => createOperationFeed(snapshot(op, "completed")) },
+    observations: {
+      open: async (_ctx, op) => {
+        if (op.commandId === "0") throw Object.assign(new Error(fault), { code: fault });
+        return createOperationFeed(snapshot(op, "completed"));
+      },
+    },
   });
   const { refresh, tracker } = observe(async ({ signal }, query) => {
     sizes.push(query.operations.length);
@@ -122,6 +132,17 @@ it.each(["总览", "后台"])("%s 隔离已删除的目标，并复核第 101 �
   expect(store.getDelegation(removed)?.status).toBe("needs_attention");
   expect(live.map((id) => store.getDelegation(id)?.status)).toEqual(live.map(() => "completed"));
   expect(Math.max(...sizes)).toBeLessThanOrEqual(100);
+});
+
+it.each(["cancelled", "unavailable"] as const)("AppControl 整体 %s 时只查询一次", async (code) => {
+  delegate("a");
+  delegate("b");
+  const wait = vi.fn<Wait>(async () => {
+    throw new SessionControlError(code, "Host closed");
+  });
+  await observe(wait).refresh();
+  expect(wait).toHaveBeenCalledTimes(1);
+  expect(store.openDelegations()).toHaveLength(2);
 });
 
 it.each(["同代际", "换代际"])("两个 Host 的旧快照迟到时保留已写入的提问（%s）", async (mode) => {
@@ -283,4 +304,76 @@ it("打开旧库后首次复核推进旧委托，重复打开保留已确认的�
   store = await ZbotStore.open(file, root);
   expect(apply("running", 7, "e")).toBe(false);
   expect(store.getDelegation(id)?.status).toBe("needs_attention");
+});
+
+it("启用请求到达旧的停用检查期间也会接管未结束委托", async () => {
+  const id = delegate("enable", "running");
+  const firstCheck = Promise.withResolvers<boolean>(),
+    entered = Promise.withResolvers<void>();
+  let checks = 0;
+  const { tracker } = observe(
+    async (_ctx, q) => ({
+      status: "completed",
+      operations: q.operations.map((op) => snapshot(op, "completed")),
+    }),
+    store,
+    {
+      enabled: async () => {
+        if (++checks === 1) {
+          entered.resolve();
+          return firstCheck.promise;
+        }
+        return true;
+      },
+    },
+  );
+  tracker.ensure();
+  await entered.promise;
+  tracker.ensure();
+  firstCheck.resolve(false);
+  await vi.waitFor(() => expect(store.getDelegation(id)?.status).toBe("completed"));
+});
+
+it("相同会话中两条委托按命令取本轮最终正文，跨页、空回合和换代均不串用", async () => {
+  const { readCommandReply } = await import("../src/zbot-openzwork/command-reply.js");
+  const header = (rowId: number, turnId: string, sourceCommandId: string) => ({
+    kind: "turnHeader",
+    state: "completedSuccess",
+    rowId,
+    turnId,
+    sourceCommandId,
+  });
+  const text = (rowId: number, turnId: string, value: string) => ({
+    kind: "assistantText",
+    state: "complete",
+    rowId,
+    turnId,
+    text: value,
+  });
+  const pages = [
+    [header(1, "a", "first"), text(2, "a", "draft"), text(3, "a", "FIRST final")],
+    [header(4, "empty", "empty"), header(5, "b", "second"), text(6, "b", "SECOND final")],
+  ];
+  let olderEpoch = "e";
+  const agent = {
+    conversationRowsRangeV4: vi.fn(async (params: { beforeRowId?: number }) => ({
+      rows: params.beforeRowId ? pages[0] : pages[1],
+      hasMore: !params.beforeRowId,
+      atLogEpoch: params.beforeRowId ? olderEpoch : "e",
+    })),
+  };
+  const read = (id: string) =>
+    readCommandReply(
+      agent as never,
+      { sourceServerId: "local", sessionId: "sess_t", workspacePath: root },
+      id,
+      "e",
+      new AbortController().signal,
+    );
+  expect(await read("first")).toBe("FIRST final");
+  expect(await read("second")).toBe("SECOND final");
+  expect(await read("empty")).toBeUndefined();
+  expect(await read("missing")).toBeUndefined();
+  olderEpoch = "replacement";
+  expect(await read("first")).toBeUndefined();
 });

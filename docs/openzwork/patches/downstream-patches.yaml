@@ -1336,7 +1336,7 @@ patches:
     trigger: 手动或定时运行的认领超时，同一计划再次被另一方认领后收到旧运行的回执、结算或心跳。
     impact: 新一轮仍在执行时，旧运行的回执或迟到定时结算会释放它的锁，同一计划可以被并发再次认领；旧心跳也会给新一轮续租。
     cause: 认领释放、续租与定时结算只匹配计划、工作区和 running，没有校验持有锁的运行 ID；超时回收也未清除旧的 manual_claim_run_id。
-    evidence: 上游 v4.0.0 的 releaseManualClaim 和 touchManualClaim 按计划 ID、工作区和 running 更新；定时结算 markDispatched / markDispatchFailed / releaseClaim / skipAndReschedule 及 claimDue 截止收口、restart 重置也无条件清空 running。SQLite 回归覆盖超时重领、旧回执与旧心跳、定时超时被手动接管后的迟到结算、手动锁释放前后收到的同槽位跳过回执、截止收口与重置期间的在途手动锁保护、超时回收清理持有者与升级补回持有者。
+    evidence: 上游 v4.0.0 的 releaseManualClaim 和 touchManualClaim 按计划 ID、工作区和 running 更新；定时结算 markDispatched / markDispatchFailed / releaseClaim / skipAndReschedule 及 claimDue 截止收口、restart 重置也无条件清空 running。SQLite 回归覆盖超时重领、旧回执与旧心跳、定时超时被手动接管后的迟到结算、手动锁释放前后及调度器释放后收到的同槽位跳过回执、截止收口与重置期间的在途手动锁保护、超时回收清理持有者与升级补回持有者。
     fix: 认领时把手动运行 ID 写入 automations.manual_claim_run_id，Host 与调度器用同一 ID 续租和释放；定时认领与超时回收清空该列，restart 仅清空已超时的旧认领；定时结算（markDispatched / markDispatchFailed / releaseClaim / skipAndReschedule / skipClaimedZbotRun）及 claimDue 截止收口不清除未超时的在途手动锁。tasks 库迁移 0008 加列，并为唯一的在途手动运行补回持有者。
     files:
       - packages/services/src/session/automationRepo.ts
@@ -1500,3 +1500,22 @@ patches:
     regression:
       - packages/desktop/test/e2e/conversation-session/projects/conversation-session-project-management.test.ts
     retire: 上游项目管理回归覆盖当前桌面工作树入口，并按设置规范验证三个入口的次序。
+
+  - id: OW-P073
+    title: 定时成功回执重放会重复扣减计划次数
+    kind: product
+    status: fixed
+    upstream:
+      since: 4.2.0
+      checked: 4.2.0
+    trigger: 同一逻辑定时运行收到两次成功回执，或成功之后又收到旧失败回执。
+    impact: 同一运行多计一次，有限次计划会提前停用。
+    cause: 调度器分别写运行历史和计划计数，计数更新只按计划 ID 执行。
+    evidence: 同一 runId 的成功回执重放后，maxRuns 为 2 的计划从 1 次 active 变为 2 次 completed。
+    fix: SQLite 事务按定时 runId 首次结算认领，并同步更新计划。正常认领与错过触发窗口两条恢复路径都保留终态历史，只补齐原槽位尚未完成的结算。
+    files:
+      - packages/desktop/src/scheduler/index.ts
+      - packages/services/src/session/automationRepo.ts
+    regression:
+      - packages/services/test/automationManualClaimOwner-openzwork.test.ts
+    retire: 上游定时运行按 runId 原子结算历史和排期，重放回执保持幂等。

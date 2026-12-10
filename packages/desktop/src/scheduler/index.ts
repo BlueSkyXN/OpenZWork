@@ -136,7 +136,7 @@ async function handleClaimed(automation: ZCodeAutomation, now: number): Promise<
   }
 
   // 正常派发：先落/更新 run 台账（claimed），再把请求发回 main。
-  await repo.upsertRunClaimed({
+  const admitted = await repo.upsertRunClaimed({
     runId,
     automationId: automation.automationId,
     workspaceKey,
@@ -144,6 +144,7 @@ async function handleClaimed(automation: ZCodeAutomation, now: number): Promise<
     trigger: "schedule",
     // 原意图在 dispatch request 中传递，首次有效选择由目标 Host 固定；此处不提前冻结。
   });
+  if (!admitted) return; // OW-P073：同一槽位已有终态历史。
   inFlight.set(runId, {
     automationId: automation.automationId,
     workspaceKey,
@@ -218,46 +219,30 @@ async function settleDispatchResult(
     await repo.skipClaimedZbotRun(msg.runId, msg.error ?? "zbot.schedule.unbound"); // OpenZWork(OZ-F015)
     return;
   }
+  if (trigger === "schedule") {
+    // OW-P073：运行历史和计划计数由同一 SQLite 事务按 runId 结算。
+    await repo.settleScheduledRun(
+      msg.runId,
+      msg.ok
+        ? { ok: true, sessionId: msg.sessionId ?? null, at: now }
+        : { ok: false, kind: msg.failureKind ?? "transient", error: msg.error ?? "dispatch failed", at: now },
+    );
+    return;
+  }
   if (msg.ok) {
-    if (trigger === "manual") {
-      await repo.markManualRunDispatched({
-        runId: msg.runId,
-        sessionId: msg.sessionId ?? null,
-        dispatchedAt: now,
-      });
-      await settleManualClaim(true);
-      return;
-    }
+    await repo.markManualRunDispatched({
+      runId: msg.runId,
+      sessionId: msg.sessionId ?? null,
+      dispatchedAt: now,
+    });
+  } else {
     await repo.markRunDispatch({
       runId: msg.runId,
-      dispatchStatus: "dispatched",
-      sessionId: msg.sessionId ?? null,
+      dispatchStatus: "failed_to_dispatch",
+      error: msg.error ?? "dispatch failed",
     });
-    const automation = await repo.get(automationId);
-    const nextRunAt = automation ? computeAutomationNextRunAt(automation, now) : null;
-    await repo.markDispatched(automationId, { dispatchedAt: now, nextRunAt });
-    return;
   }
-
-  await repo.markRunDispatch({
-    runId: msg.runId,
-    dispatchStatus: "failed_to_dispatch",
-    error: msg.error ?? "dispatch failed",
-  });
-  if (trigger === "manual") {
-    await settleManualClaim(false);
-    return;
-  }
-  const kind = msg.failureKind ?? "transient";
-  await repo.markDispatchFailed(automationId, {
-    failedAt: now,
-    error: msg.error ?? "dispatch failed",
-    kind,
-    // transient 达上限后循环任务跳下一个正常 next_run_at。
-    nextRunAt: await repo
-      .get(automationId)
-      .then((automation) => (automation ? computeAutomationNextRunAt(automation, now) : null)),
-  });
+  await settleManualClaim(msg.ok);
 }
 
 async function dispose(): Promise<void> {

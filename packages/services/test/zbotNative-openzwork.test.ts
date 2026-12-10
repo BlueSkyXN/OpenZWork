@@ -68,7 +68,14 @@ const select = (modelId: string, reasoningLevel: string) => ({
 });
 const levels = (values: string[]) => ({ config: { optionSpecs: { reasoningLevel: { values } } } });
 
-function harness(options: { enabled?: boolean; now?: () => number; pollMs?: number } = {}) {
+function harness(
+  options: {
+    enabled?: boolean;
+    now?: () => number;
+    pollMs?: number;
+    openStore?: () => Promise<ZbotStore>;
+  } = {},
+) {
   const plugin = join(root, "plugin");
   const state = { enabled: options.enabled ?? true };
   const bindings: Array<{ inputSource?: unknown }> = [];
@@ -102,7 +109,7 @@ function harness(options: { enabled?: boolean; now?: () => number; pollMs?: numb
       view: "summary" as const,
       summary: { status: "needs_attention" as const },
     })),
-    waitSessions: vi.fn(async () => ({
+    waitSessions: vi.fn(async (_ctx: AppTrustedContext, _query: { timeoutMs: number }) => ({
       status: "completed" as const,
       operations: waitResults.shift() ?? [],
     })),
@@ -130,7 +137,11 @@ function harness(options: { enabled?: boolean; now?: () => number; pollMs?: numb
       bind: vi.fn(),
       bindClient: vi.fn(async (binding: { inputSource?: unknown }) => {
         bindings.push(binding);
-        return { caller: "client", allowedScopes: [] };
+        return {
+          caller: "client",
+          allowedScopes: [],
+          signal: (binding as { signal?: AbortSignal }).signal,
+        };
       }),
     },
   } as unknown as AppControlServiceHandle;
@@ -158,13 +169,13 @@ function harness(options: { enabled?: boolean; now?: () => number; pollMs?: numb
     state.enabled = enabled;
   });
   service = createZbotService({
-    store: async () => store,
+    store: options.openStore ?? (async () => store),
     plugin: async () => ({ ...state, rootPath: plugin }),
     setPluginEnabled,
     appControl: () => handle,
     workspace: createZbotWorkspace(),
     projects,
-    readLatestReply: async () => "交付：已修复",
+    readCommandReply: async () => "交付：已修复",
     coreWorkspacePath: join(root, "core"),
     models: { getView: async () => models.view, onDidChange: models.events.event },
     applySessionModel,
@@ -1028,12 +1039,123 @@ it("ZB-10 读取总览期间 Host 关闭，以 cancelled 结束在途调用", as
     await finish.promise;
     return { status: "completed", operations: [] };
   });
-  const pending = h.service.getOverview();
+  const cancelled = expect(h.service.getOverview()).rejects.toMatchObject({ code: "cancelled" });
   await entered.promise;
   h.service.dispose();
   store.close();
   // Host 关闭连接后才返回快照，原请求仍持有已关闭的那条连接。
   store = await ZbotStore.open(join(root, "zbot.sqlite"), join(root, "backup"));
   finish.resolve();
-  await expect(pending).rejects.toMatchObject({ code: "cancelled" });
+  await cancelled;
+});
+
+it("ZB-10 停用立即取消长轮询，忽略停用前发起、停用后才返回的完成回执", async () => {
+  const h = harness({ pollMs: 60_000 });
+  const { id } = store.insertDelegation({
+    assistantId: "core",
+    target: ref("paused"),
+    commandId: "job",
+    kind: "send",
+    title: "pause",
+    createdAt: 1,
+  });
+  const entered = Promise.withResolvers<AbortSignal>(),
+    release = Promise.withResolvers<void>();
+  h.control.waitSessions.mockImplementation(async (ctx, q) => {
+    if (!q.timeoutMs)
+      return { status: "completed", operations: [snapshot("paused", "job", "running")] };
+    entered.resolve(ctx.signal!);
+    await release.promise;
+    return {
+      status: "completed",
+      operations: [{ ...snapshot("paused", "job", "completed"), revision: 2 }],
+    };
+  });
+  try {
+    await h.service.resume();
+    const signal = await entered.promise;
+    expect((await h.service.setEnabled(false)).enabled).toBe(false);
+    release.resolve();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(signal.aborted).toBe(true);
+    expect(store.getDelegation(id)?.status).toBe("running");
+  } finally {
+    release.resolve();
+  }
+});
+
+it("停用后重开时，不补写旧请求等待存储期间收到的委托", async () => {
+  const entered = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<ZbotStore>();
+  const openStore = vi.fn(async () => store);
+  const { service } = harness({ openStore });
+  const core = await service.openCore();
+  await service.startCore({ prompt: "开始", requestId: "session" });
+  openStore.mockImplementationOnce(() => {
+    entered.resolve();
+    return gate.promise;
+  });
+  const target = ref("delayed");
+  const record = service.recordCommand({
+    context: sessionCaller("core-session", core.workspacePath),
+    kind: "send",
+    prompt: "处理旧委托",
+    result: {
+      requestId: "delayed",
+      session: target,
+      operation: { session: target, sessionId: target.sessionId, commandId: "old" },
+      admission: "accepted",
+      delivery: "start_now",
+    },
+  });
+  try {
+    await entered.promise;
+    await service.setEnabled(false);
+    await service.setEnabled(true);
+  } finally {
+    gate.resolve(store);
+    await record;
+  }
+  expect(store.openDelegations()).toHaveLength(0);
+});
+
+it("ZB-05 慢快照在前台预算到期时返回已有委托，并在后台完成后通知刷新", async () => {
+  const h = harness();
+  const { id } = store.insertDelegation({
+    assistantId: "core",
+    target: ref("slow"),
+    commandId: "job",
+    kind: "send",
+    title: "slow",
+    createdAt: 1,
+  });
+  store.updateDelegation(id, { status: "needs_attention" });
+  const entered = Promise.withResolvers<void>(),
+    release = Promise.withResolvers<void>();
+  h.control.waitSessions.mockImplementation(async () => {
+    entered.resolve();
+    await release.promise;
+    return { status: "completed", operations: [snapshot("slow", "job", "completed")] };
+  });
+  const changed = vi.fn(),
+    sub = h.service.onDidChange(changed);
+  vi.useFakeTimers();
+  let returned: string | undefined;
+  const request = h.service.getOverview().then((v) => {
+    returned = v.delegations[0]?.status;
+  });
+  try {
+    await entered.promise;
+    await vi.advanceTimersByTimeAsync(301);
+    expect(returned).toBe("needs_attention");
+    release.resolve();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(store.getDelegation(id)?.status).toBe("completed");
+    expect(changed).toHaveBeenCalled();
+  } finally {
+    release.resolve();
+    await request;
+    sub.dispose();
+    vi.useRealTimers();
+  }
 });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { IZbotService, ZbotOverview, ZbotSessionRef } from "@/zbot-openzwork/contract.js";
 import { ensureTaskNavigationWorkspace } from "@/app-shell/taskNavigationWorkspace.js";
 import { useServices } from "@/hooks/useServices.js";
@@ -25,14 +25,20 @@ export function useZbot(target: ZbotEntryProps) {
   const service: IZbotService | undefined = accessor.zbotService;
   const [overview, setOverview] = useState<ZbotOverview | null>(null);
 
+  const latestRequest = useRef<symbol | null>(null);
   const refresh = useCallback(async () => {
+    const request = Symbol();
+    latestRequest.current = request;
     if (!service) {
       setOverview(null);
       return;
     }
     try {
-      setOverview(await service.getOverview());
+      const next = await service.getOverview();
+      // 旧刷新可能在审批完成、或远控切换 Host 后才返回。成功与失败均只接受当前请求。
+      if (request === latestRequest.current) setOverview(next);
     } catch (error) {
+      if (request !== latestRequest.current) return;
       logger.warn("[zbot] overview unavailable", error);
       setOverview(null);
     }
@@ -42,7 +48,10 @@ export function useZbot(target: ZbotEntryProps) {
     void refresh();
     if (!service) return;
     const subscription = service.onDidChange(() => void refresh());
-    return () => subscription.dispose();
+    return () => {
+      latestRequest.current = null;
+      subscription.dispose();
+    };
   }, [service, refresh]);
 
   // 启用或停用插件不经过 Zbot 服务的变化事件；插件列表变化时重新读取，侧栏入口随之出现或消失。

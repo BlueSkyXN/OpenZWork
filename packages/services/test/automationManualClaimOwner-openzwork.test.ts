@@ -353,3 +353,130 @@ it("OW-P064 手动运行先释放锁，迟到的定时跳过回执仍结算原�
     repo.close();
   }
 });
+
+it("OW-P073 两个连接重放同一定时成功回执只消费一次 maxRuns", async () => {
+  const file = join(root, "tasks.sqlite"),
+    first = new AutomationRepo(file),
+    second = new AutomationRepo(file);
+  const now = Date.now();
+  try {
+    const a = await first.create(
+      {
+        workspacePath: root,
+        title: "two",
+        prompt: "run",
+        cronExpr: "0 * * * *",
+        recurring: false,
+        maxRuns: 2,
+      },
+      { nextRunAt: now },
+    );
+    const runId = a.automationId + ":" + now;
+    await first.claimDue(now);
+    await first.upsertRunClaimed({
+      automationId: a.automationId,
+      workspaceKey: a.workspaceKey,
+      runId,
+      trigger: "schedule",
+      scheduledAt: now,
+    });
+    const ok = { ok: true as const, sessionId: "sess_a", at: now + 1 };
+    await Promise.all([first.settleScheduledRun(runId, ok), second.settleScheduledRun(runId, ok)]);
+    await first.settleScheduledRun(runId, {
+      ok: false,
+      kind: "permanent",
+      error: "late",
+      at: now + 2,
+    });
+    expect(await first.get(a.automationId)).toMatchObject({
+      runCount: 1,
+      enabled: true,
+      lifecycleStatus: "active",
+    });
+    expect((await first.getRun(runId))?.dispatchStatus).toBe("dispatched");
+  } finally {
+    first.close();
+    second.close();
+  }
+});
+
+it.each(["正常认领", "已过触发窗口"])(
+  "OW-P073 恢复旧库已派发的槽位，仅补记一次计数（%s）",
+  async (mode) => {
+    const repo = new AutomationRepo(join(root, "tasks.sqlite"));
+    const now = Date.now();
+    try {
+      const a = await plan(repo, now);
+      const claim = {
+        automationId: a.automationId,
+        workspaceKey: a.workspaceKey,
+        runId: a.automationId + ":" + now,
+        scheduledAt: now,
+        trigger: "schedule" as const,
+      };
+      await repo.claimDue(now);
+      await repo.upsertRunClaimed(claim);
+      // 旧版分两次提交，进程可能在写下历史后、递增计划计数前退出。
+      await repo.markRunDispatch({
+        runId: claim.runId,
+        dispatchStatus: "dispatched",
+        sessionId: "done",
+      });
+      await repo.releaseClaim(a.automationId);
+      await repo.claimDue(now + 1);
+      const missed = {
+        ...claim,
+        reason: "computer_asleep_or_app_not_running",
+        nextRunAt: now + 60_000,
+      };
+      if (mode === "正常认领") expect(await repo.upsertRunClaimed(claim)).toBe(false);
+      else await repo.skipAndReschedule(missed);
+      const recovered = await repo.get(a.automationId);
+      expect(recovered?.runCount).toBe(1);
+      expect(recovered?.nextRunAt).toBeGreaterThan(now);
+      // 同一条迟到的跳过决议既不能改写历史，也不能覆盖刚算好的下一个触发时间。
+      await repo.skipAndReschedule(missed);
+      expect(await repo.get(a.automationId)).toMatchObject({
+        runCount: 1,
+        nextRunAt: recovered?.nextRunAt,
+      });
+      expect(await repo.getRun(claim.runId)).toMatchObject({
+        dispatchStatus: "dispatched",
+        sessionId: "done",
+      });
+    } finally {
+      repo.close();
+    }
+  },
+);
+
+it("OW-P064 调度器释放后收到同槽位 skip，重复回执和已改期计划均安全", async () => {
+  const repo = new AutomationRepo(join(root, "tasks.sqlite")),
+    now = new Date(2026, 0, 6, 12).getTime();
+  try {
+    for (const rescheduled of [false, true]) {
+      const a = await plan(repo, now);
+      const runId = a.automationId + ":" + now;
+      await repo.claimDue(now);
+      await repo.upsertRunClaimed({
+        automationId: a.automationId,
+        workspaceKey: a.workspaceKey,
+        runId,
+        trigger: "schedule",
+        scheduledAt: now,
+      });
+      await repo.releaseClaim(a.automationId);
+      if (rescheduled)
+        await repo.restart(a.automationId, { nextRunAt: now + 42_000, now: now + 1 });
+      await repo.skipClaimedZbotRun(runId, "unbound", now + 2);
+      await repo.skipClaimedZbotRun(runId, "duplicate", now + 3);
+      expect((await repo.getRun(runId))?.dispatchStatus).toBe("skipped");
+      const slot = (await repo.get(a.automationId))?.nextRunAt;
+      if (rescheduled) expect(slot).toBe(now + 42_000);
+      else expect(slot).toBeGreaterThan(now + 3);
+      expect(await repo.claimDue(now + 4)).toEqual([]);
+    }
+  } finally {
+    repo.close();
+  }
+});

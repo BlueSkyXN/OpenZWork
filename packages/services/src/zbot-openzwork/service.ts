@@ -39,10 +39,11 @@ import {
 } from "#src/zbot-openzwork/models.js";
 import type { ZbotStore } from "#src/zbot-openzwork/store.js";
 import { bindZbotReportSender, ZbotReportDelivery } from "#src/zbot-openzwork/report-delivery.js";
-import { createZbotDelegationTracker } from "#src/zbot-openzwork/tracking.js";
+import { createZbotDelegationTracker, delegatedAttention } from "#src/zbot-openzwork/tracking.js";
 
 /** 面板一次展示的已结束委托条数；存储另有上限。 */
 const OVERVIEW_SETTLED = 50;
+const OVERVIEW_WAIT_MS = 300;
 const POLL_MS = 30_000;
 const TITLE_LIMIT = 80;
 
@@ -83,8 +84,13 @@ export interface ZbotServiceDeps {
   appControl: () => AppControlServiceHandle | undefined;
   workspace: ZbotWorkspacePort;
   projects: ZbotProjectPort;
-  /** 读取会话最新一条助理答复的文字；读不到时返回 undefined。 */
-  readLatestReply: (target: ZbotSessionRef) => Promise<string | undefined>;
+  /** 读取对应命令回合的最终正文；读不到时返回 undefined。 */
+  readCommandReply: (
+    target: ZbotSessionRef,
+    commandId: string,
+    epoch: string,
+    signal: AbortSignal,
+  ) => Promise<string | undefined>;
   coreWorkspacePath: string;
   /** 模型候选与桌面默认模型（preferredSelection）；变化时重新计算助理的对话模型。 */
   models: { getView(): Promise<ModelSelectionView>; onDidChange: Event<ModelSelectionView> };
@@ -150,6 +156,14 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
   const lifetime = new AbortController();
   let generation = 0;
 
+  let knownEnabled: boolean | undefined;
+  let pluginRead = 0;
+  let appliedPluginRead = 0;
+  let overviewStore: ZbotStore | undefined;
+  let otherAttention: ZbotOverview["attention"] = [];
+  type OverviewRead = { done: Promise<void>; shown?: string };
+  let overviewRead: OverviewRead | undefined;
+
   const assertCurrent = (gen = generation) => {
     if (lifetime.signal.aborted || gen !== generation)
       throw new SessionControlError("cancelled", "Zbot service generation changed");
@@ -171,26 +185,51 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     return { handle, context };
   }
 
+  function applyEnabled(value: boolean, order: number) {
+    if (order < appliedPluginRead || lifetime.signal.aborted) return;
+    appliedPluginRead = order;
+    if (knownEnabled && !value) {
+      // 停用与重新开启之间的回执属于旧代际；先撤销它的查询、休眠和回流提交资格。
+      generation++;
+      tracker.dispose();
+      reports.dispose();
+      reports = createReports();
+      tracker = createTracker();
+      overviewStore = undefined;
+      otherAttention = [];
+      overviewRead = undefined;
+    }
+    knownEnabled = value;
+  }
+
   async function enabled(fresh = false): Promise<boolean> {
+    const order = ++pluginRead;
     try {
-      return (await deps.plugin(fresh ? { fresh } : undefined)).enabled;
+      const value = (await deps.plugin(fresh ? { fresh } : undefined)).enabled;
+      applyEnabled(value, order);
+      return !lifetime.signal.aborted && (knownEnabled ?? value);
     } catch (error) {
+      applyEnabled(false, order);
       deps.logger.warn(undefined, `zbot plugin state unavailable (${(error as Error).name})`);
       return false;
     }
   }
 
-  const reports = new ZbotReportDelivery({
-    store: deps.store,
-    enabled: () => enabled(true),
-    now,
-    changed: () => changed.fire(),
-    warn: (error) => deps.logger.warn(undefined, `zbot report deferred (${(error as Error).name})`),
-    sender: async (signal) => {
-      const { handle, context } = await client(true, signal);
-      return bindZbotReportSender(handle, context);
-    },
-  });
+  const createReports = () =>
+    new ZbotReportDelivery({
+      store: deps.store,
+      enabled: () => enabled(true),
+      now,
+      changed: () => changed.fire(),
+      warn: (error) =>
+        deps.logger.warn(undefined, `zbot report deferred (${(error as Error).name})`),
+      sender: async (signal) => {
+        const { handle, context } = await client(true, signal);
+        return bindZbotReportSender(handle, context);
+      },
+    });
+
+  let reports = createReports();
 
   /** 核心会话确认删除时返回 true；查询失败或来源不可用不算删除。 */
   async function coreMissing(session: ZbotSessionRef): Promise<boolean> {
@@ -259,17 +298,81 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     return { name, content, revision: soulRevision(name, content) };
   }
 
-  const tracker = createZbotDelegationTracker({
-    store: deps.store,
-    enabled: () => enabled(),
-    client,
-    readLatestReply: deps.readLatestReply,
-    logger: deps.logger,
-    now,
-    pollMs,
-    onChanged: () => changed.fire(),
-    onReportWake: () => reports.wake(),
-  });
+  const createTracker = () =>
+    createZbotDelegationTracker({
+      store: deps.store,
+      enabled,
+      client,
+      readCommandReply: deps.readCommandReply,
+      logger: deps.logger,
+      now,
+      pollMs,
+      onChanged: () => changed.fire(),
+      onReportWake: () => reports.wake(),
+    });
+
+  let tracker = createTracker();
+
+  function storedOverview(): ZbotOverview {
+    if (!knownEnabled || !overviewStore)
+      return { enabled: knownEnabled === true, core: null, delegations: [], attention: [] };
+    const row = overviewStore.getAssistant("core");
+    const core = row?.projectId
+      ? {
+          workspacePath: row.workspacePath,
+          projectId: row.projectId,
+          ...(row.session ? { session: row.session } : {}),
+        }
+      : null;
+    const open = overviewStore.openDelegations().reverse();
+    const attention = delegatedAttention(open);
+    const delegated = new Set(attention.map((item) => item.session.sessionId));
+    return {
+      enabled: true,
+      core,
+      delegations: [...open, ...overviewStore.recentSettled(OVERVIEW_SETTLED)],
+      attention: [
+        ...attention,
+        ...otherAttention.filter((item) => !delegated.has(item.session.sessionId)),
+      ],
+    };
+  }
+
+  async function refreshOverview(gen: number) {
+    if (!(await enabled(true))) return;
+    assertCurrent(gen);
+    const store = await deps.store();
+    assertCurrent(gen);
+    overviewStore = store;
+    if (store.getAssistant("core")) await ensureCore(store);
+    assertCurrent(gen);
+    await tracker.refreshAttention(store);
+    assertCurrent(gen);
+    const open = store.openDelegations();
+    if (open.length) tracker.ensure();
+    if (store.automatic.nextDue() !== undefined) reports.wake();
+    const items = await tracker.attentionItems(open);
+    assertCurrent(gen);
+    otherAttention = items.filter((item) => !item.delegationId);
+  }
+
+  function startOverview(): OverviewRead {
+    const read: OverviewRead = {
+      done: refreshOverview(generation).finally(() => {
+        if (overviewRead !== read) return;
+        overviewRead = undefined;
+        // 慢查询返回后只在可见内容有变化时唤醒界面，避免纯刷新形成回环。
+        if (
+          read.shown !== undefined &&
+          !lifetime.signal.aborted &&
+          read.shown !== JSON.stringify(storedOverview())
+        )
+          changed.fire();
+      }),
+    };
+    overviewRead = read;
+    return read;
+  }
 
   /**
    * 把对话模型的当前生效值交给助理会话。已交出同一值时不动；会话未加载时 Host 无法切换，
@@ -377,32 +480,30 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
 
     async setEnabled(value: boolean): Promise<ZbotOverview> {
       await deps.setPluginEnabled(value);
+      applyEnabled(value, ++pluginRead);
       changed.fire();
       return api.getOverview();
     },
 
     async getOverview(): Promise<ZbotOverview> {
-      // 刚在设置里开启时，短期缓存仍是旧状态；总览按当前状态读取。
       assertCurrent();
-      const isEnabled = await enabled(true);
-      assertCurrent();
-      if (!isEnabled) return { enabled: false, core: null, delegations: [], attention: [] };
-      const store = await deps.store();
-      assertCurrent();
-      // Zbot 默认开启后，侧栏入口一加载就会读总览。这里只读已有的核心：专属目录和「Zbot」项目
-      // 在发第一条消息或打开资料、模型时才建立，没用过 Zbot 的桌面不会凭空多出一个项目
-      // （按项目列出的页面如工作流总览也因此多出一组，桌面 E2E 暴露了这一点）。
-      const core = store.getAssistant("core") ? await ensureCore(store) : null;
-      assertCurrent();
-      await tracker.refreshAttention(store);
-      assertCurrent();
-      const open = store.openDelegations();
-      if (open.length) tracker.ensure();
-      if (store.automatic.nextDue() !== undefined) reports.wake();
-      const delegations = [...open.reverse(), ...store.recentSettled(OVERVIEW_SETTLED)];
-      const attention = await tracker.attentionItems(open);
-      assertCurrent();
-      return { enabled: true, core, delegations, attention };
+      // 快查询直接返回最新状态。慢查询跨刷新共用一份，前台预算覆盖开关、核心会话和全部批次。
+      const read = overviewRead ?? startOverview();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const finished = await Promise.race([
+          read.done.then(() => true),
+          new Promise<false>((resolve) => {
+            timer = setTimeout(() => resolve(false), OVERVIEW_WAIT_MS);
+          }),
+        ]);
+        assertCurrent();
+        const result = storedOverview();
+        if (!finished) read.shown = JSON.stringify(result);
+        return result;
+      } finally {
+        clearTimeout(timer);
+      }
     },
 
     async openCore(): Promise<ZbotCore> {
@@ -584,10 +685,13 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       if (!operation) return;
       const admission = "admission" in result ? result.admission : result.firstInput;
       if (admission === "rejected") return;
+      // 等待开关或存储期间可能已停用并重开，旧回执不能写进新一轮跟进。
+      const gen = generation;
       if (!(await enabled())) return;
       const hostId = deps.appControl()?.sourceServerId;
       if (!hostId) return;
       const store = await deps.store();
+      if (gen !== generation) return;
       const assistant = store.findAssistantBySession(root.sourceServerId ?? hostId, root.sessionId);
       if (
         !assistant?.session ||

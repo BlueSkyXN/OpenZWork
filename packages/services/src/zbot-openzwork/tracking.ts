@@ -14,7 +14,7 @@ import type {
   ZbotSessionRef,
 } from "#src/zbot-openzwork/contract.js";
 import { delegationStatusOf, toAppRef, toRef } from "#src/zbot-openzwork/session-refs.js";
-import type { TrackedDelegation, ZbotStore } from "#src/zbot-openzwork/store.js";
+import type { ObservationUpdate, TrackedDelegation, ZbotStore } from "#src/zbot-openzwork/store.js";
 
 /** 每次读总览最多核对的最近会话数。 */
 const ATTENTION_PROBE_LIMIT = 20;
@@ -23,12 +23,17 @@ const SETTLED: readonly ZbotDelegationStatus[] = ["completed", "failed", "interr
 
 export interface ZbotTrackerPorts {
   store(): Promise<ZbotStore>;
-  enabled(): Promise<boolean>;
+  enabled(fresh?: boolean): Promise<boolean>;
   client(
     write: boolean,
     signal?: AbortSignal,
   ): Promise<{ handle: AppControlServiceHandle; context: AppTrustedContext }>;
-  readLatestReply(target: ZbotSessionRef): Promise<string | undefined>;
+  readCommandReply(
+    target: ZbotSessionRef,
+    commandId: string,
+    epoch: string,
+    signal: AbortSignal,
+  ): Promise<string | undefined>;
   logger: Pick<ServiceLogger, "warn" | "debug">;
   now(): number;
   pollMs: number;
@@ -45,6 +50,17 @@ export interface ZbotDelegationTracker {
 
 const operations = (items: readonly ZbotDelegation[]) =>
   items.map((entry) => ({ session: toAppRef(entry.target), commandId: entry.commandId }));
+
+export function delegatedAttention(open: readonly ZbotDelegation[]): ZbotAttentionItem[] {
+  return open
+    .filter((entry) => entry.status === "needs_attention")
+    .map((entry) => ({
+      session: entry.target,
+      title: entry.title,
+      delegationId: entry.id,
+      ...(entry.attention ? { attention: entry.attention } : {}),
+    }));
+}
 
 /** 负责未结束委托的后台跟进、总览前待处理复核，以及本机近期会话的待处理列表组装。 */
 export function createZbotDelegationTracker(ports: ZbotTrackerPorts): ZbotDelegationTracker {
@@ -65,7 +81,7 @@ export function createZbotDelegationTracker(ports: ZbotTrackerPorts): ZbotDelega
     }
   }
 
-  // AppControl 先鉴权整批再返回快照。隔离失权的目标，保留其他委托的独立结果。
+  // AppControl 整批返回快照；单个目标的授权或读取失败时，拆批保留其他委托的结果。
   async function probe(
     client: Client,
     batch: TrackedDelegation[],
@@ -81,8 +97,18 @@ export function createZbotDelegationTracker(ports: ZbotTrackerPorts): ZbotDelega
       return result.operations;
     } catch (error) {
       if (signal.aborted) return [];
-      if (!(error instanceof SessionControlError && error.code === "forbidden")) throw error;
-      if (batch.length === 1) return [];
+      if (
+        error instanceof SessionControlError &&
+        (error.code === "cancelled" || error.code === "unavailable")
+      )
+        throw error;
+      if (batch.length === 1) {
+        ports.logger.debug(
+          undefined,
+          `zbot target observation unavailable (${error instanceof Error ? error.name : "unknown"})`,
+        );
+        return [];
+      }
       const mid = Math.ceil(batch.length / 2);
       const left = await probe(client, batch.slice(0, mid), signal);
       return left.concat(await probe(client, batch.slice(mid), signal));
@@ -96,7 +122,7 @@ export function createZbotDelegationTracker(ports: ZbotTrackerPorts): ZbotDelega
     signal: AbortSignal,
     hostId: string,
   ) {
-    let changed = false;
+    const updates: ObservationUpdate[] = [];
     const waitable: TrackedDelegation[] = [];
     for (const snapshot of snapshots) {
       if (signal.aborted) break;
@@ -120,14 +146,21 @@ export function createZbotDelegationTracker(ports: ZbotTrackerPorts): ZbotDelega
         continue;
       let preview: string | undefined;
       if (status === "completed") {
-        preview = await ports.readLatestReply(entry.target).catch(() => undefined);
+        preview = await ports
+          .readCommandReply(entry.target, entry.commandId, snapshot.epoch, signal)
+          .catch(() => undefined);
         if (signal.aborted) break;
       }
       const attention = status === "needs_attention" ? snapshot.attention : undefined;
       const time = ports.now();
-      const wrote = store.updateDelegation(
-        entry.id,
-        {
+      updates.push({
+        id: entry.id,
+        version: {
+          previousEpoch: entry.observedEpoch,
+          epoch: snapshot.epoch,
+          revision: snapshot.revision,
+        },
+        patch: {
           status,
           attention: attention
             ? { kind: attention.kind, ...(attention.message ? { message: attention.message } : {}) }
@@ -135,10 +168,12 @@ export function createZbotDelegationTracker(ports: ZbotTrackerPorts): ZbotDelega
           ...(SETTLED.includes(status) ? { settledAt: time } : {}),
           ...(preview ? { preview } : {}),
         },
-        time,
-        { previousEpoch: entry.observedEpoch, epoch: snapshot.epoch, revision: snapshot.revision },
-      );
-      changed ||= wrote;
+      });
+    }
+    let changed = false;
+    // 其他窗口也能关闭插件。所有异步读取（含交付预览）结束后，整批只复核一次实际开关。
+    if (updates.length && !signal.aborted && (await ports.enabled(true)) && !signal.aborted) {
+      changed = store.applyObservations(updates, ports.now());
     }
     return { changed, waitable };
   }
@@ -228,10 +263,9 @@ export function createZbotDelegationTracker(ports: ZbotTrackerPorts): ZbotDelega
   function ensure(restartWait = false): void {
     if (lifetime.signal.aborted) return;
     if (pump) {
-      if (restartWait) {
-        requested = true;
-        round?.abort();
-      }
+      // 正在退出的一轮也须看到新的启动请求。只有订阅集合变化才打断正常等待。
+      requested = true;
+      if (restartWait) round?.abort();
       return;
     }
     requested = false;
@@ -274,14 +308,7 @@ export function createZbotDelegationTracker(ports: ZbotTrackerPorts): ZbotDelega
 
     /** 需要本人处理的事项：委托目标，以及本机 Host 上其他等你处理的会话（含助理自己的会话）。 */
     async attentionItems(open: readonly ZbotDelegation[]): Promise<ZbotAttentionItem[]> {
-      const items: ZbotAttentionItem[] = open
-        .filter((entry) => entry.status === "needs_attention")
-        .map((entry) => ({
-          session: entry.target,
-          title: entry.title,
-          delegationId: entry.id,
-          ...(entry.attention ? { attention: entry.attention } : {}),
-        }));
+      const items = delegatedAttention(open);
       try {
         const { handle, context } = await ports.client(false, lifetime.signal);
         const page = await handle.service.control.listSessions(context, {

@@ -16,7 +16,7 @@ import {
   sendHostCasCommandV4,
 } from "#src/zcode-agent/zcodeV4HostCommand.js";
 import { createZbotCompanions } from "#src/zbot-openzwork/companions.js";
-import { ZBOT_PLUGIN_ID, type ZbotSessionRef } from "#src/zbot-openzwork/contract.js";
+import { ZBOT_PLUGIN_ID } from "#src/zbot-openzwork/contract.js";
 import { observeZbotCommands } from "#src/zbot-openzwork/observer.js";
 import {
   createZbotService,
@@ -26,6 +26,7 @@ import {
 import { ZbotStore } from "#src/zbot-openzwork/store.js";
 import { createZbotSchedulePort, type ZbotSchedulePort } from "#src/zbot-openzwork/schedules.js";
 import { clearCompanionWorkspace } from "#src/zbot-openzwork/companion-workspace.js";
+import { readCommandReply } from "./command-reply.js";
 import { createZbotProjects, createZbotWorkspace } from "#src/zbot-openzwork/workspace.js";
 
 const PLUGIN_STATE_TTL_MS = 2_000;
@@ -35,7 +36,7 @@ export interface HostZbotDeps {
     IZCodeAgentService,
     | "listPlugins"
     | "setPluginEnabled"
-    | "readSessionMessages"
+    | "conversationRowsRangeV4"
     | "sendConversationCommandV4"
     | "listAutomations"
     | "setAutomationEnabled"
@@ -79,25 +80,6 @@ export function createHostZbot(deps: HostZbotDeps): HostZbot {
     return { enabled, ...(plugin?.rootPath ? { rootPath: plugin.rootPath } : {}) };
   };
 
-  const readLatestReply = async (target: ZbotSessionRef) => {
-    const messages = await deps.agent.readSessionMessages({
-      workspacePath: target.workspacePath,
-      ...(target.workspaceIdentity ? { workspaceIdentity: target.workspaceIdentity } : {}),
-      sessionId: target.sessionId,
-      direction: "backward",
-      limit: 20,
-    });
-    for (const message of messages) {
-      if (message.info.role !== "assistant") continue;
-      const text = message.parts
-        .flatMap((part) => (part.type === "text" ? [part.text] : []))
-        .join("\n")
-        .trim();
-      if (text) return text;
-    }
-    return undefined;
-  };
-
   const workspace = createZbotWorkspace();
   const projects = createZbotProjects(deps.projects);
   const assistantRoot = join(dataRoot, "assistants");
@@ -124,7 +106,8 @@ export function createHostZbot(deps: HostZbotDeps): HostZbot {
     appControl: () => handle,
     workspace,
     projects,
-    readLatestReply,
+    readCommandReply: (target, commandId, epoch, signal) =>
+      readCommandReply(deps.agent, target, commandId, epoch, signal),
     coreWorkspacePath: join(dataRoot, "assistants", "core"),
     models: deps.models,
     // 与桌面工具条同一条 V4 命令：模型与档位一次切换，并在会话里留下模型变化标记。

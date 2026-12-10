@@ -240,3 +240,23 @@ it("待处理事项可以在这里处理：打开面板时重读列表，处理�
   fireEvent.click(handle);
   expect(screen.queryByTestId("zbot-interaction-stub")).toBeNull();
 });
+
+it.each(["旧结果", "旧错误"])("较晚返回的%s不能恢复已清除的待处理角标或隐藏入口", async (late) => {
+  const old = Promise.withResolvers<ZbotOverview>();
+  const fresh = Promise.withResolvers<ZbotOverview>();
+  const empty = { enabled: true, core: null, delegations: [], attention: [] };
+  const getOverview = vi
+    .fn()
+    .mockReturnValueOnce(old.promise)
+    .mockReturnValueOnce(fresh.promise)
+    .mockResolvedValue(empty);
+  zbotService(empty, { getOverview });
+  render(createElement(ZbotNavEntry));
+  await waitFor(() => expect(getOverview.mock.calls.length).toBeGreaterThanOrEqual(2));
+  await act(async () => fresh.resolve(empty));
+  await act(async () => {
+    if (late === "旧错误") old.reject(new Error("old Host closed"));
+    else old.resolve({ ...empty, attention: [{ session: coreSession, title: "已处理" }] });
+  });
+  expect(screen.getByTestId("zbot-sidebar-open").querySelector("[aria-label]")).toBeNull();
+});

@@ -115,6 +115,12 @@ export interface TrackedDelegation extends ZbotDelegation {
   observedRevision: number | null;
 }
 
+export interface ObservationUpdate {
+  id: string;
+  patch: DelegationPatch;
+  version: ObservationVersion;
+}
+
 interface ObservationVersion {
   previousEpoch: string | null;
   epoch: string;
@@ -407,6 +413,17 @@ export class ZbotStore {
     version?: ObservationVersion,
   ): boolean {
     return inZbotTransaction(this.db, () => this.writeDelegation(id, patch, time, version));
+  }
+
+  /** 一批快照共用一次磁盘提交，状态、版本与回流事件同时生效。 */
+  applyObservations(updates: readonly ObservationUpdate[], time: number): boolean {
+    return inZbotTransaction(this.db, () => {
+      let changed = false;
+      for (const { id, patch, version } of updates) {
+        if (this.writeDelegation(id, patch, time, version)) changed = true;
+      }
+      return changed;
+    });
   }
 
   private writeDelegation(

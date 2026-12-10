@@ -126,6 +126,10 @@ interface AutomationRunRow {
   updated_at: number;
 }
 
+type ScheduledReceipt =
+  | { ok: true; at: number; sessionId: string | null }
+  | { ok: false; at: number; error: string; kind: "transient" | "permanent" };
+
 export interface ClaimedManualAutomationRun {
   automation: ZCodeAutomation;
   run: ZCodeAutomationRun;
@@ -1015,6 +1019,14 @@ export class AutomationRepo {
     await this.ensureReady();
     const row = this.getRow(automationId);
     if (!row) return; // 已删除，丢弃回写，避免复活
+    this.advanceScheduledDispatch(row, options);
+  }
+
+  private advanceScheduledDispatch(
+    row: AutomationRow,
+    options: { dispatchedAt: number; nextRunAt: number | null },
+  ): void {
+    const automationId = row.automation_id;
     const runCount = row.run_count + 1;
     const scheduledRunCount = row.scheduled_run_count + 1;
     // 有限次任务（recurring=0）达上限即 completed。未显式设 max_runs 时按一次性任务处理（默认上限 1），
@@ -1079,6 +1091,14 @@ export class AutomationRepo {
     await this.ensureReady();
     const row = this.getRow(automationId);
     if (!row) return;
+    this.failScheduledDispatch(row, options);
+  }
+
+  private failScheduledDispatch(
+    row: AutomationRow,
+    options: { failedAt: number; error: string; kind: "transient" | "permanent"; nextRunAt?: number | null },
+  ): void {
+    const automationId = row.automation_id;
     const db = this.getDatabase();
     const now = options.failedAt;
     if (options.kind === "permanent") {
@@ -1140,6 +1160,46 @@ export class AutomationRepo {
       error: options.error,
       now,
     });
+  }
+
+  /** OW-P073：同一 runId 的回执可能重放。认领状态、历史和排期计数在同一事务内结算。 */
+  async settleScheduledRun(runId: string, receipt: ScheduledReceipt): Promise<void> {
+    await this.ensureReady();
+    const db = this.getDatabase();
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const run = db.prepare(
+        `UPDATE automation_runs
+         SET dispatch_status = ?, session_id = COALESCE(?, session_id), error = ?, updated_at = ?
+         WHERE run_id = ? AND trigger = 'schedule' AND dispatch_status = 'claimed'
+         RETURNING automation_id, workspace_key, scheduled_at`,
+      ).get(
+        receipt.ok ? "dispatched" : "failed_to_dispatch",
+        receipt.ok ? receipt.sessionId : null,
+        receipt.ok ? null : receipt.error,
+        receipt.at,
+        runId,
+      ) as Pick<AutomationRunRow, "automation_id" | "workspace_key" | "scheduled_at"> | undefined;
+      if (run) {
+        const row = this.getRow(run.automation_id, run.workspace_key);
+        if (row && row.next_run_at === run.scheduled_at) {
+          const nextRunAt = computeAutomationNextRunAt(rowToAutomation(row), receipt.at);
+          if (receipt.ok) this.advanceScheduledDispatch(row, { dispatchedAt: receipt.at, nextRunAt });
+          else this.failScheduledDispatch(row, { failedAt: receipt.at, kind: receipt.kind, error: receipt.error, nextRunAt });
+        } else if (row && receipt.ok) {
+          // 执行期间用户已改期或截止：记录这次成功，保留当前槽位及其持有者。
+          db.prepare(
+            `UPDATE automations SET run_count = run_count + 1, scheduled_run_count = scheduled_run_count + 1,
+              last_run_at = MAX(COALESCE(last_run_at, 0), ?)
+             WHERE automation_id = ?`,
+          ).run(receipt.at, row.automation_id);
+        }
+      }
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   /** 关机/退出时释放认领：清 running、保留 next_run_at，不记失败不推进。 */
@@ -1204,6 +1264,11 @@ export class AutomationRepo {
     const now = Date.now();
     db.exec("BEGIN IMMEDIATE");
     try {
+      // OW-P073：过期槽位也可能已有成功历史，不能再写成错过或覆盖后来排定的时间。
+      if (this.recoverSettledSlot(params.runId, now)) {
+        db.exec("COMMIT");
+        return;
+      }
       db.prepare(
         `INSERT INTO automation_runs (
           run_id, automation_id, workspace_key, scheduled_at, trigger,
@@ -1227,8 +1292,9 @@ export class AutomationRepo {
               claimed_at = CASE WHEN manual_claim_run_id IS NULL THEN NULL ELSE claimed_at END,
               dispatch_status = 'idle', dispatch_attempts = 0, retry_at = NULL,
               updated_at = @now
-          WHERE automation_id = @id`, // OW-P064：定时跳过重排不得释放手动持有者的锁
-        ).run({ id: params.automationId, now });
+          WHERE automation_id = @id AND next_run_at IS @scheduled_at
+            AND lifecycle_status IN ('active', 'paused')`, // OW-P064：定时跳过重排不得释放手动持有者的锁
+        ).run({ id: params.automationId, scheduled_at: params.scheduledAt, now });
       } else {
         db.prepare(
           `UPDATE automations
@@ -1237,8 +1303,9 @@ export class AutomationRepo {
               claimed_at = CASE WHEN manual_claim_run_id IS NULL THEN NULL ELSE claimed_at END,
               dispatch_status = 'idle', dispatch_attempts = 0, retry_at = NULL,
               updated_at = @now
-          WHERE automation_id = @id`, // OW-P064：定时跳过重排不得释放手动持有者的锁
-        ).run({ id: params.automationId, next_run_at: params.nextRunAt, now });
+          WHERE automation_id = @id AND next_run_at IS @scheduled_at
+            AND lifecycle_status IN ('active', 'paused')`, // OW-P064：定时跳过重排不得释放手动持有者的锁
+        ).run({ id: params.automationId, scheduled_at: params.scheduledAt, next_run_at: params.nextRunAt, now });
       }
       db.exec("COMMIT");
     } catch (error) {
@@ -1263,15 +1330,8 @@ export class AutomationRepo {
         if (row && run.trigger === "manual") {
           // OW-P064：迟到的回执不能释放另一轮手动认领。
           db.prepare("UPDATE automations SET running=0, claimed_at=NULL, manual_claim_run_id=NULL, updated_at=? WHERE automation_id=? AND manual_claim_run_id=?").run(now, row.automation_id, runId);
-        } else if (row && row.next_run_at === run.scheduled_at && row.dispatch_status === "claimed") {
-          const plan = rowToAutomation(row);
-          const finish = isOneShotAutomation(plan);
-          const next = !finish && (plan.lifecycleStatus === "active" || plan.lifecycleStatus === "paused") ? computeAutomationNextRunAt(plan, now) : null;
-          // OW-P064：定时认领超时并被手动立即运行接管后，迟到的跳过回执仍推进排期/收口一次性终态，但不释放手动锁。
-          db.prepare(`UPDATE automations SET running=CASE WHEN manual_claim_run_id IS NULL THEN 0 ELSE running END,
-            claimed_at=CASE WHEN manual_claim_run_id IS NULL THEN NULL ELSE claimed_at END, dispatch_status='idle', dispatch_attempts=0,
-            retry_at=NULL, updated_at=?, next_run_at=?, enabled=?, lifecycle_status=? WHERE automation_id=?`)
-            .run(now, next, finish ? 0 : row.enabled, finish ? "completed" : row.lifecycle_status, row.automation_id);
+        } else if (row) {
+          this.advanceSkippedSlot(row, run.scheduled_at, now);
         }
       }
       db.exec("COMMIT");
@@ -1279,6 +1339,40 @@ export class AutomationRepo {
       db.exec("ROLLBACK");
       throw error;
     }
+  }
+
+  private advanceSkippedSlot(row: AutomationRow, scheduledAt: number | null, now: number): void {
+    // OW-P064：releaseClaim 会清掉 claimed；只推进原槽位，已改期和终态计划不再结算。
+    if (row.next_run_at !== scheduledAt || (row.dispatch_status !== "claimed" && row.dispatch_status !== "idle") ||
+        (row.lifecycle_status !== "active" && row.lifecycle_status !== "paused")) return;
+    const plan = rowToAutomation(row);
+    const finish = isOneShotAutomation(plan);
+    const next = finish ? null : computeAutomationNextRunAt(plan, now);
+    this.getDatabase().prepare(`UPDATE automations SET running=CASE WHEN manual_claim_run_id IS NULL THEN 0 ELSE running END,
+      claimed_at=CASE WHEN manual_claim_run_id IS NULL THEN NULL ELSE claimed_at END, dispatch_status='idle', dispatch_attempts=0,
+      retry_at=NULL, updated_at=?, next_run_at=?, enabled=?, lifecycle_status=? WHERE automation_id=?`)
+      .run(now, next, finish ? 0 : row.enabled, finish ? "completed" : row.lifecycle_status, row.automation_id);
+  }
+
+  /** OW-P073：旧版先写历史后推进槽位。持写事务补齐同一次认领，重放其他槽位只读原结果。 */
+  private recoverSettledSlot(runId: string, now: number): boolean {
+    const run = this.getDatabase().prepare(
+      `SELECT automation_id, workspace_key, scheduled_at, dispatch_status, updated_at
+       FROM automation_runs WHERE run_id = ? AND trigger = 'schedule' AND dispatch_status IN ('dispatched', 'skipped')`,
+    ).get(runId) as Pick<AutomationRunRow, "automation_id" | "workspace_key" | "scheduled_at" | "dispatch_status" | "updated_at"> | undefined;
+    if (!run) return false;
+    const row = this.getRow(run.automation_id, run.workspace_key);
+    if (row && row.next_run_at === run.scheduled_at && row.dispatch_status === "claimed") {
+      if (run.dispatch_status === "skipped") {
+        this.advanceSkippedSlot(row, run.scheduled_at, now);
+      } else {
+        this.advanceScheduledDispatch(row, {
+          dispatchedAt: run.updated_at,
+          nextRunAt: computeAutomationNextRunAt(rowToAutomation(row), now),
+        });
+      }
+    }
+    return true;
   }
 
   /** 确保 run 历史存在。用于 host outcome 回写兜底，不增加 attempts，避免和 scheduler retry 计数互相污染。 */
@@ -1317,10 +1411,10 @@ export class AutomationRepo {
     scheduledAt: number | null;
     trigger: ZCodeAutomationTrigger;
     modelSelection?: ModelSelection;
-  }): Promise<void> {
+  }): Promise<boolean> {
     await this.ensureReady();
     const now = Date.now();
-    this.getDatabase()
+    const changed = this.getDatabase()
       .prepare(
         `INSERT INTO automation_runs (
           run_id, automation_id, workspace_key, scheduled_at, trigger,
@@ -1332,7 +1426,8 @@ export class AutomationRepo {
           outcome = NULL,
           error = NULL,
           attempts = attempts + 1,
-          updated_at = excluded.updated_at`,
+          updated_at = excluded.updated_at
+        WHERE automation_runs.trigger <> 'schedule' OR automation_runs.dispatch_status NOT IN ('dispatched','skipped')`,
       )
       .run({
         run_id: params.runId,
@@ -1343,6 +1438,18 @@ export class AutomationRepo {
         model_selection: serializeAutomationModelSelection(params.modelSelection),
         now,
       });
+    if (changed.changes) return true;
+    // OW-P073：兼容旧库在历史已结算、排期仍到期时中断的状态；只修复原槽位，不再次派发。
+    const db = this.getDatabase();
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      this.recoverSettledSlot(params.runId, now);
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+    return false;
   }
 
   /**

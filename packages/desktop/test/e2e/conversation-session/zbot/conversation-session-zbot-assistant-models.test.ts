@@ -415,6 +415,26 @@ describe("Zbot 助理模型 E2E", () => {
       { timeout: 30_000, timeoutMsg: "批准后这一项仍留在 Zbot 待处理里" },
     );
     await closeZbotDialog();
+    // 重新打开会并行触发侧栏和面板刷新；已处理的会话应持续从待处理列表移除。
+    await openZbotDialog();
+    await clickInPanel("zbot-tab-attention");
+    await browser.waitUntil(
+      () =>
+        browser.execute(
+          (wanted) => {
+            const tab = document.querySelector('[data-testid="zbot-tab-attention"]');
+            const panel = document.getElementById(tab?.getAttribute("aria-controls") ?? "");
+            if (tab?.getAttribute("aria-selected") !== "true" || !panel?.textContent?.trim())
+              return false;
+            return !Array.from(
+              panel.querySelectorAll('[data-testid="zbot-attention-list"] > li'),
+            ).some((node) => wanted.some((marker) => node.textContent?.includes(marker)));
+          },
+          [INLINE_MARKER, INLINE_TITLE],
+        ),
+      { timeout: 15_000, timeoutMsg: "刷新后重新出现已处理的审批" },
+    );
+    await closeZbotDialog();
   });
 
   it("ZB-09/08：面板在不同宽度、主题与语言下不超宽；网页远控打开同一个 Zbot", async function () {
