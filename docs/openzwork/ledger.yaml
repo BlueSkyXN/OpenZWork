@@ -582,6 +582,7 @@ entries:
       - packages/ui/src/i18n/locales/zh-CN.ts
       - packages/ui/src/project-sidebar/ProjectSidebarNavigation.tsx
       - packages/ui/src/project-sidebar/module.ts
+      - packages/ui/src/v4/V4InteractionDialogs.tsx
       - packages/ui/src/v4/composer/useDraftConfigControl.ts
       - scripts/build-desktop-agent-cli.mjs
       - packages/shared/src/plugin-marketplaces.ts
@@ -704,6 +705,7 @@ entries:
       - apps/zcode-cli/packages/bootstrap/tests/dynamic-mcp-config.test.ts
       - packages/desktop/src/main/file-open-apps/executableOpenGuard.ts
       - packages/desktop/src/main/desktopCommandHandlers.ts
+      - scripts/test/worktree-purge-admission.test.ts
     source: "PR #21、PR #69"
     tests:
       - apps/zcode-cli/packages/adapters/tests/skill-catalog.test.ts
@@ -1143,7 +1145,10 @@ entries:
       - packages/ui/src/settings/AutomationDesignPrimitives.tsx
       - packages/ui/src/settings/AutomationsSection.tsx
       - packages/ui/src/v4/composer/V4ComposerToolbar.tsx
+      - packages/shared/src/subagent-state-migration.ts
+      - apps/zcode-cli/packages/bootstrap/tests/subagent-state-defaults-revision.test.ts
     tests:
+      - apps/zcode-cli/packages/bootstrap/tests/subagent-state-defaults-revision.test.ts
       - packages/ui/test/automationKeepAwakeCopy.test.ts
       - packages/ui/test/composerThoughtControl.test.ts
       - packages/desktop/test/e2e/conversation-session/composer/conversation-session-v4-composer-toolbar.test.ts

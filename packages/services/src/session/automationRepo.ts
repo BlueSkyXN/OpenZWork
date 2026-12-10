@@ -659,11 +659,12 @@ export class AutomationRepo {
             dispatch_status = 'idle',
             running = 0,
             claimed_at = NULL,
+            manual_claim_run_id = NULL,
             next_run_at = @next_run_at,
             last_error = NULL,
             updated_at = @now
         WHERE automation_id = @id
-          AND (@workspace_key IS NULL OR workspace_key = @workspace_key)`,
+          AND (@workspace_key IS NULL OR workspace_key = @workspace_key)`, // OW-P064：重置时清空手动认领持有者
       )
       .run({
         id: automationId,
@@ -690,8 +691,8 @@ export class AutomationRepo {
     try {
       db.prepare(
         `UPDATE automations
-        SET running = 0, claimed_at = NULL
-        WHERE running = 1 AND claimed_at IS NOT NULL AND claimed_at <= @stale`,
+        SET running = 0, claimed_at = NULL, manual_claim_run_id = NULL
+        WHERE running = 1 AND claimed_at IS NOT NULL AND claimed_at <= @stale`, // OW-P064：超时回收一并清空手动认领持有者
       ).run({ stale: options.now - CLAIM_STALE_MS });
 
       const row = this.getRow(automationId, workspaceKey);
@@ -782,14 +783,14 @@ export class AutomationRepo {
       db.prepare(
         `UPDATE automations
         SET lifecycle_status = 'completed', enabled = 0, next_run_at = NULL,
-            retry_at = NULL, running = 0, claimed_at = NULL, updated_at = @now
-        WHERE enabled = 1 AND end_at IS NOT NULL AND end_at < @now`,
+            retry_at = NULL, running = 0, claimed_at = NULL, manual_claim_run_id = NULL, updated_at = @now
+        WHERE enabled = 1 AND end_at IS NOT NULL AND end_at < @now`, // OW-P064：终态收口同步清空手动认领持有者
       ).run({ now });
       // 先回收僵尸认领（持有者崩溃，running=1 但 claimed_at 过期）。
       db.prepare(
         `UPDATE automations
-        SET running = 0, claimed_at = NULL
-        WHERE running = 1 AND claimed_at IS NOT NULL AND claimed_at <= @stale`,
+        SET running = 0, claimed_at = NULL, manual_claim_run_id = NULL
+        WHERE running = 1 AND claimed_at IS NOT NULL AND claimed_at <= @stale`, // OW-P064：超时回收一并清空手动认领持有者
       ).run({ stale: now - CLAIM_STALE_MS });
       // 认领条件：enabled 且未在途。
       // - 有 retry_at（transient 退避中）：只按 retry_at 到期认领，忽略 next_run_at——
@@ -845,8 +846,8 @@ export class AutomationRepo {
     try {
       db.prepare(
         `UPDATE automations
-        SET running = 0, claimed_at = NULL
-        WHERE running = 1 AND claimed_at IS NOT NULL AND claimed_at <= @stale`,
+        SET running = 0, claimed_at = NULL, manual_claim_run_id = NULL
+        WHERE running = 1 AND claimed_at IS NOT NULL AND claimed_at <= @stale`, // OW-P064：超时回收一并清空手动认领持有者
       ).run({ stale: now - CLAIM_STALE_MS });
 
       const rows = db
@@ -1031,8 +1032,9 @@ export class AutomationRepo {
             dispatch_attempts = 0,
             retry_at = NULL,
             last_error = NULL,
-            running = 0,
-            claimed_at = NULL,
+            -- OW-P064：定时认领超时并被手动立即运行接管后，迟到的定时结算仍推进排期计数，但不能释放手动持有者的锁。
+            running = CASE WHEN manual_claim_run_id IS NULL THEN 0 ELSE running END,
+            claimed_at = CASE WHEN manual_claim_run_id IS NULL THEN NULL ELSE claimed_at END,
             lifecycle_status = CASE
               WHEN @completed = 1 THEN 'completed'
               WHEN enabled = 0 THEN lifecycle_status
@@ -1077,9 +1079,11 @@ export class AutomationRepo {
       db.prepare(
         `UPDATE automations
         SET dispatch_status = 'failed_to_dispatch', lifecycle_status = 'failed',
-            enabled = 0, running = 0, claimed_at = NULL,
+            enabled = 0,
+            running = CASE WHEN manual_claim_run_id IS NULL THEN 0 ELSE running END,
+            claimed_at = CASE WHEN manual_claim_run_id IS NULL THEN NULL ELSE claimed_at END,
             last_error = @error, updated_at = @now
-        WHERE automation_id = @id`,
+        WHERE automation_id = @id`, // OW-P064：迟到定时失败结算不得释放手动持有者的锁
       ).run({ id: automationId, error: options.error, now });
       return;
     }
@@ -1090,9 +1094,11 @@ export class AutomationRepo {
         db.prepare(
           `UPDATE automations
           SET dispatch_status = 'idle', dispatch_attempts = 0, retry_at = NULL,
-              running = 0, claimed_at = NULL, next_run_at = @next_run_at,
+              running = CASE WHEN manual_claim_run_id IS NULL THEN 0 ELSE running END,
+              claimed_at = CASE WHEN manual_claim_run_id IS NULL THEN NULL ELSE claimed_at END,
+              next_run_at = @next_run_at,
               last_error = @error, updated_at = @now
-          WHERE automation_id = @id`,
+          WHERE automation_id = @id`, // OW-P064：迟到定时失败结算不得释放手动持有者的锁
         ).run({
           id: automationId,
           next_run_at: options.nextRunAt ?? null,
@@ -1103,9 +1109,11 @@ export class AutomationRepo {
         db.prepare(
           `UPDATE automations
           SET dispatch_status = 'failed_to_dispatch', lifecycle_status = 'failed',
-              enabled = 0, running = 0, claimed_at = NULL,
+              enabled = 0,
+              running = CASE WHEN manual_claim_run_id IS NULL THEN 0 ELSE running END,
+              claimed_at = CASE WHEN manual_claim_run_id IS NULL THEN NULL ELSE claimed_at END,
               last_error = @error, updated_at = @now
-          WHERE automation_id = @id`,
+          WHERE automation_id = @id`, // OW-P064：迟到定时失败结算不得释放手动持有者的锁
         ).run({ id: automationId, error: options.error, now });
       }
       return;
@@ -1114,9 +1122,11 @@ export class AutomationRepo {
     db.prepare(
       `UPDATE automations
       SET dispatch_status = 'failed_to_dispatch', dispatch_attempts = @attempts,
-          retry_at = @retry_at, running = 0, claimed_at = NULL,
+          retry_at = @retry_at,
+          running = CASE WHEN manual_claim_run_id IS NULL THEN 0 ELSE running END,
+          claimed_at = CASE WHEN manual_claim_run_id IS NULL THEN NULL ELSE claimed_at END,
           last_error = @error, updated_at = @now
-      WHERE automation_id = @id`,
+      WHERE automation_id = @id`, // OW-P064：迟到定时失败结算不得释放手动持有者的锁
     ).run({
       id: automationId,
       attempts,
@@ -1133,7 +1143,7 @@ export class AutomationRepo {
       .prepare(
         `UPDATE automations
         SET running = 0, claimed_at = NULL, dispatch_status = 'idle', updated_at = @now
-        WHERE automation_id = @id AND running = 1`,
+        WHERE automation_id = @id AND running = 1 AND manual_claim_run_id IS NULL`, // OW-P064：定时释放不释放手动锁
       )
       .run({ id: automationId, now: Date.now() });
   }
@@ -1207,18 +1217,21 @@ export class AutomationRepo {
         db.prepare(
           `UPDATE automations
           SET lifecycle_status = 'completed', enabled = 0, next_run_at = NULL,
-              running = 0, claimed_at = NULL,
+              running = CASE WHEN manual_claim_run_id IS NULL THEN 0 ELSE running END,
+              claimed_at = CASE WHEN manual_claim_run_id IS NULL THEN NULL ELSE claimed_at END,
               dispatch_status = 'idle', dispatch_attempts = 0, retry_at = NULL,
               updated_at = @now
-          WHERE automation_id = @id`,
+          WHERE automation_id = @id`, // OW-P064：定时跳过重排不得释放手动持有者的锁
         ).run({ id: params.automationId, now });
       } else {
         db.prepare(
           `UPDATE automations
-          SET next_run_at = @next_run_at, running = 0, claimed_at = NULL,
+          SET next_run_at = @next_run_at,
+              running = CASE WHEN manual_claim_run_id IS NULL THEN 0 ELSE running END,
+              claimed_at = CASE WHEN manual_claim_run_id IS NULL THEN NULL ELSE claimed_at END,
               dispatch_status = 'idle', dispatch_attempts = 0, retry_at = NULL,
               updated_at = @now
-          WHERE automation_id = @id`,
+          WHERE automation_id = @id`, // OW-P064：定时跳过重排不得释放手动持有者的锁
         ).run({ id: params.automationId, next_run_at: params.nextRunAt, now });
       }
       db.exec("COMMIT");

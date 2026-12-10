@@ -68,7 +68,7 @@ const select = (modelId: string, reasoningLevel: string) => ({
 });
 const levels = (values: string[]) => ({ config: { optionSpecs: { reasoningLevel: { values } } } });
 
-function harness(options: { enabled?: boolean; now?: () => number } = {}) {
+function harness(options: { enabled?: boolean; now?: () => number; pollMs?: number } = {}) {
   const plugin = join(root, "plugin");
   const state = { enabled: options.enabled ?? true };
   const bindings: Array<{ inputSource?: unknown }> = [];
@@ -170,7 +170,7 @@ function harness(options: { enabled?: boolean; now?: () => number } = {}) {
     applySessionModel,
     logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn() },
     ...(options.now ? { now: options.now } : {}),
-    pollMs: 5,
+    pollMs: options.pollMs ?? 5,
   });
   return {
     service,
@@ -936,4 +936,114 @@ it("小 bot 经 saveSoul 改名后，名册 name 与 profile.name 同步更新",
   expect(store.getAssistant(assistantId)?.profile.name).toBe("新名字");
   expect(store.listAssistants().find((a) => a.id === assistantId)?.name).toBe("新名字");
   expect((await service.getSoul(assistantId)).name).toBe("新名字");
+});
+
+it("ZB-05 委托在就地处理解除待处理后，getOverview 立即刷新列表并唤醒休眠中的后台跟进", async () => {
+  // 使用长 pollMs，确保不依赖定时轮询就能验证立即刷新与唤醒 sleep。
+  const { service, waitResults } = harness({ pollMs: 60_000 });
+  const core = await service.openCore();
+  await service.startCore({ prompt: "开始", requestId: "inline-settle" });
+  const fromCore = sessionCaller("core-inline-settle", core.workspacePath);
+  waitResults.push(
+    [snapshot("t-inline", "c-inline", "needs_attention", { kind: "approval", message: "确认？" })],
+    [snapshot("t-inline", "c-inline", "running")],
+    [snapshot("t-inline", "c-inline", "completed")],
+  );
+  await service.recordCommand({
+    context: fromCore,
+    kind: "send",
+    prompt: "修复测试",
+    result: {
+      requestId: "r-inline",
+      session: ref("t-inline"),
+      operation: { session: ref("t-inline"), sessionId: "t-inline", commandId: "c-inline" },
+      admission: "accepted",
+      delivery: "start_now",
+    },
+  });
+  await vi.waitFor(() => expect(store.openDelegations()[0]?.status).toBe("needs_attention"));
+
+  // 就地处理后触发 getOverview：立即复核快照并将条目移出 attention，同时唤醒后台跟进观察到完成。
+  const overview = await service.getOverview();
+  expect(overview.attention.some((item) => item.session.sessionId === "t-inline")).toBe(false);
+  expect(overview.delegations.find((entry) => entry.commandId === "c-inline")?.status).toBe(
+    "running",
+  );
+  await vi.waitFor(() => expect(store.openDelegations()).toHaveLength(0));
+  expect(store.recentSettled(10)[0]).toMatchObject({
+    commandId: "c-inline",
+    status: "completed",
+    preview: "交付：已修复",
+  });
+});
+
+it("ZB-19 结果回流遇到目标会话已删（forbidden）时退还当日额度并终止批次，不再 60 秒重试", async () => {
+  let clock = new Date(2026, 5, 1, 12).getTime();
+  const h = harness({ now: () => clock });
+  await h.service.startCore({ prompt: "工作助理", requestId: "dead-letter" });
+  await h.service.updateAutomaticSettings({ dailyLimit: 1 });
+  const { id } = store.insertDelegation({
+    assistantId: "core",
+    target: { workspacePath: "/project", sessionId: "task", sourceServerId: HOST },
+    commandId: "cmd-dead",
+    kind: "send",
+    title: "已删目标会话测试",
+    createdAt: clock - 65_000,
+  });
+  store.updateDelegation(
+    id,
+    { status: "completed", settledAt: clock - 61_000, preview: "已完成" },
+    clock - 61_000,
+  );
+  h.control.sendToSession.mockRejectedValueOnce(
+    new SessionControlError("forbidden", "Session not found"),
+  );
+
+  await h.service.resume();
+  await vi.waitFor(() => expect(h.control.sendToSession).toHaveBeenCalledTimes(1));
+  await vi.waitFor(() => expect(store.automatic.nextDue()).toBeUndefined());
+  expect((await h.service.getAutomaticUsage()).used).toBe(0);
+
+  // 推进时间并再次唤醒，确认该死信批次已被终止且不会再次发送。
+  clock += 120_000;
+  await h.service.resume();
+  expect(h.control.sendToSession).toHaveBeenCalledTimes(1);
+});
+
+it("ZB-10 待处理委托长轮询超过 11 次不泄漏 AbortSignal 监听器", async () => {
+  const warnings: Error[] = [];
+  const onWarning = (warning: Error) => {
+    if (warning.name === "MaxListenersExceededWarning") warnings.push(warning);
+  };
+  process.on("warning", onWarning);
+  try {
+    const { service, control } = harness({ pollMs: 1 });
+    const core = await service.openCore();
+    await service.startCore({ prompt: "开始", requestId: "leak-check" });
+    const fromCore = sessionCaller("core-leak-check", core.workspacePath);
+    control.waitSessions.mockResolvedValue({
+      status: "completed",
+      operations: [
+        snapshot("t-leak", "c-leak", "needs_attention", { kind: "approval", message: "等待" }),
+      ],
+    });
+    await service.recordCommand({
+      context: fromCore,
+      kind: "send",
+      prompt: "长等待",
+      result: {
+        requestId: "r-leak",
+        session: ref("t-leak"),
+        operation: { session: ref("t-leak"), sessionId: "t-leak", commandId: "c-leak" },
+        admission: "accepted",
+        delivery: "start_now",
+      },
+    });
+    await vi.waitFor(() =>
+      expect(control.waitSessions.mock.calls.length).toBeGreaterThanOrEqual(15),
+    );
+    expect(warnings).toEqual([]);
+  } finally {
+    process.off("warning", onWarning);
+  }
 });

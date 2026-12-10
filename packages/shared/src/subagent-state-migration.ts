@@ -86,13 +86,14 @@ export function importSubagentStateSelections(input: Record<string, unknown>): R
   // 只清内置覆盖；插件覆盖、禁用列表、跟随主模型列表都不动。重置放在这个唯一的存储导入边界，
   // 读取方不各自判断，也不依赖时间或启动次数。
   // 用 >= 判断：以后出现更高修订号时，旧版本读到它不能再清一次，也不能把标记降回去。
+  // OpenZWork(OZ-D002)：已裁剪上游官方套餐默认 Flash 规则，升级导入仅写入修订标记，
+  // 保留用户既有的内置模型覆盖，避免从 4.0.0 升级后 Explore / general-purpose 覆盖被清空。
   const storedRevision =
     typeof input.builtInModelDefaultsRevision === "number" ? input.builtInModelDefaultsRevision : 0;
-  const revisionApplied = storedRevision >= BUILT_IN_MODEL_DEFAULTS_REVISION;
   return {
     ...input,
     builtInModelDefaultsRevision: Math.max(storedRevision, BUILT_IN_MODEL_DEFAULTS_REVISION),
-    builtInModelSelectionOverrides: revisionApplied ? selections : {},
+    builtInModelSelectionOverrides: selections,
     pluginAgentModelSelectionOverrides: pluginSelections,
   };
 }

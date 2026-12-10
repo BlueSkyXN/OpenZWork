@@ -291,6 +291,10 @@ jobs:
         if: matrix.lane == 'cli'
         run: pnpm --filter @zcode/bootstrap exec vitest run tests/memory-isolation.test.ts --bail=1
 
+      - name: Subagent state revision preservation regression
+        if: matrix.lane == 'cli'
+        run: pnpm --filter @zcode/bootstrap exec vitest run tests/subagent-state-defaults-revision.test.ts --bail=1
+
       - name: Bash output settlement and shutdown regression
         if: matrix.lane == 'cli'
         run: pnpm --filter @zcode/adapters exec vitest run tests/bash-direct-execution.test.ts tests/bash-shutdown.test.ts --bail=1

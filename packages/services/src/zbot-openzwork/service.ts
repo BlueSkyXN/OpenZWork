@@ -1,7 +1,7 @@
 import type { ModelSelectionView } from "@zcode/provider";
 import { dirname } from "node:path";
 import { lockCompanion } from "#src/zbot-openzwork/companion-workspace.js";
-import { delegationStatusOf, toAppRef, toRef } from "#src/zbot-openzwork/session-refs.js";
+import { toAppRef, toRef } from "#src/zbot-openzwork/session-refs.js";
 import { CORE_SOUL, soulRevision } from "#src/zbot-openzwork/soul.js";
 import { Emitter, type Event } from "@zcode/rpc";
 import { resolveWorkspaceKey, type ModelSelection } from "@zcode/shared";
@@ -10,7 +10,6 @@ import {
   type AppSessionRef,
   type AppTrustedContext,
   type CreateSessionResult,
-  type OperationSnapshot,
   type SendToSessionResult,
 } from "@zcode/session-control/contracts";
 import type { AppControlServiceHandle } from "#src/app-control/contract.js";
@@ -19,10 +18,7 @@ import {
   ZBOT_OPEN_STATUSES,
   ZBOT_PLUGIN_ID,
   type IZbotService,
-  type ZbotAttentionItem,
   type ZbotCore,
-  type ZbotDelegation,
-  type ZbotDelegationStatus,
   type ZbotModelSettings,
   type ZbotModelSettingsSaveInput,
   type ZbotOverview,
@@ -43,12 +39,11 @@ import {
 } from "#src/zbot-openzwork/models.js";
 import type { ZbotStore } from "#src/zbot-openzwork/store.js";
 import { bindZbotReportSender, ZbotReportDelivery } from "#src/zbot-openzwork/report-delivery.js";
+import { createZbotDelegationTracker } from "#src/zbot-openzwork/tracking.js";
 
 /** 面板一次展示的已结束委托条数；存储另有上限。 */
 const OVERVIEW_SETTLED = 50;
 const POLL_MS = 30_000;
-/** 每次读总览最多核对的最近会话数。 */
-const ATTENTION_PROBE_LIMIT = 20;
 const TITLE_LIMIT = 80;
 
 export interface ZbotPluginState {
@@ -147,8 +142,6 @@ function titleOf(prompt: string): string {
   return line.length > TITLE_LIMIT ? `${line.slice(0, TITLE_LIMIT - 1)}…` : line;
 }
 
-const SETTLED: readonly ZbotDelegationStatus[] = ["completed", "failed", "interrupted"];
-
 export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
   const now = deps.now ?? Date.now;
   const pollMs = deps.pollMs ?? POLL_MS;
@@ -156,8 +149,6 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
   const scheduleChanges = deps.scheduleUsageChanged?.(() => changed.fire());
   let disposed = false;
   let generation = 0;
-  let pump: Promise<void> | undefined;
-  let pumpController: AbortController | undefined;
 
   const assertCurrent = (gen: number) => () => {
     if (disposed || gen !== generation)
@@ -264,185 +255,17 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     return { name, content, revision: soulRevision(name, content) };
   }
 
-  async function settle(
-    store: ZbotStore,
-    delegation: ZbotDelegation,
-    status: ZbotDelegationStatus,
-  ) {
-    let preview: string | undefined;
-    if (status === "completed") {
-      preview = await deps.readLatestReply(delegation.target).catch(() => undefined);
-    }
-    store.updateDelegation(
-      delegation.id,
-      {
-        status,
-        attention: null,
-        settledAt: now(),
-        ...(preview ? { preview } : {}),
-      },
-      now(),
-    );
-  }
-
-  async function apply(
-    store: ZbotStore,
-    open: readonly ZbotDelegation[],
-    snapshots: readonly OperationSnapshot<AppSessionRef>[],
-  ): Promise<boolean> {
-    let dirty = false;
-    for (const snapshot of snapshots) {
-      const delegation = open.find(
-        (entry) =>
-          entry.commandId === snapshot.operation.commandId &&
-          entry.target.sessionId === snapshot.operation.sessionId,
-      );
-      const status = delegationStatusOf(snapshot);
-      if (!delegation || !status) continue;
-      if (SETTLED.includes(status)) {
-        await settle(store, delegation, status);
-        dirty = true;
-        continue;
-      }
-      const attention = status === "needs_attention" ? snapshot.attention : undefined;
-      if (
-        status !== delegation.status ||
-        attention?.kind !== delegation.attention?.kind ||
-        attention?.message !== delegation.attention?.message
-      ) {
-        store.updateDelegation(
-          delegation.id,
-          {
-            status,
-            attention: attention
-              ? {
-                  kind: attention.kind,
-                  ...(attention.message ? { message: attention.message } : {}),
-                }
-              : null,
-          },
-          now(),
-        );
-        dirty = true;
-      }
-    }
-    if (dirty) reports.wake();
-    return dirty;
-  }
-
-  const sleep = (ms: number, signal: AbortSignal) =>
-    new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, ms);
-      signal.addEventListener("abort", () => {
-        clearTimeout(timer);
-        resolve();
-      });
-    });
-
-  /**
-   * 跟进未结束的委托。每轮先取一次即时快照；随后只等待不在待处理状态的命令，
-   * 避免待处理命令让 any 模式的等待立即返回而空转。
-   */
-  async function track(signal: AbortSignal): Promise<void> {
-    const store = await deps.store();
-    const stopped = () => signal.aborted || disposed;
-    while (!stopped()) {
-      if (!(await enabled()) || stopped()) return;
-      const open = store.openDelegations();
-      if (!open.length) return;
-      const batch = open.slice(0, 100);
-      const operations = (items: readonly ZbotDelegation[]) =>
-        items.map((entry) => ({ session: toAppRef(entry.target), commandId: entry.commandId }));
-      try {
-        const { handle, context } = await client(false, signal);
-        const snapshot = await handle.service.control.waitSessions(context, {
-          operations: operations(batch),
-          mode: "any",
-          timeoutMs: 0,
-        });
-        if (stopped()) return;
-        if (await apply(store, batch, snapshot.operations)) changed.fire();
-        if (stopped()) return;
-        const waiting = store
-          .openDelegations()
-          .slice(0, 100)
-          .filter((entry) => entry.status !== "needs_attention");
-        if (waiting.length) {
-          const result = await handle.service.control.waitSessions(context, {
-            operations: operations(waiting),
-            mode: "any",
-            timeoutMs: pollMs,
-          });
-          if (stopped()) return;
-          if (await apply(store, waiting, result.operations)) changed.fire();
-        } else {
-          await sleep(pollMs, signal);
-        }
-      } catch (error) {
-        if (stopped()) return;
-        deps.logger.warn(undefined, `zbot tracking paused (${(error as Error).name})`);
-        await sleep(pollMs, signal);
-      }
-      if (stopped()) return;
-      store.pruneSettled();
-    }
-  }
-
-  function ensureTracking(): void {
-    if (pump || disposed) return;
-    pumpController = new AbortController();
-    pump = track(pumpController.signal).finally(() => {
-      pump = undefined;
-      pumpController = undefined;
-    });
-  }
-
-  /** 需要本人处理的事项：委托目标，以及本机 Host 上其他等你处理的会话（含助理自己的会话）。 */
-  async function attentionItems(open: readonly ZbotDelegation[]): Promise<ZbotAttentionItem[]> {
-    const items: ZbotAttentionItem[] = open
-      .filter((entry) => entry.status === "needs_attention")
-      .map((entry) => ({
-        session: entry.target,
-        title: entry.title,
-        delegationId: entry.id,
-        ...(entry.attention ? { attention: entry.attention } : {}),
-      }));
-    try {
-      const { handle, context } = await client(false);
-      const page = await handle.service.control.listSessions(context, {
-        archived: "exclude",
-        limit: 200,
-      });
-      // 修复原因：列表的状态只由项目树按上一轮结果推出（完成、出错或还没有结果），没有「运行中」
-      // 和「等你」；等审批的会话第一轮还没结束，状态是未知。所以不按列表状态筛选，最近更新的
-      // 本机会话（列表按更新时间倒序）逐条读实时摘要，确认在等你才列入。
-      const candidates = page.sessions.filter(
-        (entry) =>
-          (entry.session.sourceServerId ?? handle.sourceServerId) === handle.sourceServerId &&
-          !items.some((item) => item.session.sessionId === entry.session.sessionId),
-      );
-      const waiting = await Promise.all(
-        candidates.slice(0, ATTENTION_PROBE_LIMIT).map(async (entry) => {
-          try {
-            const live = await handle.service.control.readSession(context, {
-              session: entry.session,
-              view: "summary",
-            });
-            return live.view === "summary" && live.summary.status === "needs_attention";
-          } catch {
-            return false;
-          }
-        }),
-      );
-      candidates.forEach((entry, index) => {
-        if (waiting[index])
-          items.push({ session: toRef(entry.session, handle.sourceServerId), title: entry.title });
-      });
-    } catch (error) {
-      deps.logger.debug(undefined, `zbot attention listing skipped (${(error as Error).name})`);
-    }
-    return items;
-  }
+  const tracker = createZbotDelegationTracker({
+    store: deps.store,
+    enabled: () => enabled(),
+    client,
+    readLatestReply: deps.readLatestReply,
+    logger: deps.logger,
+    now,
+    pollMs,
+    onChanged: () => changed.fire(),
+    onReportWake: () => reports.wake(),
+  });
 
   /**
    * 把对话模型的当前生效值交给助理会话。已交出同一值时不动；会话未加载时 Host 无法切换，
@@ -528,7 +351,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       if (disposed) return;
       const store = await deps.store();
       if (disposed) return;
-      if (store.openDelegations().length) ensureTracking();
+      if (store.openDelegations().length) tracker.ensure();
       if (store.automatic.nextDue() !== undefined) reports.wake();
     },
 
@@ -562,14 +385,14 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       // 在发第一条消息或打开资料、模型时才建立，没用过 Zbot 的桌面不会凭空多出一个项目
       // （按项目列出的页面如工作流总览也因此多出一组，桌面 E2E 暴露了这一点）。
       const core = store.getAssistant("core") ? await ensureCore(store) : null;
-      const open = store.openDelegations();
-      if (open.length) ensureTracking();
+      const open = await tracker.refreshAttention(store, store.openDelegations());
+      if (open.length) tracker.ensure();
       if (store.automatic.nextDue() !== undefined) reports.wake();
       return {
         enabled: true,
         core,
         delegations: [...open.reverse(), ...store.recentSettled(OVERVIEW_SETTLED)],
-        attention: await attentionItems(open),
+        attention: await tracker.attentionItems(open),
       };
     },
 
@@ -716,7 +539,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
         createdAt: now(),
       });
       changed.fire();
-      ensureTracking();
+      tracker.ensure();
       return { admission: result.admission, delegationId: id };
     },
 
@@ -776,7 +599,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
         `zbot delegation recorded kind=${event.kind} session=${operation.sessionId}`,
       );
       changed.fire();
-      ensureTracking();
+      tracker.ensure();
     },
 
     dispose() {
@@ -785,7 +608,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       reports.dispose();
       modelSubscription.dispose();
       scheduleChanges?.dispose();
-      pumpController?.abort();
+      tracker.dispose();
       changed.dispose();
     },
   };

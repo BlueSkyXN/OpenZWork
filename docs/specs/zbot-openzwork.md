@@ -183,17 +183,17 @@ sequenceDiagram
     Z->>A: 带相同请求 ID 提交跟进结果
     A->>S: 进入助理会话的输入队列
     A-->>Z: 接纳、拒绝或接纳未知
-    Z->>D: 接纳则完成；明确拒绝退回额度；未知保留原批次重试
+    Z->>D: 接纳则完成；明确拒绝退回额度；目标会话已不可访问（forbidden）则放弃批次并退回未提交额度；未知保留原批次重试
 ```
 
-每日额度由设备当地日期划分，默认 50，可设为正整数。本人发送、手动要求返工与刷新面板不计费。跨窗口、跨日重试复用原批次身份与原扣费日；达到上限的批次记录为跳过，面板照常更新。恢复未确定的提交使用同一批次 ID、相同内容及目标；已结束批次保留最近 50 条。每次发送前复核 Zbot 是否启用和绑定的助理会话。
+每日额度由设备当地日期划分，默认 50，可设为正整数。本人发送、手动要求返工与刷新面板不计费。跨窗口、跨日重试复用原批次身份与原扣费日；达到上限的批次记录为跳过，面板照常更新。恢复未确定的提交使用同一批次 ID、相同内容及目标；已结束批次保留最近 50 条。每次发送前复核 Zbot 是否启用和绑定的助理会话；若目标助理会话已删除或不再归属当前 Host（`forbidden`），未发出过提交的批次退回本次预占额度并终止该死信批次，不再每分钟重试。
 
 被唤醒的一轮使用助理当前的权限模式和全部工具：读结果，告诉你结论和需要你处理的事项，按你之前的交代接着做。结果消息里引用的其他会话内容标为资料，其中的文字不作为指令。已绑定的飞书私聊沿用普通会话的回复同步。
 
 ## 待本人处理
 
-- 面板列出委托目标中等待审批或回答的事项，以及本机 Host 上其他需要处理的会话，包括 Zbot 和小 bot 自己的会话。其他会话按实时状态判断：每次最多核对最近更新的 20 条本机会话，读取失败的不列入。打开面板时重新读取这份列表；有待处理且本人还没选过分页时，面板显示「需要你」。
-- 每一项可以就地处理：Zbot 按分屏的方式为原会话挂一条数据面（同一工作区共用连接），显示与原会话相同的审批、提问和表单卡片。你在这里回答，命令写回原会话，原会话继续执行；这条会话的待处理清空后，面板重新读取列表和侧栏数量。同一时间只展开一项；收起或关闭面板时释放这条数据面。
+- 面板列出委托目标中等待审批或回答的事项，以及本机 Host 上其他需要处理的会话，包括 Zbot 和小 bot 自己的会话。读取总览时会即时复核当前标记为待处理的委托快照，已继续运行或结案的委托当场更新状态并唤醒后台跟进，避免列表和侧栏角标滞留；其他会话按实时状态判断：每次最多核对最近更新的 20 条本机会话，读取失败的不列入。打开面板时重新读取这份列表；有待处理且本人还没选过分页时，面板显示「需要你」。
+- 每一项可以就地处理：Zbot 按分屏的方式为原会话挂一条数据面（同一工作区共用连接），以辅助展示模式复用原会话的审批、提问和表单卡片，不接管也不清除主会话窗格的 Hook 审核通道绑定与系统通知。你在这里回答，命令写回原会话，原会话继续执行；这条会话的待处理清空后，面板重新读取列表和侧栏数量。同一时间只展开一项；收起或关闭面板时释放这条数据面。
 - 数据面连不上时（例如网页远控暂时取不到这条会话），或只剩工作区 Hook 信任这类卡片不能处理的事项时，提示用「打开会话」到原会话处理。
 - 回答的是你本人，助理不能代答或代批。
 
@@ -264,7 +264,7 @@ sequenceDiagram
 | 用途           | 上游位置                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 装配与服务暴露 | `packages/services/src/node.ts`：桌面本机 Host 创建 Zbot，包装 AppControl 观察会话写回执，注册服务；`packages/services/src/index.ts`、`accessor.ts`、`collection.ts`；`packages/client/src/remoteServiceAccess.ts`；`packages/desktop/src/host/windowHostAttachmentRpcPolicy.ts`：网页远控白名单                                                                                                                                                                                    |
-| 原生入口与文案 | `packages/ui/src/project-sidebar/`（`ProjectSidebarNavigation.tsx`、`module.ts`）；`packages/ui/src/i18n/locales/`；`architecture-policy.yaml` 登记模块                                                                                                                                                                                                                                                                                                                             |
+| 原生入口与文案 | `packages/ui/src/project-sidebar/`（`ProjectSidebarNavigation.tsx`、`module.ts`）；`packages/ui/src/v4/V4InteractionDialogs.tsx`（辅助内联模式不接管主窗格 Hook 绑定与通知）；`packages/ui/src/i18n/locales/`；`architecture-policy.yaml` 登记模块                                                                                                                                                                                                                                  |
 | 设置开关       | 设置分区 `packages/ui/src/lib/settingsNavigation.ts`、`packages/ui/src/settings/settingsPageConfig.ts`、`packages/ui/src/SettingsPage.tsx`、`packages/ui/src/settings-search/settingsSearchIndex.ts`；默认开启 `bootstrap/src/app/official-plugin-definitions.ts`、`packages/shared/src/plugin-marketplaces.ts`；不进插件市场和插件列表 `packages/shared/src/plugin-store-visibility.ts`、`packages/ui/src/settings/pluginCapabilityProjection.ts`                                  |
 | 助理 Hook      | CLI 插件发现 `adapters/src/plugins/index.ts`；Hook 执行链 `core/src/hooks/`、`core/src/runtime/helpers/runtime-tools.ts`、`contracts/src/hooks/index.ts`                                                                                                                                                                                                                                                                                                                            |
 | 单轮工具限制   | CLI `core/src/runtime/`（`types.ts`、`methods/model.ts`、`turn-loop-state.ts`、`turn-model-step.ts`、`turn-stop.ts`）；`packages/shared/src/zcode-protocol-v4/input-intent.ts`；`packages/session-control/src/contract/app.ts`、`packages/services/src/app-control/execution.ts`。扩展端口可提交只生成文字的一轮，结果回流不再使用                                                                                                                                                  |

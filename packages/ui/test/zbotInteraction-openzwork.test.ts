@@ -3,6 +3,7 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
+import { useWorkspaceHookReviewStore } from "@/store/workspaceHookReviewStore.js";
 import { ZbotInteraction } from "@/zbot-openzwork/ZbotInteraction.js";
 
 const host = vi.hoisted(() => {
@@ -25,7 +26,15 @@ const host = vi.hoisted(() => {
     release: vi.fn(),
     scopes: [] as unknown[],
     dialogs: vi.fn(),
-    conversation: { layer: { acquire: (sessionId: string) => host.acquire(sessionId) } },
+    sendCommand: vi.fn(async () => ({
+      commandId: "cmd-1",
+      status: "accepted" as const,
+      seq: 1,
+    })),
+    conversation: {
+      layer: { acquire: (sessionId: string) => host.acquire(sessionId) },
+      sendCommand: (envelope: unknown) => host.sendCommand(envelope),
+    },
   };
 });
 
@@ -83,7 +92,11 @@ it("为原会话挂分屏数据面并取租约；有待处理时显示原会话�
   expect(screen.getByTestId("original-cards").textContent).toBe("task-1");
   expect(onSettled).not.toHaveBeenCalled();
   expect(host.dialogs).toHaveBeenLastCalledWith(
-    expect.objectContaining({ sessionId: "task-1", workspacePath: "/work/app" }),
+    expect.objectContaining({
+      sessionId: "task-1",
+      workspacePath: "/work/app",
+      auxiliarySurface: true,
+    }),
   );
 
   act(() => {
@@ -120,4 +133,101 @@ it("只剩工作区 Hook 信任时提示到原会话处理，不显示空白卡�
   });
   expect(screen.queryByTestId("original-cards")).toBeNull();
   expect(screen.getByTestId("zbot-interaction-elsewhere")).toBeTruthy();
+});
+
+it("ZB-05 辅助交互面与主 SessionPane 共用同一会话时，挂载和卸载不覆盖也不清除 Hook 审核通道绑定", async () => {
+  const { V4InteractionDialogs: RealV4InteractionDialogs } = await vi.importActual<
+    typeof import("@/v4/V4InteractionDialogs.js")
+  >("@/v4/V4InteractionDialogs.js");
+  useWorkspaceHookReviewStore.setState({ bindings: {}, commandBindings: {} });
+  const primarySend = vi.fn(async () => ({
+    commandId: "cmd-primary",
+    status: "accepted" as const,
+    seq: 1,
+  }));
+  const auxSend = vi.fn(async () => ({
+    commandId: "cmd-aux",
+    status: "accepted" as const,
+    seq: 2,
+  }));
+  const hookReview = {
+    interactionId: "hook-1",
+    kind: "workspaceHookReview" as const,
+    anchorRowId: null,
+    payload: {
+      kind: "workspaceHookReview" as const,
+      interactionId: "hook-1",
+      reviewFlowId: "flow-1",
+      generation: 1,
+      workspacePath: "/work/app",
+      workspaceIdentity: "id-app",
+      bundleDigest: "digest-1",
+      createdAt: 1,
+      items: [],
+    },
+  };
+  const primarySnapshot = {
+    sessionId: "task-1",
+    seq: 1,
+    logEpoch: "e1",
+    rows: { window: [] },
+    control: { activeWorks: [] },
+    queue: { items: [] },
+    pendingCommands: [],
+    pendingInteractions: [hookReview],
+  } as never;
+  const resolveRecentScope = vi.fn(async () => ({
+    clientNamespace: "desktop",
+    hostId: "local",
+    projectId: null,
+    workspaceIdentity: "id-app",
+  }));
+
+  // 1. 先挂载主 SessionPane 的 V4InteractionDialogs，注册主命令与审核绑定。
+  host.conversation = {
+    ...host.conversation,
+    sendCommand: primarySend,
+  };
+  const primaryView = render(
+    createElement(RealV4InteractionDialogs, {
+      sessionId: "task-1",
+      workspacePath: "/work/app",
+      workspaceIdentity: "id-app",
+      snapshot: primarySnapshot,
+      resolveRecentScope,
+    }),
+  );
+  expect(useWorkspaceHookReviewStore.getState().commandBindings["task-1"]?.sendCommand).toBe(
+    primarySend,
+  );
+  expect(useWorkspaceHookReviewStore.getState().bindings["task-1"]?.sendCommand).toBe(primarySend);
+
+  // 2. Zbot 辅助面以不同的 sendCommand 挂载同一会话再卸载，主绑定须始终保持不变。
+  host.conversation = {
+    ...host.conversation,
+    sendCommand: auxSend,
+  };
+  const auxView = render(
+    createElement(RealV4InteractionDialogs, {
+      sessionId: "task-1",
+      workspacePath: "/work/app",
+      workspaceIdentity: "id-app",
+      snapshot: { ...primarySnapshot, pendingInteractions: [] } as never,
+      resolveRecentScope,
+      auxiliarySurface: true,
+    }),
+  );
+  expect(useWorkspaceHookReviewStore.getState().commandBindings["task-1"]?.sendCommand).toBe(
+    primarySend,
+  );
+  expect(useWorkspaceHookReviewStore.getState().bindings["task-1"]?.sendCommand).toBe(primarySend);
+
+  auxView.unmount();
+  expect(useWorkspaceHookReviewStore.getState().commandBindings["task-1"]?.sendCommand).toBe(
+    primarySend,
+  );
+  expect(useWorkspaceHookReviewStore.getState().bindings["task-1"]?.sendCommand).toBe(primarySend);
+
+  primaryView.unmount();
+  expect(useWorkspaceHookReviewStore.getState().commandBindings["task-1"]).toBeUndefined();
 });

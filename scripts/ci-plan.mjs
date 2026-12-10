@@ -141,10 +141,15 @@ function changedFilesOf(event) {
   const head = event.pull_request?.head?.sha;
   if (!base || !head) return undefined;
   try {
-    const output = execFileSync("git", ["diff", "--name-only", `${base}...${head}`], {
-      encoding: "utf8",
-      maxBuffer: 64 * 1024 * 1024,
-    });
+    // 修复原因：禁用 rename 检测，避免源码被重命名/移动到文档路径或跨组件目录时只输出目标路径、遗漏原组件测试。
+    const output = execFileSync(
+      "git",
+      ["diff", "--name-only", "--no-renames", `${base}...${head}`],
+      {
+        encoding: "utf8",
+        maxBuffer: 64 * 1024 * 1024,
+      },
+    );
     return output.split("\n").filter(Boolean);
   } catch (error) {
     console.warn(`[ci-plan] git diff failed: ${error.message}`);

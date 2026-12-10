@@ -122,6 +122,7 @@ function ZbotInteractionBody({ session, isWebRemoteControl, onSettled }: ZbotInt
     );
   return (
     <div className="flex flex-col gap-2" data-testid="zbot-interaction">
+      {/* 修复原因：Zbot 卡片与主 SessionPane 可能挂载同一会话；标记为辅助交互面，防止收起/卸载时误删主窗格的 Hook 审核通道绑定并避免重复系统通知。 */}
       <V4InteractionDialogs
         sessionId={session.sessionId}
         workspacePath={session.workspacePath}
@@ -129,6 +130,7 @@ function ZbotInteractionBody({ session, isWebRemoteControl, onSettled }: ZbotInt
         {...(isWebRemoteControl ? { isWebRemoteControl: true } : {})}
         snapshot={snapshot}
         resolveRecentScope={resolveRecentScope}
+        auxiliarySurface
       />
     </div>
   );
