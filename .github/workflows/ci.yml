@@ -205,6 +205,10 @@ jobs:
         if: matrix.lane == 'unit'
         run: pnpm --filter @zcode/desktop test:agent-crash-diagnostic
 
+      - name: Managed worktree lifecycle and purge admission regression
+        if: matrix.lane == 'unit'
+        run: pnpm test:worktree-lifecycle
+
       - name: Repository script regressions
         if: matrix.lane == 'unit' && runner.os != 'Windows'
         run: pnpm test:repo-scripts

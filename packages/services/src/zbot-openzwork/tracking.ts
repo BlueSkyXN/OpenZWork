@@ -134,7 +134,7 @@ export function createZbotDelegationTracker(ports: ZbotTrackerPorts): ZbotDelega
         dirty = true;
       }
     }
-    if (dirty) ports.onReportWake();
+    if (dirty && !disposed) ports.onReportWake();
     return dirty;
   }
 
@@ -204,6 +204,7 @@ export function createZbotDelegationTracker(ports: ZbotTrackerPorts): ZbotDelega
       store: ZbotStore,
       open: readonly ZbotDelegation[],
     ): Promise<ZbotDelegation[]> {
+      if (disposed) return [...open];
       const waiting = open.filter((entry) => entry.status === "needs_attention").slice(0, 100);
       if (!waiting.length) return [...open];
       try {
@@ -213,10 +214,13 @@ export function createZbotDelegationTracker(ports: ZbotTrackerPorts): ZbotDelega
           mode: "any",
           timeoutMs: 0,
         });
+        if (disposed) return store.openDelegations();
         if (await apply(store, waiting, snapshot.operations)) {
           store.pruneSettled();
-          ports.onChanged();
-          wakeSleep?.();
+          if (!disposed) {
+            ports.onChanged();
+            wakeSleep?.();
+          }
         }
       } catch (error) {
         ports.logger.debug(undefined, `zbot attention refresh skipped (${(error as Error).name})`);

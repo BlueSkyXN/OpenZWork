@@ -1,7 +1,7 @@
 // OpenZWork(OZ-F012)：CI 分层与组件分组（docs/openzwork/ci/ci-job-orchestration.md）。
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -167,97 +167,106 @@ test("其他标签事件不调度任何作业；拿不到改动文件时按全�
 
 test("脚本按 GitHub 事件文件输出矩阵，PR 事件用 base...head 的真实 git 差异", () => {
   const dir = mkdtempSync(join(tmpdir(), "ci-plan-"));
-  const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
-  git("init", "-q");
-  git("config", "user.email", "ci@example.invalid");
-  git("config", "user.name", "ci");
-  writeFileSync(join(dir, "README.md"), "a\n");
-  git("add", ".");
-  git("commit", "-qm", "base");
-  const base = git("rev-parse", "HEAD");
-  execFileSync("mkdir", ["-p", join(dir, "packages/ui/src")]);
-  writeFileSync(join(dir, "packages/ui/src/a.ts"), "export {};\n");
-  git("add", ".");
-  git("commit", "-qm", "head");
-  const head = git("rev-parse", "HEAD");
-  const eventPath = join(dir, "event.json");
-  writeFileSync(
-    eventPath,
-    JSON.stringify({
-      action: "synchronize",
-      pull_request: { base: { sha: base }, head: { sha: head }, labels: [] },
-    }),
-  );
-  const outputPath = join(dir, "output.txt");
-  writeFileSync(outputPath, "");
-  execFileSync(process.execPath, [join(process.cwd(), "scripts/ci-plan.mjs")], {
-    cwd: dir,
-    env: {
-      ...process.env,
-      GITHUB_EVENT_NAME: "pull_request",
-      GITHUB_EVENT_PATH: eventPath,
-      GITHUB_OUTPUT: outputPath,
-      GITHUB_STEP_SUMMARY: "",
-    },
-  });
-  const outputs = Object.fromEntries(
-    readFileSync(outputPath, "utf8")
-      .trim()
-      .split("\n")
-      .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]),
-  );
-  assert.equal(outputs.scope, "pr");
-  assert.deepEqual(JSON.parse(outputs.core), {
-    include: [{ lane: "unit", platform: "linux-amd64", os: "ubuntu-latest" }],
-  });
-  assert.equal(outputs.has_core, "true");
-  assert.equal(outputs.has_e2e, "true");
+  try {
+    const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
+    git("init", "-q");
+    git("config", "user.email", "ci@example.invalid");
+    git("config", "user.name", "ci");
+    writeFileSync(join(dir, "README.md"), "a\n");
+    git("add", ".");
+    git("commit", "-qm", "base");
+    const base = git("rev-parse", "HEAD");
+    mkdirSync(join(dir, "packages/ui/src"), { recursive: true });
+    writeFileSync(join(dir, "packages/ui/src/a.ts"), "export {};\n");
+    git("add", ".");
+    git("commit", "-qm", "head");
+    const head = git("rev-parse", "HEAD");
+    const eventPath = join(dir, "event.json");
+    writeFileSync(
+      eventPath,
+      JSON.stringify({
+        action: "synchronize",
+        pull_request: { base: { sha: base }, head: { sha: head }, labels: [] },
+      }),
+    );
+    const outputPath = join(dir, "output.txt");
+    writeFileSync(outputPath, "");
+    execFileSync(process.execPath, [join(process.cwd(), "scripts/ci-plan.mjs")], {
+      cwd: dir,
+      env: {
+        ...process.env,
+        GITHUB_EVENT_NAME: "pull_request",
+        GITHUB_EVENT_PATH: eventPath,
+        GITHUB_OUTPUT: outputPath,
+        GITHUB_STEP_SUMMARY: "",
+      },
+    });
+    const outputs = Object.fromEntries(
+      readFileSync(outputPath, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]),
+    );
+    assert.equal(outputs.scope, "pr");
+    assert.deepEqual(JSON.parse(outputs.core), {
+      include: [{ lane: "unit", platform: "linux-amd64", os: "ubuntu-latest" }],
+    });
+    assert.equal(outputs.has_core, "true");
+    assert.equal(outputs.has_e2e, "true");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("源码被重命名到文档路径时仍按旧路径调度受影响组件，不得误判为纯文档", () => {
   const dir = mkdtempSync(join(tmpdir(), "ci-plan-rename-"));
-  const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
-  git("init", "-q");
-  git("config", "user.email", "ci@example.invalid");
-  git("config", "user.name", "ci");
-  execFileSync("mkdir", ["-p", join(dir, "packages/ui/src"), join(dir, "docs")]);
-  writeFileSync(join(dir, "packages/ui/src/moved.ts"), "export const kept = 1;\n");
-  git("add", ".");
-  git("commit", "-qm", "base");
-  const base = git("rev-parse", "HEAD");
-  git("mv", "packages/ui/src/moved.ts", "docs/moved.md");
-  git("commit", "-qm", "rename to doc");
-  const head = git("rev-parse", "HEAD");
-  const eventPath = join(dir, "event.json");
-  writeFileSync(
-    eventPath,
-    JSON.stringify({
-      action: "synchronize",
-      pull_request: { base: { sha: base }, head: { sha: head }, labels: [] },
-    }),
-  );
-  const outputPath = join(dir, "output.txt");
-  writeFileSync(outputPath, "");
-  execFileSync(process.execPath, [join(process.cwd(), "scripts/ci-plan.mjs")], {
-    cwd: dir,
-    env: {
-      ...process.env,
-      GITHUB_EVENT_NAME: "pull_request",
-      GITHUB_EVENT_PATH: eventPath,
-      GITHUB_OUTPUT: outputPath,
-      GITHUB_STEP_SUMMARY: "",
-    },
-  });
-  const outputs = Object.fromEntries(
-    readFileSync(outputPath, "utf8")
-      .trim()
-      .split("\n")
-      .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]),
-  );
-  assert.equal(outputs.scope, "pr");
-  assert.deepEqual(JSON.parse(outputs.core), {
-    include: [{ lane: "unit", platform: "linux-amd64", os: "ubuntu-latest" }],
-  });
-  assert.equal(outputs.has_core, "true");
-  assert.equal(outputs.has_e2e, "true");
+  try {
+    const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
+    git("init", "-q");
+    git("config", "user.email", "ci@example.invalid");
+    git("config", "user.name", "ci");
+    mkdirSync(join(dir, "packages/ui/src"), { recursive: true });
+    mkdirSync(join(dir, "docs"), { recursive: true });
+    writeFileSync(join(dir, "packages/ui/src/moved.ts"), "export const kept = 1;\n");
+    git("add", ".");
+    git("commit", "-qm", "base");
+    const base = git("rev-parse", "HEAD");
+    git("mv", "packages/ui/src/moved.ts", "docs/moved.md");
+    git("commit", "-qm", "rename to doc");
+    const head = git("rev-parse", "HEAD");
+    const eventPath = join(dir, "event.json");
+    writeFileSync(
+      eventPath,
+      JSON.stringify({
+        action: "synchronize",
+        pull_request: { base: { sha: base }, head: { sha: head }, labels: [] },
+      }),
+    );
+    const outputPath = join(dir, "output.txt");
+    writeFileSync(outputPath, "");
+    execFileSync(process.execPath, [join(process.cwd(), "scripts/ci-plan.mjs")], {
+      cwd: dir,
+      env: {
+        ...process.env,
+        GITHUB_EVENT_NAME: "pull_request",
+        GITHUB_EVENT_PATH: eventPath,
+        GITHUB_OUTPUT: outputPath,
+        GITHUB_STEP_SUMMARY: "",
+      },
+    });
+    const outputs = Object.fromEntries(
+      readFileSync(outputPath, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]),
+    );
+    assert.equal(outputs.scope, "pr");
+    assert.deepEqual(JSON.parse(outputs.core), {
+      include: [{ lane: "unit", platform: "linux-amd64", os: "ubuntu-latest" }],
+    });
+    assert.equal(outputs.has_core, "true");
+    assert.equal(outputs.has_e2e, "true");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

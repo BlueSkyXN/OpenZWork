@@ -710,6 +710,7 @@ entries:
     tests:
       - apps/zcode-cli/packages/adapters/tests/skill-catalog.test.ts
       - scripts/test/openzwork-cli-distribution.test.mjs
+      - scripts/test/worktree-purge-admission.test.ts
       - packages/desktop/test/windowsInstallerPreserveFiles.test.ts
       - packages/services/test/data-sync-user-root.test.ts
       - packages/services/test/desktop-agent-storage.test.ts

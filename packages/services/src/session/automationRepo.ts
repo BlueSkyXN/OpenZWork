@@ -643,10 +643,11 @@ export class AutomationRepo {
   /** 终态任务手动重跑：回 active、清计数与重试态，nextRunAt 由调用方重算传入。 */
   async restart(
     automationId: string,
-    options: { nextRunAt: number | null },
+    options: { nextRunAt: number | null; now?: number },
     workspaceKey?: string,
   ): Promise<void> {
     await this.ensureReady();
+    const now = options.now ?? Date.now();
     this.getDatabase()
       .prepare(
         `UPDATE automations
@@ -657,19 +658,21 @@ export class AutomationRepo {
             dispatch_attempts = 0,
             retry_at = NULL,
             dispatch_status = 'idle',
-            running = 0,
-            claimed_at = NULL,
-            manual_claim_run_id = NULL,
+            -- OW-P064：重置时清空过期认领；仍在途的手动运行保留其单飞锁，防止重新启用后并发双跑。
+            running = CASE WHEN manual_claim_run_id IS NOT NULL AND claimed_at IS NOT NULL AND claimed_at > @stale THEN running ELSE 0 END,
+            claimed_at = CASE WHEN manual_claim_run_id IS NOT NULL AND claimed_at IS NOT NULL AND claimed_at > @stale THEN claimed_at ELSE NULL END,
+            manual_claim_run_id = CASE WHEN manual_claim_run_id IS NOT NULL AND claimed_at IS NOT NULL AND claimed_at > @stale THEN manual_claim_run_id ELSE NULL END,
             next_run_at = @next_run_at,
             last_error = NULL,
             updated_at = @now
         WHERE automation_id = @id
-          AND (@workspace_key IS NULL OR workspace_key = @workspace_key)`, // OW-P064：重置时清空手动认领持有者
+          AND (@workspace_key IS NULL OR workspace_key = @workspace_key)`,
       )
       .run({
         id: automationId,
         next_run_at: options.nextRunAt,
-        now: Date.now(),
+        now,
+        stale: now - CLAIM_STALE_MS,
         workspace_key: workspaceKey ?? null,
       });
   }
@@ -783,8 +786,11 @@ export class AutomationRepo {
       db.prepare(
         `UPDATE automations
         SET lifecycle_status = 'completed', enabled = 0, next_run_at = NULL,
-            retry_at = NULL, running = 0, claimed_at = NULL, manual_claim_run_id = NULL, updated_at = @now
-        WHERE enabled = 1 AND end_at IS NOT NULL AND end_at < @now`, // OW-P064：终态收口同步清空手动认领持有者
+            retry_at = NULL,
+            running = CASE WHEN manual_claim_run_id IS NULL THEN 0 ELSE running END,
+            claimed_at = CASE WHEN manual_claim_run_id IS NULL THEN NULL ELSE claimed_at END,
+            updated_at = @now
+        WHERE enabled = 1 AND end_at IS NOT NULL AND end_at < @now`, // OW-P064：截止收口不抹掉未超时的在途手动锁（超时项紧接由下一句回收）
       ).run({ now });
       // 先回收僵尸认领（持有者崩溃，running=1 但 claimed_at 过期）。
       db.prepare(
@@ -1260,8 +1266,10 @@ export class AutomationRepo {
           const plan = rowToAutomation(row);
           const finish = isOneShotAutomation(plan);
           const next = !finish && (plan.lifecycleStatus === "active" || plan.lifecycleStatus === "paused") ? computeAutomationNextRunAt(plan, now) : null;
-          db.prepare(`UPDATE automations SET running=0, claimed_at=NULL, dispatch_status='idle', dispatch_attempts=0,
-            retry_at=NULL, updated_at=?, next_run_at=?, enabled=?, lifecycle_status=? WHERE automation_id=? AND manual_claim_run_id IS NULL`)
+          // OW-P064：定时认领超时并被手动立即运行接管后，迟到的跳过回执仍推进排期/收口一次性终态，但不释放手动锁。
+          db.prepare(`UPDATE automations SET running=CASE WHEN manual_claim_run_id IS NULL THEN 0 ELSE running END,
+            claimed_at=CASE WHEN manual_claim_run_id IS NULL THEN NULL ELSE claimed_at END, dispatch_status='idle', dispatch_attempts=0,
+            retry_at=NULL, updated_at=?, next_run_at=?, enabled=?, lifecycle_status=? WHERE automation_id=?`)
             .run(now, next, finish ? 0 : row.enabled, finish ? "completed" : row.lifecycle_status, row.automation_id);
         }
       }

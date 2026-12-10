@@ -226,13 +226,89 @@ it("OW-P064 超时回收与重置同步清除旧的 manual_claim_run_id", async 
       manual_claim_run_id: null,
     });
 
-    // restart 重置终态/占用任务时同样清空 manual_claim_run_id。
-    await repo.restart(first.automationId, { nextRunAt: recoverAt + 3_600_000 });
+    // restart 重置已超时的旧手动认领时清空 manual_claim_run_id；若手动运行仍在途则保留单飞锁。
+    await repo.restart(first.automationId, {
+      nextRunAt: recoverAt + 3_600_000,
+      now: recoverAt + 10,
+    });
+    expect(claimRow(file, first.automationId)).toMatchObject({
+      running: 1,
+      claimed_at: recoverAt,
+    });
+    expect(claimRow(file, first.automationId).manual_claim_run_id).toBeTruthy();
+
+    await repo.restart(first.automationId, {
+      nextRunAt: recoverAt + 7_200_000,
+      now: recoverAt + CLAIM_STALE_MS + 1,
+    });
     expect(claimRow(file, first.automationId)).toMatchObject({
       running: 0,
       claimed_at: null,
       manual_claim_run_id: null,
     });
+  } finally {
+    repo.close();
+  }
+});
+
+it("OW-P064 截止时间收口与 Zbot 迟到跳过回执均不释放仍在途的手动锁，且正常推进排期", async () => {
+  const file = join(root, "tasks.sqlite");
+  const repo = new AutomationRepo(file);
+  try {
+    const now = Date.now();
+    // 1. endAt 边界：在 endAt 前触发的手动运行仍在途时，claimDue 收口计划终态但不得抹掉手动锁。
+    const expiring = await repo.create(
+      {
+        workspacePath: root,
+        title: "临期计划",
+        prompt: "核对",
+        cronExpr: "0 * * * *",
+        recurring: true,
+        endAt: now + 50,
+      },
+      { nextRunAt: now + 3_600_000 },
+    );
+    const activeManual = (await repo.runNow(expiring.automationId, { now: now + 10 }))!.run;
+    expect(await repo.claimDue(now + 100)).toEqual([]);
+    expect((await repo.get(expiring.automationId))?.lifecycleStatus).toBe("completed");
+    expect(claimRow(file, expiring.automationId)).toMatchObject({
+      running: 1,
+      claimed_at: now + 10,
+      manual_claim_run_id: activeManual.runId,
+    });
+    expect(await repo.runNow(expiring.automationId, { now: now + 110 })).toBeNull();
+    // 若该手动运行最终超时崩溃，后续 claimDue 的超时回收仍会清空 manual_claim_run_id。
+    expect(await repo.claimDue(now + 10 + CLAIM_STALE_MS + 1)).toEqual([]);
+    expect(claimRow(file, expiring.automationId)).toMatchObject({
+      running: 0,
+      claimed_at: null,
+      manual_claim_run_id: null,
+    });
+
+    // 2. Zbot 迟到跳过回执：定时认领超时并被手动立即运行接管后，skipClaimedZbotRun 推进排期但保留手动锁。
+    const zbotPlan = await plan(repo, now);
+    const scheduledRunId = `${zbotPlan.automationId}:${now}`;
+    expect(await repo.claimDue(now)).toMatchObject([{ automationId: zbotPlan.automationId }]);
+    await repo.upsertRunClaimed({
+      runId: scheduledRunId,
+      automationId: zbotPlan.automationId,
+      workspaceKey: zbotPlan.workspaceKey,
+      scheduledAt: now,
+      trigger: "schedule",
+    });
+    const takeOverAt = now + CLAIM_STALE_MS + 1;
+    const zbotManual = (await repo.runNow(zbotPlan.automationId, { now: takeOverAt }))!.run;
+    await repo.skipClaimedZbotRun(scheduledRunId, "zbot.schedule.unbound", takeOverAt + 10);
+    expect(claimRow(file, zbotPlan.automationId)).toMatchObject({
+      running: 1,
+      claimed_at: takeOverAt,
+      manual_claim_run_id: zbotManual.runId,
+    });
+    const updatedZbotPlan = await repo.get(zbotPlan.automationId);
+    expect(updatedZbotPlan?.nextRunAt).toBeGreaterThan(takeOverAt);
+    await repo.releaseManualClaim(zbotPlan.automationId, zbotPlan.workspaceKey, zbotManual.runId);
+    // 手动锁释放后，已记为 skipped 的旧槽位不得再次被 claimDue 重复认领。
+    expect(await repo.claimDue(takeOverAt + 20)).toEqual([]);
   } finally {
     repo.close();
   }
