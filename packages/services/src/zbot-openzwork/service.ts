@@ -159,6 +159,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
   let knownEnabled: boolean | undefined;
   let pluginRead = 0;
   let appliedPluginRead = 0;
+  let overviewPluginRead: Promise<boolean> | undefined;
   let overviewStore: ZbotStore | undefined;
   let otherAttention: ZbotOverview["attention"] = [];
   type OverviewProbe = { done: Promise<void>; shown: Set<string> };
@@ -196,6 +197,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
   function applyEnabled(value: boolean, order: number) {
     if (order < appliedPluginRead || lifetime.signal.aborted) return;
     appliedPluginRead = order;
+    if (knownEnabled !== value) overviewPluginRead = undefined;
     if (knownEnabled && !value) {
       // 停用与重新开启之间的回执属于旧代际；先撤销它的查询、休眠和回流提交资格。
       generation++;
@@ -214,12 +216,23 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     try {
       const value = (await deps.plugin(fresh ? { fresh } : undefined)).enabled;
       applyEnabled(value, order);
-      return !lifetime.signal.aborted && (knownEnabled ?? value);
     } catch (error) {
       applyEnabled(false, order);
       deps.logger.warn(undefined, `zbot plugin state unavailable (${(error as Error).name})`);
-      return false;
     }
+    // 迟到的错误也受读取顺序约束，调用方使用 Host 已采纳的开关状态。
+    return !lifetime.signal.aborted && knownEnabled === true;
+  }
+
+  function readOverviewPlugin(): Promise<boolean> {
+    if (!overviewPluginRead) {
+      // 面板、设置和侧栏可能同时刷新，只共享仍在途的总览查询。
+      const read = enabled(true).finally(() => {
+        if (overviewPluginRead === read) overviewPluginRead = undefined;
+      });
+      overviewPluginRead = read;
+    }
+    return overviewPluginRead;
   }
 
   const createReports = () =>
@@ -503,6 +516,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
 
     async setEnabled(value: boolean): Promise<ZbotOverview> {
       await deps.setPluginEnabled(value);
+      overviewPluginRead = undefined;
       applyEnabled(value, ++pluginRead);
       changed.fire();
       return api.getOverview();
@@ -511,22 +525,26 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     async getOverview(): Promise<ZbotOverview> {
       const gen = generation;
       assertCurrent(gen);
-      // 修复原因：冷启动拉起 CLI 读插件开关可能超过 300ms；先确认真实开关与本地存储，避免把已启用状态或已有核心会话短暂误报为空态。
-      const isEnabled = await enabled(true);
-      assertCurrent(gen);
-      if (!isEnabled) return { enabled: false, core: null, delegations: [], attention: [] };
-      const store = await deps.store();
-      assertCurrent(gen);
-      overviewStore = store;
-      const read = enqueueOverview(store, gen);
+      // 关闭 Host 时连仍在等待 CLI 或打开 SQLite 的调用也应立即退出。
+      const closed = Promise.withResolvers<never>();
+      const onAbort = () =>
+        closed.reject(new SessionControlError("cancelled", "Zbot service closed"));
+      lifetime.signal.addEventListener("abort", onAbort, { once: true });
       let timer: ReturnType<typeof setTimeout> | undefined;
-      let onAbort: (() => void) | undefined;
       try {
+        await Promise.race([readOverviewPlugin(), closed.promise]);
+        assertCurrent();
+        // 首次从其他窗口读到关闭会推进代际。先返回已采纳的关闭状态，再校验开启期间的旧探测。
+        if (!knownEnabled) return { enabled: false, core: null, delegations: [], attention: [] };
+        assertCurrent(gen);
+        const store = await Promise.race([deps.store(), closed.promise]);
+        assertCurrent(gen);
+        overviewStore = store;
+        const read = enqueueOverview(store, gen);
         const finished = await Promise.race([
           read.done.then(() => true),
+          closed.promise,
           new Promise<false>((resolve) => {
-            onAbort = () => resolve(false);
-            lifetime.signal.addEventListener("abort", onAbort, { once: true });
             timer = setTimeout(() => resolve(false), OVERVIEW_WAIT_MS);
           }),
         ]);
@@ -536,7 +554,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
         return result;
       } finally {
         clearTimeout(timer);
-        if (onAbort) lifetime.signal.removeEventListener("abort", onAbort);
+        lifetime.signal.removeEventListener("abort", onAbort);
       }
     },
 

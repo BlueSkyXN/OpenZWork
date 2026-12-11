@@ -1337,7 +1337,7 @@ patches:
     impact: 新一轮仍在执行时，旧运行的回执或迟到定时结算会释放它的锁，同一计划可以被并发再次认领；旧心跳也会给新一轮续租。
     cause: 认领释放、续租与定时结算只匹配计划、工作区和 running，没有校验持有锁的运行 ID；超时回收也未清除旧的 manual_claim_run_id。
     evidence: 上游 v4.0.0 的 releaseManualClaim 和 touchManualClaim 按计划 ID、工作区和 running 更新；定时结算 markDispatched / markDispatchFailed / releaseClaim / skipAndReschedule 及 claimDue 截止收口、restart 重置也无条件清空 running。SQLite 回归覆盖超时重领、旧回执与旧心跳、定时超时被手动接管后的迟到结算、手动锁释放前后及调度器释放后收到的同槽位跳过回执、截止收口与重置期间的在途手动锁保护、超时回收清理持有者与升级补回持有者。
-    fix: 认领时把手动运行 ID 写入 automations.manual_claim_run_id，Host 与调度器用同一 ID 续租和释放；定时认领与超时回收清空该列，restart 仅清空已超时的旧认领；定时结算（markDispatched / markDispatchFailed / releaseClaim / skipAndReschedule / skipClaimedZbotRun）及 claimDue 截止收口不清除未超时的在途手动锁。tasks 库迁移 0008 加列，并为唯一的在途手动运行补回持有者。
+    fix: 认领时把手动运行 ID 写入 automations.manual_claim_run_id，Host 与调度器用同一 ID 续租和释放。定时认领与超时回收清空该列，restart 保留未超时的手动认领。定时回执经 settleScheduledRun 或跳过路径结算，退出释放和截止收口保留在途手动锁。tasks 库迁移 0008 为唯一的在途手动运行补回持有者。
     files:
       - packages/services/src/session/automationRepo.ts
       - packages/services/src/session/tasksDatabase/automation-manual-claim-owner-openzwork.ts
@@ -1508,14 +1508,20 @@ patches:
     upstream:
       since: 4.2.0
       checked: 4.2.0
-    trigger: 同一逻辑定时运行收到两次成功回执，成功之后又收到旧失败回执，或定时派发在途期间计划被改期/截止后收到回执。
-    impact: 同一运行多计一次导致有限次计划提前停用，或在途改期后旧定时单飞锁滞留至认领超时。
-    cause: 调度器分别写运行历史和计划计数，计数更新只按计划 ID 执行；改期分支未释放已不再处于认领态的原定时单飞锁。
-    evidence: 同一 runId 的成功回执重放后，maxRuns 为 2 的计划从 1 次 active 变为 2 次 completed；派发在途修改排期后结算，running 仍保持 1 阻塞立即运行与新排期。
-    fix: SQLite 事务按定时 runId 首次结算认领，并同步更新计划；计划在途改期或截止且无新认领持锁时释放原定时单飞锁并校验有限次上限。正常认领与错过触发窗口两条恢复路径都保留终态历史，只补齐原槽位尚未完成的结算。
+    trigger: 定时回执重复到达，或在改期、暂停及重启失败计划后才到达。
+    impact: 迟到回执可能重复计数、遗留旧锁、释放新的定时认领，或提前结束重启后的有限次计划。
+    cause: 运行历史与计划曾分别提交。按计划开关和派发状态推测持锁者无法区分新的定时认领，重启清零后也缺少判断回执归属的依据。
+    evidence: 两个连接重放成功回执可重复消费次数。新定时运行被认领后再次改期或暂停，旧回执可放开新锁。有限次计划重启后，旧成功可清空新排期。
+    fix: SQLite 事务按运行 ID 结算一次。认领时记录定时持锁者，重启时递增计数代际。恢复、派发和退出释放使用同一运行身份。迁移 0009 保留原运行 ID，只为可核实的旧定时认领补回持锁者。
     files:
       - packages/desktop/src/scheduler/index.ts
+      - packages/services/src/node.ts
       - packages/services/src/session/automationRepo.ts
+      - packages/services/src/session/tasksDatabase/automation-scheduled-claim-openzwork.ts
+      - packages/services/src/session/tasksDatabase/migrations.ts
+      - packages/services/src/project-storage/schema.baseline.sql
+      - packages/shared/src/automation-types.ts
     regression:
       - packages/services/test/automationManualClaimOwner-openzwork.test.ts
+      - packages/desktop/test/e2e/conversation-session/projects/conversation-session-project-upgrade-order.test.ts
     retire: 上游定时运行按 runId 原子结算历史和排期，重放回执保持幂等。

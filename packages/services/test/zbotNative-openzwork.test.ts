@@ -71,6 +71,7 @@ const levels = (values: string[]) => ({ config: { optionSpecs: { reasoningLevel:
 function harness(
   options: {
     enabled?: boolean;
+    pluginState?: { enabled: boolean };
     now?: () => number;
     pollMs?: number;
     openStore?: () => Promise<ZbotStore>;
@@ -78,7 +79,7 @@ function harness(
   } = {},
 ) {
   const plugin = join(root, "plugin");
-  const state = { enabled: options.enabled ?? true };
+  const state = options.pluginState ?? { enabled: options.enabled ?? true };
   const bindings: Array<{ inputSource?: unknown }> = [];
   const waitResults: Array<OperationSnapshot<AppSessionRef>[]> = [];
   const control = {
@@ -211,6 +212,86 @@ it("未启用时总览为空，委托不记录", async () => {
   });
   state.enabled = false;
   await expect(service.openCore()).rejects.toThrow(SessionControlError);
+});
+
+it("ZB-01 另一个 Host 关闭插件后，首次刷新直接得到关闭状态并能重新开启", async () => {
+  const first = harness();
+  const second = harness({ pluginState: first.state });
+  try {
+    expect((await second.service.getOverview()).enabled).toBe(true);
+    await first.service.setEnabled(false);
+    expect(await second.service.getOverview()).toEqual({
+      enabled: false,
+      core: null,
+      delegations: [],
+      attention: [],
+    });
+    expect((await second.service.setEnabled(true)).enabled).toBe(true);
+    expect((await first.service.getOverview()).enabled).toBe(true);
+  } finally {
+    first.service.dispose();
+  }
+});
+
+it("ZB-01 总览的旧开关查询失败时沿用后来已确认的启用状态", async () => {
+  const failed = Promise.withResolvers<void>();
+  const read = vi.fn(async () => {});
+  const h = harness({ beforePluginRead: read });
+  await h.service.getOverview();
+  read.mockImplementationOnce(() => failed.promise);
+  const overview = h.service.getOverview();
+  await h.service.getAutomaticUsage();
+  failed.reject(new Error("旧插件查询失败"));
+  expect((await overview).enabled).toBe(true);
+});
+
+it("ZB-01 并发总览只查一次插件，开关写入后另起新查询", async () => {
+  const old = Promise.withResolvers<void>();
+  const read = vi.fn(async () => {});
+  read.mockImplementationOnce(() => old.promise);
+  const h = harness({ beforePluginRead: read });
+  const waiting = Promise.allSettled(Array.from({ length: 20 }, () => h.service.getOverview()));
+  try {
+    expect(read).toHaveBeenCalledTimes(1);
+    expect((await h.service.setEnabled(false)).enabled).toBe(false);
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally {
+    old.resolve();
+    await waiting;
+  }
+  for (const outcome of await waiting) {
+    expect(outcome).toMatchObject({ status: "fulfilled", value: { enabled: false } });
+  }
+});
+
+it.each(["插件", "存储"] as const)("ZB-01 关闭 Host 立即取消等待%s的总览", async (stage) => {
+  const entered = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const wait = () => {
+    entered.resolve();
+    return finish.promise;
+  };
+  const h = harness({
+    beforePluginRead: stage === "插件" ? wait : undefined,
+    openStore: async () => {
+      if (stage === "存储") await wait();
+      return store;
+    },
+  });
+  const result = h.service.getOverview().then(
+    () => "resolved",
+    (error: SessionControlError) => error.code,
+  );
+  await entered.promise;
+  h.service.dispose();
+  try {
+    expect(await Promise.race([result, new Promise((r) => setImmediate(() => r("pending")))])).toBe(
+      "cancelled",
+    );
+  } finally {
+    finish.resolve();
+    await result;
+  }
 });
 
 it("ZB-01 默认开启但没用过时，读总览不建立专属项目；第一条消息才建立", async () => {

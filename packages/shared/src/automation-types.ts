@@ -124,14 +124,17 @@ export function parseAutomationRunId(runId: string): ZCodeAutomationRunIdParts |
   if (rest.startsWith("manual:")) {
     return rest.length > "manual:".length ? { automationId, trigger: "manual" } : null;
   }
-  const scheduledAt = Number(rest);
+  // OW-P073：重启的有限次计划保留原预定时刻，后缀用来区分不同轮次的运行历史。
+  const restarted = /^([1-9]\d*):restart:([1-9]\d*)$/.exec(rest);
+  if (restarted && !Number.isSafeInteger(Number(restarted[2]))) return null;
+  const scheduledAt = Number(restarted?.[1] ?? rest);
   if (!Number.isSafeInteger(scheduledAt) || scheduledAt <= 0) return null;
   return { automationId, trigger: "schedule", scheduledAt };
 }
 
 /** 一次触发的运行历史 / runId 幂等台账。 */
 export interface ZCodeAutomationRun {
-  /** automationId:scheduledAt / automationId:manual:uuid */
+  /** automationId:scheduledAt[:restart:generation] / automationId:manual:uuid */
   runId: string;
   automationId: string;
   workspaceKey: string;

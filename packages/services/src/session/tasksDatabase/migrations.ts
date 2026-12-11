@@ -1,4 +1,5 @@
 import { AUTOMATION_MANUAL_CLAIM_OWNER_SQL } from "./automation-manual-claim-owner-openzwork.js"; // OW-P064
+import { AUTOMATION_SCHEDULED_CLAIM_SQL } from "./automation-scheduled-claim-openzwork.js"; // OW-P073
 import { TASK_GROUP_ADMISSIONS_SQL } from "#src/task-groups/migration-v6.js";
 import { basename, dirname, join } from "node:path";
 import { createHash } from "node:crypto";
@@ -144,6 +145,12 @@ const definitions = [
     touchedTables: ["automations"],
     checksumInput: [AUTOMATION_MANUAL_CLAIM_OWNER_SQL],
     apply: (db: DatabaseSync) => db.exec(AUTOMATION_MANUAL_CLAIM_OWNER_SQL),
+  },
+  {
+    id: "0009_automation_scheduled_claim",
+    touchedTables: ["automations"],
+    checksumInput: [AUTOMATION_SCHEDULED_CLAIM_SQL],
+    apply: (db: DatabaseSync) => db.exec(AUTOMATION_SCHEDULED_CLAIM_SQL),
   },
 ] as const;
 

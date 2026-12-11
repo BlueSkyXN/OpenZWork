@@ -600,6 +600,7 @@ entries:
       - packages/services/test/zbotTracking-openzwork.test.ts
       - packages/services/test/zbotReports-openzwork.test.ts
       - packages/services/test/zbotSchedules-openzwork.test.ts
+      - packages/services/test/automationManualClaimOwner-openzwork.test.ts
       - packages/ui/test/zbotNavEntry-openzwork.test.ts
       - packages/ui/test/zbotSettingsSection-openzwork.test.ts
       - packages/ui/test/zbotSoulForm-openzwork.test.ts

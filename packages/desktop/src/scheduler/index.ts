@@ -8,6 +8,7 @@
 // 本进程只读写 tasks-index，不碰 UI / agent runtime；createTask 由 host 域执行。
 import {
   AutomationRepo,
+  type ClaimedScheduledAutomation, // OW-P073
   computeAutomationNextRunAt,
   isOneShotAutomation,
 } from "@zcode/services/node";
@@ -56,15 +57,6 @@ function log(level: "info" | "warn" | "error", message: string): void {
   }
 }
 
-/** 派发时间戳：优先用 next_run_at（重试期间不变，保证 runId 稳定），退到 retry_at / now。 */
-function resolveScheduledAt(automation: ZCodeAutomation, now: number): number {
-  return automation.nextRunAt ?? automation.retryAt ?? now;
-}
-
-function buildRunId(automationId: string, scheduledAt: number): string {
-  return `${automationId}:${scheduledAt}`;
-}
-
 async function tick(): Promise<void> {
   if (disposed || !schedulerReady || ticking) return;
   ticking = true;
@@ -101,9 +93,8 @@ function requestTick(): void {
   void tick();
 }
 
-async function handleClaimed(automation: ZCodeAutomation, now: number): Promise<void> {
-  const scheduledAt = resolveScheduledAt(automation, now);
-  const runId = buildRunId(automation.automationId, scheduledAt);
+async function handleClaimed(automation: ClaimedScheduledAutomation, now: number): Promise<void> {
+  const { scheduledAt, scheduledRunId: runId } = automation; // OW-P073：使用任务库认领时固定的 ID。
   const workspaceKey = resolveWorkspaceKey({
     workspacePath: automation.workspacePath,
     workspaceIdentity: automation.workspaceIdentity,
@@ -256,7 +247,7 @@ async function dispose(): Promise<void> {
       if (context.trigger === "manual") {
         await repo.releaseManualClaim(context.automationId, context.workspaceKey, runId); // OW-P064
       } else {
-        await repo.releaseClaim(context.automationId);
+        await repo.releaseClaim(context.automationId, runId); // OW-P073
       }
     } catch {
       // 忽略：退出路径尽力而为。
