@@ -1508,11 +1508,11 @@ patches:
     upstream:
       since: 4.2.0
       checked: 4.2.0
-    trigger: 同一逻辑定时运行收到两次成功回执，或成功之后又收到旧失败回执。
-    impact: 同一运行多计一次，有限次计划会提前停用。
-    cause: 调度器分别写运行历史和计划计数，计数更新只按计划 ID 执行。
-    evidence: 同一 runId 的成功回执重放后，maxRuns 为 2 的计划从 1 次 active 变为 2 次 completed。
-    fix: SQLite 事务按定时 runId 首次结算认领，并同步更新计划。正常认领与错过触发窗口两条恢复路径都保留终态历史，只补齐原槽位尚未完成的结算。
+    trigger: 同一逻辑定时运行收到两次成功回执，成功之后又收到旧失败回执，或定时派发在途期间计划被改期/截止后收到回执。
+    impact: 同一运行多计一次导致有限次计划提前停用，或在途改期后旧定时单飞锁滞留至认领超时。
+    cause: 调度器分别写运行历史和计划计数，计数更新只按计划 ID 执行；改期分支未释放已不再处于认领态的原定时单飞锁。
+    evidence: 同一 runId 的成功回执重放后，maxRuns 为 2 的计划从 1 次 active 变为 2 次 completed；派发在途修改排期后结算，running 仍保持 1 阻塞立即运行与新排期。
+    fix: SQLite 事务按定时 runId 首次结算认领，并同步更新计划；计划在途改期或截止且无新认领持锁时释放原定时单飞锁并校验有限次上限。正常认领与错过触发窗口两条恢复路径都保留终态历史，只补齐原槽位尚未完成的结算。
     files:
       - packages/desktop/src/scheduler/index.ts
       - packages/services/src/session/automationRepo.ts

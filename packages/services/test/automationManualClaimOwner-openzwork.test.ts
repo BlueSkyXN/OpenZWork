@@ -480,3 +480,114 @@ it("OW-P064 调度器释放后收到同槽位 skip，重复回执和已改期计
     repo.close();
   }
 });
+
+it("OW-P073 定时派发在途期间改期或截止，回执结算后释放旧定时单飞锁且保护新认领与手动锁", async () => {
+  const file = join(root, "tasks.sqlite");
+  const repo = new AutomationRepo(file);
+  const now = new Date(2026, 0, 6, 12).getTime();
+  try {
+    // 1. 派发在途修改排期：成功、失败与 Zbot 跳过三种回执均释放原定时单飞锁，不阻塞立即运行与新排期。
+    for (const outcome of ["ok", "failed", "skipped"] as const) {
+      const a = await plan(repo, now);
+      const runId = `${a.automationId}:${now}`;
+      await repo.claimDue(now);
+      await repo.upsertRunClaimed({
+        automationId: a.automationId,
+        workspaceKey: a.workspaceKey,
+        runId,
+        trigger: "schedule",
+        scheduledAt: now,
+      });
+      const nextSlot = now + 60_000;
+      await repo.update(
+        a.automationId,
+        { cronExpr: "*/1 * * * *" },
+        { nextRunAt: nextSlot, resetRetry: true },
+      );
+      if (outcome === "ok") {
+        await repo.settleScheduledRun(runId, { ok: true, sessionId: "sess_ok", at: now + 10 });
+      } else if (outcome === "failed") {
+        await repo.settleScheduledRun(runId, {
+          ok: false,
+          kind: "transient",
+          error: "offline",
+          at: now + 10,
+        });
+      } else {
+        await repo.skipClaimedZbotRun(runId, "zbot.schedule.limit", now + 10);
+      }
+      expect(claimRow(file, a.automationId)).toMatchObject({
+        running: 0,
+        claimed_at: null,
+        manual_claim_run_id: null,
+      });
+      const manual = await repo.runNow(a.automationId, { now: now + 20 });
+      expect(manual).not.toBeNull();
+      await repo.releaseManualClaim(a.automationId, a.workspaceKey, manual!.run.runId);
+      expect(await repo.claimDue(nextSlot)).toMatchObject([{ automationId: a.automationId }]);
+    }
+
+    // 2. 有限次计划在途改期后本次成功达到 maxRuns：收口为 completed 并释放单飞锁。
+    const finite = await repo.create(
+      {
+        workspacePath: root,
+        title: "一次有限计划",
+        prompt: "执行",
+        cronExpr: "0 * * * *",
+        recurring: false,
+        maxRuns: 1,
+      },
+      { nextRunAt: now },
+    );
+    const finiteRunId = `${finite.automationId}:${now}`;
+    await repo.claimDue(now);
+    await repo.upsertRunClaimed({
+      automationId: finite.automationId,
+      workspaceKey: finite.workspaceKey,
+      runId: finiteRunId,
+      trigger: "schedule",
+      scheduledAt: now,
+    });
+    await repo.update(
+      finite.automationId,
+      { cronExpr: "*/5 * * * *" },
+      { nextRunAt: now + 300_000, resetRetry: true },
+    );
+    await repo.settleScheduledRun(finiteRunId, { ok: true, sessionId: "sess_fin", at: now + 15 });
+    expect(await repo.get(finite.automationId)).toMatchObject({
+      runCount: 1,
+      enabled: false,
+      lifecycleStatus: "completed",
+    });
+    expect(claimRow(file, finite.automationId)).toMatchObject({ running: 0, claimed_at: null });
+
+    // 3. 若旧定时已超时且新一轮定时槽位 S2 已被 claimDue 认领，旧回执不得释放 S2 的在途锁。
+    const nextClaimed = await plan(repo, now);
+    const oldRunId = `${nextClaimed.automationId}:${now}`;
+    await repo.claimDue(now);
+    await repo.upsertRunClaimed({
+      automationId: nextClaimed.automationId,
+      workspaceKey: nextClaimed.workspaceKey,
+      runId: oldRunId,
+      trigger: "schedule",
+      scheduledAt: now,
+    });
+    const slot2 = now + 60_000;
+    await repo.update(
+      nextClaimed.automationId,
+      { cronExpr: "*/1 * * * *" },
+      { nextRunAt: slot2, resetRetry: true },
+    );
+    const claim2At = now + CLAIM_STALE_MS + 1;
+    expect(await repo.claimDue(claim2At)).toMatchObject([
+      { automationId: nextClaimed.automationId },
+    ]);
+    await repo.settleScheduledRun(oldRunId, { ok: true, sessionId: "sess_late", at: claim2At + 5 });
+    expect(claimRow(file, nextClaimed.automationId)).toMatchObject({
+      running: 1,
+      claimed_at: claim2At,
+    });
+  } finally {
+    repo.close();
+  }
+});

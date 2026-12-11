@@ -161,8 +161,16 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
   let appliedPluginRead = 0;
   let overviewStore: ZbotStore | undefined;
   let otherAttention: ZbotOverview["attention"] = [];
-  type OverviewRead = { done: Promise<void>; shown?: string };
-  let overviewRead: OverviewRead | undefined;
+  type OverviewProbe = { done: Promise<void>; shown: Set<string> };
+  let activeOverview: OverviewProbe | undefined;
+  let queuedOverview: { probe: OverviewProbe; start: () => void } | undefined;
+
+  function clearOverviewProbes() {
+    const pending = queuedOverview;
+    activeOverview = undefined;
+    queuedOverview = undefined;
+    pending?.start();
+  }
 
   const assertCurrent = (gen = generation) => {
     if (lifetime.signal.aborted || gen !== generation)
@@ -195,9 +203,8 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       reports.dispose();
       reports = createReports();
       tracker = createTracker();
-      overviewStore = undefined;
       otherAttention = [];
-      overviewRead = undefined;
+      clearOverviewProbes();
     }
     knownEnabled = value;
   }
@@ -338,12 +345,8 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     };
   }
 
-  async function refreshOverview(gen: number) {
-    if (!(await enabled(true))) return;
+  async function refreshLiveOverview(store: ZbotStore, gen: number) {
     assertCurrent(gen);
-    const store = await deps.store();
-    assertCurrent(gen);
-    overviewStore = store;
     if (store.getAssistant("core")) await ensureCore(store);
     assertCurrent(gen);
     await tracker.refreshAttention(store);
@@ -356,22 +359,42 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     otherAttention = items.filter((item) => !item.delegationId);
   }
 
-  function startOverview(): OverviewRead {
-    const read: OverviewRead = {
-      done: refreshOverview(generation).finally(() => {
-        if (overviewRead !== read) return;
-        overviewRead = undefined;
-        // 慢查询返回后只在可见内容有变化时唤醒界面，避免纯刷新形成回环。
-        if (
-          read.shown !== undefined &&
-          !lifetime.signal.aborted &&
-          read.shown !== JSON.stringify(storedOverview())
-        )
-          changed.fire();
-      }),
+  function createOverviewProbe(store: ZbotStore, gen: number) {
+    let start!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      start = resolve;
+    });
+    const probe: OverviewProbe = {
+      shown: new Set(),
+      done: gate
+        .then(() => refreshLiveOverview(store, gen))
+        .finally(() => {
+          if (activeOverview === probe) {
+            const next = queuedOverview;
+            queuedOverview = undefined;
+            activeOverview = next?.probe;
+            next?.start();
+          }
+          // 慢查询返回后只在任一已展示快照与当前可见内容不同步时唤醒界面，避免纯刷新回环。
+          if (probe.shown.size > 0 && !lifetime.signal.aborted && gen === generation) {
+            const current = JSON.stringify(storedOverview());
+            if ([...probe.shown].some((snapshot) => snapshot !== current)) changed.fire();
+          }
+        }),
     };
-    overviewRead = read;
-    return read;
+    return { probe, start };
+  }
+
+  // 修复原因：已在途的探测可能先于本次审批完成就读过旧状态；新到达的刷新排入下一轮，保证读到调用后的事实。
+  function enqueueOverview(store: ZbotStore, gen: number): OverviewProbe {
+    if (!activeOverview) {
+      const { probe, start } = createOverviewProbe(store, gen);
+      activeOverview = probe;
+      start();
+      return probe;
+    }
+    queuedOverview ??= createOverviewProbe(store, gen);
+    return queuedOverview.probe;
   }
 
   /**
@@ -486,23 +509,34 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     },
 
     async getOverview(): Promise<ZbotOverview> {
-      assertCurrent();
-      // 快查询直接返回最新状态。慢查询跨刷新共用一份，前台预算覆盖开关、核心会话和全部批次。
-      const read = overviewRead ?? startOverview();
+      const gen = generation;
+      assertCurrent(gen);
+      // 修复原因：冷启动拉起 CLI 读插件开关可能超过 300ms；先确认真实开关与本地存储，避免把已启用状态或已有核心会话短暂误报为空态。
+      const isEnabled = await enabled(true);
+      assertCurrent(gen);
+      if (!isEnabled) return { enabled: false, core: null, delegations: [], attention: [] };
+      const store = await deps.store();
+      assertCurrent(gen);
+      overviewStore = store;
+      const read = enqueueOverview(store, gen);
       let timer: ReturnType<typeof setTimeout> | undefined;
+      let onAbort: (() => void) | undefined;
       try {
         const finished = await Promise.race([
           read.done.then(() => true),
           new Promise<false>((resolve) => {
+            onAbort = () => resolve(false);
+            lifetime.signal.addEventListener("abort", onAbort, { once: true });
             timer = setTimeout(() => resolve(false), OVERVIEW_WAIT_MS);
           }),
         ]);
-        assertCurrent();
+        assertCurrent(gen);
         const result = storedOverview();
-        if (!finished) read.shown = JSON.stringify(result);
+        if (!finished) read.shown.add(JSON.stringify(result));
         return result;
       } finally {
         clearTimeout(timer);
+        if (onAbort) lifetime.signal.removeEventListener("abort", onAbort);
       }
     },
 
@@ -718,6 +752,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     dispose() {
       generation++;
       lifetime.abort();
+      clearOverviewProbes();
       reports.dispose();
       modelSubscription.dispose();
       scheduleChanges?.dispose();

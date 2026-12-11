@@ -74,6 +74,7 @@ function harness(
     now?: () => number;
     pollMs?: number;
     openStore?: () => Promise<ZbotStore>;
+    beforePluginRead?: () => Promise<void>;
   } = {},
 ) {
   const plugin = join(root, "plugin");
@@ -170,7 +171,10 @@ function harness(
   });
   service = createZbotService({
     store: options.openStore ?? (async () => store),
-    plugin: async () => ({ ...state, rootPath: plugin }),
+    plugin: async () => {
+      await options.beforePluginRead?.();
+      return { ...state, rootPath: plugin };
+    },
     setPluginEnabled,
     appControl: () => handle,
     workspace: createZbotWorkspace(),
@@ -1156,6 +1160,141 @@ it("ZB-05 慢快照在前台预算到期时返回已有委托，并在后台完�
     release.resolve();
     await request;
     sub.dispose();
+    vi.useRealTimers();
+  }
+});
+
+it("ZB-05 总览探测在途期间完成审批并刷新，排入下一轮复核且同时移除委托与普通会话待处理", async () => {
+  const h = harness({ pollMs: 60_000 });
+  const { id } = store.insertDelegation({
+    assistantId: "core",
+    target: ref("delegated"),
+    commandId: "cmd-del",
+    kind: "send",
+    title: "委托审批",
+    createdAt: 1,
+  });
+  store.updateDelegation(id, { status: "needs_attention", attention: { kind: "approval" } });
+
+  let delegatedStatus: "needs_attention" | "running" = "needs_attention";
+  let delegatedRevision = 1;
+  let localStatus: "needs_attention" | "idle" = "needs_attention";
+  const inAttentionItems = Promise.withResolvers<void>();
+  const releaseFirstRead = Promise.withResolvers<void>();
+
+  h.control.waitSessions.mockImplementation(async () => ({
+    status: "completed",
+    operations: [
+      {
+        ...snapshot("delegated", "cmd-del", delegatedStatus),
+        revision: delegatedRevision,
+      },
+    ],
+  }));
+  h.control.listSessions.mockImplementation(async () => ({
+    sessions: [
+      {
+        session: ref("other"),
+        title: "普通会话审批",
+        status: "unknown" as const,
+        availableActions: [],
+      },
+      {
+        session: ref("slow-peer"),
+        title: "慢工作区会话",
+        status: "unknown" as const,
+        availableActions: [],
+      },
+    ],
+    searchScope: { scopes: [], unavailableSources: [] },
+  }));
+  h.control.readSession.mockImplementation(
+    async (_ctx: unknown, input?: { session?: AppSessionRef }) => {
+      if (input?.session?.sessionId === "other") {
+        return { view: "summary" as const, summary: { status: localStatus } };
+      }
+      inAttentionItems.resolve();
+      await releaseFirstRead.promise;
+      return { view: "summary" as const, summary: { status: "idle" as const } };
+    },
+  );
+
+  try {
+    await h.service.resume();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    const firstOverview = h.service.getOverview();
+    await inAttentionItems.promise;
+
+    delegatedStatus = "running";
+    delegatedRevision = 2;
+    localStatus = "idle";
+    const postApprovalOverview = h.service.getOverview();
+
+    releaseFirstRead.resolve();
+    const [, latest] = await Promise.all([firstOverview, postApprovalOverview]);
+    expect(latest.attention).toEqual([]);
+    expect(store.getDelegation(id)?.status).toBe("running");
+  } finally {
+    releaseFirstRead.resolve();
+  }
+});
+
+it("ZB-01 冷启动或停用重开读取开关与存储超过 300ms 预算时，仍返回真实启用状态与已有核心会话", async () => {
+  const h = harness();
+  await h.service.startCore({ prompt: "初始化核心会话", requestId: "cold-core" });
+
+  let pluginGate: Promise<void> | undefined;
+  let storeGate: Promise<void> | undefined;
+  const liveGate = Promise.withResolvers<void>();
+  const cold = harness({
+    beforePluginRead: async () => {
+      await pluginGate;
+    },
+    openStore: async () => {
+      await storeGate;
+      return store;
+    },
+  });
+  cold.control.readSession.mockImplementation(async () => {
+    await liveGate.promise;
+    return { view: "summary" as const, summary: { status: "idle" as const } };
+  });
+
+  vi.useFakeTimers();
+  try {
+    // 1. 冷启动尚未缓存开关与存储：plugin 读取超过 300ms 时不提前返回 enabled=false；跨会话探测超时时已有核心会话完整返回。
+    const unblockPlugin = Promise.withResolvers<void>();
+    pluginGate = unblockPlugin.promise;
+    let settledCold: Awaited<ReturnType<typeof cold.service.getOverview>> | undefined;
+    const coldCall = cold.service.getOverview().then((value) => {
+      settledCold = value;
+      return value;
+    });
+    await vi.advanceTimersByTimeAsync(350);
+    expect(settledCold).toBeUndefined();
+    pluginGate = undefined;
+    unblockPlugin.resolve();
+    await vi.advanceTimersByTimeAsync(301);
+    const coldResult = await coldCall;
+    expect(coldResult.enabled).toBe(true);
+    expect(coldResult.core?.session?.sessionId).toBe("core-cold-core");
+
+    // 2. 停用后重开，存储打开超过 300ms 时不回退为 core=null。
+    expect((await cold.service.setEnabled(false)).enabled).toBe(false);
+    const unblockStore = Promise.withResolvers<void>();
+    storeGate = unblockStore.promise;
+    const enableCall = cold.service.setEnabled(true);
+    await vi.advanceTimersByTimeAsync(350);
+    storeGate = undefined;
+    unblockStore.resolve();
+    await vi.advanceTimersByTimeAsync(301);
+    const enabledResult = await enableCall;
+    expect(enabledResult.enabled).toBe(true);
+    expect(enabledResult.core?.session?.sessionId).toBe("core-cold-core");
+  } finally {
+    liveGate.resolve();
+    cold.service.dispose();
     vi.useRealTimers();
   }
 });

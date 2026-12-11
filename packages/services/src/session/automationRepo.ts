@@ -1187,12 +1187,21 @@ export class AutomationRepo {
           if (receipt.ok) this.advanceScheduledDispatch(row, { dispatchedAt: receipt.at, nextRunAt });
           else this.failScheduledDispatch(row, { failedAt: receipt.at, kind: receipt.kind, error: receipt.error, nextRunAt });
         } else if (row && receipt.ok) {
-          // 执行期间用户已改期或截止：记录这次成功，保留当前槽位及其持有者。
+          // OW-P073：执行期间用户已改期或截止时记录本次成功；若无手动锁或新一轮定时认领，释放原定时锁并收口有限次上限。
+          const completed = row.recurring === 0 && row.scheduled_run_count + 1 >= (row.max_runs ?? 1) ? 1 : 0;
           db.prepare(
             `UPDATE automations SET run_count = run_count + 1, scheduled_run_count = scheduled_run_count + 1,
-              last_run_at = MAX(COALESCE(last_run_at, 0), ?)
-             WHERE automation_id = ?`,
-          ).run(receipt.at, row.automation_id);
+              last_run_at = MAX(COALESCE(last_run_at, 0), @at),
+              running = CASE WHEN manual_claim_run_id IS NULL AND (dispatch_status <> 'claimed' OR enabled = 0) THEN 0 ELSE running END,
+              claimed_at = CASE WHEN manual_claim_run_id IS NULL AND (dispatch_status <> 'claimed' OR enabled = 0) THEN NULL ELSE claimed_at END,
+              lifecycle_status = CASE WHEN @completed = 1 THEN 'completed' ELSE lifecycle_status END,
+              enabled = CASE WHEN @completed = 1 THEN 0 ELSE enabled END,
+              next_run_at = CASE WHEN @completed = 1 THEN NULL ELSE next_run_at END,
+              updated_at = @at
+             WHERE automation_id = @id`,
+          ).run({ at: receipt.at, completed, id: row.automation_id });
+        } else if (row) {
+          this.releaseOrphanedScheduledLock(row.automation_id, receipt.at);
         }
       }
       db.exec("COMMIT");
@@ -1341,10 +1350,22 @@ export class AutomationRepo {
     }
   }
 
+  private releaseOrphanedScheduledLock(automationId: string, now: number): void {
+    // OW-P073：改期会把 dispatch_status 复位为 idle，截止会把 enabled 置 0；仅在无新认领和手动锁时释放原定时锁。
+    this.getDatabase().prepare(
+      `UPDATE automations SET running = 0, claimed_at = NULL, updated_at = ?
+       WHERE automation_id = ? AND running = 1 AND manual_claim_run_id IS NULL
+         AND (dispatch_status <> 'claimed' OR enabled = 0)`,
+    ).run(now, automationId);
+  }
+
   private advanceSkippedSlot(row: AutomationRow, scheduledAt: number | null, now: number): void {
-    // OW-P064：releaseClaim 会清掉 claimed；只推进原槽位，已改期和终态计划不再结算。
+    // OW-P064：releaseClaim 会清掉 claimed；只推进原槽位，已改期和终态计划仅释放无主旧定时锁。
     if (row.next_run_at !== scheduledAt || (row.dispatch_status !== "claimed" && row.dispatch_status !== "idle") ||
-        (row.lifecycle_status !== "active" && row.lifecycle_status !== "paused")) return;
+        (row.lifecycle_status !== "active" && row.lifecycle_status !== "paused")) {
+      this.releaseOrphanedScheduledLock(row.automation_id, now);
+      return;
+    }
     const plan = rowToAutomation(row);
     const finish = isOneShotAutomation(plan);
     const next = finish ? null : computeAutomationNextRunAt(plan, now);
