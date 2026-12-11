@@ -76,6 +76,7 @@ function harness(
     pollMs?: number;
     openStore?: () => Promise<ZbotStore>;
     beforePluginRead?: () => Promise<void>;
+    readPlugin?: () => Promise<{ enabled: boolean; rootPath?: string }>;
   } = {},
 ) {
   const plugin = join(root, "plugin");
@@ -172,10 +173,12 @@ function harness(
   });
   service = createZbotService({
     store: options.openStore ?? (async () => store),
-    plugin: async () => {
-      await options.beforePluginRead?.();
-      return { ...state, rootPath: plugin };
-    },
+    plugin:
+      options.readPlugin ??
+      (async () => {
+        await options.beforePluginRead?.();
+        return { ...state, rootPath: plugin };
+      }),
     setPluginEnabled,
     appControl: () => handle,
     workspace: createZbotWorkspace(),
@@ -261,6 +264,104 @@ it("ZB-01 并发总览只查一次插件，开关写入后另起新查询", asyn
   }
   for (const outcome of await waiting) {
     expect(outcome).toMatchObject({ status: "fulfilled", value: { enabled: false } });
+  }
+});
+
+it.each(["存储", "会话探测"] as const)(
+  "ZB-01 总览等待%s期间另一窗口切换开关，在途请求返回关闭空态且通知同 Host 订阅方",
+  async (stage) => {
+    const first = harness();
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let blockStore = false;
+    const second = harness({
+      pluginState: first.state,
+      openStore: async () => {
+        if (stage === "存储" && blockStore) {
+          blockStore = false;
+          entered.resolve();
+          await release.promise;
+        }
+        return store;
+      },
+    });
+    const changed = vi.fn();
+    const sub = second.service.onDidChange(changed);
+    try {
+      expect((await second.service.getOverview()).enabled).toBe(true);
+      changed.mockClear();
+
+      if (stage === "存储") {
+        blockStore = true;
+      } else {
+        second.control.listSessions.mockImplementationOnce(async () => {
+          entered.resolve();
+          await release.promise;
+          return { sessions: [], searchScope: { scopes: [], unavailableSources: [] } };
+        });
+      }
+      const inFlight = second.service.getOverview();
+      await entered.promise;
+
+      await first.service.setEnabled(false);
+      // 同 Host 另一订阅方先读到关闭并推进代际：应广播一次变化，且在途请求返回关闭空态而非抛 cancelled。
+      expect((await second.service.getOverview()).enabled).toBe(false);
+      expect(changed).toHaveBeenCalledTimes(1);
+
+      release.resolve();
+      expect(await inFlight).toEqual({
+        enabled: false,
+        core: null,
+        delegations: [],
+        attention: [],
+      });
+
+      // 另一窗口重新开启后，当前 Host 首次观测到开启也应广播一次变化唤醒侧栏。
+      await first.service.setEnabled(true);
+      changed.mockClear();
+      expect((await second.service.getOverview()).enabled).toBe(true);
+      expect(changed).toHaveBeenCalledTimes(1);
+    } finally {
+      release.resolve();
+      sub.dispose();
+      first.service.dispose();
+    }
+  },
+);
+
+it("ZB-01 在途插件查询已抓取旧快照时，跨窗口关闭后到达的新刷新排入下一轮复核", async () => {
+  const first = harness();
+  const snapshotted = Promise.withResolvers<void>();
+  const finishFirstIpc = Promise.withResolvers<void>();
+  let reads = 0;
+  const second = harness({
+    pluginState: first.state,
+    readPlugin: async () => {
+      const n = ++reads;
+      const enabled = first.state.enabled;
+      if (n === 1) {
+        snapshotted.resolve();
+        await finishFirstIpc.promise;
+      }
+      return { enabled, rootPath: first.plugin };
+    },
+  });
+  try {
+    const firstCall = second.service.getOverview();
+    await snapshotted.promise;
+
+    await first.service.setEnabled(false);
+    // 切换完成后才发起的刷新不能复用已抓取旧快照的在途查询，且首轮未返回前仍保持单飞。
+    const afterToggle = second.service.getOverview();
+    expect(reads).toBe(1);
+
+    finishFirstIpc.resolve();
+    expect((await afterToggle).enabled).toBe(false);
+    expect(reads).toBe(2);
+    await firstCall;
+  } finally {
+    finishFirstIpc.resolve();
+    first.service.dispose();
   }
 });
 

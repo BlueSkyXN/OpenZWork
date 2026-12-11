@@ -38,6 +38,10 @@ import {
   zbotModelSettingsSchema,
 } from "#src/zbot-openzwork/models.js";
 import type { ZbotStore } from "#src/zbot-openzwork/store.js";
+import {
+  createCausalPluginReader,
+  createOverviewProbeQueue,
+} from "#src/zbot-openzwork/overview-probe.js";
 import { bindZbotReportSender, ZbotReportDelivery } from "#src/zbot-openzwork/report-delivery.js";
 import { createZbotDelegationTracker, delegatedAttention } from "#src/zbot-openzwork/tracking.js";
 
@@ -159,19 +163,8 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
   let knownEnabled: boolean | undefined;
   let pluginRead = 0;
   let appliedPluginRead = 0;
-  let overviewPluginRead: Promise<boolean> | undefined;
   let overviewStore: ZbotStore | undefined;
   let otherAttention: ZbotOverview["attention"] = [];
-  type OverviewProbe = { done: Promise<void>; shown: Set<string> };
-  let activeOverview: OverviewProbe | undefined;
-  let queuedOverview: { probe: OverviewProbe; start: () => void } | undefined;
-
-  function clearOverviewProbes() {
-    const pending = queuedOverview;
-    activeOverview = undefined;
-    queuedOverview = undefined;
-    pending?.start();
-  }
 
   const assertCurrent = (gen = generation) => {
     if (lifetime.signal.aborted || gen !== generation)
@@ -194,11 +187,12 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     return { handle, context };
   }
 
-  function applyEnabled(value: boolean, order: number) {
-    if (order < appliedPluginRead || lifetime.signal.aborted) return;
+  function applyEnabled(value: boolean, order: number): boolean {
+    if (order < appliedPluginRead || lifetime.signal.aborted) return false;
     appliedPluginRead = order;
-    if (knownEnabled !== value) overviewPluginRead = undefined;
-    if (knownEnabled && !value) {
+    const previous = knownEnabled;
+    knownEnabled = value;
+    if (previous && !value) {
       // 停用与重新开启之间的回执属于旧代际；先撤销它的查询、休眠和回流提交资格。
       generation++;
       tracker.dispose();
@@ -206,9 +200,14 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       reports = createReports();
       tracker = createTracker();
       otherAttention = [];
-      clearOverviewProbes();
+      overviewProbes.clear();
     }
-    knownEnabled = value;
+    // 修复原因：其他窗口切换开关由当前 Host 任一读取首次观测到时，同步通知侧栏与设置页等所有订阅方重读。
+    if (previous !== undefined && previous !== value) {
+      changed.fire();
+      return true;
+    }
+    return false;
   }
 
   async function enabled(fresh = false): Promise<boolean> {
@@ -224,16 +223,10 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     return !lifetime.signal.aborted && knownEnabled === true;
   }
 
-  function readOverviewPlugin(): Promise<boolean> {
-    if (!overviewPluginRead) {
-      // 面板、设置和侧栏可能同时刷新，只共享仍在途的总览查询。
-      const read = enabled(true).finally(() => {
-        if (overviewPluginRead === read) overviewPluginRead = undefined;
-      });
-      overviewPluginRead = read;
-    }
-    return overviewPluginRead;
-  }
+  const pluginReads = createCausalPluginReader(
+    () => enabled(true),
+    () => lifetime.signal.aborted,
+  );
 
   const createReports = () =>
     new ZbotReportDelivery({
@@ -372,43 +365,12 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     otherAttention = items.filter((item) => !item.delegationId);
   }
 
-  function createOverviewProbe(store: ZbotStore, gen: number) {
-    let start!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      start = resolve;
-    });
-    const probe: OverviewProbe = {
-      shown: new Set(),
-      done: gate
-        .then(() => refreshLiveOverview(store, gen))
-        .finally(() => {
-          if (activeOverview === probe) {
-            const next = queuedOverview;
-            queuedOverview = undefined;
-            activeOverview = next?.probe;
-            next?.start();
-          }
-          // 慢查询返回后只在任一已展示快照与当前可见内容不同步时唤醒界面，避免纯刷新回环。
-          if (probe.shown.size > 0 && !lifetime.signal.aborted && gen === generation) {
-            const current = JSON.stringify(storedOverview());
-            if ([...probe.shown].some((snapshot) => snapshot !== current)) changed.fire();
-          }
-        }),
-    };
-    return { probe, start };
-  }
-
-  // 修复原因：已在途的探测可能先于本次审批完成就读过旧状态；新到达的刷新排入下一轮，保证读到调用后的事实。
-  function enqueueOverview(store: ZbotStore, gen: number): OverviewProbe {
-    if (!activeOverview) {
-      const { probe, start } = createOverviewProbe(store, gen);
-      activeOverview = probe;
-      start();
-      return probe;
-    }
-    queuedOverview ??= createOverviewProbe(store, gen);
-    return queuedOverview.probe;
-  }
+  const overviewProbes = createOverviewProbeQueue({
+    run: refreshLiveOverview,
+    isCurrent: (gen) => !lifetime.signal.aborted && gen === generation,
+    snapshot: () => JSON.stringify(storedOverview()),
+    onOutdated: () => changed.fire(),
+  });
 
   /**
    * 把对话模型的当前生效值交给助理会话。已交出同一值时不动；会话未加载时 Host 无法切换，
@@ -516,15 +478,20 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
 
     async setEnabled(value: boolean): Promise<ZbotOverview> {
       await deps.setPluginEnabled(value);
-      overviewPluginRead = undefined;
-      applyEnabled(value, ++pluginRead);
-      changed.fire();
+      const notified = applyEnabled(value, ++pluginRead);
+      pluginReads.clear(knownEnabled === true);
+      if (!notified) changed.fire();
       return api.getOverview();
     },
 
     async getOverview(): Promise<ZbotOverview> {
-      const gen = generation;
-      assertCurrent(gen);
+      const disabledOverview = (): ZbotOverview => ({
+        enabled: false,
+        core: null,
+        delegations: [],
+        attention: [],
+      });
+      assertCurrent();
       // 关闭 Host 时连仍在等待 CLI 或打开 SQLite 的调用也应立即退出。
       const closed = Promise.withResolvers<never>();
       const onAbort = () =>
@@ -532,26 +499,41 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       lifetime.signal.addEventListener("abort", onAbort, { once: true });
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        await Promise.race([readOverviewPlugin(), closed.promise]);
-        assertCurrent();
-        // 首次从其他窗口读到关闭会推进代际。先返回已采纳的关闭状态，再校验开启期间的旧探测。
-        if (!knownEnabled) return { enabled: false, core: null, delegations: [], attention: [] };
-        assertCurrent(gen);
-        const store = await Promise.race([deps.store(), closed.promise]);
-        assertCurrent(gen);
-        overviewStore = store;
-        const read = enqueueOverview(store, gen);
-        const finished = await Promise.race([
-          read.done.then(() => true),
-          closed.promise,
-          new Promise<false>((resolve) => {
-            timer = setTimeout(() => resolve(false), OVERVIEW_WAIT_MS);
-          }),
-        ]);
-        assertCurrent(gen);
-        const result = storedOverview();
-        if (!finished) read.shown.add(JSON.stringify(result));
-        return result;
+        for (;;) {
+          await Promise.race([pluginReads.next(), closed.promise]);
+          assertCurrent();
+          // 修复原因：在读取开关、打开存储或跨会话实时探测任一阶段确认已关闭（且 Host 未销毁）时都返回空态，
+          // 停用后又重开则切入新代际重新读取，避免设置页收到 cancelled 并把开关置为不可用。
+          if (!knownEnabled) return disabledOverview();
+          const gen = generation;
+          const store = await Promise.race([deps.store(), closed.promise]);
+          assertCurrent();
+          if (!knownEnabled) return disabledOverview();
+          if (gen !== generation) continue;
+          overviewStore = store;
+          const read = overviewProbes.enqueue(store, gen);
+          const finished = await Promise.race([
+            read.done.then(
+              () => true,
+              (error) => {
+                if (!lifetime.signal.aborted && gen !== generation) return true;
+                throw error;
+              },
+            ),
+            closed.promise,
+            new Promise<false>((resolve) => {
+              timer = setTimeout(() => resolve(false), OVERVIEW_WAIT_MS);
+            }),
+          ]);
+          clearTimeout(timer);
+          timer = undefined;
+          assertCurrent();
+          if (!knownEnabled) return disabledOverview();
+          if (gen !== generation) continue;
+          const result = storedOverview();
+          if (!finished) read.shown.add(JSON.stringify(result));
+          return result;
+        }
       } finally {
         clearTimeout(timer);
         lifetime.signal.removeEventListener("abort", onAbort);
@@ -770,7 +752,8 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     dispose() {
       generation++;
       lifetime.abort();
-      clearOverviewProbes();
+      pluginReads.clear(false);
+      overviewProbes.clear();
       reports.dispose();
       modelSubscription.dispose();
       scheduleChanges?.dispose();

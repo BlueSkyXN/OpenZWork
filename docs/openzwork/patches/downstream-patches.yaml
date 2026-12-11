@@ -1511,17 +1511,18 @@ patches:
     trigger: 定时回执重复到达，或在改期、暂停及重启失败计划后才到达。
     impact: 迟到回执可能重复计数、遗留旧锁、释放新的定时认领，或提前结束重启后的有限次计划。
     cause: 运行历史与计划曾分别提交。按计划开关和派发状态推测持锁者无法区分新的定时认领，重启清零后也缺少判断回执归属的依据。
-    evidence: 两个连接重放成功回执可重复消费次数。新定时运行被认领后再次改期或暂停，旧回执可放开新锁。有限次计划重启后，旧成功可清空新排期。
-    fix: SQLite 事务按运行 ID 结算一次。认领时记录定时持锁者，重启时递增计数代际。恢复、派发和退出释放使用同一运行身份。迁移 0009 保留原运行 ID，只为可核实的旧定时认领补回持锁者。
+    evidence: 两个连接重放成功回执可重复消费次数。新定时运行被认领后再次改期或暂停，旧回执可放开新锁。有限次计划重启后，旧成功可清空新排期。桌面旧库升级回放核对新增 0009 迁移、v4.2.0 既有 0011 迁移与手动排序切换后的项目顺序及归档操作。
+    fix: SQLite 事务按运行 ID 结算一次。认领时记录定时持锁者，重启时递增计数代际。恢复、派发和退出释放使用同一运行身份。迁移 0009 保留原运行 ID，只为可核实的旧定时认领补回持锁者；同步升级顺序桌面 E2E 的迁移清单、手动排序切换与归档可见等待。
     files:
       - packages/desktop/src/scheduler/index.ts
+      - packages/desktop/test/e2e/conversation-session/projects/conversation-session-project-upgrade-order.test.ts
       - packages/services/src/node.ts
       - packages/services/src/session/automationRepo.ts
       - packages/services/src/session/tasksDatabase/automation-scheduled-claim-openzwork.ts
       - packages/services/src/session/tasksDatabase/migrations.ts
-      - packages/services/src/project-storage/schema.baseline.sql
       - packages/shared/src/automation-types.ts
     regression:
       - packages/services/test/automationManualClaimOwner-openzwork.test.ts
-      - packages/desktop/test/e2e/conversation-session/projects/conversation-session-project-upgrade-order.test.ts
+    refs:
+      - packages/services/src/project-storage/schema.baseline.sql
     retire: 上游定时运行按 runId 原子结算历史和排期，重放回执保持幂等。
