@@ -424,6 +424,8 @@ it.each(["成功", "暂时失败", "永久失败", "退出释放", "跳过重排
       const a = await plan(repo, now);
       const runId = await recordDue(repo, now);
       const takeOverAt = now + CLAIM_STALE_MS + 1;
+      // OW-P073：旧调度器退出并交还持有权后，手动入口才能安全接管。
+      await repo.releaseClaim(a.automationId, runId);
       const manual = (await repo.runNow(a.automationId, { now: takeOverAt }))!.run;
       const at = takeOverAt + 10;
       if (outcome === "成功") {
@@ -556,6 +558,7 @@ it("OW-P064 截止时间收口与 Zbot 迟到跳过回执均不释放仍在途�
       trigger: "schedule",
     });
     const takeOverAt = now + CLAIM_STALE_MS + 1;
+    await repo.releaseClaim(zbotPlan.automationId, scheduledRunId);
     const zbotManual = (await repo.runNow(zbotPlan.automationId, { now: takeOverAt }))!.run;
     await repo.skipClaimedZbotRun(scheduledRunId, "zbot.schedule.unbound", takeOverAt + 10);
     expect(claimRow(file, zbotPlan.automationId)).toMatchObject({
@@ -598,6 +601,7 @@ it("OW-P064 手动运行先释放锁，迟到的定时跳过回执仍结算原�
     await repo.claimDue(retryAt);
     await repo.upsertRunClaimed(claim);
     const later = retryAt + CLAIM_STALE_MS + 1;
+    await repo.releaseClaim(automationId, claim.runId);
     const manual = (await repo.runNow(automationId, { now: later }))!.run;
     await repo.markManualRunDispatched({ runId: manual.runId, dispatchedAt: later + 1 });
     await repo.releaseManualClaim(automationId, workspaceKey, manual.runId);
@@ -851,3 +855,211 @@ it("OW-P073 定时派发在途期间改期或截止，回执结算后释放旧�
     repo.close();
   }
 });
+
+it.each([false, true])("OW-P073 休眠恢复先续租仍在派发的运行（重试 %s）", async (retry) => {
+  const file = join(root, "sleep.sqlite");
+  const repo = new AutomationRepo(file);
+  const host = new AutomationRepo(file);
+  try {
+    const at = Date.now();
+    const a = await plan(repo, at);
+    const runId = await recordDue(repo, at);
+    let start = at;
+    if (retry) {
+      await repo.settleScheduledRun(runId, { ok: false, kind: "transient", error: "offline", at });
+      start = (await repo.get(a.automationId))!.retryAt!;
+      expect((await repo.claimDue(start))[0].scheduledRunId).toBe(runId);
+      expect(
+        await repo.upsertRunClaimed({
+          runId,
+          automationId: a.automationId,
+          workspaceKey: a.workspaceKey,
+          scheduledAt: at,
+          trigger: "schedule",
+        }),
+      ).toBe(true);
+    }
+    const wake = start + CLAIM_STALE_MS + 1;
+    // OW-P073：另一 Host 可能早于调度器从休眠恢复。手动入口不能回收有主的定时锁。
+    expect(await host.runNow(a.automationId, { now: wake })).toBeNull();
+    expect(await host.claimManualRuns(wake)).toEqual([]);
+    expect(claimRow(file, a.automationId).running).toBe(1);
+    expect(await repo.claimDue(wake, [runId])).toEqual([]);
+    expect(await host.runNow(a.automationId, { now: wake + 1 })).toBeNull();
+    await repo.settleScheduledRun(runId, { ok: true, sessionId: "sent", at: wake + 2 });
+    expect(await repo.getRun(runId)).toMatchObject({
+      dispatchStatus: "dispatched",
+      sessionId: "sent",
+    });
+    expect(await repo.getScheduledRunCount(a.automationId)).toBe(1);
+  } finally {
+    repo.close();
+    host.close();
+  }
+});
+
+it("OW-P073 在途历史不可手动或定期清理，回执仍能计数和释放持有者", async () => {
+  const repo = new AutomationRepo(join(root, "history.sqlite"));
+  try {
+    const at = Date.now();
+    const a = await plan(repo, at);
+    const runId = await recordDue(repo, at);
+    await repo.deleteRun(runId, a.workspaceKey);
+    expect((await repo.getRun(runId))?.dispatchStatus).toBe("claimed");
+    expect(await repo.pruneRuns(-1)).toBe(0);
+    await repo.settleScheduledRun(runId, { ok: true, at: at + 1, sessionId: "sent" });
+    expect(await repo.getScheduledRunCount(a.automationId)).toBe(1);
+    expect(await repo.runNow(a.automationId, { now: at + 2 })).not.toBeNull();
+    await repo.deleteRun(runId, a.workspaceKey);
+    expect(await repo.getRun(runId)).toBeNull();
+  } finally {
+    repo.close();
+  }
+});
+
+it.each(["改期", "截止"])("OW-P073 重试在途%s后成功时清理自己的旧错误", async (edit) => {
+  const repo = new AutomationRepo(join(root, "edit.sqlite"));
+  try {
+    const at = Date.now();
+    const a = await repo.create(
+      {
+        workspacePath: root,
+        title: "跟进",
+        prompt: "核对",
+        cronExpr: "0 * * * *",
+        recurring: true,
+        ...(edit === "截止" ? { endAt: at + 40_000 } : {}),
+      },
+      { nextRunAt: at },
+    );
+    const runId = await recordDue(repo, at);
+    await repo.settleScheduledRun(runId, { ok: false, kind: "transient", error: "offline", at });
+    await repo.claimDue(at + 31_000);
+    await repo.upsertRunClaimed({
+      runId,
+      automationId: a.automationId,
+      workspaceKey: a.workspaceKey,
+      scheduledAt: at,
+      trigger: "schedule",
+    });
+    if (edit === "截止") await repo.claimDue(at + 41_000);
+    else await repo.update(a.automationId, {}, { nextRunAt: at + 500_000, resetRetry: true });
+    await repo.settleScheduledRun(runId, { ok: true, sessionId: "sent", at: at + 42_000 });
+    expect(await repo.get(a.automationId)).toMatchObject({
+      runCount: 1,
+      dispatchAttempts: 0,
+      lastError: undefined,
+      lifecycleStatus: edit === "截止" ? "completed" : "active",
+      nextRunAt: edit === "截止" ? undefined : at + 500_000,
+    });
+    expect((await repo.get(a.automationId))?.dispatchStatus).not.toBe("claimed");
+  } finally {
+    repo.close();
+  }
+});
+
+it.each(["missed", "zbot"])("OW-P073 跳过最后一轮立即结束计划 %s", async (source) => {
+  const repo = new AutomationRepo(join(root, "skip.sqlite"));
+  try {
+    const at = new Date(2026, 0, 6, 11, 0).getTime();
+    const a = await repo.create(
+      {
+        workspacePath: root,
+        title: "临期",
+        prompt: "记录",
+        cronExpr: "0 * * * *",
+        recurring: true,
+        endAt: at + 60_000,
+      },
+      { nextRunAt: at },
+    );
+    const runId = await recordDue(repo, at);
+    if (source === "missed")
+      await repo.skipAndReschedule({
+        runId,
+        automationId: a.automationId,
+        workspaceKey: a.workspaceKey,
+        scheduledAt: at,
+        nextRunAt: at + 3_600_000,
+        reason: "missed",
+      });
+    else await repo.skipClaimedZbotRun(runId, "zbot.schedule.limit", at);
+    expect(await repo.get(a.automationId)).toMatchObject({
+      lifecycleStatus: "completed",
+      enabled: false,
+      nextRunAt: undefined,
+      runCount: 0,
+    });
+  } finally {
+    repo.close();
+  }
+});
+
+it("OW-P073 恢复旧终态遇到改期只释放原锁，不覆盖新排期", async () => {
+  const file = join(root, "recover.sqlite");
+  const repo = new AutomationRepo(file);
+  try {
+    const at = Date.now(),
+      a = await plan(repo, at);
+    const runId = await recordDue(repo, at);
+    await repo.markRunDispatch({ runId, dispatchStatus: "dispatched", sessionId: "sent" });
+    await repo.releaseClaim(a.automationId, runId);
+    await repo.claimDue(at + 1);
+    await repo.update(a.automationId, {}, { nextRunAt: at + 500_000, resetRetry: true });
+    expect(
+      await repo.upsertRunClaimed({
+        runId,
+        automationId: a.automationId,
+        workspaceKey: a.workspaceKey,
+        trigger: "schedule",
+        scheduledAt: at,
+      }),
+    ).toBe(false);
+    expect(claimRow(file, a.automationId).running).toBe(0);
+    expect((await repo.get(a.automationId))?.nextRunAt).toBe(at + 500_000);
+  } finally {
+    repo.close();
+  }
+});
+
+it.each(["改期", "截止", "原位恢复", "手动"] as const)(
+  "OW-P073 退出后只允许清理失去持有者且无法恢复的过期记录 %s",
+  async (edit) => {
+    const at = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(at);
+    const repo = new AutomationRepo(join(root, "abandoned.sqlite"));
+    try {
+      const a = await repo.create(
+        {
+          workspacePath: root,
+          title: "跟进",
+          prompt: "核对",
+          cronExpr: "0 * * * *",
+          recurring: true,
+          ...(edit === "截止" ? { endAt: at + 1 } : {}),
+        },
+        { nextRunAt: at },
+      );
+      const runId =
+        edit === "手动"
+          ? (await repo.runNow(a.automationId, { now: at }))!.run.runId
+          : await recordDue(repo, at);
+      if (edit === "改期") await repo.update(a.automationId, {}, { nextRunAt: at + 3_600_000 });
+      if (edit === "截止") await repo.claimDue(at + 2, [runId]);
+      clock.mockReturnValue(at + CLAIM_STALE_MS + 1);
+      const canClean = async () => (await repo.listRuns(a.automationId))[0]?.canDelete === true;
+      expect(await canClean()).toBe(false);
+      expect(await repo.pruneRuns(0)).toBe(0);
+      if (edit === "手动") await repo.releaseManualClaim(a.automationId, a.workspaceKey, runId);
+      else await repo.releaseClaim(a.automationId, runId);
+      const abandoned = edit === "改期" || edit === "截止";
+      expect(await canClean()).toBe(abandoned);
+      if (edit === "截止") expect(await repo.pruneRuns(0)).toBe(1);
+      else await repo.deleteRun(runId, a.workspaceKey);
+      expect((await repo.getRun(runId)) === null).toBe(abandoned);
+    } finally {
+      clock.mockRestore();
+      repo.close();
+    }
+  },
+);

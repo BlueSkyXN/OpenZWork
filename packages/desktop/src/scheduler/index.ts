@@ -13,6 +13,7 @@ import {
   isOneShotAutomation,
 } from "@zcode/services/node";
 import {
+  parseAutomationRunId, // OW-P073
   resolveWorkspaceKey,
   type ZCodeAutomation,
   type ZCodeAutomationTrigger,
@@ -31,10 +32,13 @@ const MISFIRE_GRACE_MS = 5 * 60_000;
 
 const { parentPort } = process;
 
+type DispatchResult = Extract<MainToSchedulerMessage, { type: "cron-dispatch-result" }>;
+
 type InFlight = {
   automationId: string;
-  workspaceKey: string;
+  workspaceKey?: string;
   trigger: ZCodeAutomationTrigger;
+  receipt?: { msg: DispatchResult; at: number };
 };
 
 const repo = new AutomationRepo();
@@ -64,12 +68,14 @@ async function tick(): Promise<void> {
     do {
       tickRequested = false;
       try {
+        await settlePendingReceipts();
+        if (disposed) return;
         const now = Date.now();
-        const claimed = await repo.claimDue(now);
+        const claimed = await repo.claimDue(now, inFlight.keys()); // OW-P073：含休眠恢复后的首次轮询。
         for (const automation of claimed) {
           await handleClaimed(automation, now);
         }
-        const manualRuns = await repo.claimManualRuns(now);
+        const manualRuns = await repo.claimManualRuns(now, inFlight.keys());
         for (const manualRun of manualRuns) {
           await handleClaimedManual(manualRun.automation, manualRun.run);
         }
@@ -81,6 +87,7 @@ async function tick(): Promise<void> {
     } while (tickRequested && !disposed);
   } finally {
     ticking = false;
+    if (disposed) await finishDispose();
   }
 }
 
@@ -136,13 +143,17 @@ async function handleClaimed(automation: ClaimedScheduledAutomation, now: number
     // 原意图在 dispatch request 中传递，首次有效选择由目标 Host 固定；此处不提前冻结。
   });
   if (!admitted) return; // OW-P073：同一槽位已有终态历史。
+  const run = await repo.getRun(runId);
   inFlight.set(runId, {
     automationId: automation.automationId,
     workspaceKey,
     trigger: "schedule",
   });
-  const run = await repo.getRun(runId);
-  postDispatchRequest(automation, runId, run?.modelSelection);
+  try {
+    postDispatchRequest(automation, runId, run?.modelSelection);
+  } catch (error) {
+    receiveResult({ type: "cron-dispatch-result", runId, ok: false, failureKind: "transient", error: String(error) });
+  }
 }
 
 function postDispatchRequest(
@@ -181,20 +192,37 @@ async function handleClaimedManual(
     }),
     trigger: "manual",
   });
-  postDispatchRequest(automation, run.runId, run.modelSelection);
+  try {
+    postDispatchRequest(automation, run.runId, run.modelSelection);
+  } catch (error) {
+    receiveResult({ type: "cron-dispatch-result", runId: run.runId, ok: false, failureKind: "transient", error: String(error) });
+  }
+}
+
+// OW-P073：回执到达与写入任务库是两个时刻。写入失败时保留原结果，下轮仅重试结算。
+function receiveResult(msg: DispatchResult): void {
+  const context: InFlight | null = inFlight.get(msg.runId) ?? parseAutomationRunId(msg.runId);
+  if (!context || context.receipt) return;
+  context.receipt = { msg, at: Date.now() };
+  inFlight.set(msg.runId, context);
+  requestTick();
+}
+
+async function settlePendingReceipts(): Promise<void> {
+  for (const [runId, context] of inFlight) {
+    if (!context.receipt) continue;
+    try {
+      await settleDispatchResult(context, context.receipt.msg, context.receipt.at);
+      inFlight.delete(runId);
+    } catch (error) {
+      log("error", `settle dispatch result failed runId=${runId}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
 }
 
 async function settleDispatchResult(
-  msg: Extract<MainToSchedulerMessage, { type: "cron-dispatch-result" }>,
+  { automationId, workspaceKey, trigger }: InFlight, msg: DispatchResult, now: number,
 ): Promise<void> {
-  const context = inFlight.get(msg.runId);
-  inFlight.delete(msg.runId);
-  const now = Date.now();
-  // 从 runId 还原 automationId（context 丢失时兜底，如 scheduler 重启后收到迟到回报）。
-  const automationId = context?.automationId ?? msg.runId.split(":")[0]!;
-  const workspaceKey = context?.workspaceKey;
-  const trigger: ZCodeAutomationTrigger =
-    context?.trigger ?? (msg.runId.includes(":manual:") ? "manual" : "schedule");
   const settleManualClaim = async (ok: boolean): Promise<void> => {
     await settleManualClaimForDispatchResult({
       repo,
@@ -207,7 +235,7 @@ async function settleDispatchResult(
   };
 
   if (msg.failureKind === "skipped") {
-    await repo.skipClaimedZbotRun(msg.runId, msg.error ?? "zbot.schedule.unbound"); // OpenZWork(OZ-F015)
+    await repo.skipClaimedZbotRun(msg.runId, msg.error ?? "zbot.schedule.unbound", now); // OpenZWork(OZ-F015)
     return;
   }
   if (trigger === "schedule") {
@@ -241,10 +269,18 @@ async function dispose(): Promise<void> {
   disposed = true;
   if (pollTimer) clearInterval(pollTimer);
   pollTimer = null;
+  if (!ticking) await finishDispose();
+}
+
+async function finishDispose(): Promise<void> {
+  await settlePendingReceipts();
   // 释放本进程仍在途的认领，避免下次启动等到 CLAIM_STALE 才回收。
   for (const [runId, context] of inFlight) {
     try {
+      // OW-P073：成功回执若仍无法落库，不提前释放给下一进程重发。
+      if (context.receipt) continue;
       if (context.trigger === "manual") {
+        if (!context.workspaceKey) continue;
         await repo.releaseManualClaim(context.automationId, context.workspaceKey, runId); // OW-P064
       } else {
         await repo.releaseClaim(context.automationId, runId); // OW-P073
@@ -270,18 +306,7 @@ parentPort?.on("message", (event: Electron.MessageEvent) => {
     return;
   }
   if (msg.type === "cron-dispatch-result") {
-    void settleDispatchResult(msg)
-      .then(() => {
-        // manual run 可能因同一 automation 已有派发在途而暂时无法认领。
-        // 前一轮结算释放 single-flight 锁后主动 tick，避免再次等待 20 秒轮询。
-        requestTick();
-      })
-      .catch((error) => {
-        log(
-          "error",
-          `settle dispatch result failed runId=${msg.runId}: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      });
+    receiveResult(msg);
     return;
   }
   if (msg.type === "scheduler-wake") {

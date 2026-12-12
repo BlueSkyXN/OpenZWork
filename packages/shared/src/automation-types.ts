@@ -143,6 +143,8 @@ export interface ZCodeAutomationRun {
   /** Select 转 Submission 后固定；同一 run 的派发重试不得重新读取 Workspace 首选。 */
   modelSelection?: ModelSelection;
   dispatchStatus: ZCodeAutomationRunDispatchStatus;
+  /** OW-P073：列表读取时由任务库判断，删除时重新核验；旧服务可省略。 */
+  canDelete?: boolean;
   outcome?: ZCodeAutomationRunOutcome;
   /** dispatched 成功后回填，用于历史跳转。 */
   sessionId?: string;
