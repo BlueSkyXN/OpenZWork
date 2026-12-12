@@ -844,7 +844,7 @@ entries:
     kind: change
     status: active
     title: 设置页布局与远控入口
-    summary: 设置页内容布局调整，恢复侧栏底部的远控入口。
+    summary: 设置页内容布局调整，恢复侧栏底部的远控入口，工作树可独立打开关联任务。
     spec: docs/specs/settings-visual-polish-openzwork.md
     paths:
       - packages/ui/src/conversation-metrics/MetricsDisplaySettings.tsx
@@ -854,8 +854,16 @@ entries:
       - packages/ui/src/web-remote-control/WebRemoteControlConnectionForm.tsx
     hooks:
       - packages/ui/src/WorkspaceSidebarFooter.tsx
+      - packages/ui/src/Root.tsx
+      - packages/ui/src/SettingsPage.tsx
+      - packages/ui/src/root/useRootWorkspaceActions.ts
+      - packages/ui/src/store/zcodeSessionStoreNavigation.ts
+      - packages/ui/src/app-shell/useWorkspaceTaskNavigation.ts
+      - packages/ui/src/app-shell/taskNavigationWorkspace.ts
       - packages/ui/src/web-remote-control/CONTRACT.md
     tests:
+      - packages/ui/test/worktreeTaskNavigation-openzwork.test.ts
+      - packages/desktop/test/e2e/git/worktrees/manual-review/pending/git-managed-worktree.test.ts
       - packages/desktop/test/e2e/conversation-session/remote/installation/manual-review/pending/settings-visual-polish.test.ts
       - packages/desktop/test/e2e/conversation-session/remote/installation/manual-review/pending/system-prompt-settings.test.ts
       - packages/desktop/test/e2e/fixtures/cases/conversation-session/settings-visual-polish.json
