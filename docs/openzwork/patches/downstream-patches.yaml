@@ -424,11 +424,11 @@ patches:
     upstream:
       since: 3.17.1
       checked: 4.2.0
-    trigger: 三种协议的响应保留输入输出但省略缓存明细，SDK 将缓存计数补为 0。
+    trigger: 响应缺失缓存明细时 SDK 补零，Google 两种原生协议则通过各自的字段上报缓存。
     impact: 本轮缓存显示 0%，无法区分真实零命中和未知；SDK totalUsage 又丢弃原始字段存在性。
     cause: normalizeUsage 直接采用 SDK 缓存明细，没有保留各 step 原始 usage 的字段存在性。
     fix: 归一化前读取各 SDK step 的原始缓存字段存在性，流式只保留布尔证据并按 attempt 隔离；最终事件、完成状态和调试使用同一规则，明确零值仍保留。
-    evidence: 同步来源 a60ba6a7 保留直接读取 SDK 字段的实现；真实 SDK 六条流式与非流式缺项回归在修复前均收到 0，明确零与正数用例原已通过。 v3.18.0 复核：归一化与流式侧上游文件随 v3.18.0 变化，缓存字段存在性规则与 OW-P020 标记保留；runner-stream-timing-wire 与 session-history-rewind 回归通过。
+    evidence: 同步来源 a60ba6a7 保留直接读取 SDK 字段的实现；真实 SDK 六条流式与非流式缺项回归在修复前均收到 0，明确零与正数用例原已通过。两种 Google 原生协议的缓存字段均覆盖正数、明确零与缺失。 v3.18.0 复核：归一化与流式侧上游文件随 v3.18.0 变化，缓存字段存在性规则与 OW-P020 标记保留；runner-stream-timing-wire 与 session-history-rewind 回归通过。
     files:
       - apps/zcode-cli/packages/adapters/src/model/runner-normalization.ts
       - apps/zcode-cli/packages/adapters/src/model/runner-generate.ts
@@ -442,7 +442,7 @@ patches:
     regression:
       - apps/zcode-cli/packages/adapters/tests/runner-stream-timing-wire.test.ts
       - apps/zcode-cli/packages/core/tests/session-history-rewind.test.ts
-    retire: 上游在合计前保留三协议缓存字段是否上报，缺项、明确零、多步骤与重试回归通过。
+    retire: 上游在合计前保留所有支持协议缓存字段是否上报，缺项、明确零、多步骤与重试回归通过。
     refs:
       - docs/specs/native-conversation-metrics-openzwork.md
 
@@ -1333,11 +1333,11 @@ patches:
     upstream:
       since: 4.0.0
       checked: 4.2.0
-    trigger: 手动运行的认领超时，同一计划再次认领后收到旧运行的回执或心跳。
-    impact: 新一轮仍在执行时，旧运行的回执会释放它的锁，同一计划可以被第三次认领；旧心跳也会给新一轮续租。
-    cause: 手动认领的释放和续租只匹配计划、工作区和 running，没有保存持有锁的运行 ID。
-    evidence: 上游 v4.0.0 的 releaseManualClaim 和 touchManualClaim 按计划 ID、工作区和 running 更新。SQLite 回归覆盖超时重领、旧回执与旧心跳、定时认领与升级补回持有者。
-    fix: 认领时把运行 ID 写入 automations.manual_claim_run_id，Host 与调度器用同一 ID 续租和释放；定时认领清空该列。tasks 库迁移 0008 加列，并为唯一的在途手动运行补回持有者。
+    trigger: 手动或定时运行的认领超时，同一计划再次被另一方认领后收到旧运行的回执、结算或心跳。
+    impact: 新一轮仍在执行时，旧运行的回执或迟到定时结算会释放它的锁，同一计划可以被并发再次认领；旧心跳也会给新一轮续租。
+    cause: 认领释放、续租与定时结算只匹配计划、工作区和 running，没有校验持有锁的运行 ID；超时回收也未清除旧的 manual_claim_run_id。
+    evidence: 上游 v4.0.0 的 releaseManualClaim 和 touchManualClaim 按计划 ID、工作区和 running 更新；定时结算 markDispatched / markDispatchFailed / releaseClaim / skipAndReschedule 及 claimDue 截止收口、restart 重置也无条件清空 running。SQLite 回归覆盖超时重领、旧回执与旧心跳、定时超时被手动接管后的迟到结算、手动锁释放前后及调度器释放后收到的同槽位跳过回执、截止收口与重置期间的在途手动锁保护、超时回收清理持有者与升级补回持有者。
+    fix: 认领时把手动运行 ID 写入 automations.manual_claim_run_id，Host 与调度器用同一 ID 续租和释放。定时认领与超时回收清空该列，restart 保留未超时的手动认领。定时回执经 settleScheduledRun 或跳过路径结算，退出释放和截止收口保留在途手动锁。tasks 库迁移 0008 为唯一的在途手动运行补回持有者。
     files:
       - packages/services/src/session/automationRepo.ts
       - packages/services/src/session/tasksDatabase/automation-manual-claim-owner-openzwork.ts
@@ -1359,12 +1359,18 @@ patches:
     trigger: 扩展向已有会话提交带模型和推理档位的输入，在忙碌时排队或在空闲时开始。
     impact: 请求按临时档位执行后，打开的会话输入框可跟着切到该档位，影响用户的下一次发送。
     cause: AppControl 提交了带扩展来源的选择，Core 仅按运行时 modelExecution 判定是否写入并发布常驻选择。排队输入执行时可以只有已保存的 intent。
-    fix: Core 在接纳与开跑时按相同的来源和执行范围判断。扩展的选择用于创建本轮模型，显式会话配置仍由原会话配置入口提交。
+    fix: Core 在接纳与开跑时按相同的来源和执行范围判断。扩展的选择用于创建本轮模型，显式会话配置仍由原会话配置入口提交。轮中引导和提示词快照沿用同一执行范围，分叉按原始输入识别扩展轮，保留父会话常驻选择。
     evidence: 桌面扩展回放中，排队请求使用 low，磁盘常驻选择为 high，但运行时发出 low 的 ModelSelected，已打开的快照和输入框均变成 low。Core 定向用例在修改前于入队后检查常驻模型时失败。
     files:
       - apps/zcode-cli/packages/core/src/runtime/methods/turn-model.ts
+      - apps/zcode-cli/packages/core/src/runtime/methods/turn.ts
+      - apps/zcode-cli/packages/core/src/runtime/helpers/steering.ts
+      - apps/zcode-cli/packages/core/src/runtime/session-fork-commit/module.ts
+      - apps/zcode-cli/packages/core/src/index.ts
+      - apps/zcode-cli/packages/bootstrap/src/zcode-protocol/v4-bridge.ts
     regression:
       - apps/zcode-cli/packages/core/tests/selection-admission.test.ts
+      - apps/zcode-cli/packages/core/tests/session-fork.test.ts
     retire: 上游在忙碌及空闲扩展输入中均保持会话模型、配置事件与后续普通输入的选择。
     refs:
       - packages/desktop/test/e2e/plugins/extensions/manual-review/pending/plugin-extension-sessions-reasoning-level.test.ts
@@ -1415,15 +1421,17 @@ patches:
       checked: 4.2.0
     trigger: 运行中的桌面应用通过同一次启动参数收到工作区链接和本地文件，用户确认打开目录。
     impact: 窗口打开了项目，新草稿却没有该文件。
-    cause: Main 分别投递目录和文件。Root 仍在等待项目服务时，旧输入框已接收文件。
-    evidence: macOS Electron 记录到两次 IPC 均已送达，但目标输入框为空。上游同版也将两项分开发送，并在项目服务返回后创建草稿。
-    fix: Main 将已确认的工作区与已授权文件一起路由到目标窗口。Root 按工作区和草稿代次交接，输入框沿用原附件追加逻辑。
+    cause: 分开发送时旧输入框会提前消费文件。文件校验期间目标关窗时，缓存还可能错过其他窗口已发送的就绪通知。
+    evidence: 原桌面回放复现旧输入框提前收件。新增四项时序回归在修复前失败，上游同版在目标丢失时也仅等待下次就绪。OFA06 验证关窗后剩余窗口实际收件。
+    fix: Main 固定来源窗口，授权完成后复核目录归属，窗口就绪或关闭时重新投递等待中的请求。Root 按工作区和草稿代次接收同批文件。
     files:
+      - packages/desktop/src/main/index.ts
       - packages/desktop/src/main/desktopOAuthDeepLink.ts
       - packages/ui/src/root/useRootWorkspaceActions.ts
       - packages/ui/src/v4/composer/composerDraftWorkspaceTransfer.ts
     regression:
       - packages/ui/test/composerWorkspaceOpenFiles.test.ts
+      - packages/desktop/test/openFileRouting-openzwork.test.ts
     refs:
       - packages/desktop/test/e2e/conversation-session/attachments/manual-review/pending/conversation-session-open-file-attachment.test.ts
       - docs/openzwork/upstream/v4.2.0-integration.md
@@ -1500,3 +1508,127 @@ patches:
     regression:
       - packages/desktop/test/e2e/conversation-session/projects/conversation-session-project-management.test.ts
     retire: 上游项目管理回归覆盖当前桌面工作树入口，并按设置规范验证三个入口的次序。
+
+  - id: OW-P073
+    title: 定时成功回执重放会重复扣减计划次数
+    kind: product
+    status: fixed
+    upstream:
+      since: 4.2.0
+      checked: 4.2.0
+    trigger: 定时回执重复到达，或在改期、暂停及重启失败计划后才到达。
+    impact: 迟到回执可能重复计数、遗留旧锁、释放新的定时认领，或提前结束重启后的有限次计划。
+    cause: 运行历史与计划曾分别提交。按计划开关和派发状态推测持锁者无法区分新的定时认领，重启清零后也缺少判断回执归属的依据。
+    evidence: 两个连接重放成功回执可重复消费次数。新定时运行被认领后再次改期或暂停，旧回执可放开新锁。有限次计划重启后，旧成功可清空新排期。桌面旧库升级回放核对新增 0009 迁移、v4.2.0 既有 0011 迁移。休眠、改期、截止和跨连接删除回归使用独立任务库。
+    fix: SQLite 事务按运行 ID 结算一次。认领时记录定时持锁者，重启时递增计数代际。恢复、派发和退出释放使用同一运行身份。迁移 0009 保留原运行 ID，只为可核实的旧定时认领补回持锁者；调度器回收前续租在途派发，Host 退出通知调度器，手动入口不回收仍有定时持有者的锁。派发回执在提交前由调度器保留，写库失败只重试结算。过期、失去持有者且不能恢复的旧定时历史可清理，终态更新不得重建已删历史。
+    files:
+      - packages/desktop/src/scheduler/index.ts
+      - packages/desktop/src/main/desktopCronScheduler.ts
+      - packages/desktop/src/host/cronRunLifecycle.ts
+      - packages/ui/src/settings/AutomationEditView.tsx
+      - packages/desktop/test/e2e/automations/schedule/automations-run-now-host-mismatch.test.ts
+      - packages/desktop/test/e2e/conversation-session/projects/conversation-session-project-upgrade-order.test.ts
+      - packages/services/src/node.ts
+      - packages/services/src/session/automationRepo.ts
+      - packages/services/src/session/tasksDatabase/automation-scheduled-claim-openzwork.ts
+      - packages/services/src/session/tasksDatabase/migrations.ts
+      - packages/shared/src/automation-types.ts
+    regression:
+      - packages/desktop/test/cronRunLifecycle-openzwork.test.ts
+      - packages/services/test/automationManualClaimOwner-openzwork.test.ts
+    refs:
+      - packages/services/src/project-storage/schema.baseline.sql
+    retire: 上游定时运行按 runId 原子结算历史和排期，重放回执保持幂等。
+
+  - id: OW-P074
+    title: 工作流调整并发失败后引擎与持久化上限不一致
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 活跃运行修改并发上限时任务库拒绝写入。
+    impact: 上限未落库，重试相同数值时引擎却认为已经生效。
+    cause: 引擎先改内存，运行上限与变更事件分开落库。
+    evidence: 内存日志模拟写入失败，SQLite 触发器拒绝事件追加，验证回滚和同值重试。
+    fix: Journal 在同一事务提交变更事件和上限，成功后才更新引擎和通知控制面。
+    files:
+      - apps/zcode-cli/packages/dynamic-workflow/src/engine/engine.ts
+      - apps/zcode-cli/packages/dynamic-workflow/src/engine/types.ts
+      - apps/zcode-cli/packages/dynamic-workflow/src/engine/journal-memory.ts
+      - apps/zcode-cli/packages/adapters/src/storage/session-store/repositories/dwf-journal.ts
+    regression:
+      - apps/zcode-cli/packages/dynamic-workflow/tests/engine/engine-retune-concurrency.test.ts
+      - apps/zcode-cli/packages/adapters/tests/dwf-journal-store.test.ts
+    retire: 上游同时保证原子持久化和失败可重试。
+  - id: OW-P075
+    title: 有工作区时设置页丢失网页远控标识
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 从配对网页的工作区打开全局设置。
+    impact: 设置页按普通桌面选择服务和可见能力。
+    cause: 工作区根组件未传递远控标识。
+    evidence: React 挂载两种环境核对设置层收到的标识。
+    fix: 沿用工作区的远控标识，交给设置层。
+    files:
+      - packages/ui/src/root/RootWorkspaceContent.tsx
+    regression:
+      - packages/ui/test/zbotSettingsSection-openzwork.test.ts
+    retire: 上游设置页在有无工作区时都接收真实远控标识。
+  - id: OW-P076
+    title: Bot 工作区撤销、并发保存与损坏恢复的状态边界
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 取消最后一个指定项目，并发保存不同 Bot，或在配置恢复期间提交旧草稿。
+    impact: 授权扩大或已保存的修改丢失，错误回调也可能记录私聊标识。
+    cause: 空数组兼容全部授权，整份配置在锁外生成，恢复前的草稿没有失效。
+    evidence: 权限卡渲染、双 Host 交错提交、恢复中迟到写入及错误日志回归。
+    fix: 保留最后一个指定项目，锁内读最新配置并增量合入，恢复期间拦截创建并收窄回调日志。
+    files:
+      - packages/services/src/bots/repo.ts
+      - packages/services/src/bots/botsService.ts
+      - packages/ui/src/BotsDialog.tsx
+      - packages/ui/src/BotsDialog/WorkspaceAccessCard.tsx
+      - packages/desktop/test/e2e/bots/helpers/bots-service-harness.ts
+      - packages/desktop/test/e2e/bots/runtime/manual-review/pending/bot-corrupt-storage.test.ts
+      - packages/desktop/test/e2e/conversation-session/projects/conversation-session-virtual-project.test.ts
+    regression:
+      - packages/services/test/botBindCode.test.ts
+      - packages/ui/test/botLocalBoundaries.test.ts
+    retire: 上游保证显式授权、锁内增量保存与恢复前写入失效。
+  - id: OW-P077
+    title: 浏览器扩展认领、导航与连接代次的校验不一致
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 连接未完成握手、连接已换代，或受控标签切换到受限页面。
+    impact: 旧请求可能继续操作标签，不同入口对同一页面的处理不一致。
+    cause: 部分入口未复核有效连接和当前页面。
+    evidence: 桌面后端和随包服务脚本联合验证认领、重连、导航和清理。
+    fix: 保留原有连接协议，握手完成后才接收请求，按连接和页面复核并清理失效附件。
+    files:
+      - packages/desktop/src/main/browserView/chromeExtension/chromeExtensionBrowserBackend.ts
+      - packages/desktop/src/main/browserView/chromeExtension/chromeExtensionTabView.ts
+      - packages/desktop/resources/chrome-extension/service-worker.js
+    regression:
+      - packages/desktop/test/chromeBridgeSecurity-openzwork.test.ts
+    refs:
+      - packages/desktop/resources/chrome-extension/manifest.json
+      - docs/specs/chrome-bridge-security-openzwork.md
+    retire: 上游全路径校验页面，拒绝未就绪或失效连接的请求。
+  - id: OW-P078
+    title: 重复在线内容错误会误终止强制快照恢复
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 会话或列表发出强制快照请求后再次收到在线坏帧。
+    impact: 仍有机会成功的恢复被提前终止，列表清空。
+    cause: 在线错误被当成恢复快照自身失败。
+    evidence: 同代在线错误连续到达，随后成功快照或恢复错误分别进入预期状态。
+    fix: 强制恢复期间合并在线错误，并保留针对恢复帧的终态处理。
+    files:
+      - packages/ui/src/v4/sessionsIndexStore.ts
+      - packages/ui/src/v4/conversationProjectionStore.ts
+    regression:
+      - packages/ui/test/subscriptionRecovery-openzwork.test.ts
+    retire: 上游区分在线和恢复内容错误并通过连续错误场景。

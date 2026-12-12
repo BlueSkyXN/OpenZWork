@@ -193,6 +193,8 @@ export class InMemoryJournalStore implements JournalStorePort {
       event: clone(event),
       timeCreated: Date.now(),
     };
+    // OW-P074：克隆成功后再提交上限，失败时事件列表维持原序列。
+    if (event.type === "run-caps-changed") this.updateRunCaps(runId, event.caps);
     list.push(stored);
     return clone(stored);
   }

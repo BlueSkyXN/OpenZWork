@@ -125,8 +125,10 @@
     {
       "capability": "project-ui-and-composer",
       "files": [
+        "packages/desktop/test/openFileRouting-openzwork.test.ts",
         "packages/ui/test/composerThoughtControl.test.ts",
         "packages/ui/test/composerWorkspaceOpenFiles.test.ts",
+        "packages/ui/test/worktreeTaskNavigation-openzwork.test.ts",
         "packages/ui/test/floatingLayerHitRegions.test.ts"
       ]
     },
@@ -281,6 +283,7 @@
       "capability": "zbot-native",
       "files": [
         "packages/services/test/zbotNative-openzwork.test.ts",
+        "packages/services/test/zbotTracking-openzwork.test.ts",
         "packages/services/test/zbotReports-openzwork.test.ts",
         "packages/services/test/zbotSchedules-openzwork.test.ts",
         "packages/services/test/zbotGrants-openzwork.test.ts",
@@ -295,8 +298,19 @@
       ]
     },
     {
+      "capability": "chrome-extension-bridge",
+      "files": ["packages/desktop/test/chromeBridgeSecurity-openzwork.test.ts"]
+    },
+    {
+      "capability": "subscription-recovery",
+      "files": ["packages/ui/test/subscriptionRecovery-openzwork.test.ts"]
+    },
+    {
       "capability": "automation-manual-claim-owner",
-      "files": ["packages/services/test/automationManualClaimOwner-openzwork.test.ts"]
+      "files": [
+        "packages/services/test/automationManualClaimOwner-openzwork.test.ts",
+        "packages/desktop/test/cronRunLifecycle-openzwork.test.ts"
+      ]
     },
     {
       "capability": "auxiliary-models",

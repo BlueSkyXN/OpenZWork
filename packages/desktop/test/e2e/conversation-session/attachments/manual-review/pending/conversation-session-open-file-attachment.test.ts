@@ -1,4 +1,4 @@
-// OFA01–OFA05：系统「用 ZCode 打开」文件（docs/desktop/open-file-with-zcode.md）。
+// OFA01–OFA06：系统「用 ZCode 打开」文件（docs/desktop/open-file-with-zcode.md）。
 // 系统的文件关联最终落到三条入口：Windows/Linux 运行中走 second-instance 的 argv、macOS 走 open-file、
 // 冷启动走 process.argv。这里在 Main 进程直接 emit 前两个事件，保留真实的 Main → preload → 聚焦输入框链路。
 // 冷启动不在这里测：chromedriver 会给不带 -- 的启动参数补上 --（实测 `--/Users/.../x.pdf`），
@@ -329,5 +329,64 @@ describe("OFA：系统打开文件放进当前会话输入框", () => {
     expect(cards.map((item) => item.kind).sort()).toEqual(["file", "pdf"]);
     expect(cards.find((item) => item.kind === "file")?.text).toContain("e2e-open-file.md");
     expect(await countUserRows()).toBe(0);
+  });
+
+  it("OFA06：联合打开时目标窗口关闭，已就绪的主窗口收到目录和附件一次", async function () {
+    this.timeout(90_000);
+    const workspace = join(CASE_ROOT, "handoff-project");
+    await mkdir(workspace, { recursive: true });
+    await clearComposerAttachments();
+    const original = await browser.getWindowHandle();
+    const before = await browser.getWindowHandles();
+    // OFA06：复用 activate 创建第二个真实业务窗口，保留两个独立 Host 和真实 IPC。
+    const id = await browser.electron.execute(async (electron) => {
+      const list = electron.BrowserWindow.getAllWindows;
+      const created = new Promise<number>((resolve) => {
+        electron.app.once("browser-window-created", (_, win) => resolve(win.id));
+      });
+      electron.BrowserWindow.getAllWindows = () => [];
+      try {
+        electron.app.emit("activate");
+        return await created;
+      } finally {
+        electron.BrowserWindow.getAllWindows = list;
+      }
+    });
+    try {
+      let second = "";
+      await browser.waitUntil(async () => {
+        second = (await browser.getWindowHandles()).find((handle) => !before.includes(handle)) ?? "";
+        return Boolean(second);
+      }, { timeout: 30_000, timeoutMsg: "没有创建第二个业务窗口" });
+      await browser.switchToWindow(second);
+      await $('[data-testid^="v4-session-pane-"]').waitForExist({ timeout: 30_000 });
+      await browser.switchToWindow(original);
+      const closed = await browser.electron.execute((electron, windowId, directory, file) => {
+        const win = electron.BrowserWindow.fromId(windowId);
+        if (!win) return false;
+        // 外部程序拿着焦点，第二个主窗口是上一次聚焦的窗口。测试进程不抢系统前台。
+        const focused = electron.BrowserWindow.getFocusedWindow;
+        electron.BrowserWindow.getFocusedWindow = () => null;
+        try {
+          electron.app.emit("browser-window-focus", {}, win);
+          electron.app.emit("second-instance", {}, ["OpenZWork", "--open-workspace", directory, file], "", {});
+          // 同一事件循环内关窗，保证异步 stat 尚未返回。
+          win.destroy();
+          return win.isDestroyed();
+        } finally {
+          electron.BrowserWindow.getFocusedWindow = focused;
+        }
+      }, id, workspace, MD);
+      expect(closed).toBe(true);
+      await waitForWorkspaceApp(workspace, 15_000);
+      const cards = await waitForCards(1);
+      expect(cards[0]?.text).toContain("e2e-open-file.md");
+      expect(await countUserRows()).toBe(0);
+    } finally {
+      await browser.switchToWindow(original);
+      await browser.electron.execute((electron, windowId) => {
+        electron.BrowserWindow.fromId(windowId)?.destroy();
+      }, id);
+    }
   });
 });

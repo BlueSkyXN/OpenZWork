@@ -25,3 +25,10 @@ export interface ZbotEntryProps {
   workspaceIdentity?: string;
   workspaceRemoteSessionId?: string;
 }
+
+/** 会话选择由项目侧栏提交，只有实际打开才收起助理面板。 */
+export type ZbotTaskNavigation = (
+  workspacePath: string,
+  taskId: string,
+  workspaceIdentity?: string,
+) => Promise<{ status: "opened" | "unavailable" }>;

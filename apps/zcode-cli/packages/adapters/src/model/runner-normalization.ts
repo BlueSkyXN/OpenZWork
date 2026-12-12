@@ -28,7 +28,10 @@ export function cacheUsageAvailability(
   return raw
     ? {
         cacheReadTokens: known(
-          raw.cache_read_input_tokens ??
+          // OW-P020：Google 两种原生协议的 raw 字段不同，SDK 补出的零不能证明供应商已上报。
+          raw.cachedContentTokenCount ??
+            raw.total_cached_tokens ??
+            raw.cache_read_input_tokens ??
             asRecord(raw.input_tokens_details).cached_tokens ??
             asRecord(raw.prompt_tokens_details).cached_tokens,
         ),

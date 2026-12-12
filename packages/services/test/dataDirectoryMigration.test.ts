@@ -634,3 +634,69 @@ it("仅信任记录需要 CLI 转换，固定 HOME 配置和无关文件可以�
     "fixture",
   );
 });
+
+it("OZ-C009 切根时迁移 Zbot 工作区和本机路径，保留签名原文与远端身份", async () => {
+  const context = await runtime();
+  const target = await temp();
+  const root = join(context.home, ".openzwork");
+  const workspace = join(root, "zbot", "assistants", "core");
+  const moved = join(target, ".openzwork", "zbot", "assistants", "core");
+  await fixture(context.home, "zbot/assistants/core/SOUL.md", "本人资料");
+  const db = new DatabaseSync(join(root, "v2", "zbot.sqlite"));
+  try {
+    db.exec(`CREATE TABLE zbot_assistants (id, source_server_id, workspace_path, session_workspace_path, session_workspace_identity, additional_dirs);
+      CREATE TABLE zbot_delegations (assistant_id,source_server_id,workspace_path,workspace_identity);
+      CREATE TABLE zbot_dispatch_grants (source_key, signature);`);
+    db.prepare("INSERT INTO zbot_assistants VALUES ('core', 'local-host', ?, ?, ?, ?)").run(
+      workspace,
+      workspace,
+      workspace,
+      JSON.stringify([workspace, "/outside"]),
+    );
+    db.prepare("INSERT INTO zbot_delegations VALUES ('core', 'local-host', ?, ?)").run(
+      workspace,
+      null,
+    );
+    db.prepare("INSERT INTO zbot_delegations VALUES ('core', 'local-host', ?, ?)").run(
+      workspace,
+      "foreign-identity",
+    );
+    db.prepare("INSERT INTO zbot_delegations VALUES ('core', 'remote-host', ?, NULL)").run(
+      workspace,
+    );
+    db.prepare("INSERT INTO zbot_dispatch_grants VALUES (?, ?)").run(
+      workspace,
+      "fixture-signature",
+    );
+  } finally {
+    db.close();
+  }
+  await context.createSettingService().updateDataBaseDir(target);
+  await context.applyPendingDataBaseDirMigration();
+  expect(await readFile(join(moved, "SOUL.md"), "utf8")).toBe("本人资料");
+  expect(await readFile(join(workspace, "SOUL.md"), "utf8")).toBe("本人资料");
+  const copy = new DatabaseSync(join(target, ".openzwork", "v2", "zbot.sqlite"), {
+    readOnly: true,
+  });
+  try {
+    expect(copy.prepare("SELECT * FROM zbot_assistants").get()).toMatchObject({
+      workspace_path: moved,
+      session_workspace_path: moved,
+      session_workspace_identity: moved,
+      additional_dirs: JSON.stringify([moved, "/outside"]),
+    });
+    expect(
+      copy.prepare("SELECT workspace_path FROM zbot_delegations ORDER BY rowid").all(),
+    ).toEqual([
+      { workspace_path: moved },
+      { workspace_path: workspace },
+      { workspace_path: workspace },
+    ]);
+    expect(copy.prepare("SELECT * FROM zbot_dispatch_grants").get()).toMatchObject({
+      source_key: workspace,
+      signature: "fixture-signature",
+    });
+  } finally {
+    copy.close();
+  }
+});

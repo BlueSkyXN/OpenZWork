@@ -37,7 +37,8 @@ flowchart LR
 
 ## 复制范围与失败语义
 
-- 复制 `v2`、`cli`、`workspace`、`agent-memory` 及关联的 `clipboard`、`git-checkpoint-index`、`backup`、`tmp`、`cache`、`mailbox`、`security`，覆盖会话正文、工具输出、用户级子代理记忆、信任记录和引用文件。
+- 复制 `v2`、`cli`、`workspace`、`zbot`、`agent-memory` 及关联的 `clipboard`、`git-checkpoint-index`、`backup`、`tmp`、`cache`、`mailbox`、`security`，覆盖会话正文、工具输出、用户级子代理记忆、信任记录和引用文件。
+- Zbot 名册中的本机工作区、会话路径、附加目录和本地委托引用随根转换，助理 ID、会话 ID、远端身份和正文保留。派工授权原样保留旧签名，工作区身份变化后需本人重新授权。详见[专属工作区与升级](../specs/zbot-workspace-openzwork.md)。
 - 不复制固定 HOME 的 `v2/setting.json`、它的锁和临时文件；CLI 用户配置 `cli/config.json` 及其临时/备份文件仍留 HOME。Server/发行 runtime、全局 Skills/commands/AGENTS 不在搬迁清单中。
 - 应用的 `v2/*.sqlite` 与 `cli/db/db.sqlite` 用备份接口生成含已提交 WAL 的一致副本并执行 `quick_check`，不把 live WAL/SHM 当普通文件拼接；工作区中的普通文件即使以 `.sqlite` 命名也按原文件复制。Main、独立 CLI、Web HTTP、远端 stdio 和 Source Server Core 在首次业务读写前登记同根使用租约，迁移取得排他门禁后检查存活使用者；有使用者时保留计划并提示退出相关进程后重试。正常退出释放租约，崩溃租约按 PID 回收。旧版本进程无法参与新门禁，迁移前也须完整退出。
 - 目标 `.openzwork` 必须不存在或为空；非空目标拒绝，不合并 SQLite，也不按逐文件“目标优先”处理。源和目标不得相同或互相嵌套；符号链接别名按真实路径检查。

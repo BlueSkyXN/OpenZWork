@@ -545,6 +545,7 @@ function RootInner({
     handleOpenWorkspace,
     handleOpenFolderFromWorkspaceMenu,
     handleCreateTask,
+    openTaskWithoutWorkspace,
     handleBackFromSettings,
   } = useRootWorkspaceActions({
     intl,
@@ -1184,6 +1185,8 @@ function RootInner({
     isWindowsDesktop,
     isWebRemoteControl: Boolean(webRemoteControlWorkspaceSwitcher),
     captionWorkspacePath: activeWorkspacePath,
+    // OpenZWork(OZ-C008)：此处只用于尚未挂载工作台的独立设置页。
+    onOpenTask: openTaskWithoutWorkspace,
     onBack: activeWorkspacePath ? handleBackFromSettings : undefined,
     onCreateTask: handleCreateTask,
     onOpenWorkspace: handleOpenWorkspace,

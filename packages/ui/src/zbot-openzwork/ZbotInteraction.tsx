@@ -4,7 +4,10 @@ import { useBaseWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { resolveComposerScope, type ComposerScope } from "@/v4/composer/composerDraftStore.js";
 import type { SessionLease } from "@/v4/sessionDataLayer.js";
-import { useConversationProjection } from "@/v4/useConversationProjection.js";
+import {
+  useConversationProjection,
+  useMobilePlanReconciliation,
+} from "@/v4/useConversationProjection.js";
 import { useV4Conversation, V4PaneConversationProvider } from "@/v4/V4ConversationContext.js";
 import { V4InteractionDialogs } from "@/v4/V4InteractionDialogs.js";
 import type { ZbotSessionRef } from "@/zbot-openzwork/contract.js";
@@ -49,7 +52,7 @@ export function ZbotInteraction({ session, isWebRemoteControl, onSettled }: Zbot
 
 function ZbotInteractionBody({ session, isWebRemoteControl, onSettled }: ZbotInteractionProps) {
   const { intl } = useZCodeIntl();
-  const { layer } = useV4Conversation();
+  const { layer, remoteSessionId } = useV4Conversation();
   const [lease, setLease] = useState<SessionLease | null>(null);
   useEffect(() => {
     const next = layer.acquire(session.sessionId);
@@ -60,6 +63,12 @@ function ZbotInteractionBody({ session, isWebRemoteControl, onSettled }: ZbotInt
     };
   }, [layer, session.sessionId]);
   const state = useConversationProjection(lease);
+  const handlePlanAccepted = useMobilePlanReconciliation(
+    lease,
+    session.sessionId,
+    isWebRemoteControl,
+    session.workspaceIdentity?.trim() || session.workspacePath,
+  );
   const { projectService } = useBaseWorkspaceServices();
   const clientNamespace = useComposerClientNamespace();
   // 与会话面板相同：本人选「始终允许」这类授权时，按原会话所属项目记住最近的选择。
@@ -80,7 +89,10 @@ function ZbotInteractionBody({ session, isWebRemoteControl, onSettled }: ZbotInt
     [clientNamespace, projectService, session.workspaceIdentity, session.workspacePath],
   );
 
-  const snapshot = state.snapshot?.sessionId === session.sessionId ? state.snapshot : null;
+  // 首次 acquire 之前投影也返回 closed，仅已取得的租约能报告真实断连。
+  const unavailable = lease !== null && (state.status === "error" || state.status === "closed");
+  const snapshot =
+    !unavailable && state.snapshot?.sessionId === session.sessionId ? state.snapshot : null;
   const pendingCount = snapshot?.pendingInteractions.length;
   const inlineCount = snapshot?.pendingInteractions.filter((interaction) =>
     INLINE_KINDS.has(interaction.payload.kind),
@@ -101,7 +113,9 @@ function ZbotInteractionBody({ session, isWebRemoteControl, onSettled }: ZbotInt
   if (!snapshot)
     return (
       <p className="px-2 py-2 text-ui-sm text-muted-foreground">
-        {intl.formatMessage({ id: "zbot.interaction.loading" })}
+        {intl.formatMessage({
+          id: unavailable ? "zbot.interaction.unavailable" : "zbot.interaction.loading",
+        })}
       </p>
     );
   if (!snapshot.pendingInteractions.length)
@@ -122,13 +136,17 @@ function ZbotInteractionBody({ session, isWebRemoteControl, onSettled }: ZbotInt
     );
   return (
     <div className="flex flex-col gap-2" data-testid="zbot-interaction">
+      {/* 修复原因：Zbot 卡片与主 SessionPane 可能挂载同一会话；标记为辅助交互面，防止收起/卸载时误删主窗格的 Hook 审核通道绑定并避免重复系统通知。 */}
       <V4InteractionDialogs
         sessionId={session.sessionId}
         workspacePath={session.workspacePath}
         {...(session.workspaceIdentity ? { workspaceIdentity: session.workspaceIdentity } : {})}
         {...(isWebRemoteControl ? { isWebRemoteControl: true } : {})}
+        remoteSessionId={remoteSessionId ?? undefined}
+        onPlanInteractionAccepted={isWebRemoteControl ? handlePlanAccepted : undefined}
         snapshot={snapshot}
         resolveRecentScope={resolveRecentScope}
+        auxiliarySurface
       />
     </div>
   );

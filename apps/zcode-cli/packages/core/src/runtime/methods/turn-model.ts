@@ -32,7 +32,7 @@ export function recordPublishedModelSelection(
 
 // OW-P065：扩展 sendToSession 的选型只属于该输入。排队持久化会保留 source，
 // 却不会保留运行中的 modelExecution；接纳与实际开跑须依据同一来源判断常驻选型的归属。
-function updatesSessionModel(
+export function updatesSessionModel(
   intent: TurnInputIntentMetadata | undefined,
   execution?: Pick<import("../types.js").ModelExecutionContext, "selectionScope">,
 ): boolean {

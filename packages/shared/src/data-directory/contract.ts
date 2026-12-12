@@ -23,6 +23,7 @@ export const BUSINESS_DATA_ENTRIES = [
   "v2",
   "cli",
   "workspace",
+  "zbot", // OZ-C009：名册位于 v2，助理资料和工作区位于业务根的同级目录。
   "agent-memory",
   "clipboard",
   "git-checkpoint-index",

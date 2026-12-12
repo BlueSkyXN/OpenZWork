@@ -28,8 +28,9 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
-describe("内置模型默认值修订（一次性重置）", () => {
-  it("缺少修订标记：清空内置覆盖并写入标记，插件覆盖与禁用列表保留", async () => {
+// OpenZWork(OZ-D002)：已裁剪上游官方套餐默认 Flash 规则，升级导入写入修订标记时保留用户既有的内置模型覆盖。
+describe("内置模型默认值修订（OpenZWork 升级保留覆盖）", () => {
+  it("缺少修订标记：写入标记并保留已有内置覆盖、插件覆盖与禁用列表", async () => {
     const { load, read } = await setup({
       disabledAgentIds: ["user:user:x"],
       builtInModelSelectionOverrides: { Explore: OLD_OVERRIDE, "general-purpose": OLD_OVERRIDE },
@@ -37,23 +38,32 @@ describe("内置模型默认值修订（一次性重置）", () => {
       pluginAgentModelSelectionOverrides: { "plugin:a@b:c": PLUGIN_OVERRIDE },
     });
     const loaded = await load();
-    expect(loaded.builtInModelSelectionOverrides).toEqual({});
+    expect(loaded.builtInModelSelectionOverrides).toEqual({
+      Explore: OLD_OVERRIDE,
+      "general-purpose": OLD_OVERRIDE,
+    });
     expect(loaded.pluginAgentModelSelectionOverrides).toEqual({ "plugin:a@b:c": PLUGIN_OVERRIDE });
     expect(await read()).toMatchObject({
       builtInModelDefaultsRevision: 1,
-      builtInModelSelectionOverrides: {},
+      builtInModelSelectionOverrides: { Explore: OLD_OVERRIDE, "general-purpose": OLD_OVERRIDE },
       disabledAgentIds: ["user:user:x"],
       builtInModelInheritParent: ["Explore"],
       pluginAgentModelSelectionOverrides: { "plugin:a@b:c": PLUGIN_OVERRIDE },
     });
   });
 
-  it("旧双 map（未发布的中间格式）同样在缺少标记时被重置", async () => {
+  it("旧双 map（未发布的中间格式）在缺少标记时迁移并保留内置覆盖，同时写入修订标记", async () => {
     const { load, read } = await setup({
       builtInModelOverrides: { Explore: "builtin:zai-coding-plan/glm-4.6" },
       builtInThoughtLevelOverrides: { Explore: "high" },
     });
-    expect((await load()).builtInModelSelectionOverrides).toEqual({});
+    expect((await load()).builtInModelSelectionOverrides).toEqual({
+      Explore: {
+        providerId: "builtin:zai-coding-plan",
+        modelId: "glm-4.6",
+        options: { reasoningLevel: "high" },
+      },
+    });
     expect((await read()).builtInModelDefaultsRevision).toBe(1);
   });
 

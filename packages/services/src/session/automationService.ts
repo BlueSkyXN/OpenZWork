@@ -207,8 +207,11 @@ export class AutomationService {
     const existing = await this.repo.get(automationId, workspaceKey);
     if (!existing) return null;
 
-    if (this.adjustSchedule && existing.targetTaskId && (params.cronExpr || params.scheduleRule || params.intervalUnit))
-      params = await this.adjustSchedule(existing, params); // OpenZWork(OZ-F015)
+    if (this.adjustSchedule && existing.targetTaskId && (params.cronExpr || params.scheduleRule !== undefined || params.intervalUnit)) {
+      // OpenZWork(OZ-F015)：清除重复规则后会回落到原 cron，必须对实际生效的频率再次收窄。
+      params = await this.adjustSchedule(existing, params.scheduleRule === null && params.cronExpr === undefined
+        ? { ...params, cronExpr: existing.cronExpr } : params);
+    }
     if (params.scheduleRule) assertValidAutomationScheduleRule(params.scheduleRule);
 
     // 会话侧自定义重复 carrier 校验：intervalUnit+interval 必须配对且限定为 1–200，并与直传 scheduleRule 互斥。
@@ -347,7 +350,7 @@ export class AutomationService {
       // 用户只要手动执行过就可能在编辑 maxRuns 时把任务提前改成 completed。
       const scheduledRunCount = await this.repo.getScheduledRunCount(automationId, workspaceKey);
       if (scheduledRunCount === null) return null;
-      // 与 markDispatched 口径一致：有限次任务未显式设 max_runs 时按一次性任务(上限 1)处理。
+      // 与定时成功回执口径一致：有限次任务未显式设 max_runs 时按一次性任务(上限 1)处理。
       const reachedMax = !nextRecurring && scheduledRunCount >= (nextMaxRuns ?? 1);
       if (reachedMax) {
         options.lifecycleStatus = "completed";

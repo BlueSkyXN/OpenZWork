@@ -334,11 +334,16 @@ test("workflow expands to nine isolated runners and preserves the platform relea
   );
   const aggregate = workflow.jobs["historical-results"];
   assert.equal(aggregate.needs, "historical-tests");
-  // PR 默认不跑全量分片，加 ci:full 标签或非 PR 事件才跑（docs/openzwork/ci/ci-job-orchestration.md）。
+  // PR 默认不跑全量分片，加 ci:full 标签或非 PR 事件才跑；已带 ci:full 后添加其他普通标签不得误触发全量分片（docs/openzwork/ci/ci-job-orchestration.md）。
+  const notOtherLabel =
+    "(github.event.action != 'labeled' || github.event.label.name == 'ci:full')";
   const fullTier =
     "(github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full'))";
-  assert.equal(aggregate.if, `always() && inputs.repair != true && ${fullTier}`);
-  assert.equal(tests.if, `inputs.repair != true && ${fullTier}`);
+  assert.equal(
+    aggregate.if,
+    `always() && inputs.repair != true && ${notOtherLabel} && ${fullTier}`,
+  );
+  assert.equal(tests.if, `inputs.repair != true && ${notOtherLabel} && ${fullTier}`);
   assert.equal(aggregate.name, "full suite (${{ matrix.platform }})");
   assert.equal(aggregate["runs-on"], "ubuntu-latest");
   assert.deepEqual(aggregate.strategy.matrix.platform, platforms);

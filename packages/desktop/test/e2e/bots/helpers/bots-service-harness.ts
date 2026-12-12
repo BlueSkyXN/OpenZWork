@@ -204,6 +204,12 @@ export function createBotsServiceHarness(options: BotsServiceHarnessOptions): Bo
     repo: {
       readConfig: async () => config,
       writeConfig: async (next: BotsConfigFile) => (config = next),
+      // OW-P076：与文件仓库一样，一次更新返回同一笔提交前后的配置。
+      updateConfig: async (update: (current: BotsConfigFile) => BotsConfigFile) => {
+        const previous = config;
+        config = update(previous);
+        return { previous, saved: config };
+      },
       readState: async () => state,
       writeState: async (next: BotsStateFile) => (state = next),
       updateContext: async (

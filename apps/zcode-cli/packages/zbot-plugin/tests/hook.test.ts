@@ -28,12 +28,14 @@ const rawHooks = JSON.parse(readFileSync(join(pluginRoot, "hooks", "hooks.json")
   .hooks as Record<string, HookMatcherConfig[]>;
 const temps: string[] = [];
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await Promise.all(temps.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
 async function fixture() {
   const dir = await mkdtemp(join(tmpdir(), "zbot hook "));
   temps.push(dir);
+  vi.stubEnv("ZCODE_STORAGE_DIR", dir);
   // Host 写入的助理标记与 SOUL.md（packages/services/src/zbot-openzwork/workspace.ts）。
   const workspace = join(dir, "zbot", "assistants", "core");
   const child = join(workspace, "notes");
@@ -63,7 +65,12 @@ it("项目根带助理标记才挂载 Hook，切换 cwd 后继续读取会话根
   await symlink(workspace, alias, process.platform === "win32" ? "junction" : "dir");
   const adapter = createNodePluginAdapter({ storageRoot: dir });
   const execution = new NodeExecutionAdapter({
-    processEnv: { PATH: emptyPath, HOME: dir, SystemRoot: process.env.SystemRoot },
+    processEnv: {
+      PATH: emptyPath,
+      HOME: dir,
+      ZCODE_STORAGE_DIR: dir,
+      SystemRoot: process.env.SystemRoot,
+    },
     outputRootDir: join(dir, "exec"),
   });
   const discover = (workingDirectory: string) =>
@@ -216,13 +223,15 @@ it("真实 CLI 插件宿主调用导出的 main，独立执行和导入均只处
 
 it("小 bot 只为自己的会话附加 SOUL.md，移除标记后原 Hook 也停止", async () => {
   const { soulContext } = await import("../src/workspace-hook.js");
-  const dir = await mkdtemp(join(tmpdir(), "companion-soul-"));
+  const { dir: storage } = await fixture();
+  const id = "companion-" + "a".repeat(32);
+  const dir = join(storage, "zbot", "assistants", id);
   try {
     const folder = join(dir, ".zbot");
-    await mkdir(folder);
+    await mkdir(folder, { recursive: true });
     await writeFile(
       join(folder, "assistant.json"),
-      JSON.stringify({ assistantId: "companion-fixture", sessionId: "sess_worker" }),
+      JSON.stringify({ assistantId: id, sessionId: "sess_worker" }),
     );
     await writeFile(join(dir, "SOUL.md"), "worker role");
     expect(await soulContext(dir, "sess_worker")).toBe("worker role");
@@ -261,6 +270,25 @@ it("只放行写入本助理项目根的 SOUL.md：其他文件、子目录、�
     JSON.stringify({ assistantId: "companion-fixture", sessionId: "sess_worker" }),
   );
   await rm(join(workspace, "SOUL.md"));
-  expect(await allowed(workspace, "SOUL.md", "Write", "sess_worker")).toBe(true);
+  expect(await allowed(workspace, "SOUL.md", "Write", "sess_worker")).toBe(false);
   expect(await allowed(workspace, "SOUL.md", "Write", "sess_child")).toBe(false);
+});
+
+it("OZ-F015 仅在受管目录下使用与名册身份相符的普通资料文件", async () => {
+  const { dir, workspace } = await fixture();
+  const { soulContext, soulWriteAllowed } = await import("../src/workspace-hook.js");
+  const other = join(dir, "ordinary", "core");
+  await mkdir(join(other, ".zbot"), { recursive: true });
+  await writeFile(join(other, ".zbot", "assistant.json"), JSON.stringify({ assistantId: "core" }));
+  expect(await resolveZbotRuntimeHooks(ZBOT_PLUGIN_ID, other, rawHooks)).toEqual({});
+  expect(await soulWriteAllowed(other, undefined, "Write", { file_path: "SOUL.md" })).toBe(false);
+  await rm(join(workspace, "SOUL.md"));
+  await symlink(
+    other,
+    join(workspace, "SOUL.md"),
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  expect(await soulContext(workspace)).toBeUndefined();
+  await writeFile(join(workspace, ".zbot", "assistant.json"), "{}");
+  expect(await resolveZbotRuntimeHooks(ZBOT_PLUGIN_ID, workspace, rawHooks)).toEqual({});
 });

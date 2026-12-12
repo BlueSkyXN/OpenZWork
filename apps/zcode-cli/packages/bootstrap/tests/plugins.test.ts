@@ -1555,6 +1555,36 @@ describe("ZCode plugins", () => {
     },
   );
 
+  it("OpenZWork(OZ-F015) 旧版卸载的 Zbot 只在用户显式开启时恢复并使用新版资源", async () => {
+    const root = await mkdtemp(join(tmpdir(), "zbot-restore-"));
+    const plugin = "zbot@zcode-plugins-official";
+    const options = {
+      pluginStorageRoot: join(root, "plugins"),
+      userConfigPath: join(root, "config.json"),
+      workingDirectory: root,
+    };
+    try {
+      const old = join(options.pluginStorageRoot, "cache", "zcode-plugins-official", "zbot", "0.5.0");
+      await writeTestFile(join(old, ".zcode-plugin-seed.json"), JSON.stringify({ pluginVersion: "0.5.0" }));
+      await writeTestFile(join(old, ".zcode-plugin", "plugin.json"), JSON.stringify({ name: "zbot", version: "0.5.0" }));
+      for (const file of ["dist/workspace-hook.js", "templates/AGENTS.md", "templates/COMPANION.md"])
+        await writeTestFile(join(old, file), "legacy");
+      await writeTestFile(join(old, "hooks/hooks.json"), JSON.stringify({ hooks: {} }));
+      await writeFile(options.userConfigPath, JSON.stringify({ plugins: { enabled: true, suppressedBuiltins: [plugin] } }));
+      expect((await resolveZCodePlugins(options)).plugins.some((p) => p.id === plugin)).toBe(false);
+      const result = await setZCodePluginEnabled({ ...options, plugin, scope: "user", enabled: true });
+      expect(result.plugin.enabled).toBe(true);
+      expect(result.plugin.version).toBe("0.5.1");
+      const current = result.plugin.rootPath;
+      expect(JSON.parse(await readFile(join(current, "hooks/hooks.json"), "utf8")).hooks.PreToolUse).toBeDefined();
+      expect(await readFile(join(current, "templates/COMPANION.md"), "utf8")).not.toBe("legacy");
+      expect(await readFile(join(current, "dist/workspace-hook.js"), "utf8")).not.toBe("legacy");
+      expect(JSON.parse(await readFile(options.userConfigPath, "utf8")).plugins.suppressedBuiltins ?? []).not.toContain(plugin);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("restores a suppressed built-in so it re-seeds on next resolve", async () => {
     const root = await mkdtemp(join(tmpdir(), "zcode-bootstrap-restore-builtin-"));
     const pluginStorageRoot = join(root, "plugins");

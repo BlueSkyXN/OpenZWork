@@ -144,6 +144,11 @@
 
 ## 产品 spec
 
+- [Zbot 专属工作区与升级](../specs/zbot-workspace-openzwork.md)
+- [Zbot 跨窗口生命周期与会话导航](../specs/zbot-lifecycle-openzwork.md)
+- [浏览器扩展访问边界](../specs/chrome-bridge-security-openzwork.md)
+- [会话订阅恢复与工作流并发调整](../specs/recovery-and-retune-openzwork.md)
+
 - [产品身份与用户级数据根隔离](../specs/identity-and-data-isolation-openzwork.md)
 - [可配置数据存储目录与完整迁移](../desktop/configurable-data-directory-openzwork.md)
 - [旧 ZCode 记忆隔离](../specs/memory-migration-openzwork.md)

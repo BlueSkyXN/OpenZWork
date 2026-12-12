@@ -202,3 +202,31 @@ it("OW-P064 同一计划在旧手动认领超时后重新认领，迟到的跳�
   await repo.skipClaimedZbotRun(replacement.runId, "zbot.schedule.disabled", later + 2);
   expect(await repo.runNow(created.automationId, { now: later + 3 })).not.toBeNull();
 });
+
+it("显式清除规则仍按助理最短间隔校验，普通项目可清除", async () => {
+  first.automatic.configure({ minimumIntervalMinutes: 60 }, now);
+  const service = new AutomationService(repo, undefined, port().adjustSchedule);
+  const input = {
+    ...target,
+    title: "计划",
+    prompt: "核对",
+    cronExpr: "* * * * *",
+    recurring: true,
+  };
+  const a = await service.create(input);
+  expect(
+    (await service.update(a.automationId, { scheduleRule: null }, target))?.scheduleRule?.interval,
+  ).toBe(60);
+  enabled = false;
+  await expect(
+    service.update(a.automationId, { scheduleRule: null }, target),
+  ).rejects.toMatchObject({ reason: "disabled" });
+  const b = await service.create({
+    ...input,
+    targetTaskId: "ordinary",
+    scheduleRule: a.scheduleRule,
+  });
+  expect(
+    (await service.update(b.automationId, { scheduleRule: null }, target))?.scheduleRule,
+  ).toBeUndefined();
+});

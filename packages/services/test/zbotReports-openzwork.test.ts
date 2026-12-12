@@ -129,3 +129,44 @@ it("两个窗口各认领一批时只有最后一个名额，迟到的拒绝退�
   // 明确拒绝后同一批次回到待发，换传输请求重试（见上一个用例）。
   expect(first.automatic.nextDue()).toBeDefined();
 });
+
+it("目标会话不可访问（dropped）时立即移除死信批次，仅在尚未发出命令时退还当日额度", () => {
+  const time = start - 10 * minute;
+  first.automatic.configure({ dailyLimit: 2 }, time);
+  first.updateDelegation(delegate("never-sent"), { status: "needs_attention" }, time);
+  const fresh = claim(first, time);
+  expect(first.automatic.usage(time).used).toBe(1);
+  first.automatic.finish(fresh, "dropped", time);
+  expect(first.automatic.usage(time).used).toBe(0);
+  expect(first.automatic.nextDue()).toBeUndefined();
+
+  // 若此前已拿到 commandId（可能已在 CLI 执行），后续目标会话被删只移除批次，不误退已用额度。
+  first.updateDelegation(delegate("already-sent"), { status: "needs_attention" }, time + 1);
+  const firstTry = claim(first, time + 1);
+  first.automatic.finish(firstTry, "unknown", time + 1, "cmd-sent");
+  const retry = first.automatic.claim(time + 1 + minute);
+  if (!retry || retry === "skipped") throw new Error("expected retry claim");
+  expect(retry.commandId).toBe("cmd-sent");
+  first.automatic.finish(retry, "dropped", time + 1 + minute);
+  expect(first.automatic.usage(time).used).toBe(1);
+  expect(first.automatic.nextDue()).toBeUndefined();
+});
+
+it("Host 退出前已提交但回执未落库，接手后遇到 forbidden 仍保留原扣费日的额度", async () => {
+  const time = start - 10 * minute;
+  first.automatic.configure({ dailyLimit: 1 }, time);
+  first.updateDelegation(delegate("sent-before-exit"), { status: "needs_attention" }, time);
+  const sent = claim(first, time);
+  first.close();
+  first = await open();
+  const retry = claim(second, time + 2 * minute);
+  expect(retry.requestId).toBe(sent.requestId);
+  expect(retry.commandId).toBeUndefined();
+  second.automatic.finish(retry, "dropped", time + 2 * minute);
+  expect(first.automatic.nextDue()).toBeUndefined();
+  expect(first.automatic.usage(time).used).toBe(1);
+  first.updateDelegation(delegate("next"), { status: "needs_attention" }, time + 2 * minute);
+  const next = second.automatic.claim(time + 2 * minute);
+  if (!next || next === "skipped") throw new Error("expected next batch");
+  expect(second.automatic.beginSubmission(next, time + 2 * minute)).toBe(false);
+});

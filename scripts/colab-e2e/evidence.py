@@ -56,7 +56,7 @@ def builtin_checks(case_id, data, folder, target):
         rows = [r for r in wd["results"] if r["file"].endswith(spec) and
                 (r.get("title") == title or (r.get("fullTitle") or "").endswith(title))]
         collected = len(rows) == 1 and not (rows[0].get("skipped") or rows[0].get("pending")
-                                            or rows[0].get("state") in ("skipped", "pending"))
+                                            or any(rows[0].get(key) in ("skipped", "pending") for key in ("state", "status")))
         return {"selected_spec": collected, "required_case_passed": collected and rows[0]["passed"] is True
                 and wd["exitCode"] == obs["wdioExit"] == 0 and not wd["stability"].get("infraFailureCount")
                 and not wd["stability"].get("flakyCount")}

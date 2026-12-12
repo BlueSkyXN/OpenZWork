@@ -25,6 +25,13 @@ describe("虚拟项目升级顺序", () => {
         ),
       );
     await $('[data-project-name="empty-saved"]').waitForExist({ timeout: 30_000 });
+    // OpenZWork(OZ-F006)：VP28 验证迁移写入的项目顺序；新配置默认按活动排序，先在侧栏选择手动顺序。
+    const viewMenu = $('[data-testid="sidebar-view-menu"]');
+    await viewMenu.click();
+    await $('[data-testid="sidebar-project-sort"]').click();
+    await $('[data-testid="sidebar-project-sort-manual"]').click();
+    if ((await viewMenu.getAttribute("aria-expanded")) === "true") await browser.keys("Escape");
+    await expect(viewMenu).toHaveAttribute("aria-expanded", "false");
     expect(await readNames()).toEqual(expected);
     for (const id of LEGACY_PINNED_TASK_IDS)
       expect(await $(`[data-testid="task-item-${id}"]`).isExisting()).toBe(false);
@@ -44,6 +51,7 @@ describe("虚拟项目升级顺序", () => {
         { id: "0009_session_creation_commands" },
         { id: "0010_remote_task_ownership" },
         { id: "0010_task_worktree_root" },
+        { id: "0011_task_unarchived_at" },
       ]);
       expect(
         db
@@ -101,6 +109,7 @@ describe("虚拟项目升级顺序", () => {
         // 同上：tasks 库新增 0007 迁移后清单没有同步。
         "0007_task_permanent_deletion",
         "0008_automation_manual_claim_owner",
+        "0009_automation_scheduled_claim", // OW-P073
       ]);
       const projectAppliedAt = db
         .prepare("SELECT applied_at FROM schema_migration WHERE id='0005_projects'")
@@ -161,10 +170,12 @@ describe("虚拟项目升级顺序", () => {
     const unpinned = $(
       `[data-testid="conversation-section"] [data-testid="task-item-${CURRENT_IMPORTED_TASK_ID}"]`,
     );
-    await unpinned.waitForExist();
-    // 取消置顶会把行移到任务区，需跟随新行 hover 才展示桌面归档操作。
+    await unpinned.waitForDisplayed();
+    // OpenZWork(OZ-F006)：取消置顶会把行移到任务区，需跟随新行 hover 才展示桌面归档操作。
     await unpinned.moveTo();
-    await unpinned.$('button[data-testid^="task-archive-"]').click();
+    const archive = unpinned.$('button[data-testid^="task-archive-"]');
+    await archive.waitForDisplayed();
+    await archive.click();
     await $(`[data-archive-confirming-task-id="${CURRENT_IMPORTED_TASK_ID}"]`).waitForExist();
     await unpinned.$('button[data-testid^="task-archive-"]').click();
     await unpinned.waitForExist({ reverse: true });

@@ -1,12 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
-import type { IZbotService, ZbotOverview, ZbotSessionRef } from "@/zbot-openzwork/contract.js";
-import { ensureTaskNavigationWorkspace } from "@/app-shell/taskNavigationWorkspace.js";
-import { useServices } from "@/hooks/useServices.js";
-import { useWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { IZbotService, ZbotOverview } from "@/zbot-openzwork/contract.js";
+import { useBaseWorkspaceServices, useWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
 import { logger } from "@/logger.js";
 import { usePluginManagementStore } from "@/store/pluginManagementStore.js";
-import { useTabStoreApi } from "@/store/TabStoreProvider.js";
-import { useZCodeSessionStore } from "@/store/zcodeSessionStore.js";
 
 import type { ZbotEntryProps } from "@/zbot-openzwork/contract.js";
 
@@ -15,7 +11,8 @@ import type { ZbotEntryProps } from "@/zbot-openzwork/contract.js";
  * 服务缺失或调用失败（例如远端工作区 Host）时视为不可用，不显示入口。
  */
 export function useZbot(target: ZbotEntryProps) {
-  const base = useServices();
+  // Zbot 属于本机 Host，切到 Source Server 时当前工作区服务不提供它。
+  const base = useBaseWorkspaceServices();
   const remote = useWorkspaceServices(
     target.isWebRemoteControl ? target.workspacePath : null,
     target.workspaceRemoteSessionId,
@@ -23,26 +20,49 @@ export function useZbot(target: ZbotEntryProps) {
   );
   const accessor = target.isWebRemoteControl ? remote : base;
   const service: IZbotService | undefined = accessor.zbotService;
-  const [overview, setOverview] = useState<ZbotOverview | null>(null);
+  const [result, setResult] = useState<{ service: IZbotService; overview: ZbotOverview } | null>(
+    null,
+  );
+  const overview = result && result.service === service ? result.overview : null;
 
+  const latestRequest = useRef<symbol | null>(null);
   const refresh = useCallback(async () => {
+    const request = Symbol();
+    latestRequest.current = request;
     if (!service) {
-      setOverview(null);
+      setResult(null);
       return;
     }
     try {
-      setOverview(await service.getOverview());
+      const next = await service.getOverview();
+      // 旧刷新可能在审批完成、或远控切换 Host 后才返回。成功与失败均只接受当前请求。
+      if (request === latestRequest.current) setResult({ service, overview: next });
     } catch (error) {
+      if (request !== latestRequest.current) return;
       logger.warn("[zbot] overview unavailable", error);
-      setOverview(null);
+      setResult(null);
     }
   }, [service]);
 
+  const setEnabled = useCallback(
+    async (enabled: boolean) => {
+      if (!service) return;
+      const request = Symbol();
+      latestRequest.current = request;
+      // Host 写完已回读实际状态。若同期收到变化事件，让更新的一轮刷新拥有最终结果。
+      const next = await service.setEnabled(enabled);
+      if (request === latestRequest.current) setResult({ service, overview: next });
+    },
+    [service],
+  );
+
   useEffect(() => {
-    void refresh();
     if (!service) return;
     const subscription = service.onDidChange(() => void refresh());
-    return () => subscription.dispose();
+    return () => {
+      latestRequest.current = null;
+      subscription.dispose();
+    };
   }, [service, refresh]);
 
   // 启用或停用插件不经过 Zbot 服务的变化事件；插件列表变化时重新读取，侧栏入口随之出现或消失。
@@ -57,29 +77,8 @@ export function useZbot(target: ZbotEntryProps) {
     companionService: accessor.zbotCompanionService,
     overview,
     refresh,
+    setEnabled,
     modelSelectionService: accessor.modelSelectionService,
     grantService: target.isWebRemoteControl ? undefined : accessor.zbotGrantService,
   };
-}
-
-/** 复用自动化页的跨项目导航：激活或打开会话所在工作区，再选中该会话。 */
-export function useOpenZbotSession() {
-  const tabStore = useTabStoreApi();
-  return useCallback(
-    (session: ZbotSessionRef) => {
-      const tabs = tabStore.getState();
-      const result = ensureTaskNavigationWorkspace({
-        workspacePath: session.workspacePath,
-        ...(session.workspaceIdentity ? { workspaceIdentity: session.workspaceIdentity } : {}),
-        activateTabByPath: tabs.activateTabByPath,
-        addLocalWorkspaceTab: (workspacePath) => tabs.addTab(workspacePath),
-      });
-      if (!result.accepted) return false;
-      useZCodeSessionStore
-        .getState()
-        .setActiveTaskId(session.workspacePath, session.sessionId, session.workspaceIdentity);
-      return true;
-    },
-    [tabStore],
-  );
 }

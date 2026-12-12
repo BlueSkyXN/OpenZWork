@@ -1,4 +1,4 @@
-import { lstat, readFile, realpath } from "node:fs/promises";
+import { constants, lstat, open, realpath } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { ZbotHookOutput } from "./contract.js";
@@ -12,18 +12,49 @@ const record = (value: unknown): value is Record<string, unknown> =>
 
 const missing = (error: unknown) => (error as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
 
-/** 只认 Host 写入助理标记的项目根；小 bot 的标记带会话 ID，只对它自己的会话生效。 */
-async function isAssistantSession(workspaceRoot: string, sessionId: unknown): Promise<boolean> {
+/** OZ-F015：拒绝特殊文件和链接。打开后核对文件身份，避免校验和读取落在不同文件上。 */
+async function readRegular(path: string, maxBytes: number): Promise<string | undefined> {
+  const before = await lstat(path);
+  if (!before.isFile() || before.nlink !== 1 || before.size > maxBytes) return;
+  const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
-    const marker: unknown = JSON.parse(
-      await readFile(join(workspaceRoot, ".zbot", "assistant.json"), "utf8"),
-    );
-    return (
-      record(marker) && !(typeof marker.sessionId === "string" && marker.sessionId !== sessionId)
-    );
-  } catch (error) {
-    if (missing(error)) return false;
-    throw error;
+    const stat = await file.stat();
+    if (
+      !stat.isFile() ||
+      stat.nlink !== 1 ||
+      stat.dev !== before.dev ||
+      stat.ino !== before.ino ||
+      stat.size > maxBytes
+    )
+      return;
+    return await file.readFile("utf8");
+  } finally {
+    await file.close();
+  }
+}
+
+/** 发现之后目录或会话仍可能改变，每次执行都以 Host 的业务根重新判断。 */
+async function assistantRoot(
+  workspaceRoot: string,
+  sessionId: unknown,
+): Promise<string | undefined> {
+  try {
+    const storage = process.env.ZCODE_STORAGE_DIR?.trim();
+    if (!storage) return;
+    const root = await realpath(workspaceRoot);
+    const id = basename(root);
+    if (id !== "core" && !/^companion-[0-9a-f]{32}$/.test(id)) return;
+    if (root !== join(await realpath(storage), "zbot", "assistants", id)) return;
+    if (!(await lstat(join(root, ".zbot"))).isDirectory()) return;
+    const raw = await readRegular(join(root, ".zbot", "assistant.json"), 4096);
+    if (!raw) return;
+    const marker: unknown = JSON.parse(raw);
+    if (!record(marker) || marker.assistantId !== id) return;
+    if (id === "core") return marker.sessionId === undefined ? root : undefined;
+    if (typeof sessionId === "string" && sessionId.trim() && marker.sessionId === sessionId)
+      return root;
+  } catch {
+    return;
   }
 }
 
@@ -31,16 +62,16 @@ export async function soulContext(
   workspaceRoot: string,
   sessionId?: unknown,
 ): Promise<string | undefined> {
-  if (!(await isAssistantSession(workspaceRoot, sessionId))) return undefined;
+  const root = await assistantRoot(workspaceRoot, sessionId);
+  if (!root) return;
   try {
-    const text = (await readFile(join(workspaceRoot, SOUL_FILE), "utf8")).trim();
-    if (!text) return undefined;
+    const text = (await readRegular(join(root, SOUL_FILE), 1024 * 1024))?.trim();
+    if (!text) return;
     return text.length > SOUL_LIMIT
       ? `${text.slice(0, SOUL_LIMIT)}\n\n（SOUL.md 超过 ${SOUL_LIMIT} 字符，后面的内容没有附加。）`
       : text;
-  } catch (error) {
-    if (missing(error)) return undefined;
-    throw error;
+  } catch {
+    return;
   }
 }
 
@@ -63,14 +94,16 @@ export async function soulWriteAllowed(
   if (typeof path !== "string" || !path) return false;
   const target = resolve(typeof cwd === "string" && cwd ? cwd : workspaceRoot, path);
   if (basename(target) !== SOUL_FILE) return false;
-  if (!(await isAssistantSession(workspaceRoot, sessionId))) return false;
+  const root = await assistantRoot(workspaceRoot, sessionId);
+  if (!root) return false;
   try {
-    if ((await realpath(dirname(target))) !== (await realpath(workspaceRoot))) return false;
+    if ((await realpath(dirname(target))) !== root) return false;
   } catch {
     return false;
   }
   try {
-    return !(await lstat(target)).isSymbolicLink();
+    const stat = await lstat(target);
+    return stat.isFile() && stat.nlink === 1;
   } catch (error) {
     // 文件还不存在时允许新建。
     return missing(error);

@@ -1,10 +1,10 @@
-import type { AppTrustedContext } from "@zcode/session-control/contracts";
+import { SessionControlError, type AppTrustedContext } from "@zcode/session-control/contracts";
 import type { AppControlServiceHandle } from "#src/app-control/contract.js";
 import type { ZbotSessionRef } from "#src/zbot-openzwork/contract.js";
 import { REPORT_WINDOW_MS, type ClaimedReport } from "#src/zbot-openzwork/automatic-store.js";
 import type { ZbotStore } from "#src/zbot-openzwork/store.js";
 
-type Delivery = { outcome: "accepted" | "rejected" | "unknown"; commandId?: string };
+type Delivery = { outcome: "accepted" | "rejected" | "dropped" | "unknown"; commandId?: string };
 type Submit = (
   report: ClaimedReport,
   session: ZbotSessionRef,
@@ -142,7 +142,8 @@ export class ZbotReportDelivery {
           recipient.sessionId !== batch.targetSession ||
           recipient.sourceServerId !== batch.targetSource
         ) {
-          store.automatic.finish(batch, "rejected", this.ports.now());
+          store.automatic.finish(batch, "dropped", this.ports.now());
+          this.ports.changed();
           continue;
         }
         let result: Delivery;
@@ -159,7 +160,12 @@ export class ZbotReportDelivery {
         } catch (error) {
           if (signal.aborted) return;
           this.ports.warn(error);
-          result = { outcome: "unknown" };
+          // 修复原因：sendToSession / waitSessions 在进入 CLI 前因目标会话已删或失权抛 forbidden；
+          // 继续归为 unknown 会导致当日额度不退还且每 60 秒无限重排，此处改为 dropped 终止该死信批次。
+          result =
+            error instanceof SessionControlError && error.code === "forbidden"
+              ? { outcome: "dropped" }
+              : { outcome: "unknown" };
         }
         if (signal.aborted) return;
         store.automatic.finish(batch, result.outcome, this.ports.now(), result.commandId);

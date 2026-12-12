@@ -91,7 +91,10 @@ export function WorkspaceAccessCard({
                     type="button"
                     className="flex min-w-0 items-center gap-3 rounded-md px-2 py-2 text-left transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60"
                     onClick={() => void onToggleWorkspaceAccess(workspace.id, !checked)}
-                    disabled={loading}
+                    // OW-P076：空列表兼容旧配置时表示全部，指定模式必须保留最后一个勾选。
+                    disabled={loading || (checked && allowedCount <= 1)}
+                    aria-pressed={checked}
+                    data-workspace-id={workspace.id}
                     title={workspace.label}
                   >
                     <span className="flex size-6 shrink-0 items-center justify-center">

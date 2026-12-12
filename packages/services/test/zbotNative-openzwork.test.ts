@@ -1,6 +1,7 @@
 // OZ-F015：Host 内 Zbot 服务的委托记录、跟进、核心会话与返工（docs/specs/zbot-openzwork.md）。
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { getAppConfigDir, getZCodeDataRootDir, setDataBaseDir } from "../src/paths.js";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ModelSelectionView } from "@zcode/provider";
@@ -18,6 +19,7 @@ import {
   ZBOT_PLUGIN_ID,
   ZbotStore,
   type ZbotModelSettings,
+  createHostZbot,
   createZbotService,
   createZbotWorkspace,
   observeZbotCommands,
@@ -68,9 +70,19 @@ const select = (modelId: string, reasoningLevel: string) => ({
 });
 const levels = (values: string[]) => ({ config: { optionSpecs: { reasoningLevel: { values } } } });
 
-function harness(options: { enabled?: boolean; now?: () => number } = {}) {
+function harness(
+  options: {
+    enabled?: boolean;
+    pluginState?: { enabled: boolean };
+    now?: () => number;
+    pollMs?: number;
+    openStore?: () => Promise<ZbotStore>;
+    beforePluginRead?: () => Promise<void>;
+    readPlugin?: () => Promise<{ enabled: boolean; rootPath?: string }>;
+  } = {},
+) {
   const plugin = join(root, "plugin");
-  const state = { enabled: options.enabled ?? true };
+  const state = options.pluginState ?? { enabled: options.enabled ?? true };
   const bindings: Array<{ inputSource?: unknown }> = [];
   const waitResults: Array<OperationSnapshot<AppSessionRef>[]> = [];
   const control = {
@@ -102,7 +114,7 @@ function harness(options: { enabled?: boolean; now?: () => number } = {}) {
       view: "summary" as const,
       summary: { status: "needs_attention" as const },
     })),
-    waitSessions: vi.fn(async () => ({
+    waitSessions: vi.fn(async (_ctx: AppTrustedContext, _query: { timeoutMs: number }) => ({
       status: "completed" as const,
       operations: waitResults.shift() ?? [],
     })),
@@ -130,7 +142,11 @@ function harness(options: { enabled?: boolean; now?: () => number } = {}) {
       bind: vi.fn(),
       bindClient: vi.fn(async (binding: { inputSource?: unknown }) => {
         bindings.push(binding);
-        return { caller: "client", allowedScopes: [] };
+        return {
+          caller: "client",
+          allowedScopes: [],
+          signal: (binding as { signal?: AbortSignal }).signal,
+        };
       }),
     },
   } as unknown as AppControlServiceHandle;
@@ -158,19 +174,24 @@ function harness(options: { enabled?: boolean; now?: () => number } = {}) {
     state.enabled = enabled;
   });
   service = createZbotService({
-    store: async () => store,
-    plugin: async () => ({ ...state, rootPath: plugin }),
+    store: options.openStore ?? (async () => store),
+    plugin:
+      options.readPlugin ??
+      (async () => {
+        await options.beforePluginRead?.();
+        return { ...state, rootPath: plugin };
+      }),
     setPluginEnabled,
     appControl: () => handle,
-    workspace: createZbotWorkspace(),
+    workspace: createZbotWorkspace(root),
     projects,
-    readLatestReply: async () => "交付：已修复",
+    readCommandReply: async () => "交付：已修复",
     coreWorkspacePath: join(root, "core"),
     models: { getView: async () => models.view, onDidChange: models.events.event },
     applySessionModel,
     logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn() },
     ...(options.now ? { now: options.now } : {}),
-    pollMs: 5,
+    pollMs: options.pollMs ?? 5,
   });
   return {
     service,
@@ -196,6 +217,184 @@ it("未启用时总览为空，委托不记录", async () => {
   });
   state.enabled = false;
   await expect(service.openCore()).rejects.toThrow(SessionControlError);
+});
+
+it("ZB-01 另一个 Host 关闭插件后，首次刷新直接得到关闭状态并能重新开启", async () => {
+  const first = harness();
+  const second = harness({ pluginState: first.state });
+  try {
+    expect((await second.service.getOverview()).enabled).toBe(true);
+    await first.service.setEnabled(false);
+    expect(await second.service.getOverview()).toEqual({
+      enabled: false,
+      core: null,
+      delegations: [],
+      attention: [],
+    });
+    expect((await second.service.setEnabled(true)).enabled).toBe(true);
+    expect((await first.service.getOverview()).enabled).toBe(true);
+  } finally {
+    first.service.dispose();
+  }
+});
+
+it("ZB-01 总览的旧开关查询失败时沿用后来已确认的启用状态", async () => {
+  const failed = Promise.withResolvers<void>();
+  const read = vi.fn(async () => {});
+  const h = harness({ beforePluginRead: read });
+  await h.service.getOverview();
+  read.mockImplementationOnce(() => failed.promise);
+  const overview = h.service.getOverview();
+  await h.service.getAutomaticUsage();
+  failed.reject(new Error("旧插件查询失败"));
+  expect((await overview).enabled).toBe(true);
+});
+
+it("ZB-01 并发总览只查一次插件，开关写入后另起新查询", async () => {
+  const old = Promise.withResolvers<void>();
+  const read = vi.fn(async () => {});
+  read.mockImplementationOnce(() => old.promise);
+  const h = harness({ beforePluginRead: read });
+  const waiting = Promise.allSettled(Array.from({ length: 20 }, () => h.service.getOverview()));
+  try {
+    expect(read).toHaveBeenCalledTimes(1);
+    expect((await h.service.setEnabled(false)).enabled).toBe(false);
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally {
+    old.resolve();
+    await waiting;
+  }
+  for (const outcome of await waiting) {
+    expect(outcome).toMatchObject({ status: "fulfilled", value: { enabled: false } });
+  }
+});
+
+it.each(["存储", "会话探测"] as const)(
+  "ZB-01 总览等待%s期间另一窗口切换开关，在途请求返回关闭空态且通知同 Host 订阅方",
+  async (stage) => {
+    const first = harness();
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let blockStore = false;
+    const second = harness({
+      pluginState: first.state,
+      openStore: async () => {
+        if (stage === "存储" && blockStore) {
+          blockStore = false;
+          entered.resolve();
+          await release.promise;
+        }
+        return store;
+      },
+    });
+    const changed = vi.fn();
+    const sub = second.service.onDidChange(changed);
+    try {
+      expect((await second.service.getOverview()).enabled).toBe(true);
+      changed.mockClear();
+
+      if (stage === "存储") {
+        blockStore = true;
+      } else {
+        second.control.listSessions.mockImplementationOnce(async () => {
+          entered.resolve();
+          await release.promise;
+          return { sessions: [], searchScope: { scopes: [], unavailableSources: [] } };
+        });
+      }
+      const inFlight = second.service.getOverview();
+      await entered.promise;
+
+      await first.service.setEnabled(false);
+      // 同 Host 另一订阅方先读到关闭并推进代际：应广播一次变化，且在途请求返回关闭空态而非抛 cancelled。
+      expect((await second.service.getOverview()).enabled).toBe(false);
+      expect(changed).toHaveBeenCalledTimes(1);
+
+      release.resolve();
+      expect(await inFlight).toEqual({
+        enabled: false,
+        core: null,
+        delegations: [],
+        attention: [],
+      });
+
+      // 另一窗口重新开启后，当前 Host 首次观测到开启也应广播一次变化唤醒侧栏。
+      await first.service.setEnabled(true);
+      changed.mockClear();
+      expect((await second.service.getOverview()).enabled).toBe(true);
+      expect(changed).toHaveBeenCalledTimes(1);
+    } finally {
+      release.resolve();
+      sub.dispose();
+      first.service.dispose();
+    }
+  },
+);
+
+it("ZB-01 在途插件查询已抓取旧快照时，跨窗口关闭后到达的新刷新排入下一轮复核", async () => {
+  const first = harness();
+  const snapshotted = Promise.withResolvers<void>();
+  const finishFirstIpc = Promise.withResolvers<void>();
+  let reads = 0;
+  const second = harness({
+    pluginState: first.state,
+    readPlugin: async () => {
+      const n = ++reads;
+      const enabled = first.state.enabled;
+      if (n === 1) {
+        snapshotted.resolve();
+        await finishFirstIpc.promise;
+      }
+      return { enabled, rootPath: first.plugin };
+    },
+  });
+  try {
+    const firstCall = second.service.getOverview();
+    await snapshotted.promise;
+
+    await first.service.setEnabled(false);
+    // 切换完成后才发起的刷新不能复用已抓取旧快照的在途查询，且首轮未返回前仍保持单飞。
+    const afterToggle = second.service.getOverview();
+    expect(reads).toBe(1);
+
+    finishFirstIpc.resolve();
+    expect((await afterToggle).enabled).toBe(false);
+    expect(reads).toBe(2);
+    await firstCall;
+  } finally {
+    finishFirstIpc.resolve();
+    first.service.dispose();
+  }
+});
+
+it.each(["插件", "存储"] as const)("ZB-01 关闭 Host 立即取消等待%s的总览", async (stage) => {
+  const entered = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const wait = () => {
+    entered.resolve();
+    return finish.promise;
+  };
+  const h = harness({
+    beforePluginRead: stage === "插件" ? wait : undefined,
+    openStore: async () => {
+      if (stage === "存储") await wait();
+      return store;
+    },
+  });
+  const result = h.service.getOverview().then(
+    () => "resolved",
+    (error: SessionControlError) => error.code,
+  );
+  await entered.promise;
+  h.service.dispose();
+  try {
+    expect(await Promise.race([result, new Promise((r) => setImmediate(() => r("pending")))])).toBe(
+      "cancelled",
+    );
+  } finally {
+    finish.resolve();
+    await result;
+  }
 });
 
 it("ZB-01 默认开启但没用过时，读总览不建立专属项目；第一条消息才建立", async () => {
@@ -936,4 +1135,602 @@ it("小 bot 经 saveSoul 改名后，名册 name 与 profile.name 同步更新",
   expect(store.getAssistant(assistantId)?.profile.name).toBe("新名字");
   expect(store.listAssistants().find((a) => a.id === assistantId)?.name).toBe("新名字");
   expect((await service.getSoul(assistantId)).name).toBe("新名字");
+});
+
+it("ZB-05 委托在就地处理解除待处理后，getOverview 立即刷新列表并唤醒休眠中的后台跟进", async () => {
+  // 使用长 pollMs，确保不依赖定时轮询就能验证立即刷新与唤醒 sleep。
+  const { service, waitResults } = harness({ pollMs: 60_000 });
+  const core = await service.openCore();
+  await service.startCore({ prompt: "开始", requestId: "inline-settle" });
+  const fromCore = sessionCaller("core-inline-settle", core.workspacePath);
+  waitResults.push(
+    [snapshot("t-inline", "c-inline", "needs_attention", { kind: "approval", message: "确认？" })],
+    [{ ...snapshot("t-inline", "c-inline", "running"), revision: 2 }],
+    [{ ...snapshot("t-inline", "c-inline", "completed"), revision: 3 }],
+  );
+  await service.recordCommand({
+    context: fromCore,
+    kind: "send",
+    prompt: "修复测试",
+    result: {
+      requestId: "r-inline",
+      session: ref("t-inline"),
+      operation: { session: ref("t-inline"), sessionId: "t-inline", commandId: "c-inline" },
+      admission: "accepted",
+      delivery: "start_now",
+    },
+  });
+  await vi.waitFor(() => expect(store.openDelegations()[0]?.status).toBe("needs_attention"));
+
+  // 就地处理后触发 getOverview：立即复核快照并将条目移出 attention，同时唤醒后台跟进观察到完成。
+  const overview = await service.getOverview();
+  expect(overview.attention.some((item) => item.session.sessionId === "t-inline")).toBe(false);
+  expect(overview.delegations.find((entry) => entry.commandId === "c-inline")?.status).toBe(
+    "running",
+  );
+  await vi.waitFor(() => expect(store.openDelegations()).toHaveLength(0));
+  expect(store.recentSettled(10)[0]).toMatchObject({
+    commandId: "c-inline",
+    status: "completed",
+    preview: "交付：已修复",
+  });
+});
+
+it("ZB-19 结果回流遇到目标会话已删（forbidden）时退还当日额度并终止批次，不再 60 秒重试", async () => {
+  let clock = new Date(2026, 5, 1, 12).getTime();
+  const h = harness({ now: () => clock });
+  await h.service.startCore({ prompt: "工作助理", requestId: "dead-letter" });
+  await h.service.updateAutomaticSettings({ dailyLimit: 1 });
+  const { id } = store.insertDelegation({
+    assistantId: "core",
+    target: { workspacePath: "/project", sessionId: "task", sourceServerId: HOST },
+    commandId: "cmd-dead",
+    kind: "send",
+    title: "已删目标会话测试",
+    createdAt: clock - 65_000,
+  });
+  store.updateDelegation(
+    id,
+    { status: "completed", settledAt: clock - 61_000, preview: "已完成" },
+    clock - 61_000,
+  );
+  h.control.sendToSession.mockRejectedValueOnce(
+    new SessionControlError("forbidden", "Session not found"),
+  );
+
+  await h.service.resume();
+  await vi.waitFor(() => expect(h.control.sendToSession).toHaveBeenCalledTimes(1));
+  await vi.waitFor(() => expect(store.automatic.nextDue()).toBeUndefined());
+  expect((await h.service.getAutomaticUsage()).used).toBe(0);
+
+  // 推进时间并再次唤醒，确认该死信批次已被终止且不会再次发送。
+  clock += 120_000;
+  await h.service.resume();
+  expect(h.control.sendToSession).toHaveBeenCalledTimes(1);
+});
+
+it("ZB-10 读取总览期间 Host 关闭，以 cancelled 结束在途调用", async () => {
+  const h = harness();
+  const { id } = store.insertDelegation({
+    assistantId: "core",
+    target: ref("closing"),
+    commandId: "closing",
+    kind: "send",
+    title: "close",
+    createdAt: 1,
+  });
+  store.updateDelegation(id, { status: "needs_attention" });
+  const entered = Promise.withResolvers<void>(),
+    finish = Promise.withResolvers<void>();
+  h.control.waitSessions.mockImplementationOnce(async () => {
+    entered.resolve();
+    await finish.promise;
+    return { status: "completed", operations: [] };
+  });
+  const cancelled = expect(h.service.getOverview()).rejects.toMatchObject({ code: "cancelled" });
+  await entered.promise;
+  h.service.dispose();
+  store.close();
+  // Host 关闭连接后才返回快照，原请求仍持有已关闭的那条连接。
+  store = await ZbotStore.open(join(root, "zbot.sqlite"), join(root, "backup"));
+  finish.resolve();
+  await cancelled;
+});
+
+it("ZB-10 停用立即取消长轮询，忽略停用前发起、停用后才返回的完成回执", async () => {
+  const h = harness({ pollMs: 60_000 });
+  const { id } = store.insertDelegation({
+    assistantId: "core",
+    target: ref("paused"),
+    commandId: "job",
+    kind: "send",
+    title: "pause",
+    createdAt: 1,
+  });
+  const entered = Promise.withResolvers<AbortSignal>(),
+    release = Promise.withResolvers<void>();
+  h.control.waitSessions.mockImplementation(async (ctx, q) => {
+    if (!q.timeoutMs)
+      return { status: "completed", operations: [snapshot("paused", "job", "running")] };
+    entered.resolve(ctx.signal!);
+    await release.promise;
+    return {
+      status: "completed",
+      operations: [{ ...snapshot("paused", "job", "completed"), revision: 2 }],
+    };
+  });
+  try {
+    await h.service.resume();
+    const signal = await entered.promise;
+    expect((await h.service.setEnabled(false)).enabled).toBe(false);
+    release.resolve();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(signal.aborted).toBe(true);
+    expect(store.getDelegation(id)?.status).toBe("running");
+  } finally {
+    release.resolve();
+  }
+});
+
+it("停用后重开时，不补写旧请求等待存储期间收到的委托", async () => {
+  const entered = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<ZbotStore>();
+  const openStore = vi.fn(async () => store);
+  const { service } = harness({ openStore });
+  const core = await service.openCore();
+  await service.startCore({ prompt: "开始", requestId: "session" });
+  openStore.mockImplementationOnce(() => {
+    entered.resolve();
+    return gate.promise;
+  });
+  const target = ref("delayed");
+  const record = service.recordCommand({
+    context: sessionCaller("core-session", core.workspacePath),
+    kind: "send",
+    prompt: "处理旧委托",
+    result: {
+      requestId: "delayed",
+      session: target,
+      operation: { session: target, sessionId: target.sessionId, commandId: "old" },
+      admission: "accepted",
+      delivery: "start_now",
+    },
+  });
+  try {
+    await entered.promise;
+    await service.setEnabled(false);
+    await service.setEnabled(true);
+  } finally {
+    gate.resolve(store);
+    await record;
+  }
+  expect(store.openDelegations()).toHaveLength(0);
+});
+
+it("ZB-05 慢快照在前台预算到期时返回已有委托，并在后台完成后通知刷新", async () => {
+  const h = harness();
+  const { id } = store.insertDelegation({
+    assistantId: "core",
+    target: ref("slow"),
+    commandId: "job",
+    kind: "send",
+    title: "slow",
+    createdAt: 1,
+  });
+  store.updateDelegation(id, { status: "needs_attention" });
+  const entered = Promise.withResolvers<void>(),
+    release = Promise.withResolvers<void>();
+  h.control.waitSessions.mockImplementation(async () => {
+    entered.resolve();
+    await release.promise;
+    return { status: "completed", operations: [snapshot("slow", "job", "completed")] };
+  });
+  const changed = vi.fn(),
+    sub = h.service.onDidChange(changed);
+  vi.useFakeTimers();
+  let returned: string | undefined;
+  const request = h.service.getOverview().then((v) => {
+    returned = v.delegations[0]?.status;
+  });
+  try {
+    await entered.promise;
+    await vi.advanceTimersByTimeAsync(301);
+    expect(returned).toBe("needs_attention");
+    release.resolve();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(store.getDelegation(id)?.status).toBe("completed");
+    expect(changed).toHaveBeenCalled();
+  } finally {
+    release.resolve();
+    await request;
+    sub.dispose();
+    vi.useRealTimers();
+  }
+});
+
+it("ZB-05 总览探测在途期间完成审批并刷新，排入下一轮复核且同时移除委托与普通会话待处理", async () => {
+  const h = harness({ pollMs: 60_000 });
+  const { id } = store.insertDelegation({
+    assistantId: "core",
+    target: ref("delegated"),
+    commandId: "cmd-del",
+    kind: "send",
+    title: "委托审批",
+    createdAt: 1,
+  });
+  store.updateDelegation(id, { status: "needs_attention", attention: { kind: "approval" } });
+
+  let delegatedStatus: "needs_attention" | "running" = "needs_attention";
+  let delegatedRevision = 1;
+  let localStatus: "needs_attention" | "idle" = "needs_attention";
+  const inAttentionItems = Promise.withResolvers<void>();
+  const releaseFirstRead = Promise.withResolvers<void>();
+
+  h.control.waitSessions.mockImplementation(async () => ({
+    status: "completed",
+    operations: [
+      {
+        ...snapshot("delegated", "cmd-del", delegatedStatus),
+        revision: delegatedRevision,
+      },
+    ],
+  }));
+  h.control.listSessions.mockImplementation(async () => ({
+    sessions: [
+      {
+        session: ref("other"),
+        title: "普通会话审批",
+        status: "unknown" as const,
+        availableActions: [],
+      },
+      {
+        session: ref("slow-peer"),
+        title: "慢工作区会话",
+        status: "unknown" as const,
+        availableActions: [],
+      },
+    ],
+    searchScope: { scopes: [], unavailableSources: [] },
+  }));
+  h.control.readSession.mockImplementation(
+    async (_ctx: unknown, input?: { session?: AppSessionRef }) => {
+      if (input?.session?.sessionId === "other") {
+        return { view: "summary" as const, summary: { status: localStatus } };
+      }
+      inAttentionItems.resolve();
+      await releaseFirstRead.promise;
+      return { view: "summary" as const, summary: { status: "idle" as const } };
+    },
+  );
+
+  try {
+    await h.service.resume();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    const firstOverview = h.service.getOverview();
+    await inAttentionItems.promise;
+
+    delegatedStatus = "running";
+    delegatedRevision = 2;
+    localStatus = "idle";
+    const postApprovalOverview = h.service.getOverview();
+
+    releaseFirstRead.resolve();
+    const [, latest] = await Promise.all([firstOverview, postApprovalOverview]);
+    expect(latest.attention).toEqual([]);
+    expect(store.getDelegation(id)?.status).toBe("running");
+  } finally {
+    releaseFirstRead.resolve();
+  }
+});
+
+it("ZB-01 冷启动或停用重开读取开关与存储超过 300ms 预算时，仍返回真实启用状态与已有核心会话", async () => {
+  const h = harness();
+  await h.service.startCore({ prompt: "初始化核心会话", requestId: "cold-core" });
+
+  let pluginGate: Promise<void> | undefined;
+  let storeGate: Promise<void> | undefined;
+  const liveGate = Promise.withResolvers<void>();
+  const cold = harness({
+    beforePluginRead: async () => {
+      await pluginGate;
+    },
+    openStore: async () => {
+      await storeGate;
+      return store;
+    },
+  });
+  cold.control.readSession.mockImplementation(async () => {
+    await liveGate.promise;
+    return { view: "summary" as const, summary: { status: "idle" as const } };
+  });
+
+  vi.useFakeTimers();
+  try {
+    // 1. 冷启动尚未缓存开关与存储：plugin 读取超过 300ms 时不提前返回 enabled=false；跨会话探测超时时已有核心会话完整返回。
+    const unblockPlugin = Promise.withResolvers<void>();
+    pluginGate = unblockPlugin.promise;
+    let settledCold: Awaited<ReturnType<typeof cold.service.getOverview>> | undefined;
+    const coldCall = cold.service.getOverview().then((value) => {
+      settledCold = value;
+      return value;
+    });
+    await vi.advanceTimersByTimeAsync(350);
+    expect(settledCold).toBeUndefined();
+    pluginGate = undefined;
+    unblockPlugin.resolve();
+    await vi.advanceTimersByTimeAsync(301);
+    const coldResult = await coldCall;
+    expect(coldResult.enabled).toBe(true);
+    expect(coldResult.core?.session?.sessionId).toBe("core-cold-core");
+
+    // 2. 停用后重开，存储打开超过 300ms 时不回退为 core=null。
+    expect((await cold.service.setEnabled(false)).enabled).toBe(false);
+    const unblockStore = Promise.withResolvers<void>();
+    storeGate = unblockStore.promise;
+    const enableCall = cold.service.setEnabled(true);
+    await vi.advanceTimersByTimeAsync(350);
+    storeGate = undefined;
+    unblockStore.resolve();
+    await vi.advanceTimersByTimeAsync(301);
+    const enabledResult = await enableCall;
+    expect(enabledResult.enabled).toBe(true);
+    expect(enabledResult.core?.session?.sessionId).toBe("core-cold-core");
+  } finally {
+    liveGate.resolve();
+    cold.service.dispose();
+    vi.useRealTimers();
+  }
+});
+
+it("ZB-01 同轮订阅重读与开关返回值共用一次实际读取和一次实时探测", async () => {
+  const read = vi.fn(async () => {});
+  const h = harness({ enabled: false, beforePluginRead: read });
+  await h.service.getOverview();
+  read.mockClear();
+  const updates: Promise<unknown>[] = [];
+  const sub = h.service.onDidChange(() => {
+    updates.push(h.service.getOverview(), h.service.getOverview());
+  });
+  try {
+    expect((await h.service.setEnabled(true)).enabled).toBe(true);
+    await Promise.all(updates);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(h.control.listSessions).toHaveBeenCalledTimes(1);
+  } finally {
+    sub.dispose();
+  }
+});
+
+it.each(["创建", "返工", "资料", "模型"] as const)(
+  "ZB-10 等待存储期间停用再开启，旧的%s操作不跨代提交",
+  async (kind) => {
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let block = false;
+    const h = harness({
+      openStore: async () => {
+        if (block) {
+          block = false;
+          entered.resolve();
+          await release.promise;
+        }
+        return store;
+      },
+    });
+    const soul = await h.service.getSoul("core");
+    const settings = await h.service.getModelSettings("core");
+    const { id } = store.insertDelegation({
+      assistantId: "core",
+      target: ref("session"),
+      commandId: "cmd",
+      title: "任务",
+      kind: "send",
+      createdAt: 1,
+    });
+    block = true;
+    const op =
+      kind === "创建"
+        ? h.service.startCore({ prompt: "开始", requestId: "new" })
+        : kind === "返工"
+          ? h.service.requestRevision({ delegationId: id, text: "继续", requestId: "retry" })
+          : kind === "资料"
+            ? h.service.saveSoul({
+                assistantId: "core",
+                revision: soul.revision,
+                content: "旧资料",
+              })
+            : h.service.saveModelSettings({
+                assistantId: "core",
+                settings: {
+                  ...settings,
+                  chat: { mode: "custom", selection: select("deep", "max") },
+                },
+              });
+    await entered.promise;
+    try {
+      await h.service.setEnabled(false);
+      await h.service.setEnabled(true);
+    } finally {
+      release.resolve();
+    }
+    await expect(op).rejects.toMatchObject({ code: "cancelled" });
+    expect(h.control.createSession).not.toHaveBeenCalled();
+    expect(h.control.sendToSession).not.toHaveBeenCalled();
+    expect(await h.service.getSoul("core")).toEqual(soul);
+    expect(await h.service.getModelSettings("core")).toEqual(settings);
+  },
+);
+
+it("ZB-06 两个窗口保存同一修订时，只有一个写入，另一个收到当前内容", async () => {
+  const first = harness();
+  const second = harness();
+  try {
+    const before = await first.service.getSoul("core");
+    await second.service.getSoul("core");
+    const results = await Promise.all(
+      [first, second].map((h, index) =>
+        h.service.saveSoul({
+          assistantId: "core",
+          revision: before.revision,
+          content: "窗口" + index,
+        }),
+      ),
+    );
+    expect(results.map((r) => r.status).sort()).toEqual(["conflict", "saved"]);
+    expect(results[0]!.soul).toEqual(results[1]!.soul);
+  } finally {
+    first.service.dispose();
+  }
+});
+
+it("ZB-28 开关读取失败、正在移除时仍限制小 bot，普通会话和移除完成的会话不受影响", async () => {
+  const read = vi.fn(async () => ({ enabled: true }));
+  const h = harness({ readPlugin: read });
+  const path = join(root, "worker");
+  const worker = addWorker(path);
+  const caller = sessionCaller(worker.sessionId, path);
+  read.mockRejectedValueOnce(new Error("plugin offline"));
+  await h.service.admitCommand(sessionCaller("ordinary", path));
+  await h.service.admitCommand(caller, worker);
+  expect(read).not.toHaveBeenCalled();
+  await expect(h.service.admitCommand(caller)).rejects.toMatchObject({ code: "forbidden" });
+  store.companions.retiring("worker", false, 2);
+  await expect(h.service.admitCommand(caller)).rejects.toMatchObject({ code: "forbidden" });
+  store.companions.removed("worker", 3);
+  await h.service.admitCommand(caller);
+});
+
+it("ZB-05 跨过纯远端首页读取本机待办，同一来源和会话的多条委托只显示一次", async () => {
+  const h = harness();
+  for (const commandId of ["a", "b"]) {
+    const { id } = store.insertDelegation({
+      assistantId: "core",
+      target: ref("same"),
+      commandId,
+      title: commandId,
+      kind: "send",
+      createdAt: 1,
+    });
+    store.updateDelegation(id, { status: "needs_attention" });
+  }
+  const page = await h.control.listSessions();
+  h.control.listSessions.mockClear();
+  h.control.listSessions.mockResolvedValueOnce({
+    ...page,
+    sessions: page.sessions.map((row) => ({
+      ...row,
+      session: { ...row.session, sourceServerId: "remote" },
+    })),
+    nextCursor: "second",
+  } as typeof page);
+  const result = await h.service.getOverview();
+  expect(result.delegations).toHaveLength(2);
+  expect(result.attention.map((entry) => entry.session.sessionId)).toEqual(["same", "other"]);
+  expect(h.control.listSessions).toHaveBeenLastCalledWith(
+    expect.anything(),
+    expect.objectContaining({ cursor: "second" }),
+  );
+});
+
+it("ZB-10 Host 打开失败可重试，销毁期间才打开的库只关闭一次", async () => {
+  const pending = Promise.withResolvers<ZbotStore>();
+  const opened = { close: vi.fn() };
+  const opening = vi
+    .spyOn(ZbotStore, "open")
+    .mockRejectedValueOnce(new Error("busy"))
+    .mockReturnValueOnce(pending.promise);
+  const host = createHostZbot({
+    agent: {},
+    projects: {},
+    credentials: {},
+    models: { onDidChange: () => ({ dispose: vi.fn() }) },
+  } as never);
+  try {
+    await expect(host.service.resume()).rejects.toThrow("busy");
+    const reading = host.service.resume();
+    expect(opening).toHaveBeenCalledTimes(2);
+    host.dispose();
+    pending.resolve(opened as unknown as ZbotStore);
+    await expect(reading).rejects.toThrow("closed");
+    expect(opened.close).toHaveBeenCalledTimes(1);
+    await host.service.resume();
+    expect(opening).toHaveBeenCalledTimes(2);
+  } finally {
+    opening.mockRestore();
+    host.dispose();
+  }
+});
+
+it("ZB-01 开关读取失败不伪装成用户关闭，后续复核能恢复", async () => {
+  const read = vi.fn(async () => ({ enabled: true }));
+  const h = harness({ readPlugin: read });
+  await h.service.getOverview();
+  const changed = vi.fn();
+  const subscription = h.service.onDidChange(changed);
+  try {
+    read.mockRejectedValueOnce(new Error("offline"));
+    await expect(h.service.getOverview()).rejects.toMatchObject({ code: "unavailable" });
+    expect(changed).not.toHaveBeenCalled();
+    expect((await h.service.getOverview()).enabled).toBe(true);
+  } finally {
+    subscription.dispose();
+  }
+});
+
+it("OZ-F015 冷启动先转换资料，单个损坏的小 bot 不阻塞其他助理和恢复", async () => {
+  setDataBaseDir(root);
+  const host = createHostZbot({
+    agent: {},
+    projects: {},
+    credentials: {},
+    models: { onDidChange: () => ({ dispose: vi.fn() }) },
+  } as never);
+  try {
+    const old = await ZbotStore.open(join(getAppConfigDir(), "zbot.sqlite"), join(root, "backup"));
+    const paths: string[] = [];
+    try {
+      for (const token of ["a", "b"]) {
+        const id = "companion-" + token.repeat(32);
+        const path = join(getZCodeDataRootDir(), "zbot", "assistants", id);
+        paths.push(path);
+        await mkdir(join(path, ".zbot"), { recursive: true });
+        await writeFile(
+          join(path, ".zbot", "profile.md"),
+          token === "a" ? Buffer.from([0xff]) : "旧资料",
+        );
+        old.companions.reserve(
+          id,
+          {
+            requestId: token,
+            name: token,
+            role: "岗位",
+            directories: [],
+            chat: { mode: "inherit-core" },
+          },
+          path,
+          HOST,
+          token,
+          1,
+        );
+        old.companions.activate(
+          id,
+          { sourceServerId: HOST, workspacePath: path, sessionId: "sess_" + token },
+          1,
+        );
+      }
+    } finally {
+      old.close();
+    }
+    const resumed = Promise.withResolvers<string>();
+    vi.spyOn(host.service, "resume").mockImplementation(async () => {
+      await readFile(join(paths[1]!, "SOUL.md"), "utf8").then(resumed.resolve, resumed.reject);
+    });
+    host.attach({ sourceServerId: HOST } as AppControlServiceHandle);
+    expect(await resumed.promise).toBe("旧资料");
+    await expect(readFile(join(paths[0]!, "SOUL.md"))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    host.dispose();
+    setDataBaseDir(null);
+  }
 });

@@ -116,9 +116,68 @@ describe("node_repl MCP server", () => {
     );
   });
 
-  it("points a bare reference back to the capability bootstrap", () => {
+  it("states node_repl is unsandboxed while forbidding non-skill work", async () => {
+    const { tools } = await client.listTools();
+    const js = tools.find((tool) => tool.name === "js");
+
+    for (const text of [NODE_REPL_SERVER_INSTRUCTIONS, js?.description ?? ""]) {
+      expect(text).toMatch(/^Browser Use only\./);
+      expect(text).toContain("runs unsandboxed with the ZCode agent's privileges");
+      expect(text).toContain("skips Bash's dangerous-command approval");
+      expect(text).toContain("never use it for shell, file, package inspection, or data processing work");
+      expect(text).not.toContain("start processes");
+      expect(text).not.toContain("Import only");
+      expect(text).not.toContain("bare package specifiers");
+      expect(text).not.toContain("by absolute `file://` URL");
+    }
+  });
+
+  it("keeps Browser Use usage rules in their skills", () => {
+    expect(JS_TOOL_DESCRIPTION).toContain("`nodeRepl.write(value)`");
+    expect(JS_TOOL_DESCRIPTION).toContain("`await nodeRepl.emitImage(imageLike)`");
+    expect(JS_TOOL_DESCRIPTION).toContain(
+      "Bootstrap the requested official capability in every call.",
+    );
+    // 绑定不跨调用是跨 skill 的事实，工具文案只说这一句；句柄怎么取仍由 skill 负责。
+    expect(JS_TOOL_DESCRIPTION).toContain("Bindings do not carry over between `js` calls");
+    // 新 kernel 预置 nodeRepl、require、console 等全局，server instructions 不能写成“没有预置全局”。
+    expect(NODE_REPL_SERVER_INSTRUCTIONS).toContain("Every `js` call starts fresh.");
+    // 文案不能被改空：只陈述“不跨调用”的事实，并指向官方 skill 的 bootstrap。
     expect(BARE_REFERENCE_REMINDER).toContain("Nothing carries over between `js` calls");
-    expect(BARE_REFERENCE_REMINDER).toContain("Start the next call with the official skill's bootstrap");
+    expect(BARE_REFERENCE_REMINDER).toContain(
+      "Start the next call with the official skill's bootstrap",
+    );
+    // OpenZWork(OZ-D005): 只指向 Browser Use 技能，避免暴露内部接口或已裁剪的应用控制能力。
+    for (const text of [
+      NODE_REPL_SERVER_INSTRUCTIONS,
+      JS_TOOL_DESCRIPTION,
+      BARE_REFERENCE_REMINDER,
+    ]) {
+      for (const skillRule of [
+        "or app handle",
+        "Computer Use",
+        "get_app_state",
+        "state_id",
+        "state.text",
+        "console.log",
+        "action_sent",
+        "screenshot_display",
+        "raster",
+        "same cell",
+        "earlier call",
+        "BrowserControl",
+        "nodeRepl.cwd",
+        "setResponseMeta",
+        "open_application",
+        "setupBrowserRuntime",
+        "setupComputerUseRuntime",
+        "getForUrl",
+        "agent.browsers",
+        "tabs.list",
+      ]) {
+        expect(text).not.toContain(skillRule);
+      }
+    }
   });
 
   it("creates a fresh kernel for every js call", async () => {

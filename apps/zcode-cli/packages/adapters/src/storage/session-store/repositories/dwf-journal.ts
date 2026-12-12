@@ -449,6 +449,21 @@ class SqliteDwfJournalStore implements JournalStorePort, DwfRunIntrospectionQuer
   }
 
   appendEvent(runId: string, event: RunEvent): StoredEvent {
+    if (event.type !== "run-caps-changed") return this.insertEvent(runId, event);
+    // OW-P074：上限和事件同一提交，支持嵌套在调用方已有的事务内。
+    this.db.exec("SAVEPOINT retune_caps");
+    try {
+      this.updateRunCaps(runId, event.caps);
+      const stored = this.insertEvent(runId, event);
+      this.db.exec("RELEASE retune_caps");
+      return stored;
+    } catch (error) {
+      this.db.exec("ROLLBACK TO retune_caps; RELEASE retune_caps");
+      throw error;
+    }
+  }
+
+  private insertEvent(runId: string, event: RunEvent): StoredEvent {
     // 写进 time_created 的那一刻要原样回给调用方：读回这一行时 decodeEvent 给的是同一个数，
     // 追加路径却拿不到它，就会出现「刚写的事件没有时刻、读回来才有」这种两面不一致。
     const timeCreated = Date.now();

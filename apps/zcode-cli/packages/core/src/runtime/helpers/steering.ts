@@ -2,6 +2,7 @@ import { createPartId } from "../deps.js";
 import type {
   MessageId,
   MessageInfo,
+  MessageWithParts, // OW-P065
   MessagePart,
   ModelInputMessage,
   SessionId,
@@ -31,6 +32,32 @@ export function findLatestUserMessageFromEnd(
     }
   }
   return undefined;
+}
+
+// OW-P065：插话会改变回复的 parentID。优先核对同一运行轮的原始输入，旧记录再按父消息关联。
+export function isExtensionTurnReply(
+  messages: readonly MessageWithParts[],
+  reply: MessageInfo,
+): boolean {
+  if (reply.role !== "assistant") return false;
+  const turnId = reply.anchor?.turnId;
+  let parent: MessageInfo | undefined;
+  for (const { info } of messages) {
+    if (info.id === reply.id) break;
+    if (info.role !== "user") continue;
+    if (info.id === reply.parentID) parent = info;
+    if (!turnId || info.anchor?.turnId !== turnId || info.anchor.origin !== "realUser") continue;
+    const intent = (info.metadata?.conversationInputIntent ?? info.metadata?.inputIntent) as
+      | { delivery?: { admitted?: string }; admittedDelivery?: string }
+      | undefined;
+    if ((intent?.delivery?.admitted ?? intent?.admittedDelivery) === "guide") continue;
+    parent = info;
+    break;
+  }
+  const origin = (parent?.metadata?.conversationInputIntent ?? parent?.metadata?.inputIntent) as
+    | { source?: { kind?: string } }
+    | undefined;
+  return origin?.source?.kind === "extension";
 }
 
 export function cloneMessageForFork(
