@@ -63,6 +63,8 @@ def work(root, attempt):
 
 
 def supervise(root, attempt):
+    # 外层临时目录本身可能是链接，按真实根校验其下每个证据文件。
+    attempt = attempt.resolve()
     ctx = read(attempt / "context.json")
     out = attempt / "out"
     child = subprocess.Popen([sys.executable, "-B", __file__, "work", str(root), str(attempt)],
@@ -139,7 +141,10 @@ def dispatch(root, action, req):
     if (attempt / "pid.json").exists():
         token = read(attempt / "pid.json")
         if token["stamp"]:
-            return {"status": "running" if process_stamp(token["pid"]) == token["stamp"] else "lost"}
+            if process_stamp(token["pid"]) == token["stamp"]:
+                return {"status": "running"}
+            # 进程在两次检查之间可能已完成封存，退出后以最终回执为准。
+            return read(attempt / "sealed.json") if (attempt / "sealed.json").is_file() else {"status": "lost"}
     return {"status": "unknown"}
 
 
