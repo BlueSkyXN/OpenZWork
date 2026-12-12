@@ -220,7 +220,7 @@ import {
 } from "./desktopDeepLinkUrl.js";
 import { createRemoteWorkspaceSessionManager } from "./desktopRemoteSessions.js";
 import { resolveCanonicalWslTarget } from "./desktopWslTargetResolver.js";
-import { setBrowserUseGuestWebContentsIdsProvider } from "./resourceManagerWindow.js";
+import { isMainApplicationWindowWebContents, setBrowserUseGuestWebContentsIdsProvider } from "./resourceManagerWindow.js";
 import { createWebRemoteControlSharedHostAttachments } from "./webRemoteControlSharedHostAttachments.js";
 import { registerPlatformIpcHandlers } from "./desktopMainIpcPlatform.js";
 import { createExecutableFileOpenConfirmer } from "@desktop/main/file-open-apps/index.js";
@@ -1020,7 +1020,8 @@ function resolveExternalWorkspaceConfirmationCopy() {
 }
 
 const primaryWindowCoordinator = createPrimaryWindowCoordinator({
-  listWindows: getApplicationWindows,
+  // OW-P068：资源管理器等辅助窗口没有工作区，不能阻止创建接收文件的主窗口。
+  listWindows: getMainApplicationWindows,
   resolveStartupWindowBootstrap: () => {
     if (startupOpenWorkspaceRequest) {
       const request = startupOpenWorkspaceRequest;
@@ -1548,7 +1549,7 @@ function getApplicationWindows(): BrowserWindow[] {
 }
 
 function getMainApplicationWindows(): BrowserWindow[] {
-  return getApplicationWindows();
+  return getApplicationWindows().filter((win) => isMainApplicationWindowWebContents(win.webContents.id));
 }
 
 function createWindowInstance(startupBootstrap: StartupWindowBootstrap = {}) {
@@ -1717,15 +1718,23 @@ function resolveOpenAttachmentTargetWindow(): BrowserWindow | null {
   }
   return windows[0] ?? null;
 }
-function routeOpenAttachmentPaths(paths: readonly string[], workspacePath?: string): void {
+function routeOpenAttachmentPaths(
+  paths: readonly string[],
+  workspacePath?: string,
+  eventWindow?: BrowserWindow | null,
+): void {
   if (paths.length === 0) return;
-  if (app.isReady() && getApplicationWindows().length === 0) {
+  const sourceWindow = eventWindow ?? resolveOpenAttachmentTargetWindow();
+  if (app.isReady() && getMainApplicationWindows().length === 0) {
     // macOS 关掉所有窗口后应用仍在运行，要先建窗口，附件等它的 renderer ready 后投递。
     void primaryWindowCoordinator.ensurePrimaryWindow("open-file");
   }
   void handleOpenAttachmentPaths(paths, logger, {
     resolveApplicationWindow: () => {
-      const focused = resolveOpenAttachmentTargetWindow();
+      // OW-P068：确认框和文件授权期间焦点可能变化。保留原窗口，重新核对目录归属。
+      const focused = sourceWindow && !sourceWindow.isDestroyed()
+        ? sourceWindow
+        : resolveOpenAttachmentTargetWindow();
       if (!workspacePath || (focused && windowWorkspaceMap.get(focused.id)?.has(workspacePath))) {
         return focused;
       }
@@ -1770,6 +1779,7 @@ app.on("second-instance", (_event, argv, _workingDirectory, additionalData) => {
   const openAttachmentPaths =
     extractOpenAttachmentPathsFromSingleInstanceData(additionalData) ??
     extractOpenAttachmentPathsFromArgs(argv);
+  const sourceWindow = openAttachmentPaths.length ? resolveOpenAttachmentTargetWindow() : null;
   // 仅在目录通过确认和本地校验后才把它与文件一起投递。取消确认仍可打开单独的附件。
   let workspaceForFiles: string | undefined;
   const onValidatedWorkspace = openAttachmentPaths.length
@@ -1791,13 +1801,13 @@ app.on("second-instance", (_event, argv, _workingDirectory, additionalData) => {
           options?.resolveApplicationWindow ??
           (() => getApplicationWindows()[0] ?? null),
       }),
-    resolveApplicationWindow: () => getApplicationWindows()[0] ?? null,
+    resolveApplicationWindow: () => sourceWindow ?? getApplicationWindows()[0] ?? null,
     logger,
     workspaceConfirmationCopy: resolveExternalWorkspaceConfirmationCopy(),
   });
   if (openAttachmentPaths.length > 0) {
     // 附件路由自己负责把目标窗口切到前台。
-    routeOpenAttachmentPaths(openAttachmentPaths, workspaceForFiles);
+    routeOpenAttachmentPaths(openAttachmentPaths, workspaceForFiles, sourceWindow);
     return;
   }
   if (handledWorkspaceRequest) return;

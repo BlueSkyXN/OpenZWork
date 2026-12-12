@@ -125,6 +125,7 @@
     {
       "capability": "project-ui-and-composer",
       "files": [
+        "packages/desktop/test/openFileRouting-openzwork.test.ts",
         "packages/ui/test/composerThoughtControl.test.ts",
         "packages/ui/test/composerWorkspaceOpenFiles.test.ts",
         "packages/ui/test/worktreeTaskNavigation-openzwork.test.ts",

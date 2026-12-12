@@ -1421,15 +1421,17 @@ patches:
       checked: 4.2.0
     trigger: 运行中的桌面应用通过同一次启动参数收到工作区链接和本地文件，用户确认打开目录。
     impact: 窗口打开了项目，新草稿却没有该文件。
-    cause: Main 分别投递目录和文件。Root 仍在等待项目服务时，旧输入框已接收文件。
-    evidence: macOS Electron 记录到两次 IPC 均已送达，但目标输入框为空。上游同版也将两项分开发送，并在项目服务返回后创建草稿。
-    fix: Main 将已确认的工作区与已授权文件一起路由到目标窗口。Root 按工作区和草稿代次交接，输入框沿用原附件追加逻辑。
+    cause: 分开发送时旧输入框会提前消费文件。文件校验期间目标关窗时，缓存还可能错过其他窗口已发送的就绪通知。
+    evidence: 原桌面回放复现旧输入框提前收件。新增四项时序回归在修复前失败，上游同版在目标丢失时也仅等待下次就绪。OFA06 验证关窗后剩余窗口实际收件。
+    fix: Main 固定来源窗口，授权完成后复核目录归属，窗口就绪或关闭时重新投递等待中的请求。Root 按工作区和草稿代次接收同批文件。
     files:
+      - packages/desktop/src/main/index.ts
       - packages/desktop/src/main/desktopOAuthDeepLink.ts
       - packages/ui/src/root/useRootWorkspaceActions.ts
       - packages/ui/src/v4/composer/composerDraftWorkspaceTransfer.ts
     regression:
       - packages/ui/test/composerWorkspaceOpenFiles.test.ts
+      - packages/desktop/test/openFileRouting-openzwork.test.ts
     refs:
       - packages/desktop/test/e2e/conversation-session/attachments/manual-review/pending/conversation-session-open-file-attachment.test.ts
       - docs/openzwork/upstream/v4.2.0-integration.md
