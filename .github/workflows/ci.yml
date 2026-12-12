@@ -354,6 +354,12 @@ jobs:
           echo "[openzwork] adapters step: unit files done, running mcp.test.ts alone"
           pnpm --filter @zcode/adapters exec vitest run tests/mcp.test.ts --pool=threads --no-file-parallelism --maxWorkers=1
 
+      - name: Workflow concurrency persistence regression
+        if: matrix.lane == 'cli'
+        run: |
+          pnpm --filter @zcode/dynamic-workflow exec vitest run tests/engine/engine-retune-concurrency.test.ts
+          pnpm --filter @zcode/adapters exec vitest run tests/dwf-journal-store.test.ts
+
       - name: MCP Apps readiness and workflow shell inheritance regression
         if: matrix.lane == 'cli'
         run: pnpm --filter @zcode/bootstrap exec vitest run tests/mcp-ui-connection-ready.test.ts tests/script-workflow.test.ts --bail=1

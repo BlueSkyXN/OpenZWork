@@ -296,6 +296,10 @@
       ]
     },
     {
+      "capability": "subscription-recovery",
+      "files": ["packages/ui/test/subscriptionRecovery-openzwork.test.ts"]
+    },
+    {
       "capability": "automation-manual-claim-owner",
       "files": [
         "packages/services/test/automationManualClaimOwner-openzwork.test.ts",

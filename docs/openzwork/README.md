@@ -144,6 +144,8 @@
 
 ## 产品 spec
 
+- [会话订阅恢复与工作流并发调整](../specs/recovery-and-retune-openzwork.md)
+
 - [产品身份与用户级数据根隔离](../specs/identity-and-data-isolation-openzwork.md)
 - [可配置数据存储目录与完整迁移](../desktop/configurable-data-directory-openzwork.md)
 - [旧 ZCode 记忆隔离](../specs/memory-migration-openzwork.md)

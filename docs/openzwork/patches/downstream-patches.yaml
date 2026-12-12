@@ -1537,3 +1537,39 @@ patches:
     refs:
       - packages/services/src/project-storage/schema.baseline.sql
     retire: 上游定时运行按 runId 原子结算历史和排期，重放回执保持幂等。
+
+  - id: OW-P074
+    title: 工作流调整并发失败后引擎与持久化上限不一致
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 活跃运行修改并发上限时任务库拒绝写入。
+    impact: 上限未落库，重试相同数值时引擎却认为已经生效。
+    cause: 引擎先改内存，运行上限与变更事件分开落库。
+    evidence: 内存日志模拟写入失败，SQLite 触发器拒绝事件追加，验证回滚和同值重试。
+    fix: Journal 在同一事务提交变更事件和上限，成功后才更新引擎和通知控制面。
+    files:
+      - apps/zcode-cli/packages/dynamic-workflow/src/engine/engine.ts
+      - apps/zcode-cli/packages/dynamic-workflow/src/engine/types.ts
+      - apps/zcode-cli/packages/dynamic-workflow/src/engine/journal-memory.ts
+      - apps/zcode-cli/packages/adapters/src/storage/session-store/repositories/dwf-journal.ts
+    regression:
+      - apps/zcode-cli/packages/dynamic-workflow/tests/engine/engine-retune-concurrency.test.ts
+      - apps/zcode-cli/packages/adapters/tests/dwf-journal-store.test.ts
+    retire: 上游同时保证原子持久化和失败可重试。
+  - id: OW-P078
+    title: 重复在线内容错误会误终止强制快照恢复
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 会话或列表发出强制快照请求后再次收到在线坏帧。
+    impact: 仍有机会成功的恢复被提前终止，列表清空。
+    cause: 在线错误被当成恢复快照自身失败。
+    evidence: 同代在线错误连续到达，随后成功快照或恢复错误分别进入预期状态。
+    fix: 强制恢复期间合并在线错误，并保留针对恢复帧的终态处理。
+    files:
+      - packages/ui/src/v4/sessionsIndexStore.ts
+      - packages/ui/src/v4/conversationProjectionStore.ts
+    regression:
+      - packages/ui/test/subscriptionRecovery-openzwork.test.ts
+    retire: 上游区分在线和恢复内容错误并通过连续错误场景。

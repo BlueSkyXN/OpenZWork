@@ -571,9 +571,11 @@ export class WorkflowEngine implements WorkflowHostApi, WorkflowReportSink {
     const next = Math.max(1, Math.floor(maxConcurrency));
     if (next === previous.maxConcurrency) return false;
     const caps: Caps = { maxConcurrency: next };
+    // OW-P074：日志与上限同时落库成功后再改变引擎，写入失败时同一调整仍可重试。
+    const event = { type: "run-caps-changed" as const, runId: this.runId, caps, previous };
+    this.journal.appendEvent(this.runId, event);
     this.caps = caps;
-    this.journal.updateRunCaps(this.runId, caps);
-    this.record({ type: "run-caps-changed", runId: this.runId, caps, previous });
+    this.driver.emit(event);
     if (next > previous.maxConcurrency) this.scheduler.pumpAll();
     return true;
   }
