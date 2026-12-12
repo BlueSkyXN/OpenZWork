@@ -301,6 +301,19 @@ test("Core lanes retain independent prerequisites and a fail-closed CI result", 
     "always() && matrix.lane == 'unit' && steps.core_tests.outcome != 'skipped'",
   );
   assert.equal(upload.with.name, "core-tests-${{ matrix.platform }}");
+  const staticSteps = ci.jobs.static.steps;
+  assert.equal(
+    staticSteps.find((s) => s.run === "pnpm db:schema:check")?.env?.SQLITE_SCHEMA_BASE_REF,
+    "${{ github.event.pull_request.base.sha || 'HEAD' }}",
+  );
+  const docs = staticSteps.find((s) => s.name === "Documentation contracts");
+  assert.equal(docs?.if, "needs.plan.outputs.has_core == 'false'");
+  for (const file of [
+    "automatic-release.test.mjs",
+    "conversation-session-formal-admission-audit.test.mjs",
+    "featureBoundaryGraph.test.ts",
+  ])
+    assert.ok(docs.run.includes(file));
   const gate = ci.jobs["ci-result"];
   assert.equal(gate.name, "CI result");
   assert.deepEqual(gate.needs, ["plan", "static", "checks", "workflows-hub-e2e"]);
@@ -312,7 +325,7 @@ test("Core lanes retain independent prerequisites and a fail-closed CI result", 
   assert.equal(step.env.NEEDS, "${{ toJSON(needs) }}");
   if (process.platform !== "win32") {
     const exec = promisify(execFile);
-    const needs = (overrides) =>
+    const needs = (overrides, plan = { has_core: "true", has_e2e: "true" }) =>
       JSON.stringify(
         Object.fromEntries(
           Object.entries({
@@ -321,12 +334,21 @@ test("Core lanes retain independent prerequisites and a fail-closed CI result", 
             checks: "success",
             "workflows-hub-e2e": "success",
             ...overrides,
-          }).map(([key, result]) => [key, { result, outputs: {} }]),
+          }).map(([key, result]) => [key, { result, outputs: key === "plan" ? plan : {} }]),
         ),
       );
     const cases = [
       [{}, true],
-      [{ checks: "skipped", "workflows-hub-e2e": "skipped" }, true],
+      [
+        { checks: "skipped", "workflows-hub-e2e": "skipped" },
+        true,
+        { has_core: "false", has_e2e: "false" },
+      ],
+      [{ "workflows-hub-e2e": "skipped" }, true, { has_core: "true", has_e2e: "false" }],
+      [{ checks: "skipped" }, false],
+      [{ "workflows-hub-e2e": "skipped" }, false],
+      [{}, false, {}],
+      [{}, false, { has_core: "true", has_e2e: "false" }],
       [{ checks: "failure" }, false],
       [{ checks: "cancelled" }, false],
       [{ "workflows-hub-e2e": "failure" }, false],
@@ -336,9 +358,9 @@ test("Core lanes retain independent prerequisites and a fail-closed CI result", 
       [{ plan: "failure", checks: "skipped", "workflows-hub-e2e": "skipped" }, false],
       [{ plan: "skipped" }, false],
     ];
-    for (const [overrides, ok] of cases) {
+    for (const [overrides, ok, plan] of cases) {
       const run = exec("bash", ["-e", "-o", "pipefail", "-c", step.run], {
-        env: { ...process.env, NEEDS: needs(overrides) },
+        env: { ...process.env, NEEDS: needs(overrides, plan) },
       });
       if (ok) await run;
       else await assert.rejects(run, JSON.stringify(overrides));

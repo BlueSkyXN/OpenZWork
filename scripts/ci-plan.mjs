@@ -66,12 +66,12 @@ const COMPONENT_PATHS = [
     /^packages\/(rpc|client|plugin-api|design-runtime|stream-animate)\//,
     ["unit", "appserver", "desktop"],
   ],
-  [/^packages\/services\//, ["unit", "appserver", "desktop"]],
+  [/^packages\/services\//, ALL_GROUPS],
   [/^packages\/(server|zcode-server-cli)\//, ["unit", "appserver", "desktop"]],
   [/^packages\/(ui|web)\//, ["unit", "desktop"]],
   [/^packages\/(desktop|e2e-report)\//, ["unit", "desktop"]],
   [/^apps\/dev-docs\//, ["unit"]],
-  [/^tests\/private-cleanup\//, ["cli", "appserver"]],
+  [/^tests\/private-cleanup\//, ["unit", "cli", "appserver"]],
 ];
 
 /** 改动文件 → 受影响的组件。纯文档返回空集合；无法归类的路径按全部组件处理。 */

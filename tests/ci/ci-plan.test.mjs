@@ -72,6 +72,7 @@ test("PR 层只在 Linux 上跑受影响的组件", () => {
   ]);
   assert.deepEqual(lanes(pr(["packages/services/src/zbot-openzwork/service.ts"])), [
     "unit@linux-amd64",
+    "cli@linux-amd64",
     "appserver@linux-amd64",
   ]);
   assert.deepEqual(lanes(pr(["packages/server/src/index.ts"])), [
@@ -81,6 +82,7 @@ test("PR 层只在 Linux 上跑受影响的组件", () => {
   assert.deepEqual(lanes(pr(["apps/dev-docs/src/page.tsx"])), ["unit@linux-amd64"]);
   assert.deepEqual(pr(["apps/dev-docs/src/page.tsx"]).e2e, []);
   assert.deepEqual(lanes(pr(["tests/private-cleanup/remote-chain-local.test.ts"])), [
+    "unit@linux-amd64",
     "cli@linux-amd64",
     "appserver@linux-amd64",
   ]);

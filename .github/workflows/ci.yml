@@ -98,7 +98,16 @@ jobs:
 
       # 与本地 verify:pre-push 同口径：schema 契约（根测试 + 内层 SQLite schema 校验）。
       - name: SQLite schema contract
+        env:
+          SQLITE_SCHEMA_BASE_REF: ${{ github.event.pull_request.base.sha || 'HEAD' }}
         run: pnpm db:schema:check
+
+      # 纯文档没有 unit 作业，仍需验证正式用例、发行说明与功能图引用。
+      - name: Documentation contracts
+        if: needs.plan.outputs.has_core == 'false'
+        run: |
+          node --test scripts/test/automatic-release.test.mjs scripts/test/conversation-session-formal-admission-audit.test.mjs
+          pnpm exec vitest run --config vitest.core.config.ts apps/dev-docs/test/featureBoundaryGraph.test.ts
 
       # 三方许可门禁（allowlist 之外或许可未知即失败）；strict 的既有 14 项例外
       # 不进 CI 终态，另行人工核对（与本地口径一致）。
@@ -568,7 +577,14 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          echo "$NEEDS" | jq -e '.plan.result == "success" and .static.result == "success" and ([.checks.result, .["workflows-hub-e2e"].result] | all(. == "success" or . == "skipped"))' > /dev/null
+          echo "$NEEDS" | jq -e '
+            def matches_plan($planned; $result):
+              ($planned == "true" and $result == "success") or
+              ($planned == "false" and $result == "skipped");
+            .plan.result == "success" and .static.result == "success" and
+            matches_plan(.plan.outputs.has_core; .checks.result) and
+            matches_plan(.plan.outputs.has_e2e; .["workflows-hub-e2e"].result)
+          ' > /dev/null
 
   desktop-e2e:
     name: interactive e2e (${{ matrix.spec-group }})
