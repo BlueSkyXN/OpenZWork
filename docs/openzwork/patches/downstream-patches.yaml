@@ -1572,6 +1572,28 @@ patches:
     regression:
       - packages/ui/test/zbotSettingsSection-openzwork.test.ts
     retire: 上游设置页在有无工作区时都接收真实远控标识。
+  - id: OW-P076
+    title: Bot 工作区撤销、并发保存与损坏恢复的状态边界
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 取消最后一个指定项目，并发保存不同 Bot，或在配置恢复期间提交旧草稿。
+    impact: 授权扩大或已保存的修改丢失，错误回调也可能记录私聊标识。
+    cause: 空数组兼容全部授权，整份配置在锁外生成，恢复前的草稿没有失效。
+    evidence: 权限卡渲染、双 Host 交错提交、恢复中迟到写入及错误日志回归。
+    fix: 保留最后一个指定项目，锁内读最新配置并增量合入，恢复期间拦截创建并收窄回调日志。
+    files:
+      - packages/services/src/bots/repo.ts
+      - packages/services/src/bots/botsService.ts
+      - packages/ui/src/BotsDialog.tsx
+      - packages/ui/src/BotsDialog/WorkspaceAccessCard.tsx
+      - packages/desktop/test/e2e/bots/helpers/bots-service-harness.ts
+      - packages/desktop/test/e2e/bots/runtime/manual-review/pending/bot-corrupt-storage.test.ts
+      - packages/desktop/test/e2e/conversation-session/projects/conversation-session-virtual-project.test.ts
+    regression:
+      - packages/services/test/botBindCode.test.ts
+      - packages/ui/test/botLocalBoundaries.test.ts
+    retire: 上游保证显式授权、锁内增量保存与恢复前写入失效。
   - id: OW-P078
     title: 重复在线内容错误会误终止强制快照恢复
     kind: product

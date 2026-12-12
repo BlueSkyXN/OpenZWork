@@ -1,3 +1,4 @@
+import { openRemoteControlSettings } from "#e2e/helpers/web-remote-control-settings";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -28,7 +29,7 @@ describe("BOT-E2E-STORAGE-01 invalid Bot JSON", () => {
 
   for (const provider of ["微信", "飞书"]) {
     for (const filename of ["bot-config.v3.json", "bot-state.v3.json"]) {
-      it(`${provider}: identifies ${filename} and preserves config on failed creation`, async () => {
+      it(`${provider}: identifies ${filename} and blocks creation until recovery`, async () => {
         const { appDataDir } = getE2EAppDataPaths();
         await mkdir(appDataDir, { recursive: true });
         const configPath = join(appDataDir, "bot-config.v3.json");
@@ -55,41 +56,31 @@ describe("BOT-E2E-STORAGE-01 invalid Bot JSON", () => {
           },
           filename.includes("config") ? "zai-dark" : "zai-light",
         );
-        await setCurrentElectronRendererContentSize(provider === "微信" ? 1200 : 560, 900);
-        const remote = await $('button[aria-label="移动端远程控制"]');
-        await remote.waitForClickable({ timeout: 20_000 });
-        await remote.click();
+        await setCurrentElectronRendererContentSize(1200, 900);
+        await openRemoteControlSettings();
         await $('[data-testid="web-remote-control-open-bots"]').click();
-        await clickDialogButton("新建机器人");
-        await clickDialogButton(provider);
-
-        await browser.waitUntil(
-          () =>
-            browser.execute((file) => {
-              const host = document.getElementById("zcode-toast-host");
-              return Array.from(host?.querySelectorAll("div") ?? []).some(
-                (toast) =>
-                  toast.children.length === 0 &&
-                  toast.textContent?.includes("保存机器人失败") &&
-                  toast.textContent.includes(file),
-              );
-            }, filename),
-          { timeout: 15_000, timeoutMsg: `保存错误没有标出 ${filename}` },
-        );
-        // 原因：旧流程先写配置再读状态，报失败时已留下一个用户看不到的 Bot。
-        expect(await readFile(configPath)).toEqual(configBefore);
-        expect(await readFile(corruptPath)).toEqual(corruptBytes);
+        await setCurrentElectronRendererContentSize(provider === "微信" ? 1200 : 560, 900);
+        // OW-P076：检测到损坏后直接阻止新建，保留文件供用户确认恢复。
         const recover = await $('[data-testid="bot-storage-recover"]');
         await recover.waitForClickable({ timeout: 15_000 });
+        expect(await recover.parentElement().getText()).toContain(filename);
+        const add = await $('button*=新建机器人');
+        expect(await add.isEnabled()).toBe(false);
+        expect(await readFile(configPath)).toEqual(configBefore);
+        expect(await readFile(corruptPath)).toEqual(corruptBytes);
         const artifactDir = process.env.ZCODE_E2E_ARTIFACT_DIR;
         if (artifactDir) {
           await browser.saveScreenshot(join(artifactDir, `${provider}-${filename}-recovery.png`));
         }
         await recover.click();
-        await clickDialogButton("取消");
+        const confirm = $('[data-testid="confirm-dialog-confirm"]');
+        await confirm.waitForDisplayed();
+        await browser.keys("Escape");
+        await confirm.waitForExist({ reverse: true });
         expect(await readFile(corruptPath)).toEqual(corruptBytes);
         await recover.click();
-        await clickDialogButton("确认恢复");
+        await confirm.waitForClickable();
+        await confirm.click();
         await browser.waitUntil(async () => !(await recover.isExisting()), { timeout: 15_000 });
         const backupNames = (await readdir(appDataDir)).filter((name) =>
           name.startsWith(`${filename}.corrupt-`),
@@ -103,8 +94,8 @@ describe("BOT-E2E-STORAGE-01 invalid Bot JSON", () => {
         } else {
           expect(await readFile(join(appDataDir, "bot-state.v3.json"))).toEqual(stateBefore);
         }
-        await clickDialogButton("新建机器人");
-        await clickDialogButton("Telegram");
+        await clickBotButton("新建机器人");
+        await clickBotButton(provider);
         await browser.waitUntil(
           async () => JSON.parse(await readFile(configPath, "utf8")).bots.length === 1,
           { timeout: 15_000, timeoutMsg: "恢复后仍无法添加机器人" },
@@ -117,11 +108,10 @@ describe("BOT-E2E-STORAGE-01 invalid Bot JSON", () => {
   }
 });
 
-async function clickDialogButton(label: string) {
-  const dialog = await $(
-    '[role="dialog"]:not([aria-hidden="true"]), [role="alertdialog"]:not([aria-hidden="true"])',
-  );
-  const button = await dialog.$(`button*=${label}`);
-  await button.waitForClickable({ timeout: 20_000 });
-  await button.click();
+async function clickBotButton(label: string) {
+  const button = $(`[data-testid="bots-settings"] button`);
+  await button.waitForExist();
+  const action = await $('[data-testid="bots-settings"]').$(`button*=${label}`);
+  await action.waitForClickable({ timeout: 20_000 });
+  await action.click();
 }

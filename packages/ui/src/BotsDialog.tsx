@@ -109,6 +109,8 @@ export function BotsDialog({
   const [recoveringStorage, setRecoveringStorage] = useState(false);
   const recoveryConfirmationRef = useRef<AbortController | null>(null);
   const hasStorageIssue = storageIssues.length > 0;
+  // OW-P076：存储检查和恢复完成前，手动新建与渠道快捷入口都不能提交。
+  const canAddBot = configLoaded && !hasStorageIssue && !recoveringStorage;
   const [creatingProvider, setCreatingProvider] = useState<BotProvider | null>(null);
   const [issuedBindCode, setBindCode] = useState<(BindCodeState & { scope: string }) | null>(null);
   const [feishuRegistration, setFeishuRegistration] = useState<FeishuRegistrationState | null>(
@@ -658,14 +660,13 @@ export function BotsDialog({
 
   const patchAllowedWorkspaces = useCallback(
     async (allowedWorkspaces: string[]) => {
-      if (!selectedBot) return;
+      // OW-P076：只有显式选择全部才能写入通配符，拒绝空选择。
+      if (!selectedBot || allowedWorkspaces.length === 0) return;
       setWorkspaceAccessSaving(true);
-      const normalizedAllowedWorkspaces =
-        allowedWorkspaces.length > 0 ? allowedWorkspaces : [ALL_BOT_WORKSPACES];
       const previousBot = selectedBot;
       const optimisticBot = {
         ...selectedBot,
-        allowedWorkspaces: normalizedAllowedWorkspaces,
+        allowedWorkspaces,
       };
       setConfig((previous) => ({
         ...previous,
@@ -713,7 +714,7 @@ export function BotsDialog({
 
   const handleAddBot = useCallback(
     async (provider: BotProvider) => {
-      if (creatingProvider) return;
+      if (!canAddBot || creatingProvider) return;
       setCreatingProvider(provider);
       const bot = createDraftBot({
         provider,
@@ -732,11 +733,11 @@ export function BotsDialog({
         setCreatingProvider(null);
       }
     },
-    [creatingProvider, intl, saveBot],
+    [canAddBot, creatingProvider, intl, saveBot],
   );
 
   useEffect(() => {
-    if (!open || !entryProvider || !configLoaded) {
+    if (!open || !entryProvider || !canAddBot) {
       return;
     }
     if (handledEntryProviderRef.current === entryProvider) {
@@ -761,7 +762,7 @@ export function BotsDialog({
     setCreatingBot(true);
     setSelectedBotId(null);
     void handleAddBot(entry.provider);
-  }, [config.bots, configLoaded, entryProvider, handleAddBot, open]);
+  }, [canAddBot, config.bots, entryProvider, handleAddBot, open]);
 
   const handleSaveSecret = async () => {
     if (!selectedBot || secretSaving) return;
@@ -1051,6 +1052,7 @@ export function BotsDialog({
               type="button"
               variant="outline"
               size="lg"
+              disabled={!canAddBot}
               onClick={handleBeginAddBot}
               className="mb-3 w-full justify-start gap-2 rounded-xl"
             >
@@ -1131,17 +1133,17 @@ export function BotsDialog({
                 {BOT_PROVIDERS.filter((provider) => provider.id !== "webhook").map((provider) => {
                   const implemented = provider.implemented;
                   const isCreatingThisProvider = creatingProvider === provider.id;
-                  const isCreatingAnyProvider = creatingProvider !== null;
+                  const canCreate = canAddBot && implemented && creatingProvider === null;
                   return (
                     <button
                       key={provider.id}
                       type="button"
-                      disabled={!implemented || isCreatingAnyProvider}
+                      disabled={!canCreate}
                       aria-busy={isCreatingThisProvider}
                       onClick={() => (implemented ? void handleAddBot(provider.id) : undefined)}
                       className={cn(
                         "flex items-start gap-3 rounded-lg border border-card-border bg-card py-4 px-3 text-left transition-colors",
-                        implemented && !isCreatingAnyProvider
+                        canCreate
                           ? "hover:border-input-border-focused hover:bg-surface-hover"
                           : "cursor-not-allowed opacity-60",
                         isCreatingThisProvider &&
@@ -1181,7 +1183,7 @@ export function BotsDialog({
             <div className="flex h-full flex-col items-center justify-center gap-3 text-ui-base text-foreground-subtle">
               <Bot className="size-8" />
               <div>{intl.formatMessage({ id: "bots.empty" })}</div>
-              <Button variant="outline" size="lg" onClick={handleBeginAddBot}>
+              <Button variant="outline" size="lg" disabled={!canAddBot} onClick={handleBeginAddBot}>
                 <Plus className="size-4" />
                 {intl.formatMessage({ id: "bots.addBot" })}
               </Button>

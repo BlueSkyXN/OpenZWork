@@ -1,3 +1,4 @@
+import { openRemoteControlSettings } from "#e2e/helpers/web-remote-control-settings";
 // 统一 runner 与旧手工入口均使用隔离 HOME；不能因 runId 前缀不同拒绝安全夹具。
 import { isE2EHomeDirName } from "#e2e/helpers/e2e-runtime-paths";
 import {
@@ -39,6 +40,7 @@ import {
 } from "@zcode/shared/test-ids";
 import {
   clearAppData,
+  getE2EAppDataPaths,
   setInputValueByTestIdDom,
   clickTestIdByDom,
   waitForWorkspaceApp,
@@ -679,10 +681,10 @@ describe("虚拟项目", () => {
             __zcodeTabStoreE2E?: { getState(): { tabs: Array<{ workspacePath?: string }> } };
           }
         ).__zcodeTabStoreE2E;
-        return store?.getState().tabs.map((tab) => tab.workspacePath) ?? [];
+        return store?.getState().tabs.flatMap((tab) => tab.workspacePath ? [tab.workspacePath] : []) ?? [];
       });
     const tabsBeforeBotAccess = await readBotTabs();
-    const configPath = join(testHome, ".zcode/v2/bot-config.v3.json");
+    const configPath = join(getE2EAppDataPaths().appDataDir, "bot-config.v3.json");
     await writeFile(
       configPath,
       JSON.stringify({
@@ -708,11 +710,7 @@ describe("虚拟项目", () => {
         ],
       }),
     );
-    const remoteControl = $(
-      'button[aria-label="移动端远程控制"], button[aria-label="Mobile remote control"]',
-    );
-    await remoteControl.waitForClickable();
-    await remoteControl.click();
+    await openRemoteControlSettings();
     await $('[data-testid="web-remote-control-open-bots"]').waitForClickable();
     await $('[data-testid="web-remote-control-open-bots"]').click();
     try {
@@ -728,19 +726,30 @@ describe("虚拟项目", () => {
         if (!item) throw new Error("指定项目选项缺失");
         item.click();
       });
+      // OW-P076：首个指定项目不能取消，明确选择全部才可恢复通配符。
+      const readAllowed = async () =>
+        JSON.parse(await readFile(configPath, "utf8")).bots[0].allowedWorkspaces as string[];
+      await browser.waitUntil(async () => !(await readAllowed()).includes("*"));
+      await access.waitForClickable();
+      const selected = await $$('button[data-workspace-id][aria-pressed="true"]:disabled');
+      expect(selected.length).toBe(1);
       for (let index = 0; index < names.length; index++) {
         const button = $(`button[title="${names[index]}"]`);
-        await button.waitForClickable();
-        const readAllowed = async () =>
-          JSON.parse(await readFile(configPath, "utf8")).bots[0].allowedWorkspaces as string[];
         const id = JSON.stringify(["local", ids[index]]);
-        if (!(await readAllowed()).includes(id)) await button.click();
+        if (!(await readAllowed()).includes(id)) {
+          await button.waitForClickable();
+          await button.click();
+        }
         await browser.waitUntil(async () => (await readAllowed()).includes(id));
       }
       const allowed = JSON.parse(await readFile(configPath, "utf8")).bots[0]
         .allowedWorkspaces as string[];
       expect(ids.every((id) => allowed.includes(JSON.stringify(["local", id])))).toBe(true);
       expect(allowed.includes(cwd)).toBe(false);
+      await access.waitForClickable();
+      await access.click();
+      await $('[role="option"][data-state="unchecked"]').click();
+      await browser.waitUntil(async () => (await readAllowed()).includes("*"));
       expect(await readBotTabs()).toEqual(tabsBeforeBotAccess);
     } finally {
       await browser.keys("Escape");

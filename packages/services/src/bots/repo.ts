@@ -133,9 +133,14 @@ export class BotsRepo {
   }
 
   async writeConfig(config: BotsConfigFile): Promise<BotsConfigFile> {
-    const parsed = botsConfigFileSchema.parse(config);
-    await withFileLock(this.configPath, async () => {
+    return (await this.updateConfig(() => config)).saved;
+  }
+
+  // OW-P076：锁内读改写，返回同一次提交的前后配置供 Host 判断哪些上下文需要失效。
+  async updateConfig(update: (current: BotsConfigFile) => BotsConfigFile) {
+    return withFileLock(this.configPath, async () => {
       const previous = await this.readConfigLocked();
+      const parsed = botsConfigFileSchema.parse(update(previous));
       const nextById = new Map(parsed.bots.map((bot) => [bot.id, bot]));
       for (const bot of previous.bots) {
         const next = nextById.get(bot.id);
@@ -145,8 +150,8 @@ export class BotsRepo {
         }
       }
       await writeJson(this.configPath, parsed);
+      return { previous, saved: parsed };
     });
-    return parsed;
   }
 
   async prepareBindCode(botId: string, requestedWorkspaces?: string[]) {
