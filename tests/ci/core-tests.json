@@ -296,6 +296,10 @@
       ]
     },
     {
+      "capability": "chrome-extension-bridge",
+      "files": ["packages/desktop/test/chromeBridgeSecurity-openzwork.test.ts"]
+    },
+    {
       "capability": "subscription-recovery",
       "files": ["packages/ui/test/subscriptionRecovery-openzwork.test.ts"]
     },

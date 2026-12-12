@@ -39,11 +39,37 @@ const ERROR_CODES = {
   badRequest: "bad_request",
 };
 
-/** chrome.debugger cannot debug these pages. Reject them early so Desktop gets a stable error code instead of Chrome's raw text. */
-const RESTRICTED_URL_PATTERN =
-  /^(?:chrome|chrome-extension|chrome-untrusted|chrome-search|devtools|edge|view-source):|^https:\/\/chromewebstore\.google\.com\//iu;
+// OW-P077: 与 Main 的 isAllowedExtensionUrl 保持一致。未识别的协议和缺失地址一律不附加。
+function allowedUrl(raw) {
+  if (raw === "about:blank") return true;
+  if (typeof raw !== "string") return false;
+  try {
+    const url = new URL(raw);
+    return (url.protocol === "http:" || url.protocol === "https:") &&
+      url.hostname !== "chromewebstore.google.com";
+  } catch {
+    return false;
+  }
+}
 
-/** @type {Map<number, {port: number, socket?: WebSocket, state: "idle"|"probing"|"connecting"|"open", attempts: number, timer?: ReturnType<typeof setTimeout>, pingTimer?: ReturnType<typeof setInterval>, appName?: string}>} */
+function allowedTab(tab) {
+  return allowedUrl(tab.url || tab.pendingUrl) && (!tab.pendingUrl || allowedUrl(tab.pendingUrl));
+}
+
+function restrictedPage() {
+  return new BridgeError(ERROR_CODES.restrictedUrl, "Chrome does not allow controlling this page");
+}
+
+async function checkedTab(tabId) {
+  const tab = await getTab(tabId);
+  if (!allowedTab(tab)) {
+    stopRestrictedTab(tabId);
+    throw restrictedPage();
+  }
+  return tab;
+}
+
+/** @type {Map<number, {port: number, socket?: WebSocket, state: "idle"|"probing"|"connecting"|"awaitingWelcome"|"open"|"closing", attempts: number, timer?: ReturnType<typeof setTimeout>, pingTimer?: ReturnType<typeof setInterval>, appName?: string}>} */
 const links = new Map();
 /** tabId -> the ZCode port that is debugging it. A tab belongs to one ZCode instance at a time. */
 const debuggees = new Map();
@@ -116,6 +142,7 @@ async function probe(port) {
     const response = await fetch(`http://127.0.0.1:${port}${BRIDGE_PATH}/ping`, {
       cache: "no-store",
       credentials: "omit",
+      redirect: "error",
       signal: controller.signal,
     });
     if (!response.ok) return undefined;
@@ -151,12 +178,15 @@ async function connect(port) {
   link.socket = socket;
   socket.addEventListener("open", () => {
     void (async () => {
+      const id = await instanceId();
+      if (link.socket !== socket || socket.readyState !== WebSocket.OPEN) return;
+      link.state = "awaitingWelcome";
       socket.send(
         JSON.stringify({
           type: "hello",
           protocolVersion: PROTOCOL_VERSION,
           extensionVersion: chrome.runtime.getManifest().version,
-          instanceId: await instanceId(),
+          instanceId: id,
           ...browserIdentity(),
         }),
       );
@@ -173,7 +203,8 @@ async function connect(port) {
 
 async function onLinkClosed(link) {
   link.socket = undefined;
-  link.state = "idle";
+  // OW-P077: 旧调试器清理完成后才能在同一端口重连，避免旧清理任务解除新连接的调试器。
+  link.state = "closing";
   link.appName = undefined;
   if (link.pingTimer) clearInterval(link.pingTimer);
   link.pingTimer = undefined;
@@ -183,6 +214,7 @@ async function onLinkClosed(link) {
     debuggees.delete(tabId);
     await chrome.debugger.detach({ tabId }).catch(() => undefined);
   }
+  link.state = "idle";
   void refreshBadge();
   scheduleReconnect(link);
 }
@@ -194,9 +226,9 @@ async function handleMessage(link, socket, raw) {
   } catch {
     return;
   }
-  if (link.socket !== socket || !message || typeof message !== "object") return;
+  if (link.socket !== socket || socket.readyState !== WebSocket.OPEN || !message || typeof message !== "object") return;
   if (message.type === "welcome") {
-    if (message.app !== BRIDGE_APP_ID || message.protocolVersion !== PROTOCOL_VERSION) {
+    if (link.state !== "awaitingWelcome" || message.app !== BRIDGE_APP_ID || message.protocolVersion !== PROTOCOL_VERSION) {
       socket.close();
       return;
     }
@@ -207,15 +239,27 @@ async function handleMessage(link, socket, raw) {
     void refreshBadge();
     return;
   }
+  // OW-P077: 只有当前连接握手完成后才可执行命令，旧连接的异步结果不能交给新连接。
+  if (link.state !== "open") {
+    socket.close();
+    return;
+  }
   if (message.type === "ping") {
     send(link, { type: "pong" });
     return;
   }
   if (message.type !== "request" || typeof message.id !== "number") return;
+  const requireCurrent = () => {
+    if (link.socket !== socket || link.state !== "open" || socket.readyState !== WebSocket.OPEN) {
+      throw new BridgeError(ERROR_CODES.notAttached, "Chrome bridge connection closed");
+    }
+  };
   try {
-    const result = await dispatch(link.port, message.method, message.params ?? {});
+    const result = await dispatch(link.port, message.method, message.params ?? {}, requireCurrent);
+    if (link.socket !== socket) return;
     send(link, { type: "response", id: message.id, result: result ?? {} });
   } catch (error) {
+    if (link.socket !== socket) return;
     send(link, {
       type: "response",
       id: message.id,
@@ -253,11 +297,15 @@ async function groupTitleFor(groupId) {
 }
 
 async function tabInfo(tab) {
+  // OW-P077: 受限页面仍存在，Main 需要按 ID 区分跳转与关闭，不能把标题和地址返回给调用者。
+  if (!allowedTab(tab)) {
+    return { tabId: tab.id, windowId: tab.windowId, url: "", title: "", active: tab.active === true };
+  }
   const groupTitle = await groupTitleFor(tab.groupId);
   return {
     tabId: tab.id,
     windowId: tab.windowId,
-    url: tab.url ?? tab.pendingUrl ?? "",
+    url: tab.url || tab.pendingUrl || "",
     title: tab.title ?? "",
     active: tab.active === true,
     ...(typeof tab.groupId === "number" && tab.groupId >= 0 ? { groupId: tab.groupId } : {}),
@@ -309,8 +357,9 @@ async function addToZCodeGroup(port, tab) {
   await chrome.tabGroups.update(groupId, { title: GROUP_TITLE, color: GROUP_COLOR });
 }
 
-async function createTab(port) {
+async function createTab(port, requireCurrent) {
   const windowId = await existingZCodeWindow(port);
+  requireCurrent();
   let tab;
   if (windowId === undefined) {
     // focused:false: do not take focus from the user's current window; Desktop calls tabs.reveal when the user needs to see it.
@@ -327,20 +376,18 @@ async function createTab(port) {
     tab = await chrome.tabs.create({ windowId, url: "about:blank", active: true });
   }
   if (!tab?.id) throw new BridgeError(ERROR_CODES.tabNotFound, "Chrome did not create a tab");
+  requireCurrent();
   await addToZCodeGroup(port, tab);
-  return await tabInfo(await getTab(tab.id));
+  return await tabInfo(await checkedTab(tab.id));
 }
 
-async function attach(port, tabId) {
+async function attach(port, tabId, requireCurrent) {
+  await checkedTab(tabId);
+  requireCurrent();
   const owner = debuggees.get(tabId);
   if (owner === port) return;
   if (owner !== undefined) {
     throw new BridgeError(ERROR_CODES.attachFailed, "Another ZCode window is controlling this tab");
-  }
-  const tab = await getTab(tabId);
-  const url = tab.url ?? tab.pendingUrl ?? "";
-  if (RESTRICTED_URL_PATTERN.test(url)) {
-    throw new BridgeError(ERROR_CODES.restrictedUrl, "Chrome does not allow controlling this page");
   }
   try {
     await chrome.debugger.attach({ tabId }, CDP_PROTOCOL_VERSION);
@@ -350,7 +397,15 @@ async function attach(port, tabId) {
       error instanceof Error ? error.message : "Chrome refused to attach the debugger",
     );
   }
+  // OW-P077: Chrome 附加期间可能已经断线或切换页面，迟到的调试器不能交给同端口的新连接。
+  try {
+    requireCurrent();
+  } catch (error) {
+    await chrome.debugger.detach({ tabId }).catch(() => undefined);
+    throw error;
+  }
   debuggees.set(tabId, port);
+  await checkedTab(tabId);
   void refreshBadge();
 }
 
@@ -361,30 +416,48 @@ async function detach(port, tabId) {
   void refreshBadge();
 }
 
-async function dispatch(port, method, params) {
+// OW-P077: 主框架转到受限页面立即解除调试，显式同步 Main，避免沿用已附加状态。
+function stopRestrictedTab(tabId) {
+  const port = debuggees.get(tabId);
+  if (port === undefined) return;
+  const link = links.get(port);
+  void detach(port, tabId);
+  if (link) send(link, {
+    type: "event",
+    event: "debugger.detached",
+    params: { tabId, reason: ERROR_CODES.restrictedUrl },
+  });
+}
+
+async function dispatch(port, method, params, requireCurrent) {
   switch (method) {
     case "tabs.create":
-      return await createTab(port);
+      return await createTab(port, requireCurrent);
     case "tabs.get":
-      return await tabInfo(await getTab(requireTabId(params)));
+      return await tabInfo(await checkedTab(requireTabId(params)));
     case "tabs.list": {
       const tabs = await chrome.tabs.query({ windowType: "normal" });
       return await Promise.all(tabs.filter((tab) => typeof tab.id === "number").map(tabInfo));
     }
     case "tabs.activate": {
       const tabId = requireTabId(params);
-      await getTab(tabId);
+      await checkedTab(tabId);
+      requireCurrent();
       return await tabInfo(await chrome.tabs.update(tabId, { active: true }));
     }
     case "tabs.reveal": {
       const tabId = requireTabId(params);
+      await checkedTab(tabId);
+      requireCurrent();
       const tab = await chrome.tabs.update(tabId, { active: true });
+      requireCurrent();
       await chrome.windows.update(tab.windowId, { focused: true });
-      return await tabInfo(await getTab(tabId));
+      return await tabInfo(await checkedTab(tabId));
     }
     case "tabs.close": {
       const tabId = requireTabId(params);
       await detach(port, tabId);
+      requireCurrent();
       await chrome.tabs.remove(tabId).catch(() => undefined);
       return {};
     }
@@ -394,12 +467,13 @@ async function dispatch(port, method, params) {
       const tab = await chrome.tabs.get(tabId).catch(() => undefined);
       const groupId = await storedNumber(`${GROUP_KEY_PREFIX}${port}`);
       if (tab && groupId !== undefined && tab.groupId === groupId) {
+        requireCurrent();
         await chrome.tabs.ungroup(tabId).catch(() => undefined);
       }
       return {};
     }
     case "debugger.attach":
-      await attach(port, requireTabId(params));
+      await attach(port, requireTabId(params), requireCurrent);
       return {};
     case "debugger.detach":
       await detach(port, requireTabId(params));
@@ -412,9 +486,24 @@ async function dispatch(port, method, params) {
       if (typeof params.method !== "string" || params.method.length === 0) {
         throw new BridgeError(ERROR_CODES.badRequest, "CDP method is required");
       }
+      // OW-P077: 页面可在相邻 CDP 命令间跳转，不能只依赖 attach 时的地址。
+      if (params.method === "Page.navigate" && !allowedUrl(params.params?.url)) throw restrictedPage();
+      await checkedTab(tabId);
+      requireCurrent();
       const target =
         typeof params.sessionId === "string" ? { tabId, sessionId: params.sessionId } : { tabId };
-      return await chrome.debugger.sendCommand(target, params.method, params.params ?? {});
+      if (params.method === "Page.navigateToHistoryEntry") {
+        const history = await chrome.debugger.sendCommand(target, "Page.getNavigationHistory");
+        const entry = history?.entries?.find((item) => item.id === params.params?.entryId);
+        requireCurrent();
+        if (!allowedUrl(entry?.url)) throw restrictedPage();
+      }
+      if (debuggees.get(tabId) !== port) {
+        throw new BridgeError(ERROR_CODES.notAttached, "Chrome tab is no longer controlled");
+      }
+      const result = await chrome.debugger.sendCommand(target, params.method, params.params ?? {});
+      if (debuggees.get(tabId) !== port) throw restrictedPage();
+      return result;
     }
     default:
       throw new BridgeError(ERROR_CODES.badRequest, `Unknown bridge method: ${String(method)}`);
@@ -430,6 +519,11 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
   if (typeof source.tabId !== "number") return;
   const link = linkForTab(source.tabId);
   if (!link) return;
+  if (method === "Page.frameNavigated" && !source.sessionId && !params?.frame?.parentId &&
+      !allowedUrl(params?.frame?.url)) {
+    stopRestrictedTab(source.tabId);
+    return;
+  }
   send(link, {
     type: "event",
     event: "debugger.event",
@@ -467,11 +561,18 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-  if (!linkForTab(tabId)) return;
+  if (!debuggees.has(tabId)) return;
+  if (!allowedTab(tab)) {
+    stopRestrictedTab(tabId);
+    return;
+  }
   if (!("url" in changeInfo) && !("title" in changeInfo) && !("status" in changeInfo)) return;
+  const link = linkForTab(tabId);
+  const socket = link?.socket;
   void tabInfo(tab).then((info) => {
-    const link = linkForTab(tabId);
-    if (link) send(link, { type: "event", event: "tabs.updated", params: info });
+    if (link && linkForTab(tabId) === link && link.socket === socket) {
+      send(link, { type: "event", event: "tabs.updated", params: info });
+    }
   });
 });
 

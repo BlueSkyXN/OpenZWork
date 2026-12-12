@@ -1594,6 +1594,26 @@ patches:
       - packages/services/test/botBindCode.test.ts
       - packages/ui/test/botLocalBoundaries.test.ts
     retire: 上游保证显式授权、锁内增量保存与恢复前写入失效。
+  - id: OW-P077
+    title: 浏览器扩展认领、导航与连接代次的校验不一致
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 连接未完成握手、连接已换代，或受控标签切换到受限页面。
+    impact: 旧请求可能继续操作标签，不同入口对同一页面的处理不一致。
+    cause: 部分入口未复核有效连接和当前页面。
+    evidence: 桌面后端和随包服务脚本联合验证认领、重连、导航和清理。
+    fix: 保留原有连接协议，握手完成后才接收请求，按连接和页面复核并清理失效附件。
+    files:
+      - packages/desktop/src/main/browserView/chromeExtension/chromeExtensionBrowserBackend.ts
+      - packages/desktop/src/main/browserView/chromeExtension/chromeExtensionTabView.ts
+      - packages/desktop/resources/chrome-extension/service-worker.js
+    regression:
+      - packages/desktop/test/chromeBridgeSecurity-openzwork.test.ts
+    refs:
+      - packages/desktop/resources/chrome-extension/manifest.json
+      - docs/specs/chrome-bridge-security-openzwork.md
+    retire: 上游全路径校验页面，拒绝未就绪或失效连接的请求。
   - id: OW-P078
     title: 重复在线内容错误会误终止强制快照恢复
     kind: product
