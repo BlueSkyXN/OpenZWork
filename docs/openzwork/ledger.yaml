@@ -163,6 +163,7 @@ entries:
       - packages/ui/src/project-sidebar/task-filters.ts
       - packages/ui/src/project-sidebar/useMoveTaskToProject.ts
     tests:
+      - packages/desktop/test/e2e/conversation-session/projects/conversation-session-project-upgrade-order.test.ts
       - packages/desktop/test/e2e/conversation-session/remote/installation/manual-review/pending/conversation-session-openzwork-controls.test.ts
       - packages/desktop/test/e2e/fixtures/cases/conversation-session/conversation-session-openzwork-controls.json
       - packages/desktop/test/e2e/fixtures/upstream/conversation-session/conversation-session-openzwork-controls.json
@@ -1152,6 +1153,7 @@ entries:
       - apps/zcode-cli/packages/bootstrap/tests/subagent-state-defaults-revision.test.ts
     tests:
       - apps/zcode-cli/packages/bootstrap/tests/subagent-state-defaults-revision.test.ts
+      - packages/desktop/test/e2e/settings/agent/manual-review/pending/settings-subagent-built-in-defaults-revision.test.ts
       - packages/ui/test/automationKeepAwakeCopy.test.ts
       - packages/ui/test/composerThoughtControl.test.ts
       - packages/desktop/test/e2e/conversation-session/composer/conversation-session-v4-composer-toolbar.test.ts

@@ -25,7 +25,7 @@ describe("虚拟项目升级顺序", () => {
         ),
       );
     await $('[data-project-name="empty-saved"]').waitForExist({ timeout: 30_000 });
-    // OW-P073：VP28 验证迁移写入的项目顺序；新配置默认按活动排序，先在侧栏选择手动顺序。
+    // OpenZWork(OZ-F006)：VP28 验证迁移写入的项目顺序；新配置默认按活动排序，先在侧栏选择手动顺序。
     const viewMenu = $('[data-testid="sidebar-view-menu"]');
     await viewMenu.click();
     await $('[data-testid="sidebar-project-sort"]').click();
@@ -51,7 +51,7 @@ describe("虚拟项目升级顺序", () => {
         { id: "0009_session_creation_commands" },
         { id: "0010_remote_task_ownership" },
         { id: "0010_task_worktree_root" },
-        { id: "0011_task_unarchived_at" }, // OW-P073
+        { id: "0011_task_unarchived_at" },
       ]);
       expect(
         db
@@ -171,7 +171,7 @@ describe("虚拟项目升级顺序", () => {
       `[data-testid="conversation-section"] [data-testid="task-item-${CURRENT_IMPORTED_TASK_ID}"]`,
     );
     await unpinned.waitForDisplayed();
-    // OW-P073：取消置顶会把行移到任务区，需跟随新行 hover 才展示桌面归档操作。
+    // OpenZWork(OZ-F006)：取消置顶会把行移到任务区，需跟随新行 hover 才展示桌面归档操作。
     await unpinned.moveTo();
     const archive = unpinned.$('button[data-testid^="task-archive-"]');
     await archive.waitForDisplayed();
