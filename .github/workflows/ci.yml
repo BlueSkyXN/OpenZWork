@@ -324,7 +324,7 @@ jobs:
           pnpm --filter @openzwork/zbot-plugin build
           pnpm --filter @openzwork/zbot-plugin typecheck
           pnpm --filter @openzwork/zbot-plugin exec vitest run --config scripts/vitest.config.ts tests/hook.test.ts
-          pnpm --filter @zcode/core exec vitest run tests/zbot-text-only-openzwork.test.ts tests/zbot-dispatch-permission-openzwork.test.ts tests/selection-admission.test.ts
+          pnpm --filter @zcode/core exec vitest run tests/zbot-text-only-openzwork.test.ts tests/zbot-dispatch-permission-openzwork.test.ts tests/selection-admission.test.ts tests/session-fork.test.ts
           pnpm --filter @zcode/bootstrap exec vitest run tests/v4-extension-input-source.test.ts tests/assigned-session-model-openzwork.test.ts
 
       - name: Auxiliary model runtime regression

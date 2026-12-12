@@ -1359,12 +1359,18 @@ patches:
     trigger: 扩展向已有会话提交带模型和推理档位的输入，在忙碌时排队或在空闲时开始。
     impact: 请求按临时档位执行后，打开的会话输入框可跟着切到该档位，影响用户的下一次发送。
     cause: AppControl 提交了带扩展来源的选择，Core 仅按运行时 modelExecution 判定是否写入并发布常驻选择。排队输入执行时可以只有已保存的 intent。
-    fix: Core 在接纳与开跑时按相同的来源和执行范围判断。扩展的选择用于创建本轮模型，显式会话配置仍由原会话配置入口提交。
+    fix: Core 在接纳与开跑时按相同的来源和执行范围判断。扩展的选择用于创建本轮模型，显式会话配置仍由原会话配置入口提交。轮中引导和提示词快照沿用同一执行范围，分叉按原始输入识别扩展轮，保留父会话常驻选择。
     evidence: 桌面扩展回放中，排队请求使用 low，磁盘常驻选择为 high，但运行时发出 low 的 ModelSelected，已打开的快照和输入框均变成 low。Core 定向用例在修改前于入队后检查常驻模型时失败。
     files:
       - apps/zcode-cli/packages/core/src/runtime/methods/turn-model.ts
+      - apps/zcode-cli/packages/core/src/runtime/methods/turn.ts
+      - apps/zcode-cli/packages/core/src/runtime/helpers/steering.ts
+      - apps/zcode-cli/packages/core/src/runtime/session-fork-commit/module.ts
+      - apps/zcode-cli/packages/core/src/index.ts
+      - apps/zcode-cli/packages/bootstrap/src/zcode-protocol/v4-bridge.ts
     regression:
       - apps/zcode-cli/packages/core/tests/selection-admission.test.ts
+      - apps/zcode-cli/packages/core/tests/session-fork.test.ts
     retire: 上游在忙碌及空闲扩展输入中均保持会话模型、配置事件与后续普通输入的选择。
     refs:
       - packages/desktop/test/e2e/plugins/extensions/manual-review/pending/plugin-extension-sessions-reasoning-level.test.ts

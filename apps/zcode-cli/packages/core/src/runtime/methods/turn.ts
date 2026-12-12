@@ -90,7 +90,7 @@ import { ACTIVE_PROJECT_MEMORY_RETRIEVAL_BRANCH } from "../../memory/project-mem
 import { scheduleProjectMemoryExtraction } from "../helpers/project-memory-extraction.js";
 import { appendBrowserTurnScreenshot } from "./browser-turn-screenshot.js";
 import { clearBrowserTurnState } from "../../repl/browser-turn-state.js";
-import { acceptSubmissionModelSelection, applySubmissionExecutionState, createTurnModel } from "./turn-model.js";
+import { acceptSubmissionModelSelection, applySubmissionExecutionState, createTurnModel, updatesSessionModel } from "./turn-model.js";
 import { rebuildContextPrefix } from "./context-refresh.js";
 
 const TARGET_RUN_HEARTBEAT_MS = 15_000;
@@ -730,7 +730,8 @@ export async function executeTurnCommand(
           ...(options?.inputId ? { inputId: options.inputId } : {}),
           modelResponse: "",
           model: loopModel,
-          ...(options?.modelExecution?.selectionScope === "execution"
+          // OW-P065：扩展排队后只保留 intent；插话和提示词快照也须沿用接纳时的模型归属。
+          ...(!updatesSessionModel(options?.intent, options?.modelExecution)
             ? { modelSelectionScope: "execution" as const }
             : {}),
           ...(options?.modelExecution?.subagents && effectiveExecutionSelection

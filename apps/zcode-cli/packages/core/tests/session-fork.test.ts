@@ -20,6 +20,7 @@ import { MessageHistoryImpl, systemReminderAttachmentEntry } from "../src/agent/
 import { resolveGenUiOutputDirectory } from "../src/runtime/helpers/gen-ui-output.js";
 import { buildProviderRequestMessages } from "../src/runtime/helpers/provider-request-messages.js";
 import { cloneMessageForFork, clonePartForFork } from "../src/runtime/helpers/steering.js";
+import { buildAtomicConversationForkBundle } from "../src/runtime/session-fork-commit/index.js"; // OW-P065
 import { buildRuntimeReminderMessage } from "../src/runtime/methods/runtime-reminder-persistence.js";
 import {
   activeForkTranscriptMessages,
@@ -815,6 +816,43 @@ describe("session fork history", () => {
     expect(
       committedBundle!.entries.find((entry) => entry.type === SESSION_ENTRY_MODEL_SELECTION)?.data,
     ).toEqual({ modelId: "glm-4-air", providerId: "glm", options: { reasoningLevel: "max" } });
+  });
+
+  // OW-P065：分叉点展示真实执行模型，只有常驻选择能进入 child 的配置与分叉提示。
+  it.each(["guide", "legacy", "unbound"] as const)("扩展临时模型不传给分叉会话 %s", (scenario) => {
+    const user = userMessage("extension_input" as MessageId, "extension", 1);
+    const guide = userMessage("guide" as MessageId, "continue", 2);
+    const parent = scenario === "guide" ? guide : user;
+    const reply = assistantMessage("reply" as MessageId, parent.info.id, "done", 3);
+    if (reply.info.role !== "assistant") throw new Error("expected assistant");
+    reply.info.modelId = "temporary" as never;
+    const intent = { source: { kind: "extension", pluginId: "fixture" } };
+    user.info.metadata = scenario === "legacy" ? { inputIntent: intent } : { conversationInputIntent: intent };
+    if (scenario !== "legacy") {
+      const turnId = "extension_turn" as never;
+      user.info.anchor = { turnId, origin: "realUser" };
+      guide.info.anchor = { turnId, origin: "realUser" };
+      guide.info.metadata = { inputIntent: { admittedDelivery: "guide" } };
+      reply.info.anchor = { turnId };
+    }
+    const selection = scenario === "unbound" ? undefined
+      : { providerId: "glm", modelId: "glm-4-air", options: { reasoningLevel: "high" } };
+    const bundle = buildAtomicConversationForkBundle({
+      config: { agentName: "zcode-agent", mode: "build" },
+      getSessionModelSelection: () => selection,
+      rootTraceContext: { traceId: "fork" },
+      sessionId: SESSION_ID, workingDirectory: "/workspace", workspaceRoot: "/workspace",
+    } as never, {
+      parentSession: { id: SESSION_ID, slug: "parent", directory: "/workspace", title: "parent" } as SessionInfo,
+      messages: scenario === "guide" ? [user, guide, reply] : [user, reply],
+      goalBoundary: { kind: "none" }, traceContext: { traceId: "fork" } as TraceContext,
+      targetMessageId: reply.info.id, sourceCommandId: "cmd-extension-fork",
+    });
+    expect(bundle.entries.find((entry) => entry.type === SESSION_ENTRY_MODEL_SELECTION)?.data).toEqual(selection ?? null);
+    expect(bundle.messages.at(-3)?.info).toMatchObject({ modelId: "temporary" });
+    const notice = bundle.messages.at(-1)?.info;
+    if (selection) expect(notice).toMatchObject({ modelId: selection.modelId, reasoningLevel: "high" });
+    else expect(JSON.parse(JSON.stringify(notice))).not.toHaveProperty("modelId");
   });
 
   it("V4 stable fork 只通过 commitForkBundle 一次发布完整 child", async () => {
