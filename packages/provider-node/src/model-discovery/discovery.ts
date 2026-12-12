@@ -1,5 +1,6 @@
 import {
   isApiKeyAccess,
+  supportsModelDiscovery,
   type ProviderConfigObject,
   type ProviderModelDiscoveryError,
 } from "@zcode/provider";
@@ -43,12 +44,7 @@ async function readJson(response: Response): Promise<unknown> {
   }
 }
 function endpoint(config: ProviderConfigObject): URL | null {
-  if (
-    !config.api?.baseUrl ||
-    !config.api.type ||
-    !["openai-chat-completions", "openai-responses", "anthropic-messages"].includes(config.api.type)
-  )
-    return null;
+  if (!config.api?.baseUrl || !config.api.type) return null;
   try {
     const url = new URL(config.api.baseUrl);
     if (
@@ -76,6 +72,8 @@ export function createProviderModelDiscovery(
 ): ProviderModelDiscoveryContract {
   return {
     async discover(config): Promise<ProviderModelDiscoveryResult> {
+      if (config.api?.type && !supportsModelDiscovery(config.api.type))
+        return { ok: false, error: "unsupported" };
       const url = endpoint(config);
       if (!url) return { ok: false, error: "invalid-connection" };
       const signal = AbortSignal.timeout(15_000);

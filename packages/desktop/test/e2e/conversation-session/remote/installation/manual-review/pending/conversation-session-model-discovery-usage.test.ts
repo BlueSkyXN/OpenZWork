@@ -32,6 +32,9 @@ import {
   TID_SETTINGS_BACK_BUTTON,
   TID_SETTINGS_SECTION_NAV,
   TID_MODEL_PROVIDER_NAV_ITEM,
+  TID_MODEL_PROVIDER_API_FORMAT_ITEM,
+  TID_MODEL_PROVIDER_API_FORMAT_TRIGGER,
+  TID_MODEL_PROVIDER_ADD_MODEL_BUTTON,
   testId,
 } from "@zcode/shared/test-ids";
 
@@ -85,6 +88,19 @@ describe("MD01 / PU03–04 / UX01 模型拉取与用量", () => {
     await appearance("zai-light");
     await section("modelProvider");
     await clickTestIdByDom(testId(TID_MODEL_PROVIDER_NAV_ITEM, `custom:${UPSTREAM_PROVIDER_ID}`));
+    // MD05：原生协议只展示手动添加，恢复回放夹具的 Messages 协议后再验证拉取。
+    for (const format of ["google-generative-ai", "google-interactions", "anthropic-messages"]) {
+      await $(`[data-testid="${TID_MODEL_PROVIDER_API_FORMAT_TRIGGER}"]`).click();
+      await $(`[data-testid="${testId(TID_MODEL_PROVIDER_API_FORMAT_ITEM, format)}"]`).click();
+      await browser.waitUntil(
+        async () =>
+          (await $('[data-testid="provider-model-discovery-open"]').isExisting()) ===
+          (format === "anthropic-messages"),
+      );
+      expect(await $(`[data-testid="${TID_MODEL_PROVIDER_ADD_MODEL_BUTTON}"]`).isEnabled()).toBe(
+        true,
+      );
+    }
     await clickTestIdByDom("provider-model-discovery-open");
     const dialog = $('[data-testid="provider-model-discovery-dialog"]');
     await dialog.waitForDisplayed();

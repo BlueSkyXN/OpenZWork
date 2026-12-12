@@ -5,6 +5,7 @@
 ## 模型列表拉取
 
 - 设置 → 模型供应商 → 模型列表新增「拉取模型」，保留原「添加模型」。只查询已保存的目标 Provider 配置，不保存连接草稿、不改变当前会话模型。
+- 目录查询仅支持 Messages、Chat Completions、Responses。设置页和查询服务共用协议判断。选择 Google 原生协议时仍可手动添加模型，隐藏不适用的拉取入口，旧客户端直接查询返回不支持。切换回支持的协议后恢复入口。MD05 由模型目录 Host、UI 回归和现有桌面候选验证。
 - Node Provider adapter 使用目标 Environment 的 Base URL、Key 与自定义 headers。Chat Completions / Responses 查询 `{base}/models`；Messages 与现有推理 adapter 一致，根地址先补 `/v1`，已含 `/v1` 时不重复追加，再查询 `/models`。仅既定同源端点，手动处理分页、拒绝重定向。设置超时、响应体和条数上限，错误不回显服务商响应正文或凭据。
 - 列表去重并按 ID 排序。已有模型禁选；新模型使用现有推荐解析判断是否可添加。缺项进入原添加配置弹窗，不猜能力、不查询外部能力目录。
 - 勾选后逐项调用原模型保存路径；成功项退出待选，失败项保留并可重试。切换 Provider / 关闭弹窗 / 新查询后拒收旧请求；保存期间禁止切换本弹窗的动作。候选只归当前 UI 草稿，Provider 配置仍由 Config Service 唯一持久化。

@@ -424,11 +424,11 @@ patches:
     upstream:
       since: 3.17.1
       checked: 4.2.0
-    trigger: 三种协议的响应保留输入输出但省略缓存明细，SDK 将缓存计数补为 0。
+    trigger: 响应缺失缓存明细时 SDK 补零，Google 两种原生协议则通过各自的字段上报缓存。
     impact: 本轮缓存显示 0%，无法区分真实零命中和未知；SDK totalUsage 又丢弃原始字段存在性。
     cause: normalizeUsage 直接采用 SDK 缓存明细，没有保留各 step 原始 usage 的字段存在性。
     fix: 归一化前读取各 SDK step 的原始缓存字段存在性，流式只保留布尔证据并按 attempt 隔离；最终事件、完成状态和调试使用同一规则，明确零值仍保留。
-    evidence: 同步来源 a60ba6a7 保留直接读取 SDK 字段的实现；真实 SDK 六条流式与非流式缺项回归在修复前均收到 0，明确零与正数用例原已通过。 v3.18.0 复核：归一化与流式侧上游文件随 v3.18.0 变化，缓存字段存在性规则与 OW-P020 标记保留；runner-stream-timing-wire 与 session-history-rewind 回归通过。
+    evidence: 同步来源 a60ba6a7 保留直接读取 SDK 字段的实现；真实 SDK 六条流式与非流式缺项回归在修复前均收到 0，明确零与正数用例原已通过。两种 Google 原生协议的缓存字段均覆盖正数、明确零与缺失。 v3.18.0 复核：归一化与流式侧上游文件随 v3.18.0 变化，缓存字段存在性规则与 OW-P020 标记保留；runner-stream-timing-wire 与 session-history-rewind 回归通过。
     files:
       - apps/zcode-cli/packages/adapters/src/model/runner-normalization.ts
       - apps/zcode-cli/packages/adapters/src/model/runner-generate.ts
@@ -442,7 +442,7 @@ patches:
     regression:
       - apps/zcode-cli/packages/adapters/tests/runner-stream-timing-wire.test.ts
       - apps/zcode-cli/packages/core/tests/session-history-rewind.test.ts
-    retire: 上游在合计前保留三协议缓存字段是否上报，缺项、明确零、多步骤与重试回归通过。
+    retire: 上游在合计前保留所有支持协议缓存字段是否上报，缺项、明确零、多步骤与重试回归通过。
     refs:
       - docs/specs/native-conversation-metrics-openzwork.md
 

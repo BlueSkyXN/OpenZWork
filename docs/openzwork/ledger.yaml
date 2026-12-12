@@ -225,6 +225,8 @@ entries:
       - apps/zcode-cli/packages/contracts/src/interfaces/session-store.port.ts
       - apps/zcode-cli/packages/bootstrap/src/zcode-protocol/server-operations.ts
       - packages/ui/src/settings/model-provider-section/ProviderCardSections.tsx
+      - packages/ui/src/settings/model-provider-section/InlineEditableProviderCard.tsx
+      - packages/provider/src/facades.ts
   - id: OZ-F009
     kind: feature
     status: active

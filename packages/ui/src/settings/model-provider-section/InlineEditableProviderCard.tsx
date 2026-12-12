@@ -844,6 +844,7 @@ export function InlineEditableProviderCard({
           providerId={provider.providerId}
           providerName={getProviderFormLabel(provider)}
           providerEnabled={provider.enabled}
+          apiFormat={apiFormat} // OpenZWork(OZ-F008)：目录能力随当前连接协议切换。
           providerAccess={provider.config.access}
           models={models}
           onTestModel={onTestModel ? handleTestModel : undefined}
