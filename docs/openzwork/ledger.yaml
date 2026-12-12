@@ -1266,6 +1266,9 @@ entries:
       - .agents/skills/feature-boundary-planner/references/zcode-feature-graph-openzwork.yaml
       - apps/zcode-cli/packages/cli/scripts/sea-official-plugin-assets.mjs
       - apps/zcode-cli/packages/node-repl-host/package.json
+      - apps/zcode-cli/packages/node-repl-host/.zcode-plugin/plugin.json
+      - apps/zcode-cli/packages/node-repl-host/src/tool-contract.ts
+      - apps/zcode-cli/packages/node-repl-host/test/mcp-server.test.ts
       - packages/desktop/scripts/computer-use-producer.mjs
       - scripts/dev-desktop-cua-env.mjs
       - scripts/stage-dev-cua-plugin-runtime.mjs
