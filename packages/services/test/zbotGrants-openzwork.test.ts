@@ -8,7 +8,7 @@ import type { ProjectTree } from "../src/project/contract.js";
 import type { AppControlBinding } from "../src/app-control/contract.js";
 import { ZbotStore } from "../src/zbot-openzwork/index.js";
 import { createZbotDispatch } from "../src/zbot-openzwork/dispatch.js";
-import { zbotDispatchJob } from "@zcode/shared";
+import { CREDENTIAL_DECRYPT_ERROR_CODE, zbotDispatchJob } from "@zcode/shared";
 import { ServiceCollection } from "../src/collection.js";
 import { IZbotGrantService } from "../src/zbot-openzwork/contract.js";
 import { createCredentialService } from "../src/credential/credentialService.js";
@@ -48,7 +48,7 @@ const projectGrant = {
 const create = { action: "createSession" as const, target: "p", prompt: "整理一份文档" };
 const send = { action: "sendToSession" as const, target: "sess_doc", prompt: "补充摘要" };
 
-function dispatch() {
+function dispatch(unreadable?: string, errorCode = String(CREDENTIAL_DECRYPT_ERROR_CODE)) {
   return createZbotDispatch({
     storeIfPresent: async () => store,
     source: () => "local",
@@ -56,7 +56,11 @@ function dispatch() {
     enabled: async () => enabled,
     now: () => now,
     credentials: {
-      loadMany: async (keys) => Object.fromEntries(keys.map((k) => [k, secrets.get(k) ?? null])),
+      loadMany: async (keys) => {
+        if (unreadable && keys.includes(unreadable))
+          throw Object.assign(new Error("unreadable"), { code: errorCode });
+        return Object.fromEntries(keys.map((k) => [k, secrets.get(k) ?? null]));
+      },
       updateMany: async (changes) => {
         for (const [k, v] of Object.entries(changes)) {
           if (v === null) secrets.delete(k);
@@ -386,4 +390,18 @@ it("小 bot 改名后，授权列表的目标与已授权限同步展示新名�
       target: { kind: "assistant", id: session.sessionId, name: "新名字" },
     }),
   ]);
+});
+
+it("单条密钥损坏只让对应授权失效，可重新授权；凭据库整体失败仍上报", async () => {
+  const initial = dispatch();
+  const broken = (await initial.settings.allow(projectGrant)).grants[0]!;
+  await initial.settings.allow({ ...projectGrant, targetId: "q" });
+  const name = ZBOT_SIGNING_KEY_PREFIX + broken.id;
+  const current = dispatch(name);
+  expect((await current.settings.list()).grants.map((g) => g.target.id)).toEqual(["q"]);
+  expect(await current.permit(binding, create)).toBeNull();
+  await expect(dispatch(name, "STORE_UNAVAILABLE").settings.list()).rejects.toThrow("unreadable");
+  const refreshed = await current.settings.allow(projectGrant);
+  expect(refreshed.grants.map((g) => g.target.id).sort()).toEqual(["p", "q"]);
+  expect(await current.permit(binding, create)).toBeTruthy();
 });

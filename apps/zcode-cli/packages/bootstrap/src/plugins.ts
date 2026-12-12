@@ -550,7 +550,7 @@ async function setZCodePluginEnabledLocked(
   options: SetZCodePluginEnabledOptions,
 ): Promise<SetZCodePluginEnabledResult> {
   const workingDirectory = resolve(options.workingDirectory ?? process.cwd());
-  const configResult =
+  let configResult =
     options.configResult ??
     (await createConfigWithPluginMigrations({
       env: options.env,
@@ -559,6 +559,14 @@ async function setZCodePluginEnabledLocked(
       skipUserConfig: options.skipUserConfig,
       userConfigPath: options.userConfigPath,
     }));
+  // OpenZWork(OZ-F015)：旧版卸载会从发现结果移除 Zbot。仅本人从设置开启时恢复，
+  // 使用已持锁的核心操作，避免再次获取同一插件存储锁。
+  if (options.scope === "user" && options.enabled &&
+      options.plugin === `zbot@${ZCODE_OFFICIAL_PLUGIN_MARKETPLACE}` &&
+      configResult.config.plugins.suppressedBuiltins.includes(options.plugin)) {
+    await restoreBuiltinPluginCore({ ...options, configResult, pluginId: options.plugin });
+    configResult = (await resolvePluginContext({ ...options, configResult: undefined })).configResult;
+  }
   const outcome = await resolveZCodePlugins({
     ...options,
     configResult,

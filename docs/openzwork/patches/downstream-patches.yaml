@@ -1557,6 +1557,21 @@ patches:
       - apps/zcode-cli/packages/dynamic-workflow/tests/engine/engine-retune-concurrency.test.ts
       - apps/zcode-cli/packages/adapters/tests/dwf-journal-store.test.ts
     retire: 上游同时保证原子持久化和失败可重试。
+  - id: OW-P075
+    title: 有工作区时设置页丢失网页远控标识
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 从配对网页的工作区打开全局设置。
+    impact: 设置页按普通桌面选择服务和可见能力。
+    cause: 工作区根组件未传递远控标识。
+    evidence: React 挂载两种环境核对设置层收到的标识。
+    fix: 沿用工作区的远控标识，交给设置层。
+    files:
+      - packages/ui/src/root/RootWorkspaceContent.tsx
+    regression:
+      - packages/ui/test/zbotSettingsSection-openzwork.test.ts
+    retire: 上游设置页在有无工作区时都接收真实远控标识。
   - id: OW-P078
     title: 重复在线内容错误会误终止强制快照恢复
     kind: product

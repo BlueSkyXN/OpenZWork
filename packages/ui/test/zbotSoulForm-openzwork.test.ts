@@ -53,6 +53,9 @@ it("助理刚改过时载入最新内容并提示，不覆盖；小 bot 的名�
   }));
   render(createElement(ZbotSoulForm, { service: zbot, assistantId: "worker" }));
   await waitFor(() => expect(content().value).toBe("# 资料\n"));
+  fireEvent.change(content(), { target: { value: "a".repeat(12001) } });
+  fireEvent.submit(screen.getByTestId("zbot-soul-form"));
+  expect(zbot.saveSoul).not.toHaveBeenCalled();
   fireEvent.change(content(), { target: { value: "旧草稿" } });
   fireEvent.click(screen.getByTestId("zbot-soul-save"));
   await waitFor(() =>

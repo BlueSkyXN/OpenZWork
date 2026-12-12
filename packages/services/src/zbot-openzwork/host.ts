@@ -27,7 +27,11 @@ import { ZbotStore } from "#src/zbot-openzwork/store.js";
 import { createZbotSchedulePort, type ZbotSchedulePort } from "#src/zbot-openzwork/schedules.js";
 import { clearCompanionWorkspace } from "#src/zbot-openzwork/companion-workspace.js";
 import { readCommandReply } from "./command-reply.js";
-import { createZbotProjects, createZbotWorkspace } from "#src/zbot-openzwork/workspace.js";
+import {
+  createZbotProjects,
+  createZbotWorkspace,
+  migrateZbotProfiles,
+} from "#src/zbot-openzwork/workspace.js";
 
 const PLUGIN_STATE_TTL_MS = 2_000;
 
@@ -66,7 +70,20 @@ export function createHostZbot(deps: HostZbotDeps): HostZbot {
   let store: Promise<ZbotStore> | undefined;
   const scheduleChanges = new Emitter<void>();
   const dbPath = join(getAppConfigDir(), "zbot.sqlite");
-  const openStore = () => (store ??= ZbotStore.open(dbPath, join(getZCodeDataRootDir(), "backup")));
+  let disposed = false;
+  const openStore = async () => {
+    if (disposed) throw new Error("Zbot host closed");
+    // 打开失败可重试。销毁后才完成的打开由 dispose 挂在同一 Promise 上关闭。
+    const pending = (store ??= ZbotStore.open(dbPath, join(getZCodeDataRootDir(), "backup")));
+    try {
+      const opened = await pending;
+      if (disposed) throw new Error("Zbot host closed");
+      return opened;
+    } catch (error) {
+      if (store === pending) store = undefined;
+      throw error;
+    }
+  };
   let cached: { at: number; value: Promise<ZbotPluginState> } | undefined;
 
   const readPlugin = async (): Promise<ZbotPluginState> => {
@@ -80,16 +97,22 @@ export function createHostZbot(deps: HostZbotDeps): HostZbot {
     return { enabled, ...(plugin?.rootPath ? { rootPath: plugin.rootPath } : {}) };
   };
 
-  const workspace = createZbotWorkspace();
-  const projects = createZbotProjects(deps.projects);
   const assistantRoot = join(dataRoot, "assistants");
+  const workspace = createZbotWorkspace(assistantRoot);
+  const projects = createZbotProjects(deps.projects);
   const service = createZbotService({
     store: openStore,
     scheduleUsageChanged: scheduleChanges.event,
     plugin: (options) => {
       const at = Date.now();
-      if (options?.fresh || !cached || at - cached.at > PLUGIN_STATE_TTL_MS)
-        cached = { at, value: readPlugin() };
+      if (options?.fresh || !cached || at - cached.at > PLUGIN_STATE_TTL_MS) {
+        const value = readPlugin();
+        cached = { at, value };
+        // 只清除失败的这一轮，保留更新的跨窗口复核结果。
+        void value.catch(() => {
+          if (cached?.value === value) cached = undefined;
+        });
+      }
       return cached.value;
     },
     // 设置 → Zbot 的开关只改用户级启用状态；写完清掉缓存，下一次读取拿到新状态。
@@ -108,7 +131,7 @@ export function createHostZbot(deps: HostZbotDeps): HostZbot {
     projects,
     readCommandReply: (target, commandId, epoch, signal) =>
       readCommandReply(deps.agent, target, commandId, epoch, signal),
-    coreWorkspacePath: join(dataRoot, "assistants", "core"),
+    coreWorkspacePath: join(assistantRoot, "core"),
     models: deps.models,
     // 与桌面工具条同一条 V4 命令：模型与档位一次切换，并在会话里留下模型变化标记。
     applySessionModel: async (session, selection) => {
@@ -250,7 +273,16 @@ export function createHostZbot(deps: HostZbotDeps): HostZbot {
       // 从已存在的台账恢复未结工作；未使用过 Zbot 的桌面启动不需要创建数据库或唤起 CLI。
       void access(join(getAppConfigDir(), "zbot.sqlite"))
         .then(
-          () => service.resume(),
+          async () => {
+            const opened = await openStore();
+            // OZ-F015：resume 会立即唤醒旧批次。先等每位助理的资料转换结束，单条异常不阻塞其他恢复。
+            try {
+              await migrateZbotProfiles(opened, workspace, assistantRoot);
+            } catch (error) {
+              logger.warn(undefined, `zbot profile migration deferred (${(error as Error).name})`);
+            }
+            if (!disposed) await service.resume();
+          },
           (error: NodeJS.ErrnoException) => {
             if (error.code !== "ENOENT") throw error;
           },
@@ -260,6 +292,9 @@ export function createHostZbot(deps: HostZbotDeps): HostZbot {
         );
     },
     dispose() {
+      if (disposed) return;
+      disposed = true;
+      handle = undefined;
       service.dispose();
       scheduleChanges.dispose();
       void store?.then((opened) => opened.close()).catch(() => undefined);

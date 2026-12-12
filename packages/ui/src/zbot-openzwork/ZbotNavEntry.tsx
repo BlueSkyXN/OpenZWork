@@ -3,11 +3,11 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { ZbotDialog } from "@/zbot-openzwork/ZbotDialog.js";
-import type { ZbotEntryProps } from "@/zbot-openzwork/contract.js";
+import type { ZbotEntryProps, ZbotTaskNavigation } from "@/zbot-openzwork/contract.js";
 import { useZbot } from "@/zbot-openzwork/useZbot.js";
 
 /** 侧栏的 Zbot 入口：只在 Zbot 已启用时出现，桌面与网页远控相同。 */
-export function ZbotNavEntry(props: ZbotEntryProps) {
+export function ZbotNavEntry(props: ZbotEntryProps & { navigateToTask: ZbotTaskNavigation }) {
   const { intl } = useZCodeIntl();
   const zbot = useZbot(props);
   const [open, setOpen] = useState(false);
@@ -43,6 +43,7 @@ export function ZbotNavEntry(props: ZbotEntryProps) {
       {open ? (
         <ZbotDialog
           service={zbot.service}
+          navigateToTask={props.navigateToTask}
           modelSelectionService={zbot.modelSelectionService}
           grantService={zbot.grantService}
           companionService={zbot.companionService}

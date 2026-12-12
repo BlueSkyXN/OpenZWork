@@ -51,9 +51,19 @@ export interface ZbotDelegationTracker {
 const operations = (items: readonly ZbotDelegation[]) =>
   items.map((entry) => ({ session: toAppRef(entry.target), commandId: entry.commandId }));
 
+export const attentionKey = (session: ZbotSessionRef) =>
+  JSON.stringify([session.sourceServerId, session.sessionId]);
+
 export function delegatedAttention(open: readonly ZbotDelegation[]): ZbotAttentionItem[] {
+  // 同一会话只挂一份审批界面，委托记录本身仍按命令保留。
+  const seen = new Set<string>();
   return open
-    .filter((entry) => entry.status === "needs_attention")
+    .filter((entry) => {
+      const key = attentionKey(entry.target);
+      if (entry.status !== "needs_attention" || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
     .map((entry) => ({
       session: entry.target,
       title: entry.title,
@@ -311,20 +321,32 @@ export function createZbotDelegationTracker(ports: ZbotTrackerPorts): ZbotDelega
       const items = delegatedAttention(open);
       try {
         const { handle, context } = await ports.client(false, lifetime.signal);
-        const page = await handle.service.control.listSessions(context, {
-          archived: "exclude",
-          limit: 200,
-        });
-        // 修复原因：列表的状态只由项目树按上一轮结果推出（完成、出错或还没有结果），没有「运行中」
-        // 和「等你」；等审批的会话第一轮还没结束，状态是未知。所以不按列表状态筛选，最近更新的
-        // 本机会话（列表按更新时间倒序）逐条读实时摘要，确认在等你才列入。
-        const candidates = page.sessions.filter(
-          (entry) =>
-            (entry.session.sourceServerId ?? handle.sourceServerId) === handle.sourceServerId &&
-            !items.some((item) => item.session.sessionId === entry.session.sessionId),
-        );
+        // 列表跨来源分页，项目树也不含实时待办状态。先按本机和会话去重，再核查最近 20 条摘要。
+        const seen = new Set(items.map((item) => attentionKey(item.session)));
+        const candidates: Array<{ session: AppSessionRef; title: string }> = [];
+        const cursors = new Set<string>();
+        let cursor: string | undefined;
+        do {
+          const page = await handle.service.control.listSessions(context, {
+            archived: "exclude",
+            limit: 200,
+            ...(cursor ? { cursor } : {}),
+          });
+          if (lifetime.signal.aborted) return items;
+          for (const entry of page.sessions) {
+            const session = toRef(entry.session, handle.sourceServerId);
+            const key = attentionKey(session);
+            if (session.sourceServerId !== handle.sourceServerId || seen.has(key)) continue;
+            seen.add(key);
+            candidates.push(entry);
+            if (candidates.length === ATTENTION_PROBE_LIMIT) break;
+          }
+          cursor = page.nextCursor;
+          if (!cursor || cursors.has(cursor)) break;
+          cursors.add(cursor);
+        } while (candidates.length < ATTENTION_PROBE_LIMIT);
         const waiting = await Promise.all(
-          candidates.slice(0, ATTENTION_PROBE_LIMIT).map(async (entry) => {
+          candidates.map(async (entry) => {
             try {
               const live = await handle.service.control.readSession(context, {
                 session: entry.session,

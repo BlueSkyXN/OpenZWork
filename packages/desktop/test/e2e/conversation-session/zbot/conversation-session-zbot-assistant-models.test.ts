@@ -558,5 +558,7 @@ describe("Zbot 助理模型 E2E", () => {
       .waitFor();
     await page.getByTestId("zbot-companion-open").click();
     await page.getByTestId("zbot-dialog").waitFor({ state: "hidden" });
+    // 关闭面板后，配对设备应实际看到该小 bot 的历史消息。
+    await page.getByText(workerMarker, { exact: false }).first().waitFor({ timeout: 30_000 });
   });
 });

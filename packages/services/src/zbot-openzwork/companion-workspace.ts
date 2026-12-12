@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { lstat, mkdir, readFile, realpath, rename, rm } from "node:fs/promises";
 import { withFileLock } from "@zcode/shared/node";
 
@@ -6,8 +6,25 @@ export function companionWorkspaceId(id: string) {
   if (!/^companion-[0-9a-f]{32}$/.test(id)) throw new Error("zbot.companion.changed");
   return id;
 }
+/** OZ-F015：真实目录逐层确认，避免先递归创建子目录再发现父级已被替换。 */
+export async function ensureAssistantDirectory(path: string, create = true) {
+  if (create) await mkdir(path, { recursive: true });
+  if (!(await lstat(path)).isDirectory()) throw new Error("zbot.companion.directoryChanged");
+}
+
+export async function ensureAssistantRoot(root: string, create = true) {
+  await ensureAssistantDirectory(dirname(root), create);
+  await ensureAssistantDirectory(root, create);
+}
+
+export async function lockAssistant<T>(root: string, id: string, fn: () => Promise<T>): Promise<T> {
+  if (id !== "core") companionWorkspaceId(id);
+  await ensureAssistantRoot(root);
+  await ensureAssistantDirectory(join(root, ".locks"));
+  return withFileLock(join(root, ".locks", id), fn);
+}
 export function lockCompanion<T>(root: string, id: string, fn: () => Promise<T>): Promise<T> {
-  return withFileLock(join(root, ".locks", companionWorkspaceId(id)), fn);
+  return lockAssistant(root, companionWorkspaceId(id), fn);
 }
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
 async function exists(path: string): Promise<boolean> {
@@ -33,6 +50,7 @@ export async function clearCompanionWorkspace(
 ): Promise<void> {
   companionWorkspaceId(id);
   if (!(await exists(root))) return;
+  await ensureAssistantRoot(root, false);
   const canonicalRoot = await realpath(root);
   const path = join(canonicalRoot, id);
   const holding = join(canonicalRoot, ".removing");

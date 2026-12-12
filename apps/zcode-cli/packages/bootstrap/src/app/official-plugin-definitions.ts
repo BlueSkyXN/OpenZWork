@@ -132,7 +132,8 @@ export const OFFICIAL_PLUGIN_DEFINITIONS: readonly OfficialPluginDefinition[] = 
   {
     defaultEnabled: true,
     name: "zbot",
-    version: "0.5.0",
+    // OpenZWork(OZ-F015)：文件缓存按版本复用，升级旧 Hook 和模板必须切换缓存目录。
+    version: "0.5.1",
     rootCandidates: [
       "packages/zbot-plugin", "../zbot-plugin", "../../zbot-plugin", "../../../zbot-plugin",
     ],

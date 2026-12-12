@@ -9,13 +9,17 @@ import { ZbotNavEntry } from "@/zbot-openzwork/index.js";
 
 const host = vi.hoisted(() => ({
   service: undefined as Partial<IZbotService> | undefined,
-  activeTask: vi.fn(),
+  remote: undefined as Partial<IZbotService> | undefined,
+  activeTask: vi.fn(async () => ({ status: "opened" as const })),
   addTab: vi.fn(),
   activateTabByPath: vi.fn(() => true),
 }));
 
-vi.mock("@/hooks/useServices.js", () => ({ useServices: () => ({ zbotService: host.service }) }));
-vi.mock("@/hooks/useWorkspaceServices.js", () => ({ useWorkspaceServices: () => ({}) }));
+vi.mock("@/hooks/useServices.js", () => ({ useServices: () => ({}) }));
+vi.mock("@/hooks/useWorkspaceServices.js", () => ({
+  useBaseWorkspaceServices: () => ({ zbotService: host.service }),
+  useWorkspaceServices: () => ({ zbotService: host.remote }),
+}));
 vi.mock("@/store/TabStoreProvider.js", () => ({
   useTabStoreApi: () => ({
     getState: () => ({ activateTabByPath: host.activateTabByPath, addTab: host.addTab }),
@@ -47,6 +51,7 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
   host.service = undefined;
+  host.remote = undefined;
 });
 
 const coreSession = { sourceServerId: "local", workspacePath: "/zbot/core", sessionId: "core-1" };
@@ -65,10 +70,10 @@ function zbotService(
 }
 
 it("未启用或服务不可用时不显示入口", async () => {
-  render(createElement(ZbotNavEntry));
+  render(createElement(ZbotNavEntry, { navigateToTask: host.activeTask }));
   expect(screen.queryByTestId("zbot-sidebar-open")).toBeNull();
   zbotService({ enabled: false, core: null, delegations: [], attention: [] });
-  render(createElement(ZbotNavEntry));
+  render(createElement(ZbotNavEntry, { navigateToTask: host.activeTask }));
   await waitFor(() => expect(host.service?.getOverview).toHaveBeenCalled());
   expect(screen.queryByTestId("zbot-sidebar-open")).toBeNull();
 });
@@ -94,7 +99,7 @@ it("自动运行的上限从 Host 读取，用本次改动保存，额度必须�
       updateAutomaticSettings: save,
     },
   );
-  render(createElement(ZbotNavEntry));
+  render(createElement(ZbotNavEntry, { navigateToTask: host.activeTask }));
   fireEvent.click(await screen.findByTestId("zbot-sidebar-open"));
   fireEvent.mouseDown(await screen.findByTestId("zbot-tab-automatic"), { button: 0 });
   const input = (await screen.findByTestId("zbot-automatic-limit")) as HTMLInputElement;
@@ -108,7 +113,7 @@ it("自动运行的上限从 Host 读取，用本次改动保存，额度必须�
 
 it("插件启用状态变化后，侧栏入口随之出现", async () => {
   const service = zbotService({ enabled: false, core: null, delegations: [], attention: [] });
-  render(createElement(ZbotNavEntry));
+  render(createElement(ZbotNavEntry, { navigateToTask: host.activeTask }));
   await waitFor(() => expect(service?.getOverview).toHaveBeenCalled());
   expect(screen.queryByTestId("zbot-sidebar-open")).toBeNull();
   vi.mocked(service!.getOverview!).mockResolvedValue({
@@ -135,7 +140,7 @@ it("没有核心会话时用第一条消息创建并打开它", async () => {
     },
     { startCore: vi.fn(async () => ({ creation: "created" as const, session: coreSession })) },
   );
-  render(createElement(ZbotNavEntry));
+  render(createElement(ZbotNavEntry, { navigateToTask: host.activeTask }));
   const entry = await screen.findByTestId("zbot-sidebar-open");
   expect(entry.textContent).toContain("1");
   fireEvent.click(entry);
@@ -152,7 +157,7 @@ it("没有核心会话时用第一条消息创建并打开它", async () => {
   await waitFor(() =>
     expect(host.activeTask).toHaveBeenCalledWith("/zbot/core", "core-1", undefined),
   );
-  expect(host.activateTabByPath).toHaveBeenCalledWith("/zbot/core", undefined);
+  expect(host.activateTabByPath).not.toHaveBeenCalled();
   await waitFor(() => expect(screen.queryByTestId("zbot-dialog")).toBeNull());
 });
 
@@ -176,7 +181,7 @@ it("已有核心会话时打开对话，委托列表按状态展示", async () =
     ],
     attention: [],
   });
-  render(createElement(ZbotNavEntry));
+  render(createElement(ZbotNavEntry, { navigateToTask: host.activeTask }));
   fireEvent.click(await screen.findByTestId("zbot-sidebar-open"));
   const list = await screen.findByTestId("zbot-delegation-list");
   expect(list.textContent).toContain("修复 CI");
@@ -194,7 +199,7 @@ it("打开面板后才读到待处理时切到「需要你」分页", async () =
   };
   let current = empty;
   zbotService(empty, { getOverview: vi.fn(async () => current) });
-  render(createElement(ZbotNavEntry));
+  render(createElement(ZbotNavEntry, { navigateToTask: host.activeTask }));
   const entry = await screen.findByTestId("zbot-sidebar-open");
   // 入口挂载时还没有待处理；本人点开前，另一条会话停在了审批。
   current = {
@@ -221,7 +226,7 @@ it("待处理事项可以在这里处理：打开面板时重读列表，处理�
       },
     ],
   });
-  render(createElement(ZbotNavEntry));
+  render(createElement(ZbotNavEntry, { navigateToTask: host.activeTask }));
   const entry = await screen.findByTestId("zbot-sidebar-open");
   await waitFor(() => expect(service.getOverview).toHaveBeenCalled());
   // 其他会话的待处理变化不发变化事件：打开面板时重读一次。
@@ -251,12 +256,29 @@ it.each(["旧结果", "旧错误"])("较晚返回的%s不能恢复已清除的�
     .mockReturnValueOnce(fresh.promise)
     .mockResolvedValue(empty);
   zbotService(empty, { getOverview });
-  render(createElement(ZbotNavEntry));
-  await waitFor(() => expect(getOverview.mock.calls.length).toBeGreaterThanOrEqual(2));
+  render(createElement(ZbotNavEntry, { navigateToTask: host.activeTask }));
+  expect(getOverview).toHaveBeenCalledTimes(1);
+  act(() => usePluginManagementStore.setState({ plugins: [] }));
+  await waitFor(() => expect(getOverview).toHaveBeenCalledTimes(2));
   await act(async () => fresh.resolve(empty));
   await act(async () => {
     if (late === "旧错误") old.reject(new Error("old Host closed"));
     else old.resolve({ ...empty, attention: [{ session: coreSession, title: "已处理" }] });
   });
   expect(screen.getByTestId("zbot-sidebar-open").querySelector("[aria-label]")).toBeNull();
+});
+
+it("侧栏未能打开工作区时保留面板", async () => {
+  zbotService({
+    enabled: true,
+    core: { workspacePath: "/zbot/core", projectId: "p", session: coreSession },
+    delegations: [],
+    attention: [],
+  });
+  const navigateToTask = vi.fn(async () => ({ status: "unavailable" as const }));
+  render(createElement(ZbotNavEntry, { navigateToTask }));
+  fireEvent.click(await screen.findByTestId("zbot-sidebar-open"));
+  fireEvent.click(await screen.findByTestId("zbot-open-chat"));
+  await waitFor(() => expect(navigateToTask).toHaveBeenCalledTimes(1));
+  expect(screen.getByTestId("zbot-dialog")).toBeTruthy();
 });

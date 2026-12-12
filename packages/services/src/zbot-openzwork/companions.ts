@@ -46,13 +46,18 @@ export interface CompanionDeps {
   clearWorkspace(root: string, id: string, remove: boolean): Promise<void>;
   changed(): void;
 }
-const createInput = z.strictObject({
-  requestId: z.string().uuid(),
-  name: z.string().trim().min(1).max(120),
-  role: z.string().trim().min(1).max(12000),
-  directories: z.array(z.string().min(1).max(8192)).max(8),
-  chat: zbotModelSettingsSchema.shape.chat,
-});
+const createInput = z
+  .strictObject({
+    requestId: z.string().uuid(),
+    name: z.string().trim().min(1).max(120),
+    role: z.string().trim().min(1).max(12000),
+    directories: z.array(z.string().min(1).max(8192)).max(8),
+    chat: zbotModelSettingsSchema.shape.chat,
+  })
+  .refine(({ name, role }) => companionSoul(name, role).length <= 12000, {
+    path: ["role"],
+    message: "含标题和换行的 SOUL.md 不能超过 12000 个字符",
+  });
 function view(row: CompanionRecord): ZbotCompanion {
   if (row.state === "removed") throw new Error("zbot.companion.changed");
   return {
@@ -80,7 +85,13 @@ export function createZbotCompanions(deps: CompanionDeps): IZbotCompanionService
     return plugin;
   }
   async function prepare(store: ZbotStore, row: CompanionRecord): Promise<ZbotCompanion> {
-    if (row.state === "ready") return view(row);
+    if (row.state === "ready") {
+      const assistant = store.getAssistant(row.id);
+      if (!assistant || row.workspacePath !== join(deps.root, key(row.id)))
+        throw new Error("zbot.companion.changed");
+      await deps.workspace.ensureSoul(row.workspacePath, "", assistant.profile);
+      return view(row);
+    }
     if (row.state !== "creating") throw new Error("zbot.companion.changed");
     const plugin = await active();
     const dirs: string[] = JSON.parse(row.dirs);

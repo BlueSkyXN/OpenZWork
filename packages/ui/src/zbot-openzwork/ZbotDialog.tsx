@@ -7,6 +7,7 @@ import type {
   ZbotAttentionItem,
   ZbotOverview,
   ZbotSessionRef,
+  ZbotTaskNavigation,
 } from "@/zbot-openzwork/contract.js";
 import { createUuid } from "@zcode/shared";
 import { Button } from "@/components/ui/button.js";
@@ -31,9 +32,9 @@ import { ZbotSoulForm } from "@/zbot-openzwork/ZbotSoulForm.js";
 import { ZbotInteraction } from "@/zbot-openzwork/ZbotInteraction.js";
 import { setPendingSettingsSection } from "@/lib/settingsNavigation.js";
 import { useTabStoreApi } from "@/store/TabStoreProvider.js";
-import { useOpenZbotSession } from "@/zbot-openzwork/useZbot.js";
 
 export interface ZbotDialogProps {
+  navigateToTask: ZbotTaskNavigation;
   service: IZbotService;
   modelSelectionService?: IModelSelectionService;
   grantService?: IZbotGrantService;
@@ -98,6 +99,7 @@ function ZbotStart(props: { service: IZbotService; onStarted(session: ZbotSessio
 }
 
 export function ZbotDialog({
+  navigateToTask,
   service,
   modelSelectionService,
   grantService,
@@ -108,7 +110,6 @@ export function ZbotDialog({
   isWebRemoteControl,
 }: ZbotDialogProps) {
   const { intl } = useZCodeIntl();
-  const openSession = useOpenZbotSession();
   const tabs = useTabStoreApi();
   // 同一时间只就地展开一项待处理，避免同时挂多条会话数据面。
   const [handling, setHandling] = useState<string | null>(null);
@@ -116,9 +117,14 @@ export function ZbotDialog({
   // 分页，有待处理也显示「委托」。本人点过分页前，分页跟随当前总览。
   const [chosenTab, setChosenTab] = useState<string | null>(null);
   const tab = chosenTab ?? (overview.attention.length ? "attention" : "delegations");
-  const open = (session: ZbotSessionRef) => {
-    if (openSession(session)) onOpenChange(false);
-    else toast(intl.formatMessage({ id: "zbot.session.unreachable" }), { variant: "warning" });
+  const open = async (session: ZbotSessionRef) => {
+    // 直接写 activeTaskId 会绕开工作台分屏和手机工作区切换。由侧栏按实际导航回执决定是否关闭。
+    const result = await navigateToTask(
+      session.workspacePath,
+      session.sessionId,
+      session.workspaceIdentity,
+    );
+    if (result.status === "opened") onOpenChange(false);
   };
   const core = overview.core;
   return (
@@ -176,7 +182,7 @@ export function ZbotDialog({
             {overview.attention.length ? (
               <ul className="flex flex-col gap-1" data-testid="zbot-attention-list">
                 {overview.attention.map((item) => {
-                  const key = `${item.session.sourceServerId}:${item.session.sessionId}`;
+                  const key = JSON.stringify([item.session.sourceServerId, item.session.sessionId]);
                   return (
                     <li key={key} className="flex flex-col gap-1 rounded-lg px-2 py-1.5">
                       <div className="flex items-center gap-2">

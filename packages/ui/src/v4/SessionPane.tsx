@@ -211,7 +211,7 @@ import {
 } from "@/v4/slashCommands.js";
 import { useSlashCommands } from "@/hooks/useSlashCommands.js";
 import { useV4Conversation } from "@/v4/V4ConversationContext.js";
-import { useConversationProjection } from "@/v4/useConversationProjection.js";
+import { useConversationProjection, useMobilePlanReconciliation } from "@/v4/useConversationProjection.js";
 import { usePendingCommandRecovery } from "@/v4/usePendingCommandRecovery.js";
 // 净化保留：上游 useV4SessionQuotaBanner / mcpUnavailableBannerNotice 属官方额度横幅域，不并入。
 import { shouldFocusTimelineAfterComposerSend } from "@/v4/promptScrollFocusPolicy.js";
@@ -351,7 +351,6 @@ export interface SessionPaneProps {
   onSearchResultHighlightDone?: (requestId: number) => void;
 }
 
-const MOBILE_PLAN_INTERACTION_RECONCILE_DELAY_MS = 500;
 function createSessionErrorKey(
   sessionId: string | null | undefined,
   error: SessionErrorInfo,
@@ -723,41 +722,8 @@ export function SessionPane({
       newlyCreatedSessionIdRef.current = null;
     }
   }, [sessionId]);
-  const mobilePlanInteractionReconcileTimersRef = useRef(
-    new Map<string, ReturnType<typeof setTimeout>>(),
-  );
-  useEffect(() => {
-    const timers = mobilePlanInteractionReconcileTimersRef.current;
-    return () => {
-      for (const timer of timers.values()) clearTimeout(timer);
-      timers.clear();
-    };
-  }, [lease, sessionId]);
-  const handleMobilePlanInteractionAccepted = useCallback(
-    (interactionId: string) => {
-      if (!compactForRemoteControl || !lease) return;
-      const timers = mobilePlanInteractionReconcileTimersRef.current;
-      if (timers.has(interactionId)) return;
-      const timer = setTimeout(() => {
-        timers.delete(interactionId);
-        const authoritativeSnapshot = lease.store.getState().snapshot;
-        const stillPending = authoritativeSnapshot?.pendingInteractions.some(
-          (interaction) => interaction.interactionId === interactionId,
-        );
-        if (!stillPending) return;
-        // Bug 根因：手机 Plan 回执 ACK 与 replayable 清场分属两条异步路径；清场帧
-        // 丢失时旧 interaction 会永久驻留。只在 grace 后仍读到权威 pending 时复用
-        // 既有 same-sub recovery，不本地隐藏弹窗，也不影响 desktop continuous。
-        logger.warn("[v4-pane] 手机 Plan ACK 后 pending 未收口，触发权威恢复", {
-          interactionId,
-          sessionId,
-          workspaceKey: workspaceIdentity?.trim() || workspacePath,
-        });
-        lease.store.recoverFromStaleAuthority();
-      }, MOBILE_PLAN_INTERACTION_RECONCILE_DELAY_MS);
-      timers.set(interactionId, timer);
-    },
-    [compactForRemoteControl, lease, sessionId, workspaceIdentity, workspacePath],
+  const handleMobilePlanInteractionAccepted = useMobilePlanReconciliation(
+    lease, sessionId, compactForRemoteControl, workspaceIdentity?.trim() || workspacePath,
   );
   const pluginReferenceIconsEnabled =
     isSessionPluginCatalogReady(state.status, sessionId, snapshot?.sessionId) &&

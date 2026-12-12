@@ -176,6 +176,8 @@ export function RootWorkspaceContent({
           className="absolute inset-0 z-10"
         >
           <WorkspaceSettingsLayer
+            // OW-P075：进入工作区后沿用配对桌面的设置作用域，避免远控回落到本机入口。
+            isWebRemoteControl={Boolean(webRemoteControlWorkspaceSwitcher)}
             workspaceScopedServices={workspaceScopedServices}
             isDesktop={isDesktop}
             isMacDesktop={isMacDesktop}

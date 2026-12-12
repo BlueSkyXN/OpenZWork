@@ -9,8 +9,9 @@ import { ZbotInteraction } from "@/zbot-openzwork/ZbotInteraction.js";
 const host = vi.hoisted(() => {
   const listeners = new Set<() => void>();
   // 与真实投影 store 一样，每次变化给出新的状态对象。
-  let state: { snapshot: unknown } = { snapshot: null };
+  let state: { snapshot: unknown; status?: string } = { snapshot: null };
   const store = {
+    recoverFromStaleAuthority: vi.fn(),
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -18,12 +19,13 @@ const host = vi.hoisted(() => {
     getState: () => state,
   };
   return {
-    setSnapshot: (snapshot: unknown) => {
-      state = { snapshot };
+    setSnapshot: (snapshot: unknown, status = "ready") => {
+      state = { snapshot, status };
       listeners.forEach((listener) => listener());
     },
     acquire: vi.fn((sessionId: string) => ({ sessionId, store, release: host.release })),
     release: vi.fn(),
+    recover: store.recoverFromStaleAuthority,
     scopes: [] as unknown[],
     dialogs: vi.fn(),
     sendCommand: vi.fn(async () => ({
@@ -32,6 +34,7 @@ const host = vi.hoisted(() => {
       seq: 1,
     })),
     conversation: {
+      remoteSessionId: "paired",
       layer: { acquire: (sessionId: string) => host.acquire(sessionId) },
       sendCommand: (envelope: unknown) => host.sendCommand(envelope),
     },
@@ -121,6 +124,37 @@ it("别的会话的快照不当作这条会话的待处理", () => {
   });
   expect(screen.queryByTestId("original-cards")).toBeNull();
   expect(screen.getByText("zbot.interaction.loading")).toBeTruthy();
+});
+
+it("ZB-05 只在手机 Plan 接纳后仍需清场时按当前租约恢复", () => {
+  vi.useFakeTimers();
+  try {
+    const view = render(createElement(ZbotInteraction, { session }));
+    act(() =>
+      host.setSnapshot({ sessionId: session.sessionId, pendingInteractions: [permission] }),
+    );
+    const latest = () => host.dialogs.mock.calls.at(-1)![0];
+    expect(latest().onPlanInteractionAccepted).toBeUndefined();
+    view.rerender(createElement(ZbotInteraction, { session, isWebRemoteControl: true }));
+    expect(latest().remoteSessionId).toBe("paired");
+    latest().onPlanInteractionAccepted("p1");
+    latest().onPlanInteractionAccepted("p1");
+    act(() => vi.advanceTimersByTime(500));
+    expect(host.recover).toHaveBeenCalledTimes(1);
+    latest().onPlanInteractionAccepted("p1");
+    act(() => host.setSnapshot({ sessionId: session.sessionId, pendingInteractions: [] }));
+    act(() => vi.advanceTimersByTime(500));
+    expect(host.recover).toHaveBeenCalledTimes(1);
+    act(() =>
+      host.setSnapshot({ sessionId: session.sessionId, pendingInteractions: [permission] }),
+    );
+    latest().onPlanInteractionAccepted("p1");
+    view.unmount();
+    act(() => vi.advanceTimersByTime(500));
+    expect(host.recover).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("只剩工作区 Hook 信任时提示到原会话处理，不显示空白卡片区", () => {
@@ -230,4 +264,12 @@ it("ZB-05 辅助交互面与主 SessionPane 共用同一会话时，挂载和卸
 
   primaryView.unmount();
   expect(useWorkspaceHookReviewStore.getState().commandBindings["task-1"]).toBeUndefined();
+});
+
+it.each(["error", "closed"])("订阅状态为 %s 时显示不可用，不把断连误作审批完成", (status) => {
+  const onSettled = vi.fn();
+  render(createElement(ZbotInteraction, { session, onSettled }));
+  act(() => host.setSnapshot(null, status));
+  expect(screen.getByText("zbot.interaction.unavailable")).toBeTruthy();
+  expect(onSettled).not.toHaveBeenCalled();
 });

@@ -502,7 +502,10 @@ entries:
     status: active
     title: Zbot 个人工作助理
     summary: Zbot 是原生的个人 agent，默认开启，开关在「设置 → Zbot」；查资料、整理、写文档自己做，改项目代码交给项目里的会话。Host 管理核心与小 bot 的普通会话、模型、SOUL.md、委托、派工授权、定时放行和结果回流（委托有结果时唤醒发起的助理），两类自动运行共用每日上限。桌面与网页远控共用面板，随包插件携带岗位模板和资料 Hook，不进插件市场。
-    spec: docs/specs/zbot-openzwork.md
+    spec:
+      - docs/specs/zbot-openzwork.md
+      - docs/specs/zbot-workspace-openzwork.md
+      - docs/specs/zbot-lifecycle-openzwork.md
     modules: [zbot-native, zbot-ui, zbot-plugin]
     paths:
       - apps/zcode-cli/packages/bootstrap/tests/zbot-protocol-fixture-openzwork.ts
@@ -584,6 +587,13 @@ entries:
       - packages/ui/src/i18n/locales/ru-RU.ts
       - packages/ui/src/i18n/locales/zh-CN.ts
       - packages/ui/src/project-sidebar/ProjectSidebarNavigation.tsx
+      - packages/ui/src/project-sidebar/index.tsx
+      - packages/ui/src/root/RootWorkspaceContent.tsx
+      - packages/ui/src/v4/V4ConversationContext.tsx
+      - packages/ui/src/v4/sessionDataLayer.ts
+      - packages/ui/src/v4/useConversationProjection.ts
+      - packages/ui/src/v4/SessionPane.tsx
+      - apps/zcode-cli/packages/bootstrap/src/plugins.ts
       - packages/ui/src/project-sidebar/module.ts
       - packages/ui/src/v4/V4InteractionDialogs.tsx
       - packages/ui/src/v4/composer/useDraftConfigControl.ts
@@ -596,6 +606,7 @@ entries:
       - packages/ui/src/SettingsPage.tsx
       - packages/ui/src/settings-search/settingsSearchIndex.ts
     tests:
+      - apps/zcode-cli/packages/bootstrap/tests/plugins.test.ts
       - packages/services/test/zbotCompanions-openzwork.test.ts
       - packages/services/test/zbotGrants-openzwork.test.ts
       - apps/zcode-cli/packages/core/tests/zbot-dispatch-permission-openzwork.test.ts

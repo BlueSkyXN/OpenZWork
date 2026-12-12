@@ -87,8 +87,18 @@ it("创建表单保留岗位输入并随请求提交 role", async () => {
   await waitFor(() => expect(companions.list).toHaveBeenCalled());
   const createButton = screen.getByTestId("zbot-companion-create") as HTMLButtonElement;
   expect(createButton.disabled).toBe(true);
+  fireEvent.submit(createButton.form!);
+  expect(create).not.toHaveBeenCalled();
 
   fireEvent.change(screen.getByTestId("zbot-companion-name"), { target: { value: "文档助理" } });
+  fireEvent.change(screen.getByTestId("zbot-companion-role"), {
+    target: { value: "a".repeat(11992) },
+  });
+  expect(createButton.disabled).toBe(true);
+  fireEvent.change(screen.getByTestId("zbot-companion-role"), {
+    target: { value: "a".repeat(11991) },
+  });
+  expect(createButton.disabled).toBe(false);
   fireEvent.change(screen.getByTestId("zbot-companion-role"), {
     target: { value: "汇总周报并校对格式" },
   });

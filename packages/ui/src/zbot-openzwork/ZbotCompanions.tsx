@@ -77,6 +77,15 @@ export function ZbotCompanions(props: {
       reload((x) => x + 1);
     }
   };
+  // SOUL.md 的标题、空行和末尾换行也计入服务端长度限制。
+  const roleLimit = 12000 - name.trim().length - 5;
+  const cannotCreate =
+    busy ||
+    !state ||
+    state.companions.length >= 10 ||
+    !name.trim() ||
+    !role.trim() ||
+    role.trim().length > roleLimit;
   const create = async () => {
     const draft = JSON.stringify([name, role, dirs, model]);
     if (creation.current?.draft !== draft) creation.current = { draft, id: createUuid() };
@@ -179,7 +188,7 @@ export function ZbotCompanions(props: {
         className="grid gap-2"
         onSubmit={(e) => {
           e.preventDefault();
-          void act(create);
+          if (!cannotCreate) void act(create);
         }}
       >
         <label className="grid gap-1">
@@ -196,7 +205,7 @@ export function ZbotCompanions(props: {
           {label("zbot.companion.role")}
           <Textarea
             data-testid="zbot-companion-role"
-            maxLength={12000}
+            maxLength={roleLimit}
             rows={2}
             value={role}
             onChange={(e) => setRole(e.target.value)}
@@ -232,11 +241,7 @@ export function ZbotCompanions(props: {
           disabled={busy}
           testId="zbot-companion-chat"
         />
-        <Button
-          type="submit"
-          data-testid="zbot-companion-create"
-          disabled={busy || !state || state.companions.length >= 10 || !name.trim() || !role.trim()}
-        >
+        <Button type="submit" data-testid="zbot-companion-create" disabled={cannotCreate}>
           {label("zbot.companion.create")}
         </Button>
       </form>

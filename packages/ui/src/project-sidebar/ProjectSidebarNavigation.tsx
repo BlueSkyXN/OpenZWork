@@ -1,7 +1,7 @@
 import { Blocks, CalendarClock } from "lucide-react";
 import { memo } from "react";
 import { TID_AUTOMATIONS_OPEN } from "@zcode/shared/test-ids";
-import type { ProjectSidebarProps } from "@/project-sidebar/contract.js";
+import type { ProjectSidebarProps, ProjectTaskNavigation } from "@/project-sidebar/contract.js";
 import { Button } from "@/components/ui/button.js";
 import { NewTaskButtonGroup } from "@/NewTaskButtonGroup.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
@@ -14,7 +14,9 @@ import { ZbotNavEntry } from "@/zbot-openzwork/index.js"; // OpenZWork(OZ-F015)
 export const ProjectSidebarNavigation = memo(function ProjectSidebarNavigation({
   props,
   onCreate,
+  navigateToTask,
 }: {
+  navigateToTask: ProjectTaskNavigation;
   props: Pick<
     ProjectSidebarProps,
     | "isWebRemoteControl"
@@ -70,6 +72,7 @@ export const ProjectSidebarNavigation = memo(function ProjectSidebarNavigation({
       ) : null}
       {/* OpenZWork(OZ-F015)：原生 Zbot 入口，桌面与网页远控都显示；未启用时不渲染。 */}
       <ZbotNavEntry
+        navigateToTask={navigateToTask}
         {...(props.isWebRemoteControl ? { isWebRemoteControl: true } : {})}
         {...(props.workspacePath ? { workspacePath: props.workspacePath } : {})}
         {...(props.workspaceIdentity ? { workspaceIdentity: props.workspaceIdentity } : {})}

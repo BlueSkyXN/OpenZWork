@@ -1,4 +1,38 @@
+import type { ZbotOverview } from "#src/zbot-openzwork/contract.js";
+import { attentionKey, delegatedAttention } from "#src/zbot-openzwork/tracking.js";
 import type { ZbotStore } from "#src/zbot-openzwork/store.js";
+
+/** 面板一次展示的已结束委托条数，存储另有上限。 */
+const OVERVIEW_SETTLED = 50;
+
+export function buildStoredOverview(
+  knownEnabled: boolean | undefined,
+  overviewStore: ZbotStore | undefined,
+  otherAttention: ZbotOverview["attention"],
+): ZbotOverview {
+  if (!knownEnabled || !overviewStore)
+    return { enabled: knownEnabled === true, core: null, delegations: [], attention: [] };
+  const row = overviewStore.getAssistant("core");
+  const core = row?.projectId
+    ? {
+        workspacePath: row.workspacePath,
+        projectId: row.projectId,
+        ...(row.session ? { session: row.session } : {}),
+      }
+    : null;
+  const open = overviewStore.openDelegations().reverse();
+  const attention = delegatedAttention(open);
+  const delegated = new Set(attention.map((item) => attentionKey(item.session)));
+  return {
+    enabled: true,
+    core,
+    delegations: [...open, ...overviewStore.recentSettled(OVERVIEW_SETTLED)],
+    attention: [
+      ...attention,
+      ...otherAttention.filter((item) => !delegated.has(attentionKey(item.session))),
+    ],
+  };
+}
 
 export interface OverviewProbe {
   done: Promise<void>;
@@ -13,7 +47,11 @@ export function createCausalPluginReader(read: () => Promise<boolean>, isAborted
   let active: Promise<boolean> | undefined;
   let sharing = false;
   let queued:
-    | { promise: Promise<boolean>; start: () => void; cancel: (value: boolean) => void }
+    | {
+        promise: Promise<boolean>;
+        start: () => void;
+        resolve: (value: boolean | PromiseLike<boolean>) => void;
+      }
     | undefined;
 
   function start(): Promise<boolean> {
@@ -25,7 +63,7 @@ export function createCausalPluginReader(read: () => Promise<boolean>, isAborted
       if (next && !isAborted()) next.start();
       else {
         active = undefined;
-        next?.cancel(false);
+        next?.resolve(false);
       }
     });
     active = current;
@@ -48,17 +86,25 @@ export function createCausalPluginReader(read: () => Promise<boolean>, isAborted
         queued = {
           promise: deferred.promise,
           start: () => void start().then(deferred.resolve, deferred.reject),
-          cancel: deferred.resolve,
+          resolve: deferred.resolve,
         };
       }
       return queued.promise;
+    },
+    invalidate(): void {
+      // 开关写入前的排队请求也必须等新读完成，不能用写入意图提前放行。
+      const pending = queued;
+      active = undefined;
+      sharing = false;
+      queued = undefined;
+      if (pending) pending.resolve(this.next());
     },
     clear(fallback: boolean): void {
       const pending = queued;
       active = undefined;
       sharing = false;
       queued = undefined;
-      pending?.cancel(fallback);
+      pending?.resolve(fallback);
     },
   };
 }
@@ -74,6 +120,7 @@ export function createOverviewProbeQueue(params: {
   onOutdated: () => void;
 }) {
   let active: OverviewProbe | undefined;
+  let notStarted: OverviewProbe | undefined;
   let queued: { probe: OverviewProbe; start: () => void } | undefined;
 
   function createProbe(store: ZbotStore, gen: number) {
@@ -84,12 +131,16 @@ export function createOverviewProbeQueue(params: {
     const probe: OverviewProbe = {
       shown: new Set(),
       done: gate
-        .then(() => params.run(store, gen))
+        .then(() => {
+          if (notStarted === probe) notStarted = undefined;
+          return params.run(store, gen);
+        })
         .finally(() => {
           if (active === probe) {
             const next = queued;
             queued = undefined;
             active = next?.probe;
+            notStarted = active;
             next?.start();
           }
           if (probe.shown.size > 0 && params.isCurrent(gen)) {
@@ -104,9 +155,12 @@ export function createOverviewProbeQueue(params: {
 
   return {
     enqueue(store: ZbotStore, gen: number): OverviewProbe {
+      // 只共用尚未发起读取的探测。审批完成后到达的刷新不能并入已经读取过旧快照的一轮。
+      if (active && active === notStarted) return active;
       if (!active) {
         const { probe, start } = createProbe(store, gen);
         active = probe;
+        notStarted = probe;
         start();
         return probe;
       }
@@ -116,6 +170,7 @@ export function createOverviewProbeQueue(params: {
     clear(): void {
       const pending = queued;
       active = undefined;
+      notStarted = undefined;
       queued = undefined;
       pending?.start();
     },

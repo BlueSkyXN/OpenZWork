@@ -123,6 +123,21 @@ export class ZbotCompanionStore {
       additional_dirs='[]' WHERE id=? AND kind='companion' AND lifecycle='removing'`)
       .run(time, time, id);
   }
+  /** 创建已预留、移除未完成的会话仍属于小 bot，不能借生命周期切换获得核心权限。 */
+  ownsSession(
+    source: string,
+    root: { sessionId: string; workspacePath: string; workspaceIdentity?: string },
+  ): boolean {
+    const row = this.db
+      .prepare(`SELECT session_workspace_identity AS workspaceIdentity,
+      COALESCE(session_workspace_path,workspace_path) AS workspacePath
+      FROM zbot_assistants WHERE kind='companion' AND source_server_id=?
+      AND (session_id=? OR (session_id IS NULL AND reserved_session_id=?)) AND lifecycle<>'removed'`)
+      .get(source, root.sessionId, root.sessionId) as
+      | { workspaceIdentity?: string; workspacePath: string }
+      | undefined;
+    return !!row && resolveWorkspaceKey(row) === resolveWorkspaceKey(root);
+  }
   blocksClaim(
     source: string,
     target: { targetTaskId?: string; workspacePath: string; workspaceIdentity?: string },
