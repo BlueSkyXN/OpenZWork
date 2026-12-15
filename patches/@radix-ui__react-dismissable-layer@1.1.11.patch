@@ -1,0 +1,36 @@
+diff --git a/dist/index.js b/dist/index.js
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -115,8 +115,12 @@
+       context.layers.add(node);
+       dispatchUpdate();
+       return () => {
+-        if (disableOutsidePointerEvents && context.layersWithOutsidePointerEventsDisabled.size === 1) {
+-          ownerDocument.body.style.pointerEvents = originalBodyPointerEvents;
++        // OW-P079：菜单退出动画期间节点仍挂载，须在停止屏蔽时立即移除登记，避免最后一层漏恢复。
++        if (disableOutsidePointerEvents) {
++          context.layersWithOutsidePointerEventsDisabled.delete(node);
++          if (context.layersWithOutsidePointerEventsDisabled.size === 0) {
++            ownerDocument.body.style.pointerEvents = originalBodyPointerEvents;
++          }
+         }
+       };
+     }, [node, ownerDocument, disableOutsidePointerEvents, context]);
+diff --git a/dist/index.mjs b/dist/index.mjs
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -77,8 +77,12 @@
+       context.layers.add(node);
+       dispatchUpdate();
+       return () => {
+-        if (disableOutsidePointerEvents && context.layersWithOutsidePointerEventsDisabled.size === 1) {
+-          ownerDocument.body.style.pointerEvents = originalBodyPointerEvents;
++        // OW-P079：菜单退出动画期间节点仍挂载，须在停止屏蔽时立即移除登记，避免最后一层漏恢复。
++        if (disableOutsidePointerEvents) {
++          context.layersWithOutsidePointerEventsDisabled.delete(node);
++          if (context.layersWithOutsidePointerEventsDisabled.size === 0) {
++            ownerDocument.body.style.pointerEvents = originalBodyPointerEvents;
++          }
+         }
+       };
+     }, [node, ownerDocument, disableOutsidePointerEvents, context]);

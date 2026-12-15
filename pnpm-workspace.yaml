@@ -51,6 +51,8 @@ overrides:
 patchedDependencies:
   chokidar@4.0.3: patches/chokidar@4.0.3.patch
   "@radix-ui/react-collapsible@1.1.12": patches/@radix-ui__react-collapsible@1.1.12.patch
+  # OW-P079：回补 Radix #3897，升级后核对两个入口的背景点击恢复时机。
+  "@radix-ui/react-dismissable-layer@1.1.11": patches/@radix-ui__react-dismissable-layer@1.1.11.patch
   # 上游 v3.18.0 新增的 radix menu 补丁（@arms 补丁随遥测域裁剪不登记；
   # @open-pencil__core 补丁文件保留但全树无消费者，不登记）。
   "@radix-ui/react-menu@2.1.16": patches/@radix-ui__react-menu@2.1.16.patch
