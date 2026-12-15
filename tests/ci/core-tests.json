@@ -129,7 +129,8 @@
         "packages/ui/test/composerThoughtControl.test.ts",
         "packages/ui/test/composerWorkspaceOpenFiles.test.ts",
         "packages/ui/test/worktreeTaskNavigation-openzwork.test.ts",
-        "packages/ui/test/floatingLayerHitRegions.test.ts"
+        "packages/ui/test/floatingLayerHitRegions.test.ts",
+        "packages/ui/test/overlappingModalLayers-openzwork.test.ts"
       ]
     },
     {

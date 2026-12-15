@@ -56,6 +56,29 @@ after(async () => {
   await server?.close();
 });
 
+test("切换项目时模型面板先于菜单退出动画卸载，侧栏仍能点击", async () => {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5_000);
+  try {
+    await page.goto(`${origin}fixture?kind=overlap`);
+    await page.getByText("Models", { exact: true }).click();
+    const model = page.locator('[role="dialog"]');
+    await model.waitFor();
+    await page.getByText("Projects", { exact: true }).click();
+    const menu = page.locator('[role="menu"]');
+    await menu.waitFor();
+    assert.equal(await model.getAttribute("data-state"), "open");
+    await page.getByRole("menuitem", { name: "Example project" }).click();
+    await model.waitFor({ state: "detached" });
+    await menu.waitFor({ state: "detached" });
+    assert.equal(await page.evaluate(() => document.body.style.pointerEvents), "");
+    await page.getByRole("button", { name: "Search" }).click();
+    await page.getByText("Search opened").waitFor();
+  } finally {
+    await page.close();
+  }
+});
+
 for (const [width, locale] of [
   [1200, "en-US"],
   [390, "zh-CN"],

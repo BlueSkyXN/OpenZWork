@@ -1632,3 +1632,24 @@ patches:
     regression:
       - packages/ui/test/subscriptionRecovery-openzwork.test.ts
     retire: 上游区分在线和恢复内容错误并通过连续错误场景。
+  - id: OW-P079
+    title: 模型面板与项目菜单交错关闭后页面无法点击
+    kind: product
+    status: fixed
+    priority: P1
+    upstream: { since: 4.0.0, checked: 4.2.0 }
+    trigger: 打开模型面板，再打开项目菜单切换项目，旧模型面板在菜单退出动画结束前卸载。
+    impact: 所有弹层消失后，侧栏和标题栏仍无法点击，显式允许点击的输入区仍可用。
+    cause: Radix DismissableLayer 1.1.11 在菜单停止屏蔽背景时检查登记数量，却等到节点卸载才删除登记，导致最后一个有效弹层退出时漏掉恢复操作。
+    fix: 通过 pnpm 回补 Radix PR 3897，在停止屏蔽时立即删除当前层的登记，集合为空时恢复原有的内联样式。
+    evidence: 修复前模型面板先卸载时核心回归与浏览器均观察到残留的 none。修复后两种卸载顺序均恢复原值，浏览器能点击侧栏按钮。
+    files:
+      - pnpm-workspace.yaml
+      - patches/@radix-ui__react-dismissable-layer@1.1.11.patch
+    regression:
+      - packages/ui/test/overlappingModalLayers-openzwork.test.ts
+    refs:
+      - docs/openzwork/patches/overlapping-modal-layers.md
+      - packages/ui/test/browser/manual-review/pending/floating-layer-hit-regions.test.mjs
+      - https://github.com/radix-ui/primitives/pull/3897
+    retire: 上游依赖的 ESM 和 CommonJS 入口均已包含等效修复，移除补丁后两种卸载顺序和浏览器点击回归仍通过。

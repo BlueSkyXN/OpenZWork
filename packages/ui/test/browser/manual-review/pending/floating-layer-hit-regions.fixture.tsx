@@ -30,6 +30,38 @@ document.documentElement.className =
 const searchLabel = chinese ? "搜索项目或设备" : "Search projects or devices";
 const menuStyle = { width: 240, height: 300 };
 
+function OverlappingMenus() {
+  const [modelOpen, setModelOpen] = useState(false);
+  const [clicked, setClicked] = useState(false);
+  return (
+    <>
+      <button onClick={() => setClicked(true)}>{clicked ? "Search opened" : "Search"}</button>
+      <div className="pointer-events-auto fixed inset-x-4 bottom-8 flex justify-between">
+        <DropdownMenu>
+          <DropdownMenuTrigger>Projects</DropdownMenuTrigger>
+          <DropdownMenuContent
+            onAnimationStart={(event) => {
+              // 用真实退出动画的开始事件模拟项目切换完成，精确控制旧模型面板的卸载顺序。
+              if (
+                event.target === event.currentTarget &&
+                event.currentTarget.dataset.state === "closed"
+              ) {
+                setModelOpen(false);
+              }
+            }}
+          >
+            <DropdownMenuItem>Example project</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <Popover modal open={modelOpen} onOpenChange={setModelOpen}>
+          <PopoverTrigger>Models</PopoverTrigger>
+          {modelOpen && <PopoverContent>Model list</PopoverContent>}
+        </Popover>
+      </div>
+    </>
+  );
+}
+
 function Fixture() {
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState("");
@@ -154,4 +186,6 @@ function Fixture() {
     </>
   );
 }
-createRoot(document.getElementById("root")!).render(<Fixture />);
+createRoot(document.getElementById("root")!).render(
+  kind === "overlap" ? <OverlappingMenus /> : <Fixture />,
+);
