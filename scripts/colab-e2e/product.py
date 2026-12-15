@@ -233,13 +233,14 @@ def run_electron(ctx, out, checks, obs):
     summary = load(wd / "summary.json")
     # 只归档核销所需的结构化结果，WDIO 原始日志留在实例内。
     rows = [{"file": r.get("file", "").replace("\\", "/"), "title": r.get("title"),
-             "fullTitle": r.get("fullTitle"), "passed": r.get("passed"), "state": r.get("state"),
+             "fullTitle": r.get("fullTitle"), "passed": r.get("passed"), "state": r.get("state"), "status": r.get("status"),
              "skipped": r.get("skipped"), "pending": r.get("pending")}
             for r in summary.get("tests", {}).get("results", [])]
     selected = [r for r in rows if r["file"].endswith(SPEC) and (r["title"] == TITLE or (r["fullTitle"] or "").endswith(TITLE))]
     save(out / "wdio-summary.json", {"exitCode": summary.get("exitCode"), "results": rows,
                                      "stability": summary.get("stability", {})})
-    if len(selected) != 1 or selected[0]["skipped"] or selected[0]["pending"] or selected[0]["state"] in ("pending", "skipped"):
+    if len(selected) != 1 or selected[0]["skipped"] or selected[0]["pending"] or any(
+            selected[0][key] in ("pending", "skipped") for key in ("state", "status")):
         raise RuntimeError("所选 WDIO 标题未执行恰好一次，请查看 wdio-diagnostics.txt")
     fingerprints = {}
     for path in [spec_file, *sorted((desktop / "test/e2e/fixtures").rglob("*persistence-source*.json"))]:

@@ -31,7 +31,8 @@ concurrency:
 
 jobs:
   historical-tests:
-    if: inputs.repair != true && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full'))
+    # 修复原因：PR 已带 ci:full 后再添加其他普通标签会进入 -label 并发组，此处与 desktop-main-audit 保持一致，过滤非 ci:full 的 labeled 事件。
+    if: inputs.repair != true && (github.event.action != 'labeled' || github.event.label.name == 'ci:full') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full'))
     name: full suite shard (${{ matrix.platform }}, ${{ matrix.shard }})
     env:
       EXTENDED_TEST_PLATFORM: ${{ matrix.platform }}
@@ -162,7 +163,7 @@ jobs:
           if-no-files-found: error
 
   historical-results:
-    if: always() && inputs.repair != true && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full'))
+    if: always() && inputs.repair != true && (github.event.action != 'labeled' || github.event.label.name == 'ci:full') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full'))
     needs: historical-tests
     name: full suite (${{ matrix.platform }})
     runs-on: ubuntu-latest

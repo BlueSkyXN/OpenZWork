@@ -12,6 +12,7 @@ import type { MessageWithParts, SessionEntryInfo, SessionGoal, SessionId } from 
 import {
   cloneMessageForFork,
   clonePartForFork,
+  isExtensionTurnReply, // OW-P065
   isHiddenReminderMessage,
 } from "../helpers/index.js";
 import { buildExecutionStateEntry, readRuntimeExecutionState } from "../execution-state.js";
@@ -36,9 +37,6 @@ const MODEL_SELECTION_ENTRY_SUFFIX = ":runtime-model-selection";
 function modelSelectionFromMessage(message: MessageWithParts): ModelSelection | undefined {
   // 隐藏提醒（如停止后的中断标记）只记 provider/model，不带 options，不是这一点的选型事实。
   if (isHiddenReminderMessage(message)) return undefined;
-  // 私有化裁定（highspeed 整链删除）：不再存在单轮加速 Provider 的 Selection，
-  // 历史消息的选型直接可作为分叉身份。隐藏提醒（如停止后的中断标记）只记
-  // provider/model、不带 options，不作为选型事实。
   return persistedModelSelectionOfMessage(message);
 }
 
@@ -62,8 +60,16 @@ function resolveForkModelSelection(
   explicit?: ModelSelection,
 ): ModelSelection | undefined {
   if (explicit) return cloneModelSelection(explicit);
-  const historical = [...messages].reverse().map(modelSelectionFromMessage).find(Boolean);
   const runtimeSelection = runtime.getSessionModelSelection();
+  let historical: ModelSelection | undefined;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i]!;
+    // OW-P065：扩展执行轮是回溯边界。父会话未绑定时也不能继续借用更早的选型。
+    if (isExtensionTurnReply(messages, message.info))
+      return runtimeSelection && cloneModelSelection(runtimeSelection);
+    historical = modelSelectionFromMessage(message);
+    if (historical) break;
+  }
   const identity = historical ?? runtimeSelection;
   if (!identity) return undefined;
   const historicalOptions = historical?.options;

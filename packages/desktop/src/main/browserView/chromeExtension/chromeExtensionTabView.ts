@@ -1,7 +1,23 @@
 import type { BrowserDialog } from "@zcode/shared";
 import type { ControlledView, ControlledViewKeyInputEvent } from "../browserCommandTypes.js";
-import type { ChromeExtensionConnection } from "./chromeExtensionConnection.js";
-import { chromeExtensionDebuggerEventSchema } from "./chromeExtensionProtocol.js";
+import { ChromeExtensionRequestError, type ChromeExtensionConnection } from "./chromeExtensionConnection.js";
+import { isAllowedBrowserUrl } from "../browserCommandState.js";
+import { CHROME_EXTENSION_ERROR_CODES, chromeExtensionDebuggerEventSchema } from "./chromeExtensionProtocol.js";
+
+// OW-P077: 扩展额外禁止调试 Chrome 商店。认领、页面执行与历史导航共用内置浏览器的协议白名单。
+export function isAllowedExtensionUrl(url: string): boolean {
+  return isAllowedBrowserUrl(url) && new URL(url).hostname !== "chromewebstore.google.com";
+}
+
+export function requireExtensionUrl(url: string): void {
+  if (!isAllowedExtensionUrl(url)) {
+    throw new ChromeExtensionRequestError(
+      "Chrome does not allow controlling this page",
+      CHROME_EXTENSION_ERROR_CODES.restrictedUrl,
+      false,
+    );
+  }
+}
 
 /** 导航等待 load 事件的上限；与内置浏览器 settleNavigation 的预算一致，由 executor 外层再竞速。 */
 const NAVIGATION_LOAD_TIMEOUT_MS = 30_000;
@@ -139,10 +155,17 @@ export class ChromeExtensionTabView implements ControlledView {
     const entries = history.entries ?? [];
     const index = history.currentIndex ?? entries.length - 1;
     const current = entries[index];
+    // OW-P077: 附加后页面可能已经跳转，不能把受限页面留在下一条命令的缓存中。
+    try {
+      requireExtensionUrl(current?.url ?? "");
+    } catch (error) {
+      await this.detach();
+      throw error;
+    }
     if (current?.url) this.#url = current.url;
     this.#title = current?.title ?? this.#title;
-    this.#canGoBack = index > 0;
-    this.#canGoForward = index >= 0 && index < entries.length - 1;
+    this.#canGoBack = isAllowedExtensionUrl(entries[index - 1]?.url ?? "");
+    this.#canGoForward = isAllowedExtensionUrl(entries[index + 1]?.url ?? "");
   }
 
   async viewport(): Promise<{ width: number; height: number } | undefined> {
@@ -208,9 +231,11 @@ export class ChromeExtensionTabView implements ControlledView {
       entries?: Array<{ id?: number }>;
     };
     const target = (history.entries ?? [])[(history.currentIndex ?? 0) + delta] as
-      | { id?: number }
+      | { id?: number; url?: string }
       | undefined;
     if (typeof target?.id !== "number") return;
+    // OW-P077: 点击历史导航前按最新 entry 再检查一次，不能沿用上次刷新的结果。
+    requireExtensionUrl(target.url ?? "");
     await this.cdp.send("Page.navigateToHistoryEntry", { entryId: target.id });
   }
 
@@ -246,7 +271,10 @@ export class ChromeExtensionTabView implements ControlledView {
         return;
       case "Page.frameNavigated": {
         const frame = payload.frame as { parentId?: string; url?: string } | undefined;
-        if (frame && !frame.parentId && typeof frame.url === "string") this.#url = frame.url;
+        if (frame && !frame.parentId && typeof frame.url === "string") {
+          if (!isAllowedExtensionUrl(frame.url)) void this.detach();
+          else this.#url = frame.url;
+        }
         return;
       }
       case "Page.javascriptDialogOpening": {

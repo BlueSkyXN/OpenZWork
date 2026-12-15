@@ -241,11 +241,16 @@ describe("受管 worktree 任务 manual-review E2E", () => {
   let sourceBranch = "";
   let firstWorktree = "";
   let forkWorktree = "";
+  let firstTask = "";
+  let forkTask = "";
   let sameWorktreeTask = "";
 
   before(async () => {
     await waitForWorkspaceApp(DEFAULT_WORKSPACE, 30_000);
     sourceBranch = await prepareSourceRepository();
+    // OpenZWork(OZ-C008)：隔离目录启动时还没有 Git 仓库，创建后重新加载以获取真实仓库状态。
+    await browser.refresh();
+    await waitForWorkspaceApp(DEFAULT_WORKSPACE, 30_000);
     await prepareV4ConversationE2E();
   });
 
@@ -279,6 +284,7 @@ describe("受管 worktree 任务 manual-review E2E", () => {
     // WT-35：创建视图保留到时间线出现第一轮，中间没有空白帧。
     expect(await stopSampler()).toEqual([]);
     firstWorktree = await waitForNewWorktree([]);
+    firstTask = (await $('[data-testid="v4-session-pane-workspace-main"]').getAttribute("data-session-id")) ?? "";
 
     expect(await git(firstWorktree, "rev-parse", "--abbrev-ref", "HEAD")).toBe("HEAD");
     expect(await git(DEFAULT_WORKSPACE, "rev-parse", "--abbrev-ref", "HEAD")).toBe(sourceBranch);
@@ -352,6 +358,7 @@ describe("受管 worktree 任务 manual-review E2E", () => {
     const parentSession = await $(`[data-testid="v4-session-pane-workspace-main"]`).getAttribute(
       "data-session-id",
     );
+    forkTask = parentSession ?? "";
     const rowSuffix = await lastForkRowSuffix();
     const here = $(`[data-testid="${TID_V4_FORK_HERE}-${rowSuffix}"]`);
     await here.waitForDisplayed({ timeout: 15_000, timeoutMsg: "分叉菜单没有第一项" });
@@ -413,10 +420,33 @@ describe("受管 worktree 任务 manual-review E2E", () => {
       { timeout: 60_000, timeoutMsg: "worktree 占用空间没有算出" },
     );
 
+    // OpenZWork(OZ-C008)：裁剪分享管理后仍应从真实设置页打开工作树任务。
+    expect(new Set([firstTask, forkTask, sameWorktreeTask]).size).toBe(3);
+    expect([firstTask, forkTask, sameWorktreeTask].every((id) => id && id !== "draft")).toBe(true);
+    const openTask = (path: string) => `${rowSelector(path)} [data-testid="managed-worktree-open-task"]`;
+    await $(openTask(firstWorktree)).click();
+    await $('[data-testid="worktrees-settings-section"]').waitForExist({ reverse: true });
+    await waitForV4Pane((pane) => pane.sessionId === firstTask, "没有打开工作树的唯一任务");
+    await waitForHeaderWorktree(firstWorktree);
+    await openWorktreesSettings();
+    await openRadixMenu(openTask(forkWorktree), "共用工作树没有打开任务菜单");
+    const choice = '[data-testid="managed-worktree-task-item"]';
+    await $(choice).waitForDisplayed({ timeout: 15_000 });
+    expect(await $$(choice).length).toBe(2);
+    await $(choice).click();
+    await $('[data-testid="worktrees-settings-section"]').waitForExist({ reverse: true });
+    await waitForV4Pane(
+      (pane) => pane.sessionId === forkTask || pane.sessionId === sameWorktreeTask,
+      "没有打开选中工作树的关联任务",
+    );
+    await waitForHeaderWorktree(forkWorktree);
+    await openWorktreesSettings();
+
     // WT-44：切到全部项目后，遗留 worktree 归入"未关联项目"。
     await $(`[data-testid="worktrees-project-filter"]`).click();
     await $(`[data-testid="worktrees-project-filter-all"]`).click();
     await $(rowSelector(orphanWorktree)).waitForDisplayed({ timeout: 30_000 });
+    expect(await $(openTask(orphanWorktree)).isExisting()).toBe(false);
     expect(
       await browser.execute(
         (path) =>

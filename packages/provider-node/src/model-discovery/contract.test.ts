@@ -11,6 +11,18 @@ const config = {
 };
 
 describe("provider model discovery", () => {
+  it.each(["google-generative-ai", "google-interactions"] as const)(
+    "原生 %s 不请求未支持的模型目录",
+    async (type) => {
+      const fetcher = vi.fn();
+      const result = await createProviderModelDiscovery(fetcher).discover({
+        ...config,
+        api: { ...config.api, type },
+      });
+      expect(result).toEqual({ ok: false, error: "unsupported" });
+      expect(fetcher).not.toHaveBeenCalled();
+    },
+  );
   it("uses the saved endpoint and headers, deduplicates IDs and ignores capabilities", async () => {
     const fetcher = vi.fn(
       async () =>

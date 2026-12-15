@@ -4,13 +4,6 @@ import type {
 } from "@zcode/shared";
 
 export interface CronRunLifecycleRepo {
-  ensureRunClaimed(params: {
-    runId: string;
-    automationId: string;
-    workspaceKey: string;
-    scheduledAt: number | null;
-    trigger: ZCodeAutomationTrigger;
-  }): Promise<void>;
   markRunOutcome(
     runId: string,
     outcome: ZCodeAutomationRunOutcome,
@@ -66,7 +59,7 @@ export async function recordCronRunOutcomeBestEffort(
   },
 ): Promise<void> {
   try {
-    await params.repo.ensureRunClaimed(params);
+    // OW-P073：派发前已落历史。迟到的运行状态只能更新原行，补建 claimed 行会让已删手动任务重新入队。
     await params.repo.markRunOutcome(params.runId, params.outcome, params.error);
   } catch (error) {
     params.logWarn(

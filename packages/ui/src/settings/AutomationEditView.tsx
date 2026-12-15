@@ -2763,7 +2763,9 @@ export function AutomationEditView({
                         </span>
                       );
                       const canOpenSession = Boolean(run.sessionId && onOpenSession);
-                      const hasActions = canOpenSession || Boolean(onDeleteRun);
+                      // OW-P073：派发回执仍需这条历史结算，不能提前删除。
+                      const canDelete = (run.canDelete ?? run.dispatchStatus !== "claimed") && onDeleteRun;
+                      const hasActions = canOpenSession || Boolean(canDelete);
                       return (
                         <tr
                           key={run.runId}
@@ -2838,12 +2840,12 @@ export function AutomationEditView({
                                         })}
                                       </DropdownMenuItem>
                                     ) : null}
-                                    {onDeleteRun ? (
+                                    {canDelete ? (
                                       <>
                                         {canOpenSession ? <DropdownMenuSeparator /> : null}
                                         <DropdownMenuItem
                                           variant="destructive"
-                                          onSelect={() => onDeleteRun(run.runId)}
+                                          onSelect={() => canDelete(run.runId)}
                                         >
                                           <AutomationTrashIcon />
                                           {intl.formatMessage({

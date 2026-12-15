@@ -56,6 +56,8 @@ export interface V4InteractionDialogsProps {
   onCommandSettled?: (commandId: string) => void;
   resolveRecentScope: (sessionId: string) => Promise<ComposerScope>;
   onPlanInteractionAccepted?: (interactionId: string) => void;
+  /** OpenZWork(OZ-F015): 辅助内联挂载（如 Zbot 面板）只渲染交互卡片，不接管全局 Hook 审核绑定与系统通知。 */
+  auxiliarySurface?: boolean;
 }
 
 export function getCurrentSessionInteractionSnapshot(
@@ -95,6 +97,7 @@ export function V4InteractionDialogs({
   onCommandSettled,
   onPlanInteractionAccepted,
   resolveRecentScope,
+  auxiliarySurface = false,
 }: V4InteractionDialogsProps) {
   const { sendCommand } = useV4Conversation();
   const connectWorkspaceHookCommands = useWorkspaceHookReviewStore((state) => state.connect);
@@ -137,11 +140,13 @@ export function V4InteractionDialogs({
   });
   usePendingInteractionTaskNotifications({
     snapshot: currentSnapshot,
-    enabled: notificationEnabled,
+    enabled: notificationEnabled && !auxiliarySurface,
     platform,
     formatMessage: intl.formatMessage,
   });
   useEffect(() => {
+    // OpenZWork(OZ-F015): 辅助内联卡片卸载时不得覆盖或清除主 SessionPane 的工作区 Hook 命令绑定。
+    if (auxiliarySurface) return;
     connectWorkspaceHookCommands(sessionId, {
       sessionId,
       workspacePath,
@@ -152,6 +157,7 @@ export function V4InteractionDialogs({
     });
     return () => disconnectWorkspaceHookCommands(sessionId, sendCommand);
   }, [
+    auxiliarySurface,
     connectWorkspaceHookCommands,
     disconnectWorkspaceHookCommands,
     onCommandSettled,
@@ -162,6 +168,7 @@ export function V4InteractionDialogs({
     workspacePath,
   ]);
   useEffect(() => {
+    if (auxiliarySurface) return;
     if (!workspaceHookReview || workspaceHookReview.payload.kind !== "workspaceHookReview") {
       clearWorkspaceHookReview(sessionId);
       return;
@@ -175,6 +182,7 @@ export function V4InteractionDialogs({
     // 软门禁：不再强制跳转 Settings/Hooks。
     // 用户通过 WorkspaceHookPendingIndicator 的 [去审核] 按钮主动打开 Hooks 设置。
   }, [
+    auxiliarySurface,
     clearWorkspaceHookReview,
     onCommandSettled,
     sendCommand,

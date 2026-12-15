@@ -23,6 +23,10 @@
 
 全局路径（`.github/**`、`scripts/**`、`tests/ci/**`、根目录的 package、lockfile、workspace、mise、tsconfig、turbo、vitest 配置）触发全部组件。只改文档（`docs/**`、`local/**`、根目录 Markdown、`.agents/**` 和 `.claude/**` 下的 Markdown、`apps/zcode-cli/docs/**`，以及包级 `README`/`AGENTS`/`CLAUDE` 或模块 `CONTRACT.md`）时只跑静态检查；`.agents/` 下的脚本和配置，以及 `apps/`、`packages/` 下的运行时模板、内置技能/命令与测试夹具 Markdown 仍按所属组件或全部组件触发。
 
+静态作业在 PR 上以目标分支提交为 SQLite 兼容基线。只改文档时，静态作业另外核对正式用例矩阵、发布指南和功能图文件引用。服务层被 CLI 配置导入回归直接依赖，也触发 CLI 组。私有域清理测试变更触发单元、CLI 与 App server 组。
+
+汇总按 plan 输出逐项核对。计划内作业必须成功，计划外作业必须跳过。输出缺失、失败、取消或与计划不符都阻止通过。维护扫描只把核心测试计入保证，按操作系统拆分的同一命令需覆盖互补的平台条件。
+
 每条 core lane 仍各自安装依赖、生成根声明（`pnpm typecheck`）、准备 Agent workspace、构建 CLI/MCP runtime：核心单测与 CLI 回归依赖这些产物（例如 e2e-report 的运行时入口来自 tsc 输出）。Lint、格式、schema、许可、架构和工作流配置回归只在 `static checks` 跑一次。
 
 单元组不再按包拆成独立作业：核心套件在 Linux 上约 1.5 分钟，拆开后每个作业多出约 3 分钟的安装和构建，更慢。

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ModelSelectionView } from "@zcode/provider";
 import { createZbotCompanions } from "../src/zbot-openzwork/companions.js";
 import { clearCompanionWorkspace } from "../src/zbot-openzwork/companion-workspace.js";
-import { createZbotWorkspace } from "../src/zbot-openzwork/workspace.js";
+import { createZbotWorkspace, migrateZbotProfiles } from "../src/zbot-openzwork/workspace.js";
 import { ZbotStore } from "../src/zbot-openzwork/store.js";
 import {
   DEFAULT_ZBOT_MODEL_SETTINGS,
@@ -52,7 +52,7 @@ function app(store: ZbotStore) {
     store: async () => store,
     plugin: async () => ({ enabled: true, rootPath: pluginRoot }),
     host: () => "local",
-    workspace: createZbotWorkspace(),
+    workspace: createZbotWorkspace(assistantRoot),
     projects: { ensure: async (path) => "p:" + path },
     directories: async () => [project],
     models: async () => view,
@@ -206,4 +206,98 @@ it("移除期间其他窗口已认领的定时，在清理结束后抵达仍跳�
   a.companions.removed(bot.id, 200);
   expect(b.companions.blocksClaim("local", target, 150)).toBe(true);
   expect(b.companions.blocksClaim("local", target, 201)).toBe(false);
+});
+
+it("OZ-F015 创建时以含标题和换行的实际资料长度为准", async () => {
+  await expect(app(a).create({ ...input(), name: "A", role: "x".repeat(12000) })).rejects.toThrow();
+  expect(a.companions.list()).toHaveLength(0);
+  const item = await app(a).create({ ...input(), name: "A", role: "x".repeat(11994) });
+  expect(await readFile(join(item.session!.workspacePath, "SOUL.md"), "utf8")).toHaveLength(12000);
+});
+
+it("OZ-F015 旧资料仅首次迁移，保留已有资料和主动删除的选择", async () => {
+  const workspace = createZbotWorkspace(assistantRoot);
+  const path = join(assistantRoot, "core");
+  await workspace.prepare(path, undefined, "core");
+  const profile = { name: "旧称呼", role: "岗位", memory: "旧记忆", revision: 2 };
+  await workspace.ensureSoul(path, "默认", profile);
+  expect(await workspace.readSoul(path)).toContain("旧记忆");
+  await workspace.writeSoul(path, "");
+  await workspace.ensureSoul(path, "默认", profile);
+  expect(await workspace.readSoul(path)).toBe("");
+  await rm(join(path, "SOUL.md"));
+  await workspace.ensureSoul(path, "默认", profile);
+  await expect(access(join(path, "SOUL.md"))).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(workspace.prepare(join(root, "core"), undefined, "core")).rejects.toThrow();
+  await symlink(project, join(path, "SOUL.md"), process.platform === "win32" ? "junction" : "dir");
+  await expect(workspace.readSoul(path)).rejects.toThrow();
+  await expect(workspace.writeSoul(path, "内容")).rejects.toThrow();
+});
+
+it("OZ-F015 启动时转换原生旧名册的小 bot 资料，并保留已有的空白文件", async () => {
+  const first = await app(a).create(input());
+  const second = await app(a).create(input());
+  for (const item of [first, second]) {
+    const path = item.session!.workspacePath;
+    await rm(join(path, ".zbot", "soul-initialized-v1"));
+    await writeFile(join(path, ".zbot", "profile.md"), "旧版岗位与补充记忆");
+  }
+  await rm(join(first.session!.workspacePath, "SOUL.md"));
+  await writeFile(join(second.session!.workspacePath, "SOUL.md"), "");
+  const workspace = createZbotWorkspace(assistantRoot);
+  await migrateZbotProfiles(a, workspace, assistantRoot);
+  expect(await workspace.readSoul(first.session!.workspacePath)).toBe("旧版岗位与补充记忆");
+  expect(await workspace.readSoul(second.session!.workspacePath)).toBe("");
+  await rm(join(first.session!.workspacePath, "SOUL.md"));
+  await migrateZbotProfiles(b, workspace, assistantRoot);
+  await expect(access(join(first.session!.workspacePath, "SOUL.md"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+});
+
+it("OZ-F015 旧核心的空修订和空文件都优先于默认资料", async () => {
+  const workspace = createZbotWorkspace(assistantRoot);
+  const path = join(assistantRoot, "core");
+  await workspace.prepare(path, undefined, "core");
+  await writeFile(join(path, ".zbot", "profile.md"), "过时的资料");
+  await workspace.ensureSoul(path, "默认资料", { name: "", role: "", memory: "", revision: 1 });
+  expect(await readFile(join(path, "SOUL.md"), "utf8")).toBe("");
+  await rm(join(path, ".zbot", "soul-initialized-v1"));
+  await rm(join(path, "SOUL.md"));
+  await writeFile(join(path, ".zbot", "profile.md"), "");
+  await workspace.ensureSoul(path, "默认资料", { name: "", role: "", memory: "", revision: 0 });
+  expect(await readFile(join(path, "SOUL.md"), "utf8")).toBe("");
+});
+
+it.each(["超限", "编码损坏"])("OZ-F015 %s的资料不写入、不标已转换，修正后可重试", async (kind) => {
+  const workspace = createZbotWorkspace(assistantRoot);
+  const path = join(assistantRoot, "core");
+  await workspace.prepare(path, undefined, "core");
+  const legacy = join(path, ".zbot", "profile.md");
+  const file = join(path, "SOUL.md");
+  const invalid = kind === "超限" ? Buffer.alloc(1024 * 1024 + 1, 65) : Buffer.from([0xc3, 0x28]);
+  await writeFile(legacy, invalid);
+  await expect(workspace.ensureSoul(path, "默认")).rejects.toThrow();
+  expect((await readFile(legacy)).equals(invalid)).toBe(true);
+  await expect(access(file)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(access(join(path, ".zbot", "soul-initialized-v1"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+  const original = "旧资料".repeat(5000);
+  await writeFile(legacy, original);
+  await workspace.ensureSoul(path, "默认");
+  expect(await workspace.readSoul(path)).toBe(original);
+  await writeFile(file, invalid);
+  await expect(workspace.readSoul(path)).rejects.toThrow();
+  expect((await readFile(file)).equals(invalid)).toBe(true);
+});
+
+it("OZ-F015 过大的身份标记保留原件，不能直接覆盖", async () => {
+  const workspace = createZbotWorkspace(assistantRoot);
+  const path = join(assistantRoot, "core");
+  const marker = join(path, ".zbot", "assistant.json");
+  await mkdir(join(path, ".zbot"), { recursive: true });
+  await writeFile(marker, "x".repeat(4097));
+  await expect(workspace.prepare(path, undefined, "core")).rejects.toThrow();
+  expect(await readFile(marker, "utf8")).toHaveLength(4097);
 });

@@ -119,6 +119,11 @@ export interface ProviderSettingsModelCandidateView {
   readonly issues: readonly ConfigValidationIssue[];
 }
 
+// OpenZWork(OZ-F008)：设置页和查询端共用目录协议范围，未实现目录的连接仍可手动添加模型。
+export function supportsModelDiscovery(type: NonNullable<ProviderConfigObject["api"]>["type"] | undefined): boolean {
+  return type === "openai-chat-completions" || type === "openai-responses" || type === "anthropic-messages";
+}
+
 export type ProviderModelDiscoveryError =
   | "invalid-connection"
   | "authentication"

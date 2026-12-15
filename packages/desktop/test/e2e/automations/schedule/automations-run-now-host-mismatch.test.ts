@@ -122,6 +122,15 @@ describe("定时任务立即运行：会话归属不符提示 E2E", () => {
 
     // 5) 诊断：项目存储在抛错前打 warn，branch=owner 且带本次 taskId。
     await waitForHostMismatchDiagnostic(taskId);
+
+    // OW-P073：同页的已结算记录仍有操作菜单，等待派发回执的记录不能被删除。
+    await $("//*[@role='tab' and normalize-space(.)='历史']").click();
+    await browser.waitUntil(async () => browser.execute(() => {
+      const rows = Array.from(document.querySelectorAll("tbody tr"));
+      return rows.some((row) => row.textContent?.includes("进行中") && !row.querySelector("button")) &&
+        rows.some((row) => row.textContent?.includes("进行中") && !!row.querySelector("button")) &&
+        rows.some((row) => row.textContent?.includes("成功") && !!row.querySelector("button"));
+    }), { timeout: 15000, timeoutMsg: "在途和已完成历史的操作菜单不符合预期" });
   });
 });
 
@@ -137,6 +146,17 @@ function bindAutomationToForeignHostTask(title: string, taskId: string): void {
       .prepare("UPDATE automations SET target_task_id = ? WHERE title = ?")
       .run(taskId, title);
     if (bound.changes !== 1) throw new Error(`没有找到要绑定会话的定时任务：${title}`);
+    // OW-P073：仅在隔离配置已关库时播种未收到派发回执的历史，不改变实际计划的认领。
+    database.prepare(`INSERT INTO automation_runs
+      (run_id,automation_id,workspace_key,scheduled_at,trigger,dispatch_status,created_at,updated_at)
+      SELECT automation_id || ':1',automation_id,workspace_key,1,'schedule','claimed',?,?
+      FROM automations WHERE title=?`).run(Date.now(), Date.now(), title);
+    // 同一计划更早改期且已失去持有者的记录，超过认领时限后仍允许用户清理。
+    const abandonedAt = Date.now() - 24 * 60 * 60_000;
+    database.prepare(`INSERT INTO automation_runs
+      (run_id,automation_id,workspace_key,scheduled_at,trigger,dispatch_status,created_at,updated_at)
+      SELECT automation_id || ':2',automation_id,workspace_key,2,'schedule','claimed',?,?
+      FROM automations WHERE title=?`).run(abandonedAt, abandonedAt, title);
     const moved = database
       .prepare("UPDATE tasks SET host_id = ? WHERE task_id = ?")
       .run(FOREIGN_HOST_ID, taskId);

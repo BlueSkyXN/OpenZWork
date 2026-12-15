@@ -52,6 +52,19 @@ const capsEvents = (driver: FakeDriver): Array<Extract<RunEvent, { type: "run-ca
   driver.eventsOfType("run-caps-changed");
 
 describe("WorkflowEngine — setMaxConcurrency（就地改本 run 的并发上界）", () => {
+  it("OW-P074：持久化失败保留旧上限，同值重试仍能同时更新运行和事件", () => {
+    const { engine, driver, journal } = setup({ maxConcurrency: 4 });
+    const write = journal.updateRunCaps.bind(journal);
+    journal.updateRunCaps = () => { throw new Error("busy"); };
+    expect(() => engine.setMaxConcurrency(2)).toThrow("busy");
+    expect(journal.getRun(RUN)?.caps.maxConcurrency).toBe(4);
+    expect(capsEvents(driver)).toHaveLength(0);
+    journal.updateRunCaps = write;
+    expect(engine.setMaxConcurrency(2)).toBe(true);
+    expect(journal.getRun(RUN)?.caps.maxConcurrency).toBe(2);
+    expect(capsEvents(driver)).toHaveLength(1);
+  });
+
   it("调低：不再派发新 ask，在飞的照常跑完", async () => {
     const { engine, driver } = setup({ maxConcurrency: 2 });
     const [p1, p2, p3] = askEachOnItsOwnActor(engine, 3);

@@ -132,7 +132,8 @@ export const OFFICIAL_PLUGIN_DEFINITIONS: readonly OfficialPluginDefinition[] = 
   {
     defaultEnabled: true,
     name: "zbot",
-    version: "0.5.0",
+    // OpenZWork(OZ-F015)：文件缓存按版本复用，升级旧 Hook 和模板必须切换缓存目录。
+    version: "0.5.1",
     rootCandidates: [
       "packages/zbot-plugin", "../zbot-plugin", "../../zbot-plugin", "../../../zbot-plugin",
     ],
@@ -154,8 +155,8 @@ export const OFFICIAL_PLUGIN_DEFINITIONS: readonly OfficialPluginDefinition[] = 
       "../../node-repl-host",
       "../../../node-repl-host",
     ],
-    // seed 版本与 package/manifest/SEA 的 0.7.1 一致，避免继续复用旧宿主缓存。
-    version: "0.7.2",
+    // seed 版本与 package/manifest/SEA 一致，避免继续复用旧宿主缓存。
+    version: "0.7.3",
   },
   // Settings 已保留这些本地内容插件；CLI 必须同步注册，才能完成发现、抑制和恢复。
   {
@@ -202,7 +203,7 @@ export const OFFICIAL_PLUGIN_DEFINITIONS: readonly OfficialPluginDefinition[] = 
     ],
     version: "0.1.2",
   },
-  // OpenZWork：node-repl-host seed 注册沿用上方我方条目（版本 0.7.2，随 node-repl-host 净化线维护），
+  // OpenZWork：node-repl-host seed 注册沿用上方我方条目（版本 0.7.3，随 node-repl-host 净化线维护），
   // android-emulator 沿用下方无官方 CDN 图标条目，此处不重复注册。
   {
     // manifest 只声明 browser-use skill；宿主 node_repl MCP 独立注入，package 另外携带其 server/client

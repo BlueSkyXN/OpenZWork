@@ -12,7 +12,7 @@ import type {
   ProviderSettingsFormModel,
 } from "@/lib/providerSettingsFormTypes.js";
 import type { ModelConnectivityResult } from "@zcode/shared";
-import type { ProviderApiType } from "@zcode/provider";
+import { supportsModelDiscovery, type ProviderApiType } from "@zcode/provider";
 import {
   TID_MODEL_PROVIDER_ADD_MODEL_BUTTON,
   TID_MODEL_PROVIDER_BASE_URL_INPUT,
@@ -352,6 +352,7 @@ export function ProviderModelsSection({
   providerId,
   providerName,
   providerEnabled = true,
+  apiFormat,
   providerAccess,
   models,
   onTestModel,
@@ -365,6 +366,7 @@ export function ProviderModelsSection({
   providerId: string;
   providerName?: string;
   providerEnabled?: boolean;
+  apiFormat: ProviderApiType;
   providerAccess?: ProviderConfigObject["access"];
   models: ProviderSettingsFormModel[];
   onTestModel?: (model: string) => Promise<ModelConnectivityResult>;
@@ -480,7 +482,8 @@ export function ProviderModelsSection({
           {intl.formatMessage({ id: "settings.modelProvider.models" })}
         </span>
         <div className="flex flex-wrap items-center gap-2">
-          <Button
+          {/* OpenZWork(OZ-F008)：选择不支持目录的协议时，保留手动添加入口。 */}
+          {supportsModelDiscovery(apiFormat) && <Button
             type="button"
             variant="outline"
             disabled={!providerEnabled}
@@ -488,7 +491,7 @@ export function ProviderModelsSection({
             data-testid="provider-model-discovery-open"
           >
             {intl.formatMessage({ id: "settings.modelProvider.discovery.title" })}
-          </Button>
+          </Button>}
           <Button
             type="button"
             variant="secondary"

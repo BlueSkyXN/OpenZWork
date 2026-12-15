@@ -413,6 +413,17 @@ describe("provider receive timing before stream buffers", () => {
 describe("provider cache usage availability", () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it.each(["cachedContentTokenCount", "total_cached_tokens"])("OW-P020：Google 原生缓存读取 %s 区分正数、零与缺失", (field) => {
+    for (const reported of [37, 0, undefined]) {
+      const usage = {
+        inputTokenDetails: { cacheReadTokens: reported ?? 0 },
+        raw: reported === undefined ? {} : { [field]: reported },
+      };
+      const result = { usage, steps: [{ usage }] } as unknown as AiSdkGenerateTextResult;
+      expect(normalizeGenerateUsage(result).cacheReadTokens).toBe(reported);
+    }
+  });
+
   it("OW-P020：SDK 多步骤合计不把部分缓存上报当成完整合计", () => {
     const usage = (raw: Record<string, unknown>) => ({
       inputTokens: 1000,

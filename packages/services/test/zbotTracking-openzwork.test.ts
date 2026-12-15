@@ -1,0 +1,379 @@
+// OZ-F015：用受控回执驱动 Host 跟进循环，两个 SQLite 连接模拟两个窗口。
+import { getEventListeners } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createAppSessionControl } from "@zcode/session-control/app";
+import { createOperationFeed, createTestPorts } from "@zcode/session-control/testing";
+import {
+  SessionControlError,
+  type AppSessionRef,
+  type OperationSnapshot,
+} from "@zcode/session-control/contracts";
+import {
+  createZbotDelegationTracker,
+  type ZbotTrackerPorts,
+} from "../src/zbot-openzwork/tracking.js";
+import { ZbotStore } from "../src/zbot-openzwork/store.js";
+
+type Snapshot = OperationSnapshot<AppSessionRef>;
+type Target = { session: AppSessionRef; commandId: string };
+type Query = { operations: Target[]; timeoutMs: number };
+type Wait = (
+  ctx: { signal: AbortSignal },
+  query: Query,
+) => Promise<{
+  status: string;
+  operations: Snapshot[];
+}>;
+let root: string;
+let store: ZbotStore;
+const trackers: ReturnType<typeof createZbotDelegationTracker>[] = [];
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "zbot-tracking-"));
+  store = await ZbotStore.open(join(root, "zbot.sqlite"), root);
+});
+afterEach(async () => {
+  for (const tracker of trackers.splice(0)) tracker.dispose();
+  await nextTurn();
+  store.close();
+  await rm(root, { recursive: true, force: true });
+});
+
+function delegate(name: string, status: "needs_attention" | "running" = "needs_attention") {
+  const id = store.insertDelegation({
+    assistantId: "core",
+    kind: "send",
+    title: name,
+    createdAt: 1,
+    commandId: name,
+    target: { sourceServerId: "local", workspacePath: "/project", sessionId: "sess_" + name },
+  }).id;
+  store.updateDelegation(id, {
+    status,
+    attention: status === "needs_attention" ? { kind: "approval" } : null,
+  });
+  return id;
+}
+
+function snapshot(op: Target, status: Snapshot["status"], revision = 1, epoch = "e"): Snapshot {
+  return {
+    operation: { ...op, sessionId: op.session.sessionId },
+    epoch,
+    revision,
+    status,
+    ...(status === "needs_attention" ? { attention: { kind: "approval" } as const } : {}),
+  };
+}
+
+function observe(waitSessions: Wait, db = store, extra: Partial<ZbotTrackerPorts> = {}) {
+  const tracker = createZbotDelegationTracker({
+    store: async () => db,
+    enabled: async () => true,
+    readCommandReply: async () => "done",
+    now: Date.now,
+    pollMs: 30_000,
+    logger: { warn: vi.fn(), debug: vi.fn() },
+    onChanged: vi.fn(),
+    onReportWake: vi.fn(),
+    client: async (_write, signal) => ({
+      handle: { sourceServerId: "local", service: { control: { waitSessions } } } as never,
+      context: { caller: "client", signal } as never,
+    }),
+    ...extra,
+  });
+  trackers.push(tracker);
+  return { tracker, refresh: () => tracker.refreshAttention(db) };
+}
+
+it.each([
+  ["总览", "forbidden"],
+  ["后台", "forbidden"],
+  ["总览", "ENOENT"],
+  ["后台", "session_unavailable"],
+])("%s 隔离 %s 目标，并复核第 101 项之后的委托", async (mode, fault) => {
+  const removed = delegate("0");
+  const live = Array.from({ length: 103 }, (_, i) => delegate(String(i + 1)));
+  const sizes: number[] = [];
+  const ports = createTestPorts("app", {
+    kind: "app",
+    sourceServerId: "local",
+    workspacePath: "/project",
+    sessionId: "sess_caller",
+  });
+  const control = createAppSessionControl({
+    ...ports.app,
+    access: {
+      authorize: async (ctx, req) => {
+        if (req.session?.sessionId === "sess_0" && fault === "forbidden")
+          throw new SessionControlError("forbidden", "removed");
+        return ports.app.access.authorize(ctx, req);
+      },
+    },
+    observations: {
+      open: async (_ctx, op) => {
+        if (op.commandId === "0") throw Object.assign(new Error(fault), { code: fault });
+        return createOperationFeed(snapshot(op, "completed"));
+      },
+    },
+  });
+  const { refresh, tracker } = observe(async ({ signal }, query) => {
+    sizes.push(query.operations.length);
+    return control.waitSessions({ ...ports.context, signal }, { ...query, mode: "any" });
+  });
+  if (mode === "总览") await refresh();
+  else {
+    tracker.ensure();
+    await vi.waitFor(() => expect(store.openDelegations()).toHaveLength(1));
+  }
+  expect(store.getDelegation(removed)?.status).toBe("needs_attention");
+  expect(live.map((id) => store.getDelegation(id)?.status)).toEqual(live.map(() => "completed"));
+  expect(Math.max(...sizes)).toBeLessThanOrEqual(100);
+});
+
+it.each(["cancelled", "unavailable"] as const)("AppControl 整体 %s 时只查询一次", async (code) => {
+  delegate("a");
+  delegate("b");
+  const wait = vi.fn<Wait>(async () => {
+    throw new SessionControlError(code, "Host closed");
+  });
+  await observe(wait).refresh();
+  expect(wait).toHaveBeenCalledTimes(1);
+  expect(store.openDelegations()).toHaveLength(2);
+});
+
+it.each(["同代际", "换代际"])("两个 Host 的旧快照迟到时保留已写入的提问（%s）", async (mode) => {
+  const id = delegate("target");
+  const second = await ZbotStore.open(join(root, "zbot.sqlite"), root);
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  try {
+    await observe(async (_ctx, query) => ({
+      status: "completed",
+      operations: [snapshot(query.operations[0]!, "needs_attention", 3)],
+    })).refresh();
+    const stale = observe(async (_ctx, q) => {
+      entered.resolve();
+      await release.promise;
+      return { status: "timed_out", operations: [snapshot(q.operations[0]!, "running", 5)] };
+    });
+    const pending = stale.refresh();
+    await entered.promise;
+    const current = observe(
+      async (_ctx, q) => ({
+        status: "completed",
+        operations: [
+          {
+            ...snapshot(
+              q.operations[0]!,
+              "needs_attention",
+              mode === "同代际" ? 6 : 1,
+              mode === "同代际" ? "e" : "new",
+            ),
+            attention: { kind: "question" },
+          },
+        ],
+      }),
+      second,
+    );
+    await current.refresh();
+    release.resolve();
+    await pending;
+    expect(store.getDelegation(id)).toMatchObject({
+      status: "needs_attention",
+      attention: { kind: "question" },
+    });
+  } finally {
+    release.resolve();
+    second.close();
+  }
+});
+
+it("解除待处理会取消另一个目标的长等待并重新订阅", async () => {
+  const a = delegate("A");
+  delegate("B", "running");
+  let status: Snapshot["status"] = "needs_attention";
+  let revision = 1;
+  const firstWait = Promise.withResolvers<void>();
+  const waits: string[][] = [];
+  const { tracker, refresh } = observe(async ({ signal }, query) => {
+    if (query.timeoutMs) {
+      waits.push(query.operations.map((o) => o.commandId));
+      firstWait.resolve();
+      await new Promise<void>((resolve) =>
+        signal.addEventListener("abort", () => resolve(), { once: true }),
+      );
+      return { status: "cancelled", operations: [] };
+    }
+    return {
+      status: "completed",
+      operations: query.operations.map((op) =>
+        snapshot(op, op.commandId === "A" ? status : "running", revision),
+      ),
+    };
+  });
+  tracker.ensure();
+  await firstWait.promise;
+  status = "running";
+  revision++;
+  await refresh();
+  await nextTurn();
+  expect(store.getDelegation(a)?.status).toBe("running");
+  expect(waits[0]).toEqual(["B"]);
+  expect(waits[1]?.sort()).toEqual(["A", "B"]);
+});
+
+it("未知命令按间隔复查，不连续开启观察", async () => {
+  delegate("lost", "running");
+  let rounds = 0;
+  let reads = 0;
+  const { tracker } = observe(
+    async (_ctx, q) => {
+      reads++;
+      return { status: "unknown", operations: q.operations.map((op) => snapshot(op, "unknown")) };
+    },
+    store,
+    { enabled: async () => ++rounds <= 6 },
+  );
+  tracker.ensure();
+  await nextTurn();
+  expect(reads).toBeGreaterThan(0);
+  expect(reads).toBeLessThanOrEqual(2);
+  expect(rounds).toBe(1);
+});
+
+it("每轮到期和销毁都释放等待信号上的监听器", async () => {
+  delegate("waiting");
+  const signals: AbortSignal[] = [];
+  const wait: Wait = async ({ signal }, q) => {
+    signals.push(signal);
+    return {
+      status: "completed",
+      operations: q.operations.map((op) => snapshot(op, "needs_attention")),
+    };
+  };
+  const { tracker } = observe(wait, store, { pollMs: 1 });
+  tracker.ensure();
+  await vi.waitFor(() => expect(signals.length).toBeGreaterThan(15));
+  const listeners = () =>
+    [...new Set(signals)].reduce(
+      (total, signal) => total + getEventListeners(signal, "abort").length,
+      0,
+    );
+  expect(listeners()).toBeLessThanOrEqual(1);
+  tracker.dispose();
+  await nextTurn();
+  expect(listeners()).toBe(0);
+});
+
+it("打开旧库后首次复核推进旧委托，重复打开保留已确认的版本和回流批次", async () => {
+  const id = delegate("legacy");
+  const recipient = {
+    sourceServerId: "local",
+    workspacePath: "/assistant",
+    sessionId: "sess_core",
+  };
+  store.saveCore({ workspacePath: recipient.workspacePath, projectId: "p", now: 1 });
+  store.adoptSession("core", recipient, 1);
+  store.updateDelegation(id, { status: "running" }, 1);
+  const due = store.automatic.nextDue();
+  const file = join(root, "zbot.sqlite");
+  store.close();
+  const db = new DatabaseSync(file);
+  try {
+    db.exec(
+      "ALTER TABLE zbot_delegations DROP COLUMN observed_epoch; ALTER TABLE zbot_delegations DROP COLUMN observed_revision",
+    );
+    db.prepare("DELETE FROM schema_migration WHERE id=?").run("0006_zbot_observation_version");
+  } finally {
+    db.close();
+  }
+  store = await ZbotStore.open(file, root);
+  expect(store.getDelegation(id)?.status).toBe("running");
+  expect(store.automatic.nextDue()).toBe(due);
+  const apply = (
+    status: "needs_attention" | "running",
+    revision: number,
+    previousEpoch: string | null,
+  ) => store.updateDelegation(id, { status }, 2, { previousEpoch, epoch: "e", revision });
+  expect(apply("needs_attention", 8, null)).toBe(true);
+  store.close();
+  store = await ZbotStore.open(file, root);
+  expect(apply("running", 7, "e")).toBe(false);
+  expect(store.getDelegation(id)?.status).toBe("needs_attention");
+});
+
+it("启用请求到达旧的停用检查期间也会接管未结束委托", async () => {
+  const id = delegate("enable", "running");
+  const firstCheck = Promise.withResolvers<boolean>(),
+    entered = Promise.withResolvers<void>();
+  let checks = 0;
+  const { tracker } = observe(
+    async (_ctx, q) => ({
+      status: "completed",
+      operations: q.operations.map((op) => snapshot(op, "completed")),
+    }),
+    store,
+    {
+      enabled: async () => {
+        if (++checks === 1) {
+          entered.resolve();
+          return firstCheck.promise;
+        }
+        return true;
+      },
+    },
+  );
+  tracker.ensure();
+  await entered.promise;
+  tracker.ensure();
+  firstCheck.resolve(false);
+  await vi.waitFor(() => expect(store.getDelegation(id)?.status).toBe("completed"));
+});
+
+it("相同会话中两条委托按命令取本轮最终正文，跨页、空回合和换代均不串用", async () => {
+  const { readCommandReply } = await import("../src/zbot-openzwork/command-reply.js");
+  const header = (rowId: number, turnId: string, sourceCommandId: string) => ({
+    kind: "turnHeader",
+    state: "completedSuccess",
+    rowId,
+    turnId,
+    sourceCommandId,
+  });
+  const text = (rowId: number, turnId: string, value: string) => ({
+    kind: "assistantText",
+    state: "complete",
+    rowId,
+    turnId,
+    text: value,
+  });
+  const pages = [
+    [header(1, "a", "first"), text(2, "a", "draft"), text(3, "a", "FIRST final")],
+    [header(4, "empty", "empty"), header(5, "b", "second"), text(6, "b", "SECOND final")],
+  ];
+  let olderEpoch = "e";
+  const agent = {
+    conversationRowsRangeV4: vi.fn(async (params: { beforeRowId?: number }) => ({
+      rows: params.beforeRowId ? pages[0] : pages[1],
+      hasMore: !params.beforeRowId,
+      atLogEpoch: params.beforeRowId ? olderEpoch : "e",
+    })),
+  };
+  const read = (id: string) =>
+    readCommandReply(
+      agent as never,
+      { sourceServerId: "local", sessionId: "sess_t", workspacePath: root },
+      id,
+      "e",
+      new AbortController().signal,
+    );
+  expect(await read("first")).toBe("FIRST final");
+  expect(await read("second")).toBe("SECOND final");
+  expect(await read("empty")).toBeUndefined();
+  expect(await read("missing")).toBeUndefined();
+  olderEpoch = "replacement";
+  expect(await read("first")).toBeUndefined();
+});

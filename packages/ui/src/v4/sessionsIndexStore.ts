@@ -400,6 +400,11 @@ export class SessionsIndexStore {
     // 内容确定性失败不进瞬态阶梯（04-sync 封闭规则 11）：resume 只会重投同一批被拒的内容。
     // 直接跳到唯一可能产出不同字节的强制 snapshot；它再被内容拒绝就停手。本 store 的 fail
     // closed 会清空投影并有界退避重订阅——对确定性失败那就是一个永不收敛的重订阅循环。
+    // OW-P078：强制恢复期间的在线坏帧来自原始流，只有恢复帧自身被拒绝才能终止这次恢复。
+    if (deliveryKind === "online" && this.recovery?.forceSnapshot) {
+      this.recovery.postRecoveryGapPending ||= this.recovery.validFrameSeen;
+      return;
+    }
     if (isDeterministicContentFault(reasonCode)) {
       this.requestRecovery(true, { contentFault: true });
       return;

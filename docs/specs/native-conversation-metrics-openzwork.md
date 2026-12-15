@@ -160,6 +160,8 @@ accepted：NCM01–NCM11。pruned：额度/费用/壁纸/云遥测；递归后�
 
 稳定 UI/偏好/共享指标 UT 登记在 `tests/ci/core-tests.json`。模块测试不能替代真实入口 E2E；候选未人工转正时，官方升级仍显式运行该 case。官方出现同类能力时先比较指标口径、失败与恢复语义、偏好范围，再提出复用或迁移方案。
 
+Google Generate Content 按 `cachedContentTokenCount`、Interactions 按 `total_cached_tokens` 判断缓存读取是否已上报。两者都保留明确的零，缺项保持未知。流式与非流式共用同一判断，回归见 `runner-stream-timing-wire.test.ts`。
+
 ## 2026-10-25 验证记录
 
 - 自选显示最终验证：`desktop-e2e-20261025-141253-955` 1/1 passed，覆盖真实设置入口、两产品窗口同步、关闭/全不选/恢复默认、冷重启保存选择、窄屏两项和大字号；29 张截图。根 typecheck、Desktop E2E typecheck、架构、fixture、格式检查通过；根 Lint 0 error / 32 既有 warning；核心入口定向 5 文件 / 14 passed，核心发现检查 7/7 passed。大字号截图按栏和按钮的实际视口边界等待布局完成。没有运行根全量测试。

@@ -145,6 +145,18 @@ describe("SQLite dwf journal store", () => {
   // `caps_max_concurrency` 的第二个写入者（docs/dynamic-workflow/concurrency.md
   // 「Two bounds on a run」）。契约套件已经钉住读写语义；这里钉的是内存实现表达不了的两件事：
   // UPDATE 真的只列了这一列（其余列逐字不动），以及新值跨进程重开还在——resume 沿用的正是它。
+  it("OW-P074：事件追加失败回滚上限，重试后两者共同可见", () => {
+    const { db, journal } = openJournalDb();
+    journal.createRun(RUN);
+    db.exec("CREATE TEMP TRIGGER deny_event BEFORE INSERT ON dwf_event BEGIN SELECT RAISE(ABORT,'busy'); END");
+    const event = { type: "run-caps-changed" as const, runId: RUN.runId, caps: { maxConcurrency: 2 }, previous: CAPS };
+    expect(() => journal.appendEvent(RUN.runId, event)).toThrow("busy");
+    expect(journal.getRun(RUN.runId)?.caps).toEqual(CAPS);
+    db.exec("DROP TRIGGER deny_event");
+    expect(journal.appendEvent(RUN.runId, event).sequence).toBe(0);
+    expect(journal.getRun(RUN.runId)?.caps).toEqual(event.caps);
+  });
+
   it("retunes caps_max_concurrency in place, touching no other column", async () => {
     const tempRoot = await mkdtemp(join(tmpdir(), "zcode-dwf-journal-caps-"));
     const dbPath = join(tempRoot, "session.sqlite");

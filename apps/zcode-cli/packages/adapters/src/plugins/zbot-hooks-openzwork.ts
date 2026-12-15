@@ -1,5 +1,5 @@
-import { access, realpath } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, readFile, realpath } from "node:fs/promises";
+import { basename, join } from "node:path";
 import {
   ZCODE_OFFICIAL_PLUGIN_MARKETPLACE,
   ZCODE_PLUGIN_HOST_COMMAND,
@@ -7,7 +7,6 @@ import {
   type HookEventName,
   type HookMatcherConfig,
 } from "@zcode/contracts";
-import { isNotFoundError } from "./helpers.js";
 
 export const ZBOT_PLUGIN_ID = `zbot@${ZCODE_OFFICIAL_PLUGIN_MARKETPLACE}`;
 const WORKSPACE_HOOK = "${ZCODE_PLUGIN_ROOT}/dist/workspace-hook.js";
@@ -32,12 +31,26 @@ export const ZBOT_ASSISTANT_MARKER = join(".zbot", "assistant.json");
 
 async function isAssistantProject(projectRoot: string): Promise<boolean> {
   try {
-    // 只认会话的项目根本身；在项目内单独打开的子目录有自己的策略。
-    await access(join(await realpath(projectRoot), ZBOT_ASSISTANT_MARKER));
-    return true;
-  } catch (error) {
-    if (isNotFoundError(error) || (error as NodeJS.ErrnoException).code === "ENOTDIR") return false;
-    throw error;
+    // OZ-F015：Host 下发业务根。普通项目不能仅凭自带的标记取得助理 Hook。
+    const storage = process.env.ZCODE_STORAGE_DIR?.trim();
+    if (!storage) return false;
+    const root = await realpath(projectRoot);
+    const id = basename(root);
+    if (id !== "core" && !/^companion-[0-9a-f]{32}$/.test(id)) return false;
+    if (root !== join(await realpath(storage), "zbot", "assistants", id)) return false;
+    if (!(await lstat(join(root, ".zbot"))).isDirectory()) return false;
+    const path = join(root, ZBOT_ASSISTANT_MARKER);
+    const stat = await lstat(path);
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > 4096) return false;
+    const marker = JSON.parse(await readFile(path, "utf8"));
+    return (
+      marker?.assistantId === id &&
+      (id === "core"
+        ? marker.sessionId === undefined
+        : typeof marker.sessionId === "string" && !!marker.sessionId.trim())
+    );
+  } catch {
+    return false;
   }
 }
 

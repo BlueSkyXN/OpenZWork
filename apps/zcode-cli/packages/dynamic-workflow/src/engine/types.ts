@@ -1040,6 +1040,7 @@ export interface JournalStorePort {
    */
   sumResultBytes(runId: string, kind: NodeKind): number;
 
+  /** OW-P074：追加 run-caps-changed 时同步提交该 run 的上限，两者要么都写入，要么都保留原值。 */
   appendEvent(runId: string, event: RunEvent): StoredEvent;
   /**
    * 按 sequence 升序列出事件。类型过滤、cursor、limit 与 report item 的剥离都必须在存储层

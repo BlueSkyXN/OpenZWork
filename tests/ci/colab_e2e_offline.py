@@ -20,7 +20,9 @@ TOOL = ROOT / "scripts/colab-e2e"
 sys.path.insert(0, str(TOOL))
 
 from colab import Colab, ColabError, ColabTimeout, parse_sessions
-from evidence import identity, review
+from evidence import identity, review, builtin_checks
+from product import SPEC, TITLE
+import worker
 from lifecycle import Run, writer
 from plan import freeze, read, resolve, sha, write
 from product import run_electron
@@ -206,6 +208,44 @@ class EvidenceAndRecovery(unittest.TestCase):
         self.assertEqual(len(vm.starts), 2)
         self.assertEqual(review(self.folder, {}), 0)
 
+    def test_harvest_reserves_time_for_later_attempts_without_extending_the_round(self):
+        vm = SimulatedColab(self.folder)
+        run = Run(self.folder, vm)
+        run.allocate()
+        case = "headless-cli-file-roundtrip"
+        bad, slow, ready = [{"id": char * 24, "status": "running"} for char in "abc"]
+        run.state["attempts"] = {"baseline/" + case: [bad, slow], "candidate/" + case: [ready]}
+        vm.jobs[ready["id"]] = vm.seal({"role": "candidate", "caseId": case, "attemptId": ready["id"]})
+        now = 100
+        windows = []
+
+        def poll(action, request):
+            nonlocal now
+            self.assertEqual(action, "poll")
+            key = request["attemptId"]
+            windows.append((key, now, vm.until))
+            if key == bad["id"]:
+                now += 1
+                return {"status": "done", "size": 0}
+            if key == slow["id"]:
+                now = vm.until
+                raise ColabTimeout("模拟补收超时")
+            return vm.jobs[key][0]
+
+        with patch("lifecycle.time.time", side_effect=lambda: now), patch.object(vm, "job", side_effect=poll):
+            run.harvest()
+        self.assertEqual([key for key, _, _ in windows], [bad["id"], slow["id"], ready["id"]])
+        for _, start, end in windows:
+            self.assertGreater(end, start)
+            self.assertLessEqual(end, 125)
+        self.assertEqual([item["status"] for item in (bad, slow, ready)], ["running", "running", "collected"])
+        events = (self.folder / "events.jsonl").read_text(encoding="utf8")
+        for attempt in (bad, slow):
+            self.assertIn("补取尝试 " + attempt["id"] + " 失败", events)
+        self.assertTrue((self.folder / "targets" / "candidate" / case / ready["id"] / "receipt.json").is_file())
+        run.release()
+        self.assertEqual(vm.stops, 1)
+
     def test_interrupted_attempt_summary_explains_missing_receipt(self):
         run = Run(self.folder, SimulatedColab(self.folder))
         run.allocate()
@@ -336,6 +376,42 @@ class TransportContract(unittest.TestCase):
                     run_electron(ctx, out, [], {})
             self.assertIn("no Electron session", (out / "wdio-diagnostics.txt").read_text())
             self.assertEqual(read(out / "wdio-summary.json")["results"], [])
+
+    def test_skipped_title_is_not_proof_even_when_passed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            attempt = Path(tmp).resolve()
+            out = attempt / "out"
+            out.mkdir()
+            ctx = {"home": str(attempt / "home"), "environment": {"source": str(ROOT), "buildHome": str(attempt),
+                   "path": os.defpath, "chromedriver": "fixture"}}
+            for status in ("skipped", "pending"):
+                row = {"file": SPEC, "title": TITLE, "status": status, "passed": True}
+                def skip(args, *, cwd, env, stdout, stderr):
+                    write(Path(env["ZCODE_E2E_ARTIFACT_DIR"]) / "summary.json",
+                          {"exitCode": 0, "tests": {"results": [row]}})
+                    return subprocess.CompletedProcess(args, 0)
+                with patch("product.subprocess.run", side_effect=skip):
+                    with self.assertRaisesRegex(RuntimeError, "WDIO"):
+                        run_electron(ctx, out, [], {})
+                data = {"observations.json": b'{"wdioExit":0}', "wdio-summary.json": (out / "wdio-summary.json").read_bytes()}
+                self.assertFalse(builtin_checks("electron-plugin-restart", data, attempt, {})["selected_spec"])
+
+    def test_poll_prefers_seal_published_during_exit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lock = {"runId": "r", "runnerDigest": "d", "targets": [{"role": "candidate", "digest": "x"}],
+                    "cases": [{"caseId": "case", "digest": "y"}]}
+            req = {"attemptId":"a", "role":"candidate", "caseId":"case",
+                   "planSha256": sha(json.dumps(lock, sort_keys=True, separators=(",", ":")).encode())}
+            attempt = root / "attempts/a"
+            attempt.mkdir(parents=True)
+            write(root / "plan.lock.json", lock)
+            write(attempt / "pid.json", {"pid": 1, "stamp": "was-live"})
+            def exited(pid):
+                write(attempt / "sealed.json", {"status": "done"})
+                return None
+            with patch("worker.process_stamp", side_effect=exited):
+                self.assertEqual(worker.dispatch(root, "poll", req)["status"], "done")
 
     def test_kernel_upload_can_resume_from_partial_and_checks_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:

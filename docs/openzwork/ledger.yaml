@@ -163,6 +163,7 @@ entries:
       - packages/ui/src/project-sidebar/task-filters.ts
       - packages/ui/src/project-sidebar/useMoveTaskToProject.ts
     tests:
+      - packages/desktop/test/e2e/conversation-session/projects/conversation-session-project-upgrade-order.test.ts
       - packages/desktop/test/e2e/conversation-session/remote/installation/manual-review/pending/conversation-session-openzwork-controls.test.ts
       - packages/desktop/test/e2e/fixtures/cases/conversation-session/conversation-session-openzwork-controls.json
       - packages/desktop/test/e2e/fixtures/upstream/conversation-session/conversation-session-openzwork-controls.json
@@ -224,6 +225,8 @@ entries:
       - apps/zcode-cli/packages/contracts/src/interfaces/session-store.port.ts
       - apps/zcode-cli/packages/bootstrap/src/zcode-protocol/server-operations.ts
       - packages/ui/src/settings/model-provider-section/ProviderCardSections.tsx
+      - packages/ui/src/settings/model-provider-section/InlineEditableProviderCard.tsx
+      - packages/provider/src/facades.ts
   - id: OZ-F009
     kind: feature
     status: active
@@ -499,7 +502,10 @@ entries:
     status: active
     title: Zbot 个人工作助理
     summary: Zbot 是原生的个人 agent，默认开启，开关在「设置 → Zbot」；查资料、整理、写文档自己做，改项目代码交给项目里的会话。Host 管理核心与小 bot 的普通会话、模型、SOUL.md、委托、派工授权、定时放行和结果回流（委托有结果时唤醒发起的助理），两类自动运行共用每日上限。桌面与网页远控共用面板，随包插件携带岗位模板和资料 Hook，不进插件市场。
-    spec: docs/specs/zbot-openzwork.md
+    spec:
+      - docs/specs/zbot-openzwork.md
+      - docs/specs/zbot-workspace-openzwork.md
+      - docs/specs/zbot-lifecycle-openzwork.md
     modules: [zbot-native, zbot-ui, zbot-plugin]
     paths:
       - apps/zcode-cli/packages/bootstrap/tests/zbot-protocol-fixture-openzwork.ts
@@ -581,7 +587,15 @@ entries:
       - packages/ui/src/i18n/locales/ru-RU.ts
       - packages/ui/src/i18n/locales/zh-CN.ts
       - packages/ui/src/project-sidebar/ProjectSidebarNavigation.tsx
+      - packages/ui/src/project-sidebar/index.tsx
+      - packages/ui/src/root/RootWorkspaceContent.tsx
+      - packages/ui/src/v4/V4ConversationContext.tsx
+      - packages/ui/src/v4/sessionDataLayer.ts
+      - packages/ui/src/v4/useConversationProjection.ts
+      - packages/ui/src/v4/SessionPane.tsx
+      - apps/zcode-cli/packages/bootstrap/src/plugins.ts
       - packages/ui/src/project-sidebar/module.ts
+      - packages/ui/src/v4/V4InteractionDialogs.tsx
       - packages/ui/src/v4/composer/useDraftConfigControl.ts
       - scripts/build-desktop-agent-cli.mjs
       - packages/shared/src/plugin-marketplaces.ts
@@ -592,12 +606,15 @@ entries:
       - packages/ui/src/SettingsPage.tsx
       - packages/ui/src/settings-search/settingsSearchIndex.ts
     tests:
+      - apps/zcode-cli/packages/bootstrap/tests/plugins.test.ts
       - packages/services/test/zbotCompanions-openzwork.test.ts
       - packages/services/test/zbotGrants-openzwork.test.ts
       - apps/zcode-cli/packages/core/tests/zbot-dispatch-permission-openzwork.test.ts
       - packages/services/test/zbotNative-openzwork.test.ts
+      - packages/services/test/zbotTracking-openzwork.test.ts
       - packages/services/test/zbotReports-openzwork.test.ts
       - packages/services/test/zbotSchedules-openzwork.test.ts
+      - packages/services/test/automationManualClaimOwner-openzwork.test.ts
       - packages/ui/test/zbotNavEntry-openzwork.test.ts
       - packages/ui/test/zbotSettingsSection-openzwork.test.ts
       - packages/ui/test/zbotSoulForm-openzwork.test.ts
@@ -704,10 +721,12 @@ entries:
       - apps/zcode-cli/packages/bootstrap/tests/dynamic-mcp-config.test.ts
       - packages/desktop/src/main/file-open-apps/executableOpenGuard.ts
       - packages/desktop/src/main/desktopCommandHandlers.ts
+      - scripts/test/worktree-purge-admission.test.ts
     source: "PR #21、PR #69"
     tests:
       - apps/zcode-cli/packages/adapters/tests/skill-catalog.test.ts
       - scripts/test/openzwork-cli-distribution.test.mjs
+      - scripts/test/worktree-purge-admission.test.ts
       - packages/desktop/test/windowsInstallerPreserveFiles.test.ts
       - packages/services/test/data-sync-user-root.test.ts
       - packages/services/test/desktop-agent-storage.test.ts
@@ -784,10 +803,13 @@ entries:
       - packages/services/test/telegramDisabledRuntime.test.ts
       - packages/ui/test/botLocalBoundaries.test.ts
       - packages/desktop/test/e2e/bots/channels/manual-review/pending/feishu-runtime-error-ui.test.ts
+      - packages/desktop/test/e2e/bots/runtime/manual-review/pending/bot-corrupt-storage.test.ts
+      - packages/desktop/test/e2e/conversation-session/projects/conversation-session-virtual-project.test.ts
     source: "PR #17；ad4f5b943；onboarding-local-settings-openzwork.md 的 WP-E7 规则"
     hooks:
       - packages/services/src/bots/config.ts
       - packages/ui/src/BotsDialog.tsx
+      - packages/ui/src/BotsDialog/WorkspaceAccessCard.tsx
       - packages/ui/src/BotsDialog/ProviderSettingsCard.tsx
       - packages/ui/src/BotsDialog/BotSummaryCard.tsx
       - packages/ui/src/BotsDialog/shared.tsx
@@ -822,7 +844,7 @@ entries:
     kind: change
     status: active
     title: 设置页布局与远控入口
-    summary: 设置页内容布局调整，恢复侧栏底部的远控入口。
+    summary: 设置页内容布局调整，恢复侧栏底部的远控入口，工作树可独立打开关联任务。
     spec: docs/specs/settings-visual-polish-openzwork.md
     paths:
       - packages/ui/src/conversation-metrics/MetricsDisplaySettings.tsx
@@ -832,8 +854,16 @@ entries:
       - packages/ui/src/web-remote-control/WebRemoteControlConnectionForm.tsx
     hooks:
       - packages/ui/src/WorkspaceSidebarFooter.tsx
+      - packages/ui/src/Root.tsx
+      - packages/ui/src/SettingsPage.tsx
+      - packages/ui/src/root/useRootWorkspaceActions.ts
+      - packages/ui/src/store/zcodeSessionStoreNavigation.ts
+      - packages/ui/src/app-shell/useWorkspaceTaskNavigation.ts
+      - packages/ui/src/app-shell/taskNavigationWorkspace.ts
       - packages/ui/src/web-remote-control/CONTRACT.md
     tests:
+      - packages/ui/test/worktreeTaskNavigation-openzwork.test.ts
+      - packages/desktop/test/e2e/git/worktrees/manual-review/pending/git-managed-worktree.test.ts
       - packages/desktop/test/e2e/conversation-session/remote/installation/manual-review/pending/settings-visual-polish.test.ts
       - packages/desktop/test/e2e/conversation-session/remote/installation/manual-review/pending/system-prompt-settings.test.ts
       - packages/desktop/test/e2e/fixtures/cases/conversation-session/settings-visual-polish.json
@@ -1143,7 +1173,11 @@ entries:
       - packages/ui/src/settings/AutomationDesignPrimitives.tsx
       - packages/ui/src/settings/AutomationsSection.tsx
       - packages/ui/src/v4/composer/V4ComposerToolbar.tsx
+      - packages/shared/src/subagent-state-migration.ts
+      - apps/zcode-cli/packages/bootstrap/tests/subagent-state-defaults-revision.test.ts
     tests:
+      - apps/zcode-cli/packages/bootstrap/tests/subagent-state-defaults-revision.test.ts
+      - packages/desktop/test/e2e/settings/agent/manual-review/pending/settings-subagent-built-in-defaults-revision.test.ts
       - packages/ui/test/automationKeepAwakeCopy.test.ts
       - packages/ui/test/composerThoughtControl.test.ts
       - packages/desktop/test/e2e/conversation-session/composer/conversation-session-v4-composer-toolbar.test.ts
@@ -1254,6 +1288,9 @@ entries:
       - .agents/skills/feature-boundary-planner/references/zcode-feature-graph-openzwork.yaml
       - apps/zcode-cli/packages/cli/scripts/sea-official-plugin-assets.mjs
       - apps/zcode-cli/packages/node-repl-host/package.json
+      - apps/zcode-cli/packages/node-repl-host/.zcode-plugin/plugin.json
+      - apps/zcode-cli/packages/node-repl-host/src/tool-contract.ts
+      - apps/zcode-cli/packages/node-repl-host/test/mcp-server.test.ts
       - packages/desktop/scripts/computer-use-producer.mjs
       - scripts/dev-desktop-cua-env.mjs
       - scripts/stage-dev-cua-plugin-runtime.mjs

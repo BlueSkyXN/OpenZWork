@@ -32,6 +32,7 @@ let pendingOpenWorkspaceRequest: {
 // 按目标窗口分开存：多个打开请求各自绑定事件到达时的窗口，不能合并成一个目标。
 const pendingOpenAttachmentRequests: {
   paths: string[];
+  resolveApplicationWindow: () => BrowserWindow | null;
   targetWebContentsId?: number;
   workspacePath?: string;
 }[] = [];
@@ -184,6 +185,7 @@ export function handleOpenWorkspacePath(
 
 function queueOpenAttachmentPaths(
   paths: string[],
+  resolveApplicationWindow: () => BrowserWindow | null,
   targetWebContentsId?: number,
   workspacePath?: string,
 ): void {
@@ -192,7 +194,7 @@ function queueOpenAttachmentPaths(
       request.targetWebContentsId === targetWebContentsId && request.workspacePath === workspacePath,
   );
   if (!existing) {
-    pendingOpenAttachmentRequests.push({ paths: [...paths], targetWebContentsId, workspacePath });
+    pendingOpenAttachmentRequests.push({ paths: [...paths], resolveApplicationWindow, targetWebContentsId, workspacePath });
     return;
   }
   for (const path of paths) {
@@ -251,11 +253,14 @@ export async function handleOpenAttachmentPaths(
   }
   if (files.length === 0 && !options.workspacePath) return;
 
-  // 校验期间目标窗口被关掉时，交给下一个 ready 的窗口，不丢用户打开的文件。
-  const liveTarget = targetWindow && !targetWindow.isDestroyed() ? targetWindow : null;
+  // OW-P068：校验期间目录可能已在另一窗口打开，首窗也可能已经发过唯一一次 ready。
+  // 普通文件仍绑定事件到达时的窗口，只有它消失后才能改投。
+  const liveTarget = !options.workspacePath && targetWindow && !targetWindow.isDestroyed()
+    ? targetWindow
+    : options.resolveApplicationWindow();
   if (!liveTarget || !rendererReadyWebContentsIds.has(liveTarget.webContents.id)) {
     // 冷启动时文件比窗口先到（macOS open-file 甚至早于 ready）；直接 send 会丢，等 renderer ready 再投递。
-    queueOpenAttachmentPaths(files, liveTarget?.webContents.id, options.workspacePath);
+    queueOpenAttachmentPaths(files, options.resolveApplicationWindow, liveTarget?.webContents.id, options.workspacePath);
     if (liveTarget) focusDeepLinkTargetWindow(liveTarget);
     logger.info("[open-file] 窗口未就绪，附件先缓存", { count: files.length });
     return;
@@ -392,11 +397,19 @@ export function deliverPendingDeepLink(webContents: WebContents): void {
     webContents.send(PlatformChannels.OpenWorkspacePath, pendingOpenWorkspaceRequest.path);
     pendingOpenWorkspaceRequest = null;
   }
+  flushPendingOpenFiles();
+}
+
+// OW-P068：目标关窗和新窗口就绪都可能使缓存请求可投递。先出队，再发送，避免重复消费。
+function flushPendingOpenFiles(): void {
   for (let index = 0; index < pendingOpenAttachmentRequests.length; ) {
     const request = pendingOpenAttachmentRequests[index]!;
-    if (request.targetWebContentsId == null || request.targetWebContentsId === webContents.id) {
-      sendOpenFiles(webContents, request.paths, request.workspacePath);
+    const target = request.resolveApplicationWindow();
+    request.targetWebContentsId = target?.webContents.id;
+    if (target && rendererReadyWebContentsIds.has(target.webContents.id)) {
       pendingOpenAttachmentRequests.splice(index, 1);
+      sendOpenFiles(target.webContents, request.paths, request.workspacePath);
+      focusDeepLinkTargetWindow(target);
     } else {
       index += 1;
     }
@@ -408,8 +421,7 @@ export function clearDeepLinkRoutesForWindow(windowId: number): void {
   if (pendingOpenWorkspaceRequest?.targetWebContentsId === windowId) {
     pendingOpenWorkspaceRequest = null;
   }
-  for (const request of pendingOpenAttachmentRequests) {
-    // 目标窗口关了，改由下一个 ready 的窗口接收，不丢用户打开的文件。
-    if (request.targetWebContentsId === windowId) delete request.targetWebContentsId;
+  if (pendingOpenAttachmentRequests.some((request) => request.targetWebContentsId === windowId)) {
+    flushPendingOpenFiles();
   }
 }

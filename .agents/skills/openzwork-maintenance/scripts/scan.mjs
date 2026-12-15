@@ -570,7 +570,7 @@ export function loadCiTests(context) {
     // （docs/openzwork/ci/ci-job-orchestration.md）。其他条件的作业不认领。
     const planGated = new Set([
       "needs.plan.outputs.has_core == 'true'",
-      "needs.plan.outputs.has_e2e == 'true'",
+      // 桌面 E2E 另做验收，不计入定制条目的核心保证。
     ]);
     // plan 生成的 core 矩阵，lane 取同一提交里 scripts/ci-plan.mjs 的 LANES。
     const planLanes = [
@@ -582,23 +582,45 @@ export function loadCiTests(context) {
       if ((job.if && !planGated.has(job.if)) || job["continue-on-error"]) continue;
       for (const step of job?.steps ?? []) {
         if (typeof step?.run !== "string" || step["continue-on-error"]) continue;
+        let commandText = step.run;
         // 核心矩阵允许按已定义的 lane 分配回归，手动或可跳过的条件不能认领整文件。
         if (step.if) {
-          const lane = /^matrix\.lane\s*==\s*'([^']+)'$/.exec(step.if)?.[1];
+          const lane = /^matrix\.lane\s*==\s*'([^']+)'(?: && runner\.os (==|!=) '([^']+)')?$/.exec(
+            step.if,
+          );
+          if (!lane) continue;
+          // 拆成平台互补步骤时只认两边都实际执行的命令，单边步骤不能认领所有平台。
+          if (lane[2]) {
+            const complement = `matrix.lane == '${lane[1]}' && runner.os ${lane[2] === "==" ? "!=" : "=="} '${lane[3]}'`;
+            const peers = (job.steps ?? []).filter(
+              (other) =>
+                other.if === complement &&
+                !other["continue-on-error"] &&
+                typeof other.run === "string",
+            );
+            const shared = step.run
+              .split("\n")
+              .filter((line) =>
+                peers.some((other) =>
+                  other.run.split("\n").some((value) => value.trim() === line.trim()),
+                ),
+              );
+            if (!shared.length) continue;
+            commandText = shared.join("\n");
+          }
           const matrix = job.strategy?.matrix;
           const fromPlan = typeof matrix === "string" && matrix.includes("needs.plan.outputs.core");
           if (
-            !lane ||
             !(
-              matrix?.lane?.includes(lane) ||
-              matrix?.include?.some((item) => item.lane === lane) ||
-              (fromPlan && planLanes.includes(lane))
+              matrix?.lane?.includes(lane[1]) ||
+              matrix?.include?.some((item) => item.lane === lane[1]) ||
+              (fromPlan && planLanes.includes(lane[1]))
             )
           )
             continue;
         }
         const where = `${CI_WORKFLOW_PATH} 步骤「${step.name ?? jobId}」`;
-        const commands = step.run
+        const commands = commandText
           .split("\n")
           .flatMap((line) => expand(line))
           .flatMap((line) => line.split("&&"));

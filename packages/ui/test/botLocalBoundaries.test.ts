@@ -2,7 +2,7 @@
 import { createElement } from "react";
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { BotConfig, BotProvider } from "@zcode/shared";
+import type { BotConfig, BotProvider, BotWorkspaceRef } from "@zcode/shared";
 import { BotsDialog } from "@/BotsDialog.js";
 
 const { bots, service, intl, platform } = vi.hoisted(() => {
@@ -16,7 +16,9 @@ const { bots, service, intl, platform } = vi.hoisted(() => {
         status: bot.enabled ? "idle" : "disabled",
       })),
     }),
-    listWorkspaceRefs: async () => [],
+    listWorkspaceRefs: vi.fn(async (): Promise<BotWorkspaceRef[]> => []),
+    getStorageIssues: vi.fn(async () => [{ kind: "state", filename: "bot-state.v3.json" }]),
+    recoverStorage: vi.fn(async () => {}),
     getBotStates: async () => [],
     saveBot: vi.fn(async ({ bot }: { bot: BotConfig }) => {
       bots.splice(0, bots.length, bot);
@@ -36,17 +38,17 @@ const { bots, service, intl, platform } = vi.hoisted(() => {
 vi.mock("@/hooks/useServices.js", () => ({ useServices: () => ({ botsService: service }) }));
 vi.mock("@/hooks/usePlatform.js", () => ({ usePlatform: () => platform }));
 vi.mock("@/i18n/IntlProvider.js", () => ({ useZCodeIntl: () => ({ intl }) }));
-vi.mock("@/hooks/useConfirmDialog.js", () => ({ useConfirmDialog: () => vi.fn() }));
+vi.mock("@/hooks/useConfirmDialog.js", () => ({ useConfirmDialog: () => async () => true }));
 vi.mock("@/components/ui/toast.js", () => ({ toast: vi.fn() }));
 vi.mock("@/logger.js", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 vi.mock("@/BotsDialog/BoundGroupsCard.js", () => ({ BoundGroupsCard: () => null }));
-vi.mock("@/BotsDialog/WorkspaceAccessCard.js", () => ({ WorkspaceAccessCard: () => null }));
 
 afterEach(() => {
   cleanup();
   bots.length = 0;
+  service.listWorkspaceRefs.mockReset();
   vi.clearAllMocks();
 });
 
@@ -176,3 +178,49 @@ it.each(["feishu", "telegram"] as const)(
     expect(service.createBindCode).toHaveBeenCalledTimes(2);
   },
 );
+
+// OW-P076：通过真实权限卡和对话框的保存回调验证，取消最后一项绝不能提交通配符。
+it("指定项目至少保留一个，先勾选另一项后才可取消原项", async () => {
+  bots.push({ ...configuredBot("feishu"), allowedWorkspaces: ["a"] });
+  service.listWorkspaceRefs.mockResolvedValue(
+    ["a", "b"].map((id) => ({ id, label: id, workspacePath: "/" + id })),
+  );
+  const view = openBot("feishu");
+  const first = await view.findByTitle("a");
+  expect(first.hasAttribute("disabled")).toBe(true);
+  fireEvent.click(first);
+  expect(service.saveBot).not.toHaveBeenCalled();
+  fireEvent.click(view.getByTitle("b"));
+  await waitFor(() => expect(view.getByTitle("a").hasAttribute("disabled")).toBe(false));
+  expect(bots[0]?.allowedWorkspaces).toEqual(["a", "b"]);
+  fireEvent.click(view.getByTitle("a"));
+  await waitFor(() => expect(view.getByTitle("a").hasAttribute("disabled")).toBe(false));
+  expect(bots[0]?.allowedWorkspaces).toEqual(["b"]);
+  expect(view.getByTitle("b").hasAttribute("disabled")).toBe(true);
+});
+
+it("机器人存储损坏和恢复期间阻止新建，恢复后允许继续", async () => {
+  service.getConfig.mockRejectedValueOnce(new Error("broken"));
+  const pending = Promise.withResolvers<void>();
+  service.recoverStorage.mockReturnValueOnce(pending.promise);
+  const view = openBot("feishu");
+  const recover = await view.findByTestId("bot-storage-recover");
+  const buttons = view.getAllByRole("button", { name: "bots.addBot" });
+  const add = buttons[0]!;
+  expect(buttons.every((button) => button.hasAttribute("disabled"))).toBe(true);
+  fireEvent.click(recover);
+  await waitFor(() => expect(service.recoverStorage).toHaveBeenCalledOnce());
+  expect(add.hasAttribute("disabled")).toBe(true);
+  expect(service.saveBot).not.toHaveBeenCalled();
+  await act(async () => pending.resolve());
+  await waitFor(() => expect(add.hasAttribute("disabled")).toBe(false));
+  await waitFor(() => expect(service.saveBot).toHaveBeenCalledOnce());
+});
+
+it("旧配置空列表仍按全部项目展示，不自动写回", async () => {
+  bots.push({ ...configuredBot("feishu"), allowedWorkspaces: [] });
+  const view = openBot("feishu");
+  const trigger = await view.findByTestId("bots-project-access-trigger");
+  expect(trigger.textContent).toContain("bots.allowedWorkspaces.mode.all");
+  expect(service.saveBot).not.toHaveBeenCalled();
+});

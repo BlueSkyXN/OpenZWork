@@ -91,6 +91,7 @@ import {
 } from "@/settings/SettingsHeaderBreadcrumb.js";
 import { useZCodeStore } from "@/store/StoreProvider.js";
 import { useTabStore } from "@/store/TabStoreProvider.js";
+import { requestTaskNavigation, type TaskNavigationRequest } from "@/store/zcodeSessionStoreNavigation.js";
 import { isWorkspaceTab } from "@/store/tabStore.js";
 import type { Theme } from "@/useTheme.js";
 import { WindowsTopLeftLogo } from "@/WindowsTopLeftLogo.js";
@@ -174,6 +175,7 @@ export function SettingsPage({
   windowsWindowControlsRightPaddingPx: _windowsWindowControlsRightPaddingPx,
   captionWorkspacePath,
   onBack,
+  onOpenTask = requestTaskNavigation,
   onCreateTask,
   onOpenRemoteWorkspace,
 }: {
@@ -185,6 +187,7 @@ export function SettingsPage({
   windowsWindowControlsRightPaddingPx?: number;
   captionWorkspacePath?: string | null;
   onBack?: () => void;
+  onOpenTask?: (target: TaskNavigationRequest) => void;
   onCreateTask?: (request?: CreateTaskRequest) => void;
   onOpenWorkspace?: () => void;
   onOpenRemoteWorkspace?: (preference?: RemoteConnectionOpenPreference) => void;
@@ -1490,6 +1493,8 @@ export function SettingsPage({
                           ) : activeSection === "worktrees" && isDesktop ? (
                             <WorktreesSettingsSection
                               key={`worktrees:${settingsSectionNavigationVersion}`}
+                              // OpenZWork(OZ-C008)：工作树与已裁剪的分享页曾共用回调，改由工作台处理任务跳转。
+                              onOpenTask={onOpenTask}
                               workspacePath={activeWorkspacePath}
                               workspaceIdentity={activeWorkspaceIdentity}
                               {...(worktreesTarget ? { initialTarget: worktreesTarget } : {})}

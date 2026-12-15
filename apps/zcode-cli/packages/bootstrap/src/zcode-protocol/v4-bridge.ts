@@ -15,7 +15,7 @@ import { readBackgroundBashOutputFromOwner } from "./background-work-owner.js";
 //
 // 不做桥接：依赖方向只允许 旧目录 → v4 目录。
 // 本文件在旧目录，import v4 executor 合法；v4 目录禁止反向 import 本目录任何模块。
-import { createExternalTurnFaultError, normalizeGenUiInput } from "@zcode/core";
+import { createExternalTurnFaultError, isExtensionTurnReply, normalizeGenUiInput } from "@zcode/core";
 import {
   V4_NOTIFICATIONS,
   conversationInputIntentSchema,
@@ -1301,9 +1301,9 @@ export function createConversationV4Gateway(
       if (boundary?.info.role !== "assistant") {
         throw new Error("guard.forkTargetAmbiguous");
       }
-      // 分叉继承分叉点的会话选型；加速轮消息记录的是单轮执行 Selection，必须跳过后退回父会话常驻选型。
+      // OW-P065：注册子会话和提交分叉使用同一选择，不能把扩展临时模型和父会话档位拼在一起。
       const modelSelection = derivedSessionModelSelection(
-        boundary.info.providerId && boundary.info.modelId
+        !isExtensionTurnReply(messages, boundary.info) && boundary.info.providerId && boundary.info.modelId
           ? {
               providerId: boundary.info.providerId,
               modelId: boundary.info.modelId,

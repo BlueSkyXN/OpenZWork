@@ -66,6 +66,25 @@ export function spawnCronScheduler(deps: CronSchedulerDeps): CronSchedulerHandle
     }
   };
 
+  // OW-P073：路由到的 Host 退出后收回这些请求，避免调度器继续给已断开的派发续租。
+  const routes = new Map<ElectronUtilityProcess, Set<string>>();
+  function watchHost(host: ElectronUtilityProcess) {
+    let requests = routes.get(host);
+    if (!requests) {
+      requests = new Set();
+      routes.set(host, requests);
+      host.once("exit", () => {
+        const pending = routes.get(host);
+        routes.delete(host);
+        for (const runId of pending ?? []) {
+          postToScheduler({ type: "cron-dispatch-result", runId, ok: false,
+            failureKind: "transient", error: "dispatch host exited" });
+        }
+      });
+    }
+    return requests;
+  }
+
   child.on("message", (raw: unknown) => {
     const msg = raw as SchedulerToMainMessage;
     if (!msg || typeof msg !== "object") return;
@@ -101,6 +120,8 @@ export function spawnCronScheduler(deps: CronSchedulerDeps): CronSchedulerHandle
         });
         return;
       }
+      const pending = watchHost(host);
+      pending.add(msg.runId);
       try {
         host.postMessage({
           type: HostMessageTypes.CronRun,
@@ -117,6 +138,7 @@ export function spawnCronScheduler(deps: CronSchedulerDeps): CronSchedulerHandle
           additionalDirectories: msg.additionalDirectories,
         });
       } catch (error) {
+        pending.delete(msg.runId);
         deps.logger.warn("[cron-scheduler] forward CronRun to host failed:", error);
         postToScheduler({
           type: "cron-dispatch-result",
@@ -131,12 +153,14 @@ export function spawnCronScheduler(deps: CronSchedulerDeps): CronSchedulerHandle
   });
 
   child.on("exit", (code) => {
+    routes.clear();
     unregisterSchedulerProcess(child);
     deps.logger.info(`[cron-scheduler] scheduler process exited code=${code}`);
   });
 
   return {
     handleCronRunResult(result) {
+      for (const requests of routes.values()) requests.delete(result.runId);
       postToScheduler({ type: "cron-dispatch-result", ...result });
     },
     wake(automationId) {

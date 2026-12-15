@@ -72,6 +72,32 @@ export async function relocateHostStorage(plan: DataRelocationPlan): Promise<voi
     const db = new DatabaseSync(join(v2, filename));
     try {
       db.exec("BEGIN IMMEDIATE");
+      // OZ-C009：只改未发布副本中的本地引用。派工授权的 source_key 参与签名，
+      // 必须保留原身份；工作区键改变后由本人重新授权，不能替换签名中的路径。
+      if (filename === "zbot.sqlite") {
+        const assistantHosts = new Map<string, string>();
+        updateRows(db, "zbot_assistants", (row) => {
+          if (typeof row.id === "string" && typeof row.source_server_id === "string")
+            assistantHosts.set(row.id, row.source_server_id);
+          for (const key of [
+            "workspace_path",
+            "session_workspace_path",
+            "session_workspace_identity",
+          ]) {
+            if (typeof row[key] === "string") row[key] = relocateDataPath(row[key], plan);
+          }
+          if ("additional_dirs" in row) row.additional_dirs = pathList(row.additional_dirs!, plan);
+        });
+        updateRows(db, "zbot_delegations", (row) => {
+          // 远端任务可以和本机使用相同的绝对路径，不能只按字符串前缀改写。
+          if (row.source_server_id !== assistantHosts.get(String(row.assistant_id))) return;
+          if (row.workspace_identity && row.workspace_identity !== row.workspace_path) return;
+          if (typeof row.workspace_path === "string")
+            row.workspace_path = relocateDataPath(row.workspace_path, plan);
+          if (typeof row.workspace_identity === "string")
+            row.workspace_identity = relocateDataPath(row.workspace_identity, plan);
+        });
+      }
       // 已移除功能的历史表原样保留，只转换当前 Host 支持的组织态。
       for (const table of ["tasks", "automations", "task_group_members"])
         updateRows(db, table, (row) => {

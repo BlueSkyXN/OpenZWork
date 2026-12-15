@@ -1151,10 +1151,7 @@ export function createBotsService(
     return next;
   }
   async function writeBotConfig(next: BotsConfigFile): Promise<BotsConfigFile> {
-    const change = await commitBotConfig(async () => {
-      const previous = await repo.readConfig();
-      return { previous, saved: await repo.writeConfig(next) };
-    });
+    const change = await commitBotConfig(() => repo.updateConfig(() => next));
     return change.saved;
   }
 
@@ -3954,18 +3951,18 @@ export function createBotsService(
               },
             };
           }
-        } catch (error) {
+        } catch {
           // Bugfix: 飞书 displayName 需要额外通讯录权限，权限缺失时不能阻断消息处理和绑定。
           botsLogger.debug(
             undefined,
-            `resolve actor displayName failed provider=${provider} bot=${inbound.botId} user=${inbound.actor.providerUserId}: ${error instanceof Error ? error.message : String(error)}`,
+            `resolve actor displayName failed provider=${provider} bot=${inbound.botId}`,
           );
         }
       }
       if (!markInboundDelivery(inboundMessage)) {
         botsLogger.debug(
           undefined,
-          `provider callback duplicated provider=${provider} bot=${inboundMessage.botId} user=${inboundMessage.actor.providerUserId} messageId=${inboundMessage.actor.providerMessageId ?? ""}`,
+          `provider callback duplicated provider=${provider} bot=${inboundMessage.botId} messageId=${inboundMessage.actor.providerMessageId ?? ""}`,
         );
         continue;
       }
@@ -4002,11 +3999,11 @@ export function createBotsService(
         releaseInboundDelivery(inboundMessage);
         hadBusinessFailure = true;
         inboundBusinessFailure = true;
-        const message = error instanceof Error ? error.message : String(error);
+        // OW-P076：回调异常可能包含第三方用户 ID、私聊正文或绑定码，只记录渠道和机器人。
         const userFacingMessage = formatUserFacingBotError(error, locale);
         botsLogger.warn(
           undefined,
-          `provider callback failed provider=${provider} bot=${inboundMessage.botId} user=${inboundMessage.actor.providerUserId}: ${message}`,
+          `provider callback failed provider=${provider} bot=${inboundMessage.botId}`,
         );
         outbound = [
           administratorErrorReply(
@@ -4031,10 +4028,10 @@ export function createBotsService(
         // 否则飞书会移除按钮；最终 ok=false 也会阻止 Telegram/微信提交外部游标。
         if (bot) {
           for (const outboundMessage of outbound) {
-            await sendOutbound(bot, outboundMessage).catch((sendError) => {
+            await sendOutbound(bot, outboundMessage).catch(() => {
               botsLogger.warn(
                 undefined,
-                `provider callback failure notice failed provider=${provider} bot=${bot.id}: ${sendError instanceof Error ? sendError.message : String(sendError)}`,
+                `provider callback failure notice failed provider=${provider} bot=${bot.id}`,
               );
             });
           }
@@ -4089,12 +4086,12 @@ export function createBotsService(
               );
             }),
           ]);
-        } catch (error) {
+        } catch {
           // 修复原因：飞书第二题原本必须等待 card/update 完成；credential 或 SDK 内部
           // 任一步骤悬挂都会压住 fallback。主流程自己设 deadline，超时后立即另发下一题。
           botsLogger.warn(
             undefined,
-            `provider callback acknowledge failed provider=${provider} bot=${bot.id}: ${error instanceof Error ? error.message : String(error)}`,
+            `provider callback acknowledge failed provider=${provider} bot=${bot.id}`,
           );
         } finally {
           clearTimeout(acknowledgeTimeout);
@@ -4122,12 +4119,12 @@ export function createBotsService(
           // 两次写入始终指向同一张卡，禁止退回“新建后撤回”的闪烁方案。
           await providers[transientCard.bot.provider]
             ?.updateTransientInteractionCard?.(transientCard.bot, transientCard.handle, outbound[0])
-            .catch((error) => {
+            .catch(() => {
               // 业务回答已被 Agent 接受且 callback token 已完成 ACK，PATCH 失败不能让
               // Telegram/微信式外部游标重试整次回答，否则会重复提交同一交互。
               botsLogger.warn(
                 undefined,
-                `refresh transient interaction card failed provider=${provider} bot=${bot.id}: ${error instanceof Error ? error.message : String(error)}`,
+                `refresh transient interaction card failed provider=${provider} bot=${bot.id}`,
               );
             });
         }
@@ -6302,11 +6299,11 @@ export function createBotsService(
       if (options.onReconnectStart) {
         try {
           await options.onReconnectStart(auth);
-        } catch (error) {
+        } catch {
           // Bugfix: “正在重连”只是即时状态提示，发送失败不能中断真正的远端重连。
           botsLogger.warn(
             undefined,
-            `send reconnect starting failed provider=${message.actor.provider} bot=${message.botId} user=${message.actor.providerUserId}: ${error instanceof Error ? error.message : String(error)}`,
+            `send reconnect starting failed provider=${message.actor.provider} bot=${message.botId}`,
           );
         }
       }
@@ -8378,8 +8375,15 @@ export function createBotsService(
       return (await repo.readConfig()).bots;
     },
     async saveBot(params: BotSaveBotParams) {
+      // OW-P076：恢复会替换存储，旧的凭据或名称查询完成后不能把旧草稿写回新配置。
+      const generation = storageGeneration;
+      const checkStorage = () => {
+        if (storageRecoveryPromise || generation !== storageGeneration)
+          throw new Error("Bot storage recovery in progress. Refresh bot settings and try again.");
+      };
+      checkStorage();
       await ensureBotStorageMigrated();
-      const config = await repo.readConfig();
+      checkStorage();
       let bot: BotConfig = {
         ...params.bot,
         id: params.bot.id.trim(),
@@ -8428,10 +8432,16 @@ export function createBotsService(
         }
       }
       bot = normalizeBotConfig(bot);
-      validateBotConfig(config, bot);
-      const bots = config.bots.filter((item) => item.id !== bot.id);
-      bots.push(bot);
-      const savedConfig = await writeBotConfig({ ...config, bots });
+      // OW-P076：并发保存可能在凭据或名称查询期间提交，必须在同一把配置锁内校验并合入当前条目。
+      const { saved: savedConfig } = await commitBotConfig(() =>
+        repo.updateConfig((config) => {
+          checkStorage();
+          validateBotConfig(config, bot);
+          const bots = config.bots.filter((item) => item.id !== bot.id);
+          bots.push(bot);
+          return { ...config, bots };
+        }),
+      );
       telegramRuntime.scheduleRefresh(savedConfig);
       weixinRuntime.scheduleRefresh(savedConfig);
       feishuRuntime.scheduleRefresh(savedConfig);
@@ -9811,7 +9821,7 @@ export function createBotsService(
               : undefined;
             botsLogger.info(
               undefined,
-              `permission callback task=${auth.context.activeTaskId} user=${message.actor.providerUserId} optionIndex=${optionIndex + 1} pending=${auth.context.pendingPermissionOptions?.length ?? 0} option=${option ? `${option.command}:${option.optionId}` : "missing"} handled=${option?.handledAt ? "yes" : "no"}`,
+              `permission callback task=${auth.context.activeTaskId} optionIndex=${optionIndex + 1} pending=${auth.context.pendingPermissionOptions?.length ?? 0} option=${option ? `${option.command}:${option.optionId}` : "missing"} handled=${option?.handledAt ? "yes" : "no"}`,
             );
             if (!option)
               return [createOutbound(message.actor, msg(auth.locale, "permissionExpired"))];

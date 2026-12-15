@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createSessionId, SessionEventType, type TurnInputIntentMetadata } from "@zcode/contracts";
+import { createSessionId, SESSION_ENTRY_PROMPT_SNAPSHOT, SessionEventType, type SessionEntryInfo, type TurnInputIntentMetadata } from "@zcode/contracts";
+import { createRecordingMessageStore } from "./runtime-output-token-continuation-test-helpers.js";
 import { createTestAgentRuntime } from "./test-agent-runtime.js";
 import { createTestSessionEventStore } from "./test-event-store.js";
 import { createTestModelFactory } from "./test-runtime-model.js";
@@ -95,6 +96,101 @@ describe("Session selection admission", () => {
     );
     await runtime.executeTurn("ordinary");
     expect(requests).toEqual(["temporary", "initial"]);
+  });
+
+  // OW-P065：排队恢复后只有扩展来源和 intent，没有运行时 modelExecution。
+  it("扩展轮中插话只更新下一轮选型，本轮仍应用插话的权限和 Plan", async () => {
+    const requests: string[] = [];
+    const runtime = createTestAgentRuntime(
+      createSessionId("extension-guide"),
+      {
+        mode: "build",
+        planEnabled: false,
+        modelSelection: createTestModelSelection("provider/initial"),
+        workingDirectory: "/workspace",
+        titleGeneration: { enabled: false },
+      },
+      {
+        eventStore: createTestSessionEventStore(),
+        modelFactory: createTestModelFactory({
+          async generateText(_request, observation) {
+            requests.push(String(observation.model.modelId));
+            if (requests.length === 1)
+              await runtime.steerTurn({
+                expectedTurnId: runtime.getActiveTurnInfo()?.turnId,
+                input: "guide",
+                delivery: "guide",
+                intent: {
+                  ...intent(2, "guide"),
+                  requestedDelivery: "guide",
+                  admittedDelivery: "guide",
+                  mode: "yolo",
+                  planEnabled: true,
+                },
+              });
+            return { text: "done", finishReason: "stop", usage: {} };
+          },
+        }),
+      },
+    );
+    try {
+      await runtime.executeTurn("external", undefined, {
+        intent: { ...intent(1, "temporary"), source: { kind: "extension", pluginId: "fixture" } },
+      });
+      expect(requests).toEqual(["temporary", "temporary"]);
+      expect(runtime.getMode()).toBe("yolo");
+      expect(runtime.getPlanEnabled()).toBe(true);
+      expect(runtime.getSessionModelSelection()).toEqual(createTestModelSelection("provider/guide"));
+      await runtime.executeTurn("ordinary");
+      expect(requests).toEqual(["temporary", "temporary", "guide"]);
+    } finally {
+      runtime.beginShutdown();
+    }
+  });
+
+  // OW-P065：快照只比较模型身份，不能凭相同的 provider/model 把扩展轮当作常驻请求。
+  it("扩展只改推理档位时，主会话的首次提示词快照仍由普通轮记录", async () => {
+    const snapshots: SessionEntryInfo[] = [];
+    const levels: string[] = [];
+    const store = {
+      ...createRecordingMessageStore(),
+      async saveSessionEntry(entry: SessionEntryInfo) {
+        if (entry.type === SESSION_ENTRY_PROMPT_SNAPSHOT) snapshots.push(entry);
+      },
+    };
+    const runtime = createTestAgentRuntime(
+      createSessionId("extension-prompt-snapshot"),
+      {
+        modelSelection: createTestModelSelection("provider/same", { reasoningLevel: "high" }),
+        workingDirectory: "/workspace",
+        titleGeneration: { enabled: false },
+      },
+      {
+        eventStore: createTestSessionEventStore(),
+        sessionStore: store as never,
+        modelFactory: createTestModelFactory({
+          async generateText(_request, observation) {
+            levels.push(String(observation.model.options.reasoningLevel));
+            return { text: "done", finishReason: "stop", usage: {} };
+          },
+        }),
+      },
+    );
+    try {
+      await runtime.executeTurn("external", undefined, {
+        intent: {
+          ...intent(1, "same"),
+          modelSelection: createTestModelSelection("provider/same", { reasoningLevel: "low" }),
+          source: { kind: "extension", pluginId: "fixture" },
+        },
+      });
+      expect(snapshots).toHaveLength(0);
+      await runtime.executeTurn("ordinary");
+      expect(levels).toEqual(["low", "high"]);
+      expect(snapshots).toHaveLength(1);
+    } finally {
+      runtime.beginShutdown();
+    }
   });
 
   it("拒绝的排队输入不接管续跑选择", async () => {

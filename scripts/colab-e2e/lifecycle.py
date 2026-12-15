@@ -230,16 +230,27 @@ class Run:
     def harvest(self):
         """截止或执行中断时，在释放之前补收已封存的结果。"""
         self.vm.check_request = None
-        self.vm.until = time.time() + 25
+        deadline = time.time() + 25
+        self.vm.until = deadline
         sessions, _ = self.vm.snapshot()
         if not self.bind(sessions):
             return
-        for t in self.lock["targets"]:
-            for c in self.lock["cases"]:
-                for attempt in self.state["attempts"].get(t["role"] + "/" + c["caseId"], []):
-                    if attempt["status"] != "collected":
-                        req = {"role": t["role"], "caseId": c["caseId"], "attemptId": attempt["id"],
-                               "planSha256": self.state["lockSha256"]}
-                        result = self.vm.job("poll", req)
-                        if result["status"] == "done":
-                            self.collect(t, c, attempt, result)
+        pending = [(t, c, attempt)
+                   for t in self.lock["targets"] for c in self.lock["cases"]
+                   for attempt in self.state["attempts"].get(t["role"] + "/" + c["caseId"], [])
+                   if attempt["status"] != "collected"]
+        for index, (target, case, attempt) in enumerate(pending):
+            # 每次只分配剩余时间的一份，既给后续尝试留出机会，也避免逐次重置时限拖延回收。
+            now = time.time()
+            if now >= deadline:
+                self.save("补取证据时限已到")
+                break
+            self.vm.until = now + (deadline - now) / (len(pending) - index)
+            req = {"role": target["role"], "caseId": case["caseId"], "attemptId": attempt["id"],
+                   "planSha256": self.state["lockSha256"]}
+            try:
+                result = self.vm.job("poll", req)
+                if result["status"] == "done":
+                    self.collect(target, case, attempt, result)
+            except (OSError, ValueError, RuntimeError, KeyError, TypeError, zipfile.BadZipFile) as exc:
+                self.save(f"补取尝试 {attempt['id']} 失败 {exc}")

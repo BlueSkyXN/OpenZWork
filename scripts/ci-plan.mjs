@@ -66,12 +66,12 @@ const COMPONENT_PATHS = [
     /^packages\/(rpc|client|plugin-api|design-runtime|stream-animate)\//,
     ["unit", "appserver", "desktop"],
   ],
-  [/^packages\/services\//, ["unit", "appserver", "desktop"]],
+  [/^packages\/services\//, ALL_GROUPS],
   [/^packages\/(server|zcode-server-cli)\//, ["unit", "appserver", "desktop"]],
   [/^packages\/(ui|web)\//, ["unit", "desktop"]],
   [/^packages\/(desktop|e2e-report)\//, ["unit", "desktop"]],
   [/^apps\/dev-docs\//, ["unit"]],
-  [/^tests\/private-cleanup\//, ["cli", "appserver"]],
+  [/^tests\/private-cleanup\//, ["unit", "cli", "appserver"]],
 ];
 
 /** 改动文件 → 受影响的组件。纯文档返回空集合；无法归类的路径按全部组件处理。 */
@@ -141,10 +141,15 @@ function changedFilesOf(event) {
   const head = event.pull_request?.head?.sha;
   if (!base || !head) return undefined;
   try {
-    const output = execFileSync("git", ["diff", "--name-only", `${base}...${head}`], {
-      encoding: "utf8",
-      maxBuffer: 64 * 1024 * 1024,
-    });
+    // 修复原因：禁用 rename 检测，避免源码被重命名/移动到文档路径或跨组件目录时只输出目标路径、遗漏原组件测试。
+    const output = execFileSync(
+      "git",
+      ["diff", "--name-only", "--no-renames", `${base}...${head}`],
+      {
+        encoding: "utf8",
+        maxBuffer: 64 * 1024 * 1024,
+      },
+    );
     return output.split("\n").filter(Boolean);
   } catch (error) {
     console.warn(`[ci-plan] git diff failed: ${error.message}`);

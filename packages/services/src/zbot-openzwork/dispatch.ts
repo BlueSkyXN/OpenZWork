@@ -1,5 +1,5 @@
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { resolveWorkspaceKey, type ZbotDispatchJob } from "@zcode/shared";
+import { isCredentialDecryptError, resolveWorkspaceKey, type ZbotDispatchJob } from "@zcode/shared";
 import { SessionControlError } from "@zcode/session-control/contracts";
 import { ZBOT_SIGNING_KEY_PREFIX } from "#src/credential/credential.js";
 import type { LocalCredentialService } from "#src/credential/credentialService.js";
@@ -58,6 +58,20 @@ function unavailable(): never {
 
 /** 原生桌面管理授权，CLI 只能查询绑定到本次工具调用的许可。每份授权各用一把 Host 凭据，撤销时同步作废密钥。 */
 export function createZbotDispatch(deps: Dependencies) {
+  // 仅解密失败按失效密钥处理。正常路径仍批量读取，异常时拆批定位，整库错误继续上报。
+  async function readGrantKeys(names: string[]): Promise<Record<string, string | null>> {
+    try {
+      return await deps.credentials.loadMany(names);
+    } catch (error) {
+      if (!isCredentialDecryptError(error)) throw error;
+      if (names.length === 1) return { [names[0]!]: null };
+      const middle = Math.ceil(names.length / 2);
+      return {
+        ...(await readGrantKeys(names.slice(0, middle))),
+        ...(await readGrantKeys(names.slice(middle))),
+      };
+    }
+  }
   async function snapshot() {
     const store = await deps.storeIfPresent();
     const host = deps.source();
@@ -94,9 +108,7 @@ export function createZbotDispatch(deps: Dependencies) {
       if (!state) return { sourceSessionId: null, targets: [], grants: [] };
       const { store, core, targets } = state;
       const rows = store.grants.list("core", core.sessionId).filter((row) => sameSource(row, core));
-      const keys = rows.length
-        ? await deps.credentials.loadMany(rows.map((row) => grantKey(row.id)))
-        : {};
+      const keys = rows.length ? await readGrantKeys(rows.map((row) => grantKey(row.id))) : {};
       const grants = rows.flatMap((row) => {
         if (!verify(row, keys[grantKey(row.id)])) return [];
         const target = targets.find((t) => t.kind === row.targetKind && t.id === row.targetId) ?? {
@@ -127,7 +139,7 @@ export function createZbotDispatch(deps: Dependencies) {
         );
       if (previous) {
         const name = grantKey(previous.id);
-        const old = await deps.credentials.loadMany([name]);
+        const old = await readGrantKeys([name]);
         if (
           verify(previous, old[name]) &&
           (previous.expiresAt === null || previous.expiresAt > deps.now())
@@ -205,7 +217,7 @@ export function createZbotDispatch(deps: Dependencies) {
     const selected = rows.find((r) => r.targetKind === target.kind && r.targetId === target.id);
     if (!selected) return null;
     const keyName = grantKey(selected.id);
-    const keys = await deps.credentials.loadMany([keyName]);
+    const keys = await readGrantKeys([keyName]);
     const key = keys[keyName];
     if (!key || !(await deps.enabled())) return null;
     const current = store.grants.get(selected.id);

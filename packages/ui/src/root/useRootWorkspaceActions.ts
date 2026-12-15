@@ -33,7 +33,7 @@ import {
 import { openFolderFromWorkspaceEntry } from "@/root/openWorkspaceFolderEntry.js";
 import { useConversationWorkspaceActions } from "@/root/useConversationWorkspaceActions.js";
 import { useZCodeSessionStore } from "@/store/zcodeSessionStore.js";
-import { notifyTaskNavigationCommitted } from "@/store/zcodeSessionStoreNavigation.js";
+import { notifyTaskNavigationCommitted, type TaskNavigationRequest } from "@/store/zcodeSessionStoreNavigation.js";
 import { type TabStore, type TabStoreState } from "@/store/tabStore.js";
 import type { RootProps } from "@/root/types.js";
 import { hadPersistedPaneLayoutAtModuleLoad, usePaneLayoutStore } from "@/v4/paneLayoutStore.js";
@@ -703,6 +703,25 @@ export function useRootWorkspaceActions({
     [startNewTaskFromActiveWorkspace],
   );
 
+  // OpenZWork(OZ-C008)：空窗口只有设置页，尚无工作台订阅导航请求。只补开本地标签，
+  // 远程任务必须已有对应连接。setActiveTaskId 自身会通知导航提交。
+  const openTaskWithoutWorkspace = useCallback(
+    ({ workspacePath, workspaceIdentity, taskId }: TaskNavigationRequest) => {
+      const result = ensureTaskNavigationWorkspace({
+        workspacePath,
+        workspaceIdentity,
+        activateTabByPath: tabStoreApi.getState().activateTabByPath,
+        addLocalWorkspaceTab: addTab,
+      });
+      if (!result.accepted) {
+        toast(intl.formatMessage({ id: "automations.runs.openSessionFailed" }));
+        return;
+      }
+      useZCodeSessionStore.getState().setActiveTaskId(workspacePath, taskId, workspaceIdentity);
+    },
+    [addTab, intl, tabStoreApi],
+  );
+
   const handleBackFromSettings = useCallback(() => {
     if (!activeWorkspacePath) {
       return;
@@ -742,6 +761,7 @@ export function useRootWorkspaceActions({
     handleOpenWorkspace,
     handleOpenFolderFromWorkspaceMenu,
     handleCreateTask,
+    openTaskWithoutWorkspace,
     handleBackFromSettings,
   };
 }

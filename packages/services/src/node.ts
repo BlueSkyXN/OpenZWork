@@ -302,6 +302,7 @@ export {
 // 定时任务管理与 scheduler 共用同一套 node-only 存储和 cron 语义。
 export {
   AutomationRepo,
+  type ClaimedScheduledAutomation, // OW-P073
   DISPATCH_RETRY_BASE_MS,
   DISPATCH_RETRY_CAP_MS,
   DISPATCH_MAX_ATTEMPTS,

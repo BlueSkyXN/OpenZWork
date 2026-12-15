@@ -1,7 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
-  TID_CHAT_MODEL_SELECT_TRIGGER,
   TID_SETTINGS_PAGE,
   TID_SETTINGS_SECTION_NAV,
   TID_SUBAGENT_BUILT_IN_MODEL_TRIGGER,
@@ -11,16 +10,21 @@ import {
 } from "@zcode/shared/test-ids";
 import { clearAppData, clickTestIdByDom, waitForTestIdByDom } from "#e2e/helpers/desktop-app";
 import { resolveE2EStorageRoot } from "#e2e/helpers/e2e-runtime-paths";
+import { encodeCustomModelValue } from "@zcode/shared";
+import { UPSTREAM_PROVIDER_ID, UPSTREAM_MODEL, UPSTREAM_ALTERNATE_PROVIDER_ID, UPSTREAM_SECONDARY_MODEL } from "#e2e/helpers/upstream-provider";
 import { sel } from "#e2e/helpers/selectors";
 import { prepareV4ConversationE2E } from "#e2e/helpers/v4-conversation";
 
 /**
- * SE-REV：内置模型默认值修订的一次性重置（docs/subagents-built-in-model-overrides.md「内置模型默认值修订」）。
+ * SE-REV：OpenZWork(OZ-D002) 升级保留内置模型覆盖。
  * wdio.conf.ts 在启动前为本 spec 写入带旧内置覆盖、没有 builtInModelDefaultsRevision 的 agents-state.json。
- * 启动后设置页应显示「默认」，文件已清空内置覆盖并写入修订标记，插件覆盖与禁用列表保留。
+ * 启动后设置页回显两个已保存的选择，写入修订标记并保留插件覆盖与禁用列表。
  */
 const CASE_TIMEOUT_MS = 240_000;
-const DEFAULT_LABEL = "Default";
+const saved = {
+  Explore: { providerId: UPSTREAM_ALTERNATE_PROVIDER_ID, modelId: UPSTREAM_SECONDARY_MODEL },
+  "general-purpose": { providerId: UPSTREAM_PROVIDER_ID, modelId: UPSTREAM_MODEL, options: { reasoningLevel: "high" } },
+};
 const STATE_FILE = join(resolveE2EStorageRoot(), "v2", "agents-state.json");
 const PLUGIN_AGENT_ID = "plugin:e2e-defaults-revision@e2e-fixture:reviewer";
 
@@ -35,7 +39,7 @@ describe("Settings 内置模型默认值修订 E2E", () => {
     await clearAppData();
   });
 
-  it("SE-REV: 旧覆盖且无修订标记的 state 启动后重置为「默认」并写入标记", async function () {
+  it("SE-REV: 旧覆盖且无修订标记的 state 启动后保留选择并写入标记", async function () {
     this.timeout(CASE_TIMEOUT_MS);
 
     await clickTestIdByDom(TID_TASK_SETTINGS_BUTTON, {
@@ -48,23 +52,21 @@ describe("Settings 内置模型默认值修订 E2E", () => {
       timeoutMsg: "设置页没有出现 subagents 分区入口",
     });
 
-    for (const name of ["general-purpose", "Explore"]) {
+    for (const [name, selection] of Object.entries(saved)) {
       const row = $(sel(testId(TID_SUBAGENT_ROW, name)));
       await row.waitForDisplayed({ timeout: 15_000 });
       await browser.waitUntil(
         async () =>
           (await row
             .$(sel(testId(TID_SUBAGENT_BUILT_IN_MODEL_TRIGGER, name)))
-            .getAttribute("data-model-current-value")) === "inherit" &&
-          (await row.$(sel(TID_CHAT_MODEL_SELECT_TRIGGER)).getText()).trim() === DEFAULT_LABEL,
-        { timeout: 15_000, timeoutMsg: `${name} 的旧覆盖没有被重置为「默认」` },
+            .getAttribute("data-model-current-value")) === encodeCustomModelValue(selection.providerId, selection.modelId),
+        { timeout: 15_000, timeoutMsg: `${name} 的模型选择未保留` },
       );
     }
 
     const state = JSON.parse(await readFile(STATE_FILE, "utf8")) as Record<string, unknown>;
     expect(state.builtInModelDefaultsRevision).toBe(1);
-    expect(state.builtInModelSelectionOverrides).toEqual({});
-    // 只清内置覆盖，插件覆盖与禁用列表不动。
+    expect(state.builtInModelSelectionOverrides).toEqual(saved);
     expect(Object.keys(state.pluginAgentModelSelectionOverrides as object)).toEqual([
       PLUGIN_AGENT_ID,
     ]);

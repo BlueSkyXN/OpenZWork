@@ -8,7 +8,7 @@ import type {
   BrowserViewportSize,
 } from "@zcode/shared";
 import { executeBrowserCommandOnView } from "../browserCommandExecutor.js";
-import { isAllowedBrowserUrl, sanitizeBrowserMetaUrl } from "../browserCommandState.js";
+import { sanitizeBrowserMetaUrl } from "../browserCommandState.js";
 import type { ControlledView } from "../browserCommandTypes.js";
 import {
   ChromeExtensionRequestError,
@@ -24,7 +24,7 @@ import {
   chromeExtensionCommandHasSideEffects,
   chromeExtensionDescriptor,
 } from "./chromeExtensionDescriptor.js";
-import { ChromeExtensionTabView } from "./chromeExtensionTabView.js";
+import { ChromeExtensionTabView, isAllowedExtensionUrl, requireExtensionUrl } from "./chromeExtensionTabView.js";
 import type { ChromeExtensionBridgeLogger, ChromeExtensionExecutionContext } from "./contract.js";
 
 const BROWSER_ID_PREFIX = "extension:";
@@ -257,11 +257,14 @@ export class ChromeExtensionBrowserBackend {
         ? "cancelled"
         : error instanceof ExtensionCommandError
           ? error.code
-          : error instanceof ChromeExtensionRequestError && error.code === "timeout"
-            ? "timeout"
-            : error instanceof ChromeExtensionRequestError && error.code === "disconnected"
-              ? "backend_unavailable"
-              : "execution_error";
+          : error instanceof ChromeExtensionRequestError &&
+              error.code === CHROME_EXTENSION_ERROR_CODES.restrictedUrl
+            ? "navigation_blocked"
+            : error instanceof ChromeExtensionRequestError && error.code === "timeout"
+              ? "timeout"
+              : error instanceof ChromeExtensionRequestError && error.code === "disconnected"
+                ? "backend_unavailable"
+                : "execution_error";
       const uncertain =
         dispatched &&
         chromeExtensionCommandHasSideEffects(command) &&
@@ -327,6 +330,7 @@ export class ChromeExtensionBrowserBackend {
       }
       case "activateTab": {
         const tab = this.#requireTab(session, command.tabId);
+        await this.#checkPage(browser, tab.view.chromeTabId, signal);
         markDispatched();
         await browser.connection.request(
           "tabs.activate",
@@ -482,7 +486,7 @@ export class ChromeExtensionBrowserBackend {
           },
         };
       default: {
-        if (command.method === "navigate" && !isAllowedBrowserUrl(command.url)) {
+        if (command.method === "navigate" && !isAllowedExtensionUrl(command.url)) {
           return {
             ok: false,
             error: { code: "navigation_blocked", message: `Blocked URL: ${command.url}` },
@@ -544,6 +548,7 @@ export class ChromeExtensionBrowserBackend {
       );
     }
     try {
+      await this.#checkPage(browser, target.view.chromeTabId, signal);
       await target.view.ensureAttached();
     } catch (error) {
       if (
@@ -568,11 +573,14 @@ export class ChromeExtensionBrowserBackend {
     signal: AbortSignal,
   ): Promise<ControlledTab> {
     const info = await browser.connection.request("tabs.create", {}, { signal });
-    const tab = this.#register(browser, session, info.tabId, "agent");
-    await tab.view.ensureAttached();
-    await tab.view.refresh();
-    session.activeTabId = tab.tabId;
-    return tab;
+    requireExtensionUrl(info.url);
+    return await this.#attachTab(browser, session, info.tabId, "agent");
+  }
+
+  // OW-P077: 标签页可由用户切换页面。已有会话和重新附加都必须依据实时地址授权。
+  async #checkPage(browser: ConnectedBrowser, tabId: number, signal: AbortSignal): Promise<void> {
+    const info = await browser.connection.request("tabs.get", { tabId }, { signal });
+    requireExtensionUrl(info.url);
   }
 
   async #claimTab(
@@ -585,6 +593,8 @@ export class ChromeExtensionBrowserBackend {
     if (chromeTabId === undefined) {
       throw new ExtensionCommandError("backend_unavailable", `Unknown Chrome tab id '${tabId}'`);
     }
+    // OW-P077: 异步读取之后再判归属，避免并发认领都通过检查。
+    await this.#checkPage(browser, chromeTabId, signal);
     const owner = this.#ownerOf(browser, chromeTabId);
     if (owner && owner !== session) {
       throw new ExtensionCommandError(
@@ -594,13 +604,23 @@ export class ChromeExtensionBrowserBackend {
     }
     const existing = session.tabs.get(tabId);
     if (existing) return existing;
-    await browser.connection.request("tabs.get", { tabId: chromeTabId }, { signal });
-    const tab = this.#register(browser, session, chromeTabId, "claimed");
+    return await this.#attachTab(browser, session, chromeTabId, "claimed");
+  }
+
+  // OW-P077: 新建与认领走同一条清理路径，避免附加期间跳转被拒后留下调试器或会话归属。
+  async #attachTab(
+    browser: ConnectedBrowser,
+    session: SessionState,
+    chromeTabId: number,
+    ownership: TabOwnership,
+  ): Promise<ControlledTab> {
+    const tab = this.#register(browser, session, chromeTabId, ownership);
     try {
       await tab.view.ensureAttached();
       await tab.view.refresh();
     } catch (error) {
       session.tabs.delete(tab.tabId);
+      await tab.view.detach();
       tab.view.dispose();
       throw error;
     }
@@ -648,7 +668,7 @@ export class ChromeExtensionBrowserBackend {
   async #userTabs(browser: ConnectedBrowser): Promise<BrowserUserTabInfo[]> {
     const tabs = await browser.connection.request("tabs.list", {});
     return tabs
-      .filter((tab) => !this.#ownerOf(browser, tab.tabId) && isAllowedBrowserUrl(tab.url))
+      .filter((tab) => !this.#ownerOf(browser, tab.tabId) && isAllowedExtensionUrl(tab.url))
       .map((tab) => ({
         id: `${TAB_ID_PREFIX}${tab.tabId}`,
         ...(tab.url ? { url: tab.url } : {}),
@@ -693,9 +713,9 @@ export class ChromeExtensionBrowserBackend {
       if (session.activeTabId === tab.tabId) session.activeTabId = [...session.tabs.keys()].at(-1);
     }
     return await Promise.all(
-      [...session.tabs.values()].map(async (tab) =>
-        this.#summary(session, tab, live.get(tab.view.chromeTabId)),
-      ),
+      [...session.tabs.values()]
+        .filter((tab) => isAllowedExtensionUrl(live.get(tab.view.chromeTabId)?.url ?? ""))
+        .map(async (tab) => this.#summary(session, tab, live.get(tab.view.chromeTabId))),
     );
   }
 

@@ -72,7 +72,7 @@ export function ZbotSoulForm({
       data-testid="zbot-soul-form"
       onSubmit={(event) => {
         event.preventDefault();
-        void save();
+        if (!saving && !invalid) void save();
       }}
     >
       <p className="text-ui-sm text-muted-foreground">

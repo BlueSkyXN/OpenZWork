@@ -419,6 +419,8 @@ test("plan 门控的核心作业与 plan 生成的 lane 仍认领测试，其他
   repo.write("scripts/ci-plan.mjs", 'export const LANES = ["unit", "cli"];\n');
   repo.write("src/unit.test.ts", "export {};\n");
   repo.write("src/cli.test.ts", "export {};\n");
+  repo.write("src/paired.test.ts", "export {};\n");
+  repo.write("src/partial.test.ts", "export {};\n");
   repo.write("src/other-lane.test.ts", "export {};\n");
   repo.write("src/e2e.test.ts", "export {};\n");
   repo.write("src/manual.test.ts", "export {};\n");
@@ -439,6 +441,14 @@ test("plan 门控的核心作业与 plan 生成的 lane 仍认领测试，其他
       "      - name: cli",
       "        if: matrix.lane == 'cli'",
       "        run: pnpm exec vitest run src/cli.test.ts",
+      "      - if: matrix.lane == 'unit' && runner.os != 'Windows'",
+      "        run: pnpm exec vitest run src/paired.test.ts",
+      "      - if: matrix.lane == 'unit' && runner.os == 'Windows'",
+      "        run: |",
+      "          whoami",
+      "          pnpm exec vitest run src/paired.test.ts",
+      "      - if: matrix.lane == 'cli' && runner.os == 'Windows'",
+      "        run: pnpm exec vitest run src/partial.test.ts",
       "      - name: undeclared lane",
       "        if: matrix.lane == 'gui'",
       "        run: pnpm exec vitest run src/other-lane.test.ts",
@@ -458,7 +468,9 @@ test("plan 门控的核心作业与 plan 生成的 lane 仍认领测试，其他
   const ci = loadCiTests(classify(repo.dir, repo.v2));
   assert.equal(ci.runs("src/unit.test.ts"), true);
   assert.equal(ci.runs("src/cli.test.ts"), true);
-  assert.equal(ci.runs("src/e2e.test.ts"), true);
+  assert.equal(ci.runs("src/e2e.test.ts"), false);
+  assert.equal(ci.runs("src/paired.test.ts"), true);
+  assert.equal(ci.runs("src/partial.test.ts"), false);
   assert.equal(ci.runs("src/other-lane.test.ts"), false);
   assert.equal(ci.runs("src/manual.test.ts"), false);
 });
