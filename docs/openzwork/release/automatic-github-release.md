@@ -8,6 +8,8 @@
 
 正式 tag 的 push 分别启动 CI、Extended 和 Installers 三次独立运行。`Release` 只订阅三个 tag 专用工作流的完成事件。普通分支、名字与正式 tag 相同的分支、PR、预发布标签、零修订号及带前导零的版本均不创建自动 Release 运行。三项最新运行必须来自同一 tag 和源码 SHA，全部成功后才调用发布器。正式发布必须通过 Extended 的完整单测和 Main/E2E 类型审计。
 
+查验某个版本时，分开记录 tag 对应的提交、三项 tag 工作流结论、Release 及附件的回读结果、安装与实际使用验证。tag 工作流通过不会把同一 SHA 的定时失败覆盖为成功；定时失败也不等同于该 tag 发布失败。仅看到 Release 和校验和清单不表示已下载并复算附件；构建成功不表示已在目标设备安装、签名或公证。手动交互 E2E 不在默认 tag 验收中，记录时不要算作已跑。
+
 Extended 的七组单测按[平台与分片并行规范](../ci/extended-ci-parallel.md)执行。每个平台汇总其全部分片（macOS 两个、Linux 三个、Windows 四个）后仍输出 `extended-tests-<platform>`；发布器继续验证同源码来源、完整七组 summary 和逐组 JSON。缺失、失败或来源不一致的分片会使汇总及工作流失败。
 
 正式发行的附件范围由 tag 源码中 `package.json` 的 `openzworkRelease.cliArchives` 决定。启用后，`Installers` 构建 macOS arm64、Linux x64 和 Windows x64 的独立 CLI，Release 上传 `OpenZWork-CLI-<版本>-<平台>.tar.gz`。用 Node.js 24.14.0 运行解压目录中的 `node zcode/bin/zcode.mjs` 可进入 TUI。
