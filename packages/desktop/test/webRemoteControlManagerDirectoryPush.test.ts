@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from "vitest";
 import type {
   AppSettings,
   WebRemoteControlAppPayload,
-  WebRemoteControlTaskTarget,
   WebRemoteControlWorkspaceTarget,
 } from "@zcode/shared";
 import { DEFAULT_WEB_REMOTE_CONTROL_CONNECTION_SETTINGS } from "@zcode/shared";
@@ -11,7 +10,7 @@ import { createWebRemoteControlManager } from "../src/main/webRemoteControlManag
 import { createWebRemoteControlFeatureGate } from "../src/main/webRemoteControlFeatureGate.js";
 
 // v3.17.1 同步复核：上游退役了原 webRemoteControlManagerExternalRelay.test.ts 全文件，
-// 本文件按 OW-P009 / OW-P018 原触发场景（目录推送签名吞掉时间与展示字段变化）重建最小回归。
+// 本文件按 OW-P018 原触发场景（目录推送签名吞掉展示字段变化）重建最小回归。
 function createFakePort() {
   const emitter = new EventEmitter();
   return {
@@ -197,66 +196,42 @@ describe("webRemoteControlManager 目录推送签名", () => {
     }
   });
 
-  it.each(["updatedAt", "createdAt"] as const)(
-    "OW-P009：仅 %s 变化时推送最新任务时间与排序，重复投影仍去重",
-    async (timeField) => {
-      const h = createManagerHarness();
+  it("拒绝旧模式的启动和重配对请求，保留已签发的同档案授权", async () => {
+    const h = createManagerHarness();
+    const context = {
+      workspacePath: localWorkspace.workspacePath,
+      connection: DEFAULT_WEB_REMOTE_CONTROL_CONNECTION_SETTINGS,
+    };
+    const authorization = h.manager.authorizeStart(1, context);
+    expect(() =>
+      h.manager.authorizeStart(1, {
+        ...context,
+        connection: { ...context.connection, mode: "official" as never },
+      }),
+    ).toThrow();
+    try {
+      await h.manager.startAuthorized(1, context, authorization);
+      expect(h.manager.getStatus(1).status).toBe("running");
+    } finally {
+      await h.manager.disposeWindow(1);
+    }
+  });
+
+  it("OW-P009：V1 bootstrap 返回桌面版本，不投影旧页任务", async () => {
+    const h = createManagerHarness();
+    try {
       await h.manager.start(1, { workspacePath: localWorkspace.workspacePath });
-      try {
-        const taskA: WebRemoteControlTaskTarget = {
-          taskId: "task-a",
-          title: "任务 A",
-          workspacePath: localWorkspace.workspacePath,
-          workspaceLabel: localWorkspace.label,
-          workspaceKind: "local",
-          createdAt: 1,
-          updatedAt: 100,
-          displayStatus: "running",
-          [timeField]: 20,
-        };
-        const taskB = { ...taskA, taskId: "task-b", title: "任务 B", [timeField]: 10 };
-        h.manager.syncAvailableTasks(1, [taskB, taskA]);
-        expect(h.sentPayloads).toContainEqual({
-          zcode_type: "workspace-list-updated",
-          result: expect.objectContaining({ tasks: [taskA, taskB] }),
-        });
-        h.sentPayloads.length = 0;
-
-        // OW-P009：状态仍为 running 时仅时间变化，旧签名会吞掉这次真实活动。
-        const activeB = { ...taskB, [timeField]: 15 };
-        h.manager.syncAvailableTasks(1, [activeB, taskA]);
-        expect([...h.sentPayloads]).toEqual([
-          {
-            zcode_type: "workspace-list-updated",
-            result: expect.objectContaining({ tasks: [taskA, activeB] }),
-          },
-        ]);
-        h.sentPayloads.length = 0;
-
-        const latestB = { ...taskB, [timeField]: 30 };
-        h.manager.syncAvailableTasks(1, [taskA, latestB]);
-        expect([...h.sentPayloads]).toEqual([
-          {
-            zcode_type: "workspace-list-updated",
-            result: expect.objectContaining({ tasks: [latestB, taskA] }),
-          },
-        ]);
-        h.sentPayloads.length = 0;
-        h.manager.syncAvailableTasks(1, [latestB, { ...taskA }]);
-        expect(h.sentPayloads).toEqual([]);
-
-        h.deliverPayload({ zcode_type: "bootstrap-request", requestId: "latest-task-times" });
-        expect([...h.sentPayloads]).toContainEqual({
+      h.deliverPayload({ zcode_type: "bootstrap-request", requestId: "current" });
+      expect(h.sentPayloads).toContainEqual(
+        expect.objectContaining({
           zcode_type: "bootstrap-response",
-          requestId: "latest-task-times",
-          success: true,
-          result: expect.objectContaining({ tasks: [latestB, taskA] }),
-        });
-      } finally {
-        await h.manager.disposeWindow(1);
-      }
-    },
-  );
+          result: expect.objectContaining({ desktopAppVersion: "1.5.0", tasks: [] }),
+        }),
+      );
+    } finally {
+      await h.manager.disposeWindow(1);
+    }
+  });
 
   it("同一窗口多个接入档案可并存，停止一个不释放另一个的终端 owner", async () => {
     const h = createManagerHarness();

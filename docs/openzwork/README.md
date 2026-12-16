@@ -68,7 +68,7 @@
 | OZ-F007 | 外部会话多源导入         | 从多个外部客户端导入会话。                                                           | [spec](../specs/external-session-import-openzwork.md)          |
 | OZ-F008 | 模型列表拉取与项目用量   | 拉取模型目录、按项目查询用量。                                                       | [spec](../specs/model-discovery-project-usage-openzwork.md)    |
 | OZ-F009 | Node 发行内置技能资产    | 普通 Node CLI/Web 发行包携带内置技能。                                               | [spec](../specs/node-distribution-bundled-skills-openzwork.md) |
-| OZ-F010 | V1 远控连接方式          | 官方 V1 远控页的多种连接方式与多入口。                                               | [spec](../web-remote-control/v1-connection-modes-openzwork.md) |
+| OZ-F010 | V1 远控连接方式          | 直连和自建 V1 中继，支持多档案并发。                                                 | [spec](../web-remote-control/v1-connection-modes-openzwork.md) |
 | OZ-F011 | OpenZWork 构建与发行流程 | 桌面与 CLI 自动发行。独立 Web 监听前准备凭据。                                       | [发行规范](release/automatic-github-release.md)                |
 | OZ-F012 | CI 与桌面验证工程        | Core/Extended 编排、报告校验、桌面 runner 与已有回放材料。                           | [CI 规范](ci/ci-job-orchestration.md)                          |
 | OZ-F013 | 本地内存诊断与采样节拍   | 保留本地内存诊断与 60s 采样节拍，落盘根改为 `.openzwork/cli`，裁剪官方上传链。       | [整合说明](upstream/v3.18.1-integration.md)                    |

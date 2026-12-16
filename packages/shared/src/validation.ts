@@ -248,7 +248,7 @@ export const webRemoteControlMobileDeviceInfoSchema = z.object({
   updatedAt: z.number().finite(),
 });
 
-/** 官方 V1 页沿用的只读任务投影。 */
+/** 兼容 V1 载荷中的可选只读任务投影。 */
 export const webRemoteControlLegacyTaskTargetsSchema = z.array(
   z
     .object({
@@ -271,28 +271,6 @@ export const webRemoteControlLegacyTaskTargetsSchema = z.array(
     })
     .strict(),
 );
-
-/** 一个 IPC 提交同代目录和任务，避免列表已扩大但导航映射尚未更新。 */
-export const webRemoteControlLegacyTaskSyncSchema = z
-  .object({
-    tasks: webRemoteControlLegacyTaskTargetsSchema,
-    directory: z
-      .object({
-        windowControlSessionId: nonEmptyStringSchema,
-        workspaces: webRemoteControlWorkspaceTargetsSchema,
-        projects: z.array(
-          z
-            .object({
-              workspaceKey: nonEmptyStringSchema,
-              projectIds: z.array(nonEmptyStringSchema).min(1),
-            })
-            .strict(),
-        ),
-      })
-      .strict()
-      .optional(),
-  })
-  .strict();
 
 export const webRemoteControlWindowBootstrapResultSchema = z.object({
   tasks: webRemoteControlLegacyTaskTargetsSchema.optional(),
@@ -860,12 +838,6 @@ export const hostDisposeRemoteWorkspaceSessionMessageSchema = z
   })
   .strict();
 
-const hostLegacyProjectCreationSchema = z
-  .object({ workspaceKey: nonEmptyStringSchema, projectId: nonEmptyStringSchema })
-  .strict();
-/** 官方旧页目录选择的创建上下文，只在本地手机 attachment 内使用。 */
-export type HostLegacyProjectCreation = z.infer<typeof hostLegacyProjectCreationSchema>;
-
 export const hostAttachServicePortMessageSchema = z
   .object({
     type: z.literal("attach-service-port"),
@@ -876,15 +848,8 @@ export const hostAttachServicePortMessageSchema = z
     attachmentId: nonEmptyStringSchema,
     clientMode: z.enum(["desktop-continuous", "web-remote-replayable"]),
     scope: windowHostAttachmentScopeSchema,
-    legacyProjectCreation: hostLegacyProjectCreationSchema.optional(),
   })
-  .strict()
-  .refine(
-    (message) =>
-      !message.legacyProjectCreation ||
-      (message.clientMode === "web-remote-replayable" && message.scope.kind === "local"),
-    { message: "Legacy project creation requires a local web-remote attachment." },
-  );
+  .strict();
 
 export const hostDetachServicePortMessageSchema = z.object({
   type: z.literal("detach-service-port"),

@@ -2780,7 +2780,6 @@ const koKR: Record<string, string> = {
   "webRemoteControl.connection.profileNameHelp": "LAN, 터널, 릴레이를 구분할 수 있는 이름을 지정하세요.",
   "webRemoteControl.connection.direct": "직접 접속",
   "webRemoteControl.connection.self-hosted": "자체 호스팅 릴레이",
-  "webRemoteControl.connection.official": "공식 릴레이",
   "webRemoteControl.connection.listenHost": "수신 주소",
   "webRemoteControl.connection.port": "포트(0: 자동)",
   "webRemoteControl.connection.publicUrl": "휴대폰 URL(선택 사항)",
@@ -2792,8 +2791,6 @@ const koKR: Record<string, string> = {
     "휴대폰 URL을 비워 두면 이 컴퓨터의 IP와 포트를 사용합니다. 공개 역방향 프록시에는 HTTPS를 사용하세요.",
   "webRemoteControl.connection.selfHostedHelp":
     "지정한 V1 릴레이와 모바일 페이지를 사용합니다. 휴대폰에서 페이지에, 두 기기 모두에서 릴레이에 접속할 수 있어야 합니다. HTTPS 페이지에는 WSS 릴레이가 필요합니다.",
-  "webRemoteControl.connection.officialHelp":
-    "ZCode 공식 릴레이와 공식 V1 페이지 {version}을 사용합니다. 두 기기에서 모두 zcode.z.ai에 접속할 수 있어야 합니다. 로그인 없이 스캔하여 페어링하세요.",
   "webRemoteControl.connection.workspaceRequired": "휴대폰 연결을 시작하려면 작업 공간을 여세요.",
   "webRemoteControl.connection.start": "원격 제어 시작",
   "webRemoteControl.connection.ready": "시작하면 페어링 QR 코드가 표시됩니다",

@@ -13,7 +13,6 @@ import {
   rendererLogPayloadSchema,
   stringArraySchema,
   webRemoteControlWorkspaceTargetsSchema,
-  webRemoteControlLegacyTaskSyncSchema,
   type DesktopCommandId,
   type ApplicationIconRequest,
   type Locale,
@@ -23,8 +22,6 @@ import {
   type SaveCliMcpToUserDirectoryRequest,
   type CreateTempTextAttachmentRequest,
   type MaterializeWorkflowArtifactFileRequest,
-  type WebRemoteControlTaskTarget,
-  type WebRemoteControlLegacyDirectory,
   type WebRemoteControlWorkspaceTarget,
   type WindowControlsOverlayReadyPayload,
 } from "@zcode/shared";
@@ -97,11 +94,6 @@ export function registerPlatformIpcHandlers(options: {
   restorePreviouslyEnabledWebRemoteControl: (
     windowId: number,
     contexts: Array<{ workspacePath: string }>,
-  ) => void;
-  syncWebRemoteControlLegacyTasks?: (
-    windowId: number,
-    tasks: WebRemoteControlTaskTarget[],
-    directory?: WebRemoteControlLegacyDirectory,
   ) => void;
   syncWebRemoteControlWorkspaces: (
     windowId: number,
@@ -327,13 +319,6 @@ export function registerPlatformIpcHandlers(options: {
       options.syncTaskRealtimeWorkspaceKeys(win.id, result.data);
       // 远控恢复统一由 SyncWebRemoteControlWorkspaces 的完整快照驱动。
     }
-  });
-
-  ipcMain.on(PlatformChannels.SyncWebRemoteControlLegacyTasks, (event, payload: unknown) => {
-    const parsed = webRemoteControlLegacyTaskSyncSchema.safeParse(payload);
-    const win = BrowserWindow.fromWebContents(event.sender);
-    if (win && parsed.success)
-      options.syncWebRemoteControlLegacyTasks?.(win.id, parsed.data.tasks, parsed.data.directory);
   });
 
   ipcMain.on(PlatformChannels.SyncWebRemoteControlWorkspaces, (event, payload: unknown) => {

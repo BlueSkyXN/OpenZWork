@@ -601,13 +601,6 @@ export interface WebRemoteControlTaskTarget {
   archived?: boolean;
 }
 
-/** 官方旧页的窗口展示投影；项目寻址映射只供 Main 转发原生导航，不发送给网页。 */
-export interface WebRemoteControlLegacyDirectory {
-  windowControlSessionId: string;
-  workspaces: WebRemoteControlWorkspaceTarget[];
-  projects: Array<{ workspaceKey: string; projectIds: string[] }>;
-}
-
 export interface WebRemoteControlWorkspaceListResult {
   tasks?: WebRemoteControlTaskTarget[];
   workspaces: WebRemoteControlWorkspaceTarget[];
@@ -666,7 +659,7 @@ export type WebRemoteControlWorkspaceBridge =
 export interface WebRemoteControlWindowBootstrapResult {
   tasks?: WebRemoteControlTaskTarget[];
   windowControlSessionId: string;
-  /** 当前连接的真实桌面版本；省略时手机保留所选网页版本。 */
+  /** 当前连接的真实桌面版本。 */
   desktopAppVersion?: string;
   workspaces: WebRemoteControlWorkspaceTarget[];
   initialViewState?: WebRemoteControlMobileViewState;

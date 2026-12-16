@@ -27,8 +27,6 @@ import type {
   WebRemoteControlStatus,
   WebRemoteControlReconnectWorkspaceRequest,
   WebRemoteControlWorkspaceTarget,
-  WebRemoteControlTaskTarget,
-  WebRemoteControlLegacyDirectory,
 } from "./web-remote-control.js";
 import type {
   WebRemoteControlRendererActionRequest,
@@ -1029,12 +1027,6 @@ export interface IPlatformService {
   syncWindowTabs(paths: string[]): void;
 
   /** 同步当前窗口里 Web 远程控制允许切换的 workspace；Web fallback 可忽略 */
-  /** 官方 V1 页的派生任务目录；任务事实仍归 WindowController。 */
-  syncWebRemoteControlLegacyTasks?(
-    tasks: WebRemoteControlTaskTarget[],
-    directory?: WebRemoteControlLegacyDirectory,
-  ): void;
-
   syncWebRemoteControlWorkspaces?(workspaces: WebRemoteControlWorkspaceTarget[]): void;
 
   /** 注册 Web 远程控制手机端请求重连 workspace 的回调，返回 disposer */

@@ -246,7 +246,6 @@
     {
       "capability": "remote-v1-connection-modes",
       "files": [
-        "packages/ui/test/webRemoteControlLegacyTasks.test.ts",
         "packages/shared/test/webRemoteControlConnection.test.ts",
         "packages/shared/test/browserCrypto.test.ts",
         "packages/desktop/test/webRemoteControlDirectGateway.test.ts",

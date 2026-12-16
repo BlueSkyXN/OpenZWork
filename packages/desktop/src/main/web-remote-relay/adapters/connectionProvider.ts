@@ -3,7 +3,6 @@ import { networkInterfaces } from "node:os";
 import type { ICredentialService } from "@zcode/services";
 import {
   DEFAULT_WEB_REMOTE_CONTROL_CONNECTION_SETTINGS,
-  OFFICIAL_WEB_REMOTE_CONTROL_V1,
   getWebRemoteControlProfileId,
   normalizeWebRemoteControlConnectionProfile,
   webRemoteControlConnectionProfilesSchema,
@@ -215,14 +214,10 @@ export function createWebRemoteControlConnectionProvider(dependencies: Dependenc
           : `http://${bracket(host!)}:${gateway.port}/remote/`;
         authStorageProvider = memoryAuthStorage(auth);
       } else {
-        const endpoint =
-          settings.mode === "official"
-            ? OFFICIAL_WEB_REMOTE_CONTROL_V1
-            : { relayWsUrl: settings.relay.wsUrl, remoteUrl: settings.relay.pageUrl };
-        mobileRemoteControlUrl = validateWebRemoteControlUrl(endpoint.remoteUrl, "page");
+        mobileRemoteControlUrl = validateWebRemoteControlUrl(settings.relay.pageUrl, "page");
         relayWsUrl = resolveWebRemoteControlBrowserRelayUrl(
           mobileRemoteControlUrl,
-          validateWebRemoteControlUrl(endpoint.relayWsUrl, "relay"),
+          validateWebRemoteControlUrl(settings.relay.wsUrl, "relay"),
         );
         const scope = `${relayWsUrl}\nwindow:${windowId}\nprofile:${getWebRemoteControlProfileId(settings)}`;
         let stored = stores.get(scope);

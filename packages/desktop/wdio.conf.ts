@@ -2494,20 +2494,11 @@ export async function resetE2EHome(specs: string[]) {
     await seedProviderReadinessHistoryFixture({
       cliEntryPoint: ZCODE_CLI_ENTRYPOINT,
       e2eHomeDir: E2E_HOME_DIR,
-      workspacePath: resolve(E2E_STORAGE_ROOT, "workspace/default"),
-      history: {
-        sessionId: "sess_e2e_v1_official",
-        title: "E2E_V1_OFFICIAL_TASK",
-        userText: "E2E_V1_PERSISTED_USER",
-        assistantText: "E2E_V1_PERSISTED_ASSISTANT",
-        assistantInputTokens: 0,
-        assistantOutputTokens: 0,
-        modelId: "synthetic-model",
-        runtimeProviderId: "synthetic",
-        taskProviderId: "glm",
-      },
+      workspacePath: resolve(E2E_HOME_DIR, E2E_AGENT_WORKSPACE_NAME),
     });
-    // 官方旧页目录回归：该 cwd 不加入恢复 tabs，也不先在桌面打开。
+  }
+  // OpenZWork(OZ-F010): 直连手机移动任务用例独立准备未打开的历史目录。
+  if (specs.some((spec) => spec.endsWith("web-remote-v1-connections.test.ts"))) {
     const closedPath = resolve(E2E_STORAGE_ROOT, "workspace/closed-history");
     await mkdir(closedPath, { recursive: true });
     await seedProviderReadinessHistoryFixture({

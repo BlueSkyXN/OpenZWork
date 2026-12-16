@@ -208,7 +208,7 @@ describe("connection configuration and credential ownership", () => {
     expect(await a.load()).toEqual(auth);
     expect(values.get("web-remote-control:external-relay:pass_hash")).toBe("legacy");
   });
-  it("loads env defaults, honors explicit official selection and commits only on success", async () => {
+  it("loads env defaults, rejects the retired mode and commits only on success", async () => {
     const { service } = credentials();
     let settings: AppSettings = { recentProjects: [], locale: "zh-CN" };
     const patchSettings = vi.fn(async (patch: Partial<AppSettings>) => {
@@ -223,15 +223,17 @@ describe("connection configuration and credential ownership", () => {
       pageUrlEnv: "https://self.example/remote/",
     });
     expect((await provider.getSettings()).mode).toBe("self-hosted");
-    const connection = await provider.prepare(
-      1,
-      { ...DEFAULT_WEB_REMOTE_CONTROL_CONNECTION_SETTINGS, mode: "official" },
-      new AbortController().signal,
-    );
-    expect(connection.relayWsUrl).toBe("wss://zcode.z.ai/ws");
+    const retired = { ...DEFAULT_WEB_REMOTE_CONTROL_CONNECTION_SETTINGS, mode: "official" };
+    const signal = new AbortController().signal;
+    await expect(provider.prepare(1, retired as never, signal)).rejects.toThrow();
+    expect(() =>
+      provider.updateConnectionProfile({ kind: "upsert", profile: retired as never }),
+    ).toThrow();
+    const connection = await provider.prepare(1, undefined, signal);
+    expect(connection.relayWsUrl).toBe("wss://self.example/ws");
     expect(patchSettings).not.toHaveBeenCalled();
     await connection.commit();
-    expect((await provider.getSettings()).mode).toBe("official");
+    expect((await provider.getSettings()).mode).toBe("self-hosted");
   });
 
   it("isolates relay credentials by profile even at the same endpoint and window", async () => {
@@ -364,7 +366,11 @@ it("不同窗口交错新增、启动和删除只更新指定档案", async () =
   await provider.updateConnectionProfile({ kind: "upsert", profile: added });
   const prepared = await provider.prepare(
     2,
-    { ...oldWindowProfile!, mode: "official" },
+    {
+      ...oldWindowProfile!,
+      mode: "self-hosted",
+      relay: { wsUrl: "wss://self.example/ws", pageUrl: "https://self.example/remote/" },
+    },
     new AbortController().signal,
   );
   await prepared.commit();

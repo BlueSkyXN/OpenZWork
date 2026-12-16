@@ -767,24 +767,13 @@ test("[structural, not runtime] WP-07: local log export chain is preserved", () 
 });
 
 test("[structural, not runtime] WP-08: official product endpoints are absent outside the explicit exemption list", () => {
-  // V1 官方 relay 为用户显式选择的保留能力；只允许指定文件里的完整字面量。
-  // 不按整个文件豁免，账号、OAuth、套餐与其余官方地址继续被同一门禁拦截。
   const officialDomainRe =
     /zcode\.z\.ai|open\.bigmodel\.cn|chat\.z\.ai|api\.z\.ai|cdn-zcode\.z\.ai|bigmodel\.cn|(?:^|[^a-z0-9.-])z\.ai(?:\/|[^a-z0-9.-]|$)|zcode\.ai/;
-  const allowedV1Literals = new Map([
+  const allowedLiterals = new Map([
     // OZ-C014：插件市场推荐项只在用户显式添加时连接。
     [
       "packages/shared/src/plugin-marketplaces.ts",
       ['"https://cdn-zcode.z.ai/zcode/official-plugin/marketplace.json"'],
-    ],
-    [
-      "packages/shared/src/web-remote-relay/contract.ts",
-      ['"wss://zcode.z.ai/ws"', '"https://zcode.z.ai/remote/v4"'],
-    ],
-    // 官方 V1 中继端点常量在 v3.17.1 起拆到独立文件，登记同一组完整字面量（保留口径与 contract.ts 一致）。
-    [
-      "packages/shared/src/web-remote-relay/v1Endpoint.ts",
-      ['"wss://zcode.z.ai/ws"', '"https://zcode.z.ai/remote/v4"'],
     ],
     // 内置插件商店 listing 的作者署名保留域（ZAI_AUTHOR 常量）：登记 name 与 url 完整字面量，
     // 其余官方地址仍被扫描。
@@ -792,8 +781,6 @@ test("[structural, not runtime] WP-08: official product endpoints are absent out
       "apps/zcode-cli/packages/bootstrap/src/app/official-plugin-definitions.ts",
       ['author: { name: "Z.ai"', '"https://z.ai"'],
     ],
-    // 官方二维码合同新增了 origin 断言；仅登记这一完整字面量，保留其余地址扫描。
-    ["packages/shared/src/web-remote-relay/contract.test.ts", ['"https://zcode.z.ai"']],
     // 能力回归样本保留上游公开渠道身份；仅允许这四个完整地址，不恢复产品连接模板。
     [
       "packages/provider-node/test/fixtures/model-capability-cases.json",
@@ -804,102 +791,37 @@ test("[structural, not runtime] WP-08: official product endpoints are absent out
         '"https://open.bigmodel.cn/api/paas/v4"',
       ],
     ],
-    [
-      "docs/web-remote-control/v1-connection-modes-openzwork.md",
-      ["`wss://zcode.z.ai/ws`", "`https://zcode.z.ai/remote/v4`"],
-    ],
-    ["packages/desktop/test/webRemoteControlDirectGateway.test.ts", ['"wss://zcode.z.ai/ws"']],
-    [
-      "packages/desktop/test/webRemoteControlManagerExternalRelay.test.ts",
-      ['"https://zcode.z.ai/remote/v4"'],
-    ],
-    [
-      "packages/desktop/test/e2e/conversation-session/remote/installation/manual-review/pending/web-remote-v1-connections.test.ts",
-      ['"https://zcode.z.ai"'],
-    ],
     // v3.18.0 上游新增的远端安装更新用例（v4.0.0 晋升正式路径）：NO_PROXY 列表里的官方域后缀
     // 只是代理旁路配置，不是产品连接端点；仅登记这一完整字面量。
     [
       "packages/desktop/test/e2e/conversation-session/remote/installation/conversation-session-r3-update-cancel.test.ts",
       ['".bigmodel.cn"'],
     ],
-    // 官方连接说明只放行各语言的完整译句，同文件内的其他地址继续检查。
-    [
-      "packages/ui/src/i18n/locales/en-US.ts",
-      [
-        '"Uses the ZCode official relay and official V1 page {version}. Both devices must reach zcode.z.ai. Scan to pair without signing in."',
-      ],
-    ],
-    [
-      "packages/ui/src/i18n/locales/zh-CN.ts",
-      [
-        '"通过 ZCode 官方中继连接，使用官方 V1 网页 {version}。手机和电脑都需能访问 zcode.z.ai；扫码配对无需登录。"',
-      ],
-    ],
-    [
-      "packages/ui/src/i18n/locales/ja-JP.ts",
-      [
-        '"ZCode の公式リレーと公式 V1 ページ {version} を使用します。両方の端末から zcode.z.ai に接続できる必要があります。サインインせずにスキャンしてペアリングできます。"',
-      ],
-    ],
-    [
-      "packages/ui/src/i18n/locales/ko-KR.ts",
-      [
-        '"ZCode 공식 릴레이와 공식 V1 페이지 {version}을 사용합니다. 두 기기에서 모두 zcode.z.ai에 접속할 수 있어야 합니다. 로그인 없이 스캔하여 페어링하세요."',
-      ],
-    ],
-    [
-      "packages/ui/src/i18n/locales/ru-RU.ts",
-      [
-        '"Используются официальный ретранслятор ZCode и официальная страница V1 {version}. Оба устройства должны иметь доступ к zcode.z.ai. Для сопряжения отсканируйте код, вход не требуется."',
-      ],
-    ],
   ]);
-  const removeAllowedV1Literals = (file, text) =>
-    (allowedV1Literals.get(file) ?? []).reduce(
+  const removeAllowedLiterals = (file, text) =>
+    (allowedLiterals.get(file) ?? []).reduce(
       (remaining, literal) => remaining.replaceAll(literal, ""),
       text,
     );
   const contract = "packages/shared/src/web-remote-relay/contract.ts";
-  assert.doesNotMatch(removeAllowedV1Literals(contract, '"wss://zcode.z.ai/ws"'), officialDomainRe);
+  assert.match(removeAllowedLiterals(contract, '"wss://zcode.z.ai/ws"'), officialDomainRe);
   for (const address of [
     '"wss://zcode.z.ai/ws/v2"',
     '"https://zcode.z.ai/remote/v4/oauth"',
     '"https://api.z.ai"',
   ]) {
-    assert.match(removeAllowedV1Literals(contract, address), officialDomainRe);
+    assert.match(removeAllowedLiterals(contract, address), officialDomainRe);
   }
-  assert.match(removeAllowedV1Literals("unrelated.ts", '"wss://zcode.z.ai/ws"'), officialDomainRe);
-  const contractTest = "packages/shared/src/web-remote-relay/contract.test.ts";
-  assert.doesNotMatch(
-    removeAllowedV1Literals(contractTest, '"https://zcode.z.ai"'),
-    officialDomainRe,
-  );
-  for (const address of ['"https://zcode.z.ai/oauth"', '"https://api.z.ai"']) {
-    assert.match(removeAllowedV1Literals(contractTest, address), officialDomainRe);
-  }
-  assert.match(
-    removeAllowedV1Literals("unrelated.test.ts", '"https://zcode.z.ai"'),
-    officialDomainRe,
-  );
+  assert.match(removeAllowedLiterals("unrelated.ts", '"wss://zcode.z.ai/ws"'), officialDomainRe);
   const capabilityCases = "packages/provider-node/test/fixtures/model-capability-cases.json";
-  for (const literal of allowedV1Literals.get(capabilityCases)) {
-    assert.doesNotMatch(removeAllowedV1Literals(capabilityCases, literal), officialDomainRe);
-    assert.match(removeAllowedV1Literals("unrelated.json", literal), officialDomainRe);
+  for (const literal of allowedLiterals.get(capabilityCases)) {
+    assert.doesNotMatch(removeAllowedLiterals(capabilityCases, literal), officialDomainRe);
+    assert.match(removeAllowedLiterals("unrelated.json", literal), officialDomainRe);
   }
   assert.match(
-    removeAllowedV1Literals(capabilityCases, '"https://api.z.ai/api/anthropic/other"'),
+    removeAllowedLiterals(capabilityCases, '"https://api.z.ai/api/anthropic/other"'),
     officialDomainRe,
   );
-  for (const locale of ["en-US", "zh-CN", "ja-JP", "ko-KR", "ru-RU"]) {
-    const file = `packages/ui/src/i18n/locales/${locale}.ts`;
-    const [help] = allowedV1Literals.get(file);
-    assert.doesNotMatch(removeAllowedV1Literals(file, help), officialDomainRe);
-    for (const address of ['"https://zcode.z.ai/oauth"', '"https://api.z.ai"']) {
-      assert.match(removeAllowedV1Literals(file, `${help}\n${address}`), officialDomainRe);
-    }
-    assert.match(removeAllowedV1Literals("unrelated.ts", help), officialDomainRe);
-  }
   // 2026-09-27 起与 WP-03 同口径：按 git 追踪清单做全仓文本扫描（新增目录自动入列，
   // 且不混入工作树的 node_modules/dist）；git ls-files 输出本就是 POSIX 路径，原先
   // 为 Windows path.relative 反斜杠做的归一化不再需要。
@@ -916,9 +838,7 @@ test("[structural, not runtime] WP-08: official product endpoints are absent out
     if (pristineUpstreamDocs().has(rel)) continue;
     const file = path.join(root, rel);
     if (!fs.existsSync(file)) continue;
-    const match = removeAllowedV1Literals(rel, fs.readFileSync(file, "utf8")).match(
-      officialDomainRe,
-    );
+    const match = removeAllowedLiterals(rel, fs.readFileSync(file, "utf8")).match(officialDomainRe);
     if (match) violations.push(`${rel}: ${match[0]}`);
   }
   assert.deepEqual(

@@ -250,7 +250,7 @@ entries:
     kind: feature
     status: active
     title: V1 远控连接方式
-    summary: 官方 V1 远控页的多种连接方式与多入口。
+    summary: 直连和自建 V1 中继，支持多档案并发。
     spec: docs/web-remote-control/v1-connection-modes-openzwork.md
     paths:
       - packages/desktop/src/main/web-remote-relay/adapters/connectionProvider.ts
@@ -264,11 +264,10 @@ entries:
       - packages/web/src/web-remote-control/adapters/webRemoteControlRelayAuthProvider.ts
       - packages/desktop/src/main/web-remote-relay/adapters/authProvider.ts
       - packages/desktop/src/main/web-remote-relay/adapters/authStorage.ts
-      - packages/shared/src/web-remote-relay/v1Endpoint.ts
       - packages/desktop/test/e2e/helpers/local-pairing-relay.ts
-      - packages/desktop/test/e2e/fixtures/cases/conversation-session/web-remote-v1-connections.json
-      - packages/desktop/test/e2e/fixtures/upstream/conversation-session/web-remote-v1-connections.json
     hooks:
+      - packages/shared/src/validationAppSettings.ts
+      - packages/desktop/wdio.conf.ts
       - packages/desktop/src/main/desktopWebRemoteControlIpc.ts
       - packages/desktop/src/main/web-remote-relay/CONTRACT.md
       - packages/desktop/src/main/web-remote-relay/contract.ts
@@ -296,7 +295,6 @@ entries:
       - packages/desktop/test/webRemoteControlManagerDirectoryPush.test.ts
       - packages/shared/test/webRemoteControlConnection.test.ts
       - packages/ui/test/remoteControlSettingsSection.test.ts
-      - packages/ui/test/webRemoteControlLegacyTasks.test.ts
       - packages/web/test/webRemoteControlScanPage.test.ts
       - packages/shared/test/browserCrypto.test.ts
       - packages/desktop/test/localPairingRelay.test.ts
