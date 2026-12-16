@@ -153,8 +153,10 @@ entries:
     kind: feature
     status: active
     title: 对话复制、筛选与项目排序
-    summary: 对话 Markdown 复制、任务筛选与项目活动排序。
-    spec: docs/specs/conversation-controls-openzwork.md
+    summary: 对话 Markdown 复制、任务筛选、项目活动排序与任务移动。
+    spec:
+      - docs/specs/conversation-controls-openzwork.md
+      - docs/superpowers/specs/2026-09-09-virtual-project-design-openzwork.md
     modules:
       - conversation-export
     paths:
@@ -172,9 +174,13 @@ entries:
       - packages/ui/test/sidebarFilterPreferences.test.ts
       - packages/ui/test/sidebarFiltersInteraction.test.ts
       - packages/ui/test/sidebarTaskFilters.test.ts
+      - packages/ui/test/taskProjectMoveMenu.test.ts
+      - packages/ui/test/groupedConversationMenu.test.ts
       - packages/ui/test/v4SessionPaneOwner.test.ts
-    source: "PR #38"
+    source: "PR #38、PR #66"
     hooks:
+      - packages/ui/src/project-sidebar/ProjectTaskRows.tsx
+      - packages/ui/src/project-sidebar/grouped/task-context-menu-content.tsx
       - packages/ui/src/TaskActionMenuContent.tsx
       - packages/ui/src/useTaskListItemContextActions.ts
       - packages/ui/src/project-sidebar/ProjectDirectoryProvider.tsx

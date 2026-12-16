@@ -64,7 +64,7 @@
 | OZ-F003 | 本地使用统计页           | 使用统计页按本机度量重建。                                                           | [spec](../specs/app-usage-settings-openzwork.md)               |
 | OZ-F004 | 会话累计用量             | 输入框工具栏显示会话累计用量。                                                       | [spec](../specs/session-usage-summary-openzwork.md)            |
 | OZ-F005 | 原生会话指标栏           | 会话指标栏与自选指标。                                                               | [spec](../specs/native-conversation-metrics-openzwork.md)      |
-| OZ-F006 | 对话复制、筛选与项目排序 | 对话 Markdown 复制、任务筛选与项目活动排序。                                         | [spec](../specs/conversation-controls-openzwork.md)            |
+| OZ-F006 | 对话复制、筛选与项目排序 | 对话 Markdown 复制、任务筛选、项目活动排序与任务移动。                               | [spec](../specs/conversation-controls-openzwork.md)            |
 | OZ-F007 | 外部会话多源导入         | 从多个外部客户端导入会话。                                                           | [spec](../specs/external-session-import-openzwork.md)          |
 | OZ-F008 | 模型列表拉取与项目用量   | 拉取模型目录、按项目查询用量。                                                       | [spec](../specs/model-discovery-project-usage-openzwork.md)    |
 | OZ-F009 | Node 发行内置技能资产    | 普通 Node CLI/Web 发行包携带内置技能。                                               | [spec](../specs/node-distribution-bundled-skills-openzwork.md) |
