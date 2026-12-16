@@ -242,3 +242,16 @@ entries:
     since: 2026-12-06
     checked: 4.0.0
     status: active
+  - id: OZK-PIT-022
+    title: 合并保留了组件导入，却丢失某个视图的菜单入口
+    when: 上游修改共用任务行、菜单插槽或按视图拆分的组件。
+    do: 分别从每个视图的实际任务行或菜单打开入口，验证上游和下游动作同时可用。将这些场景登记到核心套件，并把各个调用文件列入功能台账的 hooks。
+    why: 同步 3.18.0 后项目行只渲染分组菜单，移动项目组件仍被导入，且分组视图仍在使用它。只检查文件、导入或组件自身会漏掉项目行的回归。
+    evidence:
+      - PR #81
+      - packages/ui/src/project-sidebar/ProjectTaskRows.tsx
+      - packages/ui/test/taskProjectMoveMenu.test.ts
+      - packages/ui/test/groupedConversationMenu.test.ts
+    since: 2026-12-16
+    checked: 4.2.0
+    status: active

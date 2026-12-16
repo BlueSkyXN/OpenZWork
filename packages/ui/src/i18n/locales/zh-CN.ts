@@ -2855,7 +2855,6 @@ const zhCN: Record<string, string> = {
   "webRemoteControl.connection.profileNameHelp": "保存名称便于区分局域网、隧道或不同中继。",
   "webRemoteControl.connection.direct": "直接访问",
   "webRemoteControl.connection.self-hosted": "自建中继",
-  "webRemoteControl.connection.official": "官方中继",
   "webRemoteControl.connection.listenHost": "监听地址",
   "webRemoteControl.connection.port": "端口（0 自动）",
   "webRemoteControl.connection.publicUrl": "手机访问地址（可选）",
@@ -2867,8 +2866,6 @@ const zhCN: Record<string, string> = {
     "访问地址留空时使用本机 IP 和端口；公网反向代理使用 HTTPS。",
   "webRemoteControl.connection.selfHostedHelp":
     "使用填写的 V1 中继和手机网页。手机需能打开网页，两端都需能连接中继；HTTPS 网页需配套 WSS 中继。",
-  "webRemoteControl.connection.officialHelp":
-    "通过 ZCode 官方中继连接，使用官方 V1 网页 {version}。手机和电脑都需能访问 zcode.z.ai；扫码配对无需登录。",
   "webRemoteControl.connection.workspaceRequired": "打开一个工作区后即可开启手机连接。",
   "webRemoteControl.connection.start": "开启远程控制",
   "webRemoteControl.connection.ready": "开启后显示配对二维码",

@@ -241,11 +241,13 @@ describe("RemoteControlSettingsSection layout", () => {
       expect(view.getByTestId("web-remote-start").hasAttribute("disabled")).toBe(false),
     );
     expect(platformMock.startWebRemoteControl).not.toHaveBeenCalled();
-    fireEvent.click(view.getByTestId("web-remote-mode-official"));
+    expect(view.queryByTestId("web-remote-mode-official")).toBeNull();
+    expect(view.getByTestId("web-remote-mode-direct")).toBeTruthy();
+    fireEvent.click(view.getByTestId("web-remote-mode-self-hosted"));
     fireEvent.click(view.getByTestId("web-remote-start"));
     await waitFor(() =>
       expect(platformMock.startWebRemoteControl).toHaveBeenCalledWith(
-        expect.objectContaining({ connection: expect.objectContaining({ mode: "official" }) }),
+        expect.objectContaining({ connection: expect.objectContaining({ mode: "self-hosted" }) }),
       ),
     );
   });
@@ -279,7 +281,7 @@ describe("RemoteControlSettingsSection layout", () => {
 
     await waitFor(() => expect(view.getByTestId("web-remote-profile-lan")).toBeTruthy());
     fireEvent.click(view.getByTestId("web-remote-profile-relay-b"));
-    fireEvent.click(view.getByTestId("web-remote-mode-official"));
+    fireEvent.click(view.getByTestId("web-remote-mode-direct"));
     expect(view.getByTestId("web-remote-profile-lan").getAttribute("aria-pressed")).toBe("false");
 
     fireEvent.click(view.getByTestId("web-remote-add-profile"));
@@ -298,7 +300,7 @@ describe("RemoteControlSettingsSection layout", () => {
     await waitFor(() =>
       expect(platformMock.startWebRemoteControl).toHaveBeenCalledWith(
         expect.objectContaining({
-          connection: expect.objectContaining({ profileId: "relay-b", mode: "official" }),
+          connection: expect.objectContaining({ profileId: "relay-b", mode: "direct" }),
         }),
       ),
     );
@@ -397,12 +399,14 @@ describe("RemoteControlSettingsSection layout", () => {
     await waitFor(() =>
       expect(view.getByTestId("web-remote-start").hasAttribute("disabled")).toBe(false),
     );
-    fireEvent.click(view.getByTestId("web-remote-mode-official"));
+    fireEvent.click(view.getByTestId("web-remote-mode-self-hosted"));
     fireEvent.click(view.getByTestId("web-remote-control-open-bots"));
     expect(view.queryByTestId("web-remote-control-main-grid")).toBeNull();
     expect(view.getByTestId("bots-settings").getAttribute("data-embedded")).toBe("true");
     fireEvent.click(view.getByTestId("back-to-remote-control"));
-    expect(view.getByTestId("web-remote-mode-official").getAttribute("aria-pressed")).toBe("true");
+    expect(view.getByTestId("web-remote-mode-self-hosted").getAttribute("aria-pressed")).toBe(
+      "true",
+    );
     fireEvent.click(view.getByTestId("web-remote-bot-feishu"));
     expect(view.getByTestId("bots-settings").getAttribute("data-provider")).toBe("feishu");
     expect(platformMock.startWebRemoteControl).not.toHaveBeenCalled();

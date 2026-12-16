@@ -6,18 +6,14 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { mkdir, writeFile, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { join, resolve, extname, sep } from "node:path";
-import { chromium, type Browser, type Page } from "playwright-core";
+import { chromium, type Browser } from "playwright-core";
 import { createLocalPairingRelay } from "../../../../../helpers/local-pairing-relay.js";
 import { openMobilePairingPage } from "../../../../../helpers/mobile-pairing.js";
 import { skipOccupationOnboardingIfPresent } from "../../../../../helpers/occupation-onboarding.js";
 import type { WebRemoteControlStatus, IPlatformService } from "@zcode/shared";
-import {
-  OFFICIAL_WEB_REMOTE_CONTROL_V1,
-  encodeCustomModelValue,
-  ServiceChannels,
-} from "@zcode/shared";
+import { ServiceChannels } from "@zcode/shared";
 import type { VirtualProject } from "@zcode/services";
 import {
   callHandoffHost,
@@ -26,71 +22,17 @@ import {
 } from "../../../../../helpers/remote-project-handoff-probe.js";
 import { resolveE2EStorageRoot } from "../../../../../helpers/e2e-runtime-paths.js";
 import {
-  TID_CHAT_MODEL_SELECT_TRIGGER,
-  TID_CHAT_MODEL_SELECT_GROUP,
-  TID_CHAT_MODEL_SELECT_ITEM,
-  testId,
-} from "@zcode/shared/test-ids";
-import {
   setCurrentRendererViewport,
   clearCurrentRendererViewport,
 } from "../../../../../helpers/renderer-viewport.js";
 import {
-  UPSTREAM_PROVIDER_NAME,
-  UPSTREAM_PROVIDER_ID,
-  UPSTREAM_MODEL,
-  selectUpstreamModel,
-  selectUpstreamThoughtLevelValue,
-} from "../../../../../helpers/upstream-provider.js";
-import {
   selectV4TaskById,
-  sendV4Prompt,
   waitForV4ConversationState,
 } from "../../../../../helpers/v4-conversation.js";
-import { releaseControlledReplay } from "../../../../../helpers/controlled-replay.js";
-import { startConversationModelProviderReplayServer } from "../../../../../helpers/model-provider-replay.js";
-import { refreshSeededOpenAIProvidersThroughSettings } from "../../../../../helpers/custom-openai-provider.js";
 
 const artifacts = resolve(process.env.ZCODE_E2E_ARTIFACT_DIR ?? ".e2e-artifacts/v1-connections");
 let mobile: Browser | undefined;
 const closes: Array<() => Promise<unknown>> = [];
-
-function readCreatedProjectTasks(workspacePath: string) {
-  const db = new DatabaseSync(join(resolveE2EStorageRoot(), "v2/tasks-index.sqlite"), {
-    readOnly: true,
-  });
-  try {
-    return db
-      .prepare(
-        "SELECT task_id, project_id, root_path FROM tasks WHERE root_path=? AND cli_created_at IS NOT NULL AND deleted=0",
-      )
-      .all(workspacePath) as Array<{
-      task_id: string;
-      project_id: string | null;
-      root_path: string;
-    }>;
-  } finally {
-    db.close();
-  }
-}
-
-async function selectOfficialReplayModel(page: Page) {
-  await page.getByTestId(TID_CHAT_MODEL_SELECT_TRIGGER).click();
-  const modelItem = page.getByTestId(
-    testId(
-      TID_CHAT_MODEL_SELECT_ITEM,
-      encodeCustomModelValue(UPSTREAM_PROVIDER_ID, UPSTREAM_MODEL),
-    ),
-  );
-  if (!(await modelItem.isVisible())) {
-    const group = page.getByTestId(
-      testId(TID_CHAT_MODEL_SELECT_GROUP, `registry-provider:${UPSTREAM_PROVIDER_ID}`),
-    );
-    await group.hover();
-    await group.click();
-  }
-  await modelItem.click();
-}
 
 async function status() {
   return JSON.parse(
@@ -265,14 +207,12 @@ describe("E2E_V1_CONNECTIONS", () => {
                 theme,
               ),
             );
-            for (const mode of ["direct", "self-hosted", "official"]) {
+            for (const mode of ["direct", "self-hosted"]) {
               await $(`[data-testid="web-remote-mode-${mode}"]`).click();
               const help = $('[data-testid="web-remote-mode-help"]');
               await help.waitForDisplayed();
               const content = await help.getText();
               expect(content).toContain(mode === "direct" ? "OpenZWork" : "V1");
-              if (mode === "official")
-                expect(content).toContain(OFFICIAL_WEB_REMOTE_CONTROL_V1.pageVersion);
               expect(
                 await browser.execute(() => {
                   const card = document.querySelector<HTMLElement>(
@@ -319,7 +259,7 @@ describe("E2E_V1_CONNECTIONS", () => {
     expect(await $('[role="dialog"]').isExisting()).toBe(false);
     await $('[data-testid="settings-breadcrumb-section"]').click();
     await $('[data-testid="remote-control-settings"]').waitForDisplayed();
-    await $('[data-testid="web-remote-mode-official"]').click();
+    expect(await $('[data-testid="web-remote-mode-official"]').isExisting()).toBe(false);
     expect((await status()).status).toBe("idle");
     await $('[data-testid="web-remote-mode-self-hosted"]').click();
     expect(await $('[data-testid="web-remote-relay-url"]').isDisplayed()).toBe(true);
@@ -502,293 +442,7 @@ describe("E2E_V1_CONNECTIONS", () => {
     await clickButton("^(关闭远程控制|停止|Stop.*)$");
     await context.close();
   });
-  it("V1-08: official V1 endpoint and official mobile page without OAuth", async function () {
-    if (process.env.ZCODE_E2E_VERIFY_OFFICIAL_V1 !== "1") {
-      this.skip();
-      return;
-    }
-    this.timeout(300_000);
-    await skipOccupationOnboardingIfPresent();
-    await leaveRemoteControlSettings();
-    await ensureSidebarOpen();
-    const replay = await startConversationModelProviderReplayServer("web-remote-v1-connections", {
-      seedPersonalConfig: true,
-    });
-    closes.push(() => replay.stop());
-    await selectV4TaskById("sess_e2e_v1_official", 30_000);
-    await refreshSeededOpenAIProvidersThroughSettings([UPSTREAM_PROVIDER_NAME]);
-    await selectUpstreamModel();
-    await selectUpstreamThoughtLevelValue("disabled");
-    await installHandoffRpcProbe();
-    closes.push(restoreHandoffProbes);
-    const emptyPath = join(resolveE2EStorageRoot(), "workspace/empty-project");
-    const missingPath = join(resolveE2EStorageRoot(), "workspace/missing-project");
-    await mkdir(emptyPath, { recursive: true });
-    await mkdir(missingPath, { recursive: true });
-    const empty = await callHandoffHost<VirtualProject>(ServiceChannels.Project, "saveProject", [
-      { name: "E2E_V1_EMPTY_PROJECT", roots: [emptyPath], primaryRoot: emptyPath },
-    ]);
-    const rootless = await callHandoffHost<VirtualProject>(ServiceChannels.Project, "saveProject", [
-      { name: "E2E_V1_ROOTLESS_PROJECT", roots: [] },
-    ]);
-    await callHandoffHost(ServiceChannels.Project, "saveProject", [
-      { name: "E2E_V1_MISSING_PROJECT", roots: [missingPath], primaryRoot: missingPath },
-    ]);
-    await rm(missingPath, { recursive: true });
-    await openSettings();
-    await $('[data-testid="web-remote-mode-official"]').click();
-    await $('[data-testid="web-remote-start"]').click();
-    await browser.waitUntil(async () => (await status()).status === "running", { timeout: 40_000 });
-    const link = await pairingLink();
-    expect(new URL(link).origin).toBe("https://zcode.z.ai");
-    expect(new URL(link).searchParams.get("app_version")).toBe("3.15.2");
-    expect(await $('[data-testid="web-remote-mode-help"]').getText()).toContain("3.15.2");
-    const context = await mobile!.newContext({
-      viewport: { width: 390, height: 844 },
-      isMobile: true,
-      locale: "zh-CN",
-    });
-    const page = await context.newPage();
-    const loadedAssetVersions = new Set<string>();
-    const bootstrapVersionsProvided: boolean[] = [];
-    let contentRejectedCount = 0;
-    let pageErrorCount = 0;
-    page.on("pageerror", () => {
-      pageErrorCount += 1;
-    });
-    page.on("response", (response) => {
-      const path = new URL(response.url()).pathname;
-      const match = path.match(/^\/remote\/v4\/([^/]+)\/assets\/[^/]+\.js$/u);
-      if (match) loadedAssetVersions.add(match[1]!);
-    });
-    page.on("websocket", (socket) => {
-      const checkContentRejected = (frame: { payload: string | Buffer }) => {
-        if (frame.payload.toString().includes("fault.subscription.contentRejected"))
-          contentRejectedCount += 1;
-      };
-      socket.on("framesent", checkContentRejected);
-      socket.on("framereceived", checkContentRejected);
-      socket.on("framereceived", (frame) => {
-        // 只记录可选版本字段是否存在，配对材料和完整会话载荷不进入测试记录。
-        try {
-          const message = JSON.parse(frame.payload.toString());
-          if (
-            message.type === "data" &&
-            message.payload?.zcode_type === "bootstrap-response" &&
-            message.payload.success === true
-          ) {
-            bootstrapVersionsProvided.push(
-              Object.hasOwn(message.payload.result, "desktopAppVersion"),
-            );
-          }
-        } catch {
-          /* 二进制 RPC 帧不参与 bootstrap 字段核对。 */
-        }
-      });
-    });
-    await openMobilePairingPage(page, link, {
-      artifactDir: artifacts,
-      caseMarker: "E2E_V1_CONNECTIONS",
-      phase: "official",
-      readySelector: "text=E2E_V1_OFFICIAL_TASK",
-    });
-    await browser.waitUntil(async () => (await status()).mobileConnected === true);
-    expect((await status()).mode).toBe("official");
-    await page.getByRole("button", { name: /^(整理任务|Organize tasks)$/ }).click();
-    await page.getByRole("menuitemradio", { name: /^(按工作区|By workspace)$/ }).click();
-    for (const name of [
-      "E2E_V1_EMPTY_PROJECT",
-      "E2E_V1_ROOTLESS_PROJECT",
-      "E2E_V1_MISSING_PROJECT",
-    ])
-      await page.getByText(name, { exact: true }).waitFor({ timeout: 30_000 });
-    await callHandoffHost(ServiceChannels.Project, "saveProject", [
-      { id: empty.id, name: "E2E_V1_RENAMED_PROJECT" },
-    ]);
-    // 不刷新页面验证纯名称事件；工作区与任务身份均保持不变。
-    await page.getByText("E2E_V1_RENAMED_PROJECT", { exact: true }).waitFor({ timeout: 30_000 });
-    const card = (name: string) =>
-      page
-        .locator("li")
-        .filter({ has: page.getByText(name, { exact: true }) })
-        .last();
-    const backHome = () =>
-      page.getByRole("button", { name: /^(返回任务首页|Back to task home)$/ }).click();
-    const closedCard = card("closed-history");
-    await closedCard.locator("button[aria-expanded]").click();
-    await page.getByText("E2E_V1_CLOSED_HISTORY", { exact: true }).click();
-    await page
-      .getByText("E2E_V1_CLOSED_REPLY", { exact: false })
-      .first()
-      .waitFor({ timeout: 30_000 });
-    await backHome();
-    const createdProjectTasks: Array<{ taskId: string; projectId: string }> = [];
-    for (const [name, projectId, marker] of [
-      ["E2E_V1_RENAMED_PROJECT", empty.id, "ROOTED"],
-      ["E2E_V1_ROOTLESS_PROJECT", rootless.id, "ROOTLESS"],
-    ] as const) {
-      await card(name).locator("button").nth(1).click();
-      await page.locator('[contenteditable="true"]').first().waitFor({ timeout: 30_000 });
-      await selectOfficialReplayModel(page);
-      await page
-        .locator('[contenteditable="true"]')
-        .first()
-        .fill(`E2E_V1_OFFICIAL_DIRECTORY_${marker}`);
-      await page.getByTestId("v4-composer-send").click();
-      await page.getByText(`E2E_V1_DIRECTORY_REPLY_${marker}`, { exact: false }).first().waitFor({
-        timeout: 45_000,
-      });
-      const projects = await callHandoffHost<VirtualProject[]>(
-        ServiceChannels.Project,
-        "readProjects",
-      );
-      const cwd = projects
-        .find((project) => project.id === projectId)
-        ?.roots.find((root) => root.isPrimary)?.rootPath;
-      expect(cwd).toBeTruthy();
-      // Bug 原因：旧用例只填草稿便返回，未经过创建预留，漏掉官方旧页丢失项目归属。
-      await browser.waitUntil(() => readCreatedProjectTasks(cwd!).length === 1, {
-        timeout: 30_000,
-      });
-      const [created] = readCreatedProjectTasks(cwd!);
-      expect(created!.project_id).toBe(projectId);
-      expect(created!.root_path).toBe(cwd);
-      createdProjectTasks.push({ taskId: created!.task_id, projectId });
-      await page.reload({ waitUntil: "domcontentloaded" });
-      await page.getByText(`E2E_V1_DIRECTORY_REPLY_${marker}`, { exact: false }).first().waitFor({
-        timeout: 30_000,
-      });
-      expect(readCreatedProjectTasks(cwd!)).toEqual([created]);
-      await backHome();
-    }
-    const roots = await callHandoffHost<VirtualProject[]>(ServiceChannels.Project, "readProjects");
-    const initialized = roots.find((project) => project.id === rootless.id)?.roots[0]?.rootPath;
-    expect(initialized).toBeTruthy();
-    expect((await stat(initialized!)).isDirectory()).toBe(true);
-    await card("E2E_V1_MISSING_PROJECT").locator("button").nth(1).click();
-    await page
-      .getByText(/project.primaryRootMissing|工作区目录不可用/)
-      .waitFor({ timeout: 30_000 });
-    await expect(stat(missingPath)).rejects.toMatchObject({ code: "ENOENT" });
-    await page.screenshot({ path: join(artifacts, "official-directory.png") });
-    // 回到已有队列兼容验收，保留历史/刷新/运行中排队断言。
-    const historyButton = page.getByText("E2E_V1_OFFICIAL_TASK", { exact: true });
-    if (!(await historyButton.isVisible())) {
-      // 按目标 cwd 展开一组；展开后 locator 索引会变化，不能遍历所有折叠按钮。
-      const historyWorkspace = page
-        .locator("li")
-        .filter({
-          has: page.getByText(join(resolveE2EStorageRoot(), "workspace/default"), { exact: true }),
-        })
-        .last();
-      await historyWorkspace.locator('button[aria-expanded="false"]').click();
-    }
-    await page.getByText("E2E_V1_OFFICIAL_TASK", { exact: true }).click();
-    await page.locator('[contenteditable="true"]').first().waitFor({ timeout: 30_000 });
-    await page
-      .getByText("E2E_V1_PERSISTED_ASSISTANT", { exact: false })
-      .first()
-      .waitFor({ timeout: 30_000 });
-    // 刷新会重新配对并 bootstrap；必须恢复已打开的历史正文，连接灯亮不足以证明可用。
-    await page.reload({ waitUntil: "domcontentloaded" });
-    await page
-      .getByText("E2E_V1_PERSISTED_ASSISTANT", { exact: false })
-      .first()
-      .waitFor({ timeout: 30_000 });
-    await browser.waitUntil(async () => (await status()).mobileConnected === true);
-    // 历史夹具故意没有可执行模型；手机从真实目录选择本地回放模型后才能发送。
-    await selectOfficialReplayModel(page);
-    // 受控流保持 running，手机提交后以桌面已接受队列为准，避免只验证乐观消息。
-    await leaveRemoteControlSettings();
-    await selectV4TaskById("sess_e2e_v1_official", 30_000);
-    await sendV4Prompt("E2E_V1_OFFICIAL_SLOW");
-    await page
-      .getByText("E2E_V1_RUNNING_REPLY", { exact: false })
-      .first()
-      .waitFor({ timeout: 45_000 });
-    const input = page.locator('[contenteditable="true"]').first();
-    await input.click();
-    await page.keyboard.type("E2E_V1_OFFICIAL_QUEUED");
-    await page.screenshot({ path: join(artifacts, "official-before-queue.png") });
-    // 手机输入的换行键不作为发送依据，点击与用户一致的发送控件。
-    await page.getByTestId("v4-composer-send").click();
-    await waitForV4ConversationState(
-      (state) => state.taskId === "sess_e2e_v1_official" && state.queueCount > 0,
-      "官方网页发送的消息未进入桌面已接受队列",
-      30_000,
-    );
-    await page.reload({ waitUntil: "domcontentloaded" });
-    await page
-      .getByText("E2E_V1_OFFICIAL_QUEUED", { exact: false })
-      .first()
-      .waitFor({ timeout: 30_000 });
-    expect(contentRejectedCount).toBe(0);
-    await releaseControlledReplay("v1-official-slow");
-    await page
-      .getByText("E2E_V1_QUEUED_REPLY", { exact: false })
-      .first()
-      .waitFor({ timeout: 45_000 });
-    await waitForV4ConversationState(
-      (state) =>
-        state.taskId === "sess_e2e_v1_official" && state.queueCount === 0 && state.state === "idle",
-      "官方网页排队回合未完成",
-      30_000,
-    );
-    await page.reload({ waitUntil: "domcontentloaded" });
-    for (const marker of [
-      "E2E_V1_PERSISTED_ASSISTANT",
-      "E2E_V1_OFFICIAL_QUEUED",
-      "E2E_V1_RUNNING_REPLY",
-      "E2E_V1_QUEUED_REPLY",
-    ]) {
-      await page.getByText(marker, { exact: false }).first().waitFor({ timeout: 30_000 });
-    }
-    await page.locator('[contenteditable="true"]').first().fill("E2E_V1_OFFICIAL_DRAFT");
-    expect(await page.locator('[contenteditable="true"]').first().innerText()).toContain(
-      "E2E_V1_OFFICIAL_DRAFT",
-    );
-    expect(new URL(page.url()).searchParams.get("app_version")).toBe("3.15.2");
-    expect([...loadedAssetVersions]).toEqual(["3.15.2"]);
-    expect(contentRejectedCount).toBe(0);
-    expect(pageErrorCount).toBe(0);
-    expect(bootstrapVersionsProvided.length).toBeGreaterThanOrEqual(2);
-    expect(bootstrapVersionsProvided.every((provided) => !provided)).toBe(true);
-    await page.screenshot({ path: join(artifacts, "official-mobile.png") });
-    await showRemoteSettings();
-    await maskedDesktopScreenshot("official-connected.png");
-    await writeFile(
-      join(artifacts, "official-result.json"),
-      JSON.stringify({
-        paired: true,
-        historyListed: true,
-        closedHistoryRead: true,
-        emptyProjectDraft: true,
-        createdProjectTasks,
-        rootlessProjectInitialized: true,
-        renamePushed: true,
-        missingDirectoryRejected: true,
-        historyRead: true,
-        reload: true,
-        draft: true,
-        queueAccepted: true,
-        queueReload: true,
-        queueDrained: true,
-        contentRejectedCount,
-        pageErrorCount,
-        pageVersion: new URL(page.url()).searchParams.get("app_version"),
-        loadedAssetVersions: [...loadedAssetVersions],
-        bootstrapVersionOmitted: bootstrapVersionsProvided.every((provided) => !provided),
-      }),
-    );
-    await clickButton("^(关闭远程控制|停止|Stop.*)$");
-    await context.close();
-  });
-
   it("TPM01/02/03: historical tasks move between projects through desktop and touch menus", async function () {
-    if (process.env.ZCODE_E2E_VERIFY_OFFICIAL_V1 !== "1") {
-      this.skip();
-      return;
-    }
     this.timeout(180_000);
     await skipOccupationOnboardingIfPresent();
     await leaveRemoteControlSettings();
@@ -850,8 +504,16 @@ describe("E2E_V1_CONNECTIONS", () => {
     expect(original.project_id).toBeNull();
     const row = () => $(`[data-testid="task-item-${taskId}"]`);
     const reveal = async (projectId?: string) => {
-      if (projectId && !(await row().isDisplayed())) {
-        await $(`[data-project-id="${projectId}"] [data-testid="virtual-project-row"]`).click();
+      if (projectId) {
+        // 归属已落库时列表可能还在刷新。按项目实际展开状态操作，避免把已展开的目标折叠。
+        const project = `[data-project-id="${projectId}"]`;
+        const toggle = $(`${project} [data-testid="virtual-project-toggle"]`);
+        await toggle.waitForDisplayed();
+        if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
+        await $(`${project} [data-testid="task-item-${taskId}"]`).waitForDisplayed({
+          timeout: 15_000,
+        });
+        return;
       }
       await row().waitForDisplayed({ timeout: 15_000 });
     };
@@ -905,7 +567,8 @@ describe("E2E_V1_CONNECTIONS", () => {
         await writeFile(join(artifacts, "task-project-menu-failed.json"), JSON.stringify(details));
         throw cause;
       }
-      await menu.moveTo();
+      // 菜单入场时悬停命中的目标可能随动画变化，子菜单刚挂载就被关闭。按真实点击展开。
+      await menu.click();
       const target = $(`[data-task-project-target="${targetId}"]`);
       await target.waitForDisplayed();
       await target.click();
@@ -980,10 +643,10 @@ describe("E2E_V1_CONNECTIONS", () => {
         readySelector: '[data-testid="virtual-project-new-task"]',
       });
       const mobileRow = page.getByTestId(`task-item-${taskId}`);
-      if (!(await mobileRow.isVisible()))
-        await page
-          .locator(`[data-project-id="${emptyTarget.id}"] [data-testid="virtual-project-row"]`)
-          .click();
+      const toggle = page.locator(
+        `[data-project-id="${emptyTarget.id}"] [data-testid="virtual-project-toggle"]`,
+      );
+      if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.tap();
       await mobileRow.waitFor();
       const bounds = await mobileRow.boundingBox();
       if (!bounds) throw new Error("Mobile task row is not visible");
@@ -997,19 +660,19 @@ describe("E2E_V1_CONNECTIONS", () => {
       } finally {
         await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
       }
-      await page.getByTestId("task-project-move-menu").click();
+      // 长按后继续用触摸操作，混用鼠标会在菜单移位时触发 hover 并关闭子菜单。
+      await page.getByTestId("task-project-move-menu").tap();
       const targets = page.getByTestId("task-project-move-targets");
-      await targets.waitFor();
-      await targets.evaluate(async (element) => {
-        await Promise.all(element.getAnimations().map((animation) => animation.finished));
-      });
+      // 子菜单碰撞定位会替换入场动画。等真实目标稳定且能接收点击，再测量最终位置。
+      const mobileTarget = targets.locator(`[data-task-project-target="${first.id}"]`);
+      await mobileTarget.tap({ trial: true });
       const menuBounds = await targets.boundingBox();
       expect(menuBounds).toBeTruthy();
       expect(menuBounds!.x).toBeGreaterThanOrEqual(0);
       expect(menuBounds!.x + menuBounds!.width).toBeLessThanOrEqual(390);
       expect(menuBounds!.y + menuBounds!.height).toBeLessThanOrEqual(844);
       await page.screenshot({ path: join(artifacts, "task-project-move-mobile-menu.png") });
-      await page.locator(`[data-task-project-target="${first.id}"]`).click();
+      await mobileTarget.tap();
       await browser.waitUntil(() => readTask().project_id === first.id);
       await page.reload({ waitUntil: "domcontentloaded" });
       await page.locator(`[data-project-id="${first.id}"]`).waitFor();

@@ -153,8 +153,10 @@ entries:
     kind: feature
     status: active
     title: 对话复制、筛选与项目排序
-    summary: 对话 Markdown 复制、任务筛选与项目活动排序。
-    spec: docs/specs/conversation-controls-openzwork.md
+    summary: 对话 Markdown 复制、任务筛选、项目活动排序与任务移动。
+    spec:
+      - docs/specs/conversation-controls-openzwork.md
+      - docs/superpowers/specs/2026-09-09-virtual-project-design-openzwork.md
     modules:
       - conversation-export
     paths:
@@ -172,9 +174,13 @@ entries:
       - packages/ui/test/sidebarFilterPreferences.test.ts
       - packages/ui/test/sidebarFiltersInteraction.test.ts
       - packages/ui/test/sidebarTaskFilters.test.ts
+      - packages/ui/test/taskProjectMoveMenu.test.ts
+      - packages/ui/test/groupedConversationMenu.test.ts
       - packages/ui/test/v4SessionPaneOwner.test.ts
-    source: "PR #38"
+    source: "PR #38、PR #66"
     hooks:
+      - packages/ui/src/project-sidebar/ProjectTaskRows.tsx
+      - packages/ui/src/project-sidebar/grouped/task-context-menu-content.tsx
       - packages/ui/src/TaskActionMenuContent.tsx
       - packages/ui/src/useTaskListItemContextActions.ts
       - packages/ui/src/project-sidebar/ProjectDirectoryProvider.tsx
@@ -244,7 +250,7 @@ entries:
     kind: feature
     status: active
     title: V1 远控连接方式
-    summary: 官方 V1 远控页的多种连接方式与多入口。
+    summary: 直连和自建 V1 中继，支持多档案并发。
     spec: docs/web-remote-control/v1-connection-modes-openzwork.md
     paths:
       - packages/desktop/src/main/web-remote-relay/adapters/connectionProvider.ts
@@ -258,11 +264,10 @@ entries:
       - packages/web/src/web-remote-control/adapters/webRemoteControlRelayAuthProvider.ts
       - packages/desktop/src/main/web-remote-relay/adapters/authProvider.ts
       - packages/desktop/src/main/web-remote-relay/adapters/authStorage.ts
-      - packages/shared/src/web-remote-relay/v1Endpoint.ts
       - packages/desktop/test/e2e/helpers/local-pairing-relay.ts
-      - packages/desktop/test/e2e/fixtures/cases/conversation-session/web-remote-v1-connections.json
-      - packages/desktop/test/e2e/fixtures/upstream/conversation-session/web-remote-v1-connections.json
     hooks:
+      - packages/shared/src/validationAppSettings.ts
+      - packages/desktop/wdio.conf.ts
       - packages/desktop/src/main/desktopWebRemoteControlIpc.ts
       - packages/desktop/src/main/web-remote-relay/CONTRACT.md
       - packages/desktop/src/main/web-remote-relay/contract.ts
@@ -290,7 +295,6 @@ entries:
       - packages/desktop/test/webRemoteControlManagerDirectoryPush.test.ts
       - packages/shared/test/webRemoteControlConnection.test.ts
       - packages/ui/test/remoteControlSettingsSection.test.ts
-      - packages/ui/test/webRemoteControlLegacyTasks.test.ts
       - packages/web/test/webRemoteControlScanPage.test.ts
       - packages/shared/test/browserCrypto.test.ts
       - packages/desktop/test/localPairingRelay.test.ts

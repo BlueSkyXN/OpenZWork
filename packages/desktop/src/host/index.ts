@@ -140,7 +140,6 @@ import {
   type TraceId,
   type ZCodeTaskMode,
   type WindowHostAttachmentScope,
-  type HostLegacyProjectCreation,
   type SourceServerArtifactPolicy,
   type ZCodeAutomation,
   type ZCodeAutomationRun,
@@ -2324,7 +2323,6 @@ function exposeServicesOnMessagePort(
   attachmentScope: WindowHostAttachmentScope = { kind: "local" },
   capabilities?: HostRemoteConnectionCapabilities,
   terminalOwnerId?: string,
-  legacyProjectCreation?: HostLegacyProjectCreation,
   attachmentProbeContext?: HostE2EAttachmentProbeContext,
 ): ExposedServicePortHandle {
   const terminal = services.getOptional(ITerminalService);
@@ -2359,7 +2357,6 @@ function exposeServicesOnMessagePort(
   const connectionContext = {
     connectionId: `host-rpc-${randomUUID()}`,
     clientMode,
-    ...(attachmentScope.kind === "local" && legacyProjectCreation ? { legacyProjectCreation } : {}),
   };
   const connectionScope = agentService
     ? createZCodeAgentConnectionScope(agentService, connectionContext)
@@ -2575,7 +2572,6 @@ const windowHostAttachmentRegistry = createWindowHostAttachmentRegistry<
     scope,
     capabilities,
     terminalOwnerId,
-    legacyProjectCreation,
     attachmentId,
     generation,
   }) =>
@@ -2587,7 +2583,6 @@ const windowHostAttachmentRegistry = createWindowHostAttachmentRegistry<
       scope,
       capabilities,
       terminalOwnerId,
-      legacyProjectCreation,
       { attachmentId, generation },
     ),
 });
@@ -3559,7 +3554,6 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
         attachmentId: msg.attachmentId,
         clientMode: msg.clientMode,
         terminalOwnerId: msg.terminalOwnerId,
-        legacyProjectCreation: msg.legacyProjectCreation,
         scope: msg.scope,
         port,
       });

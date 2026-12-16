@@ -150,6 +150,36 @@ const remoteConversationWorkspaceRecordSchema = z
   })
   .strict();
 
+// OpenZWork(OZ-F010): 仅在读旧设置时移除已撤销的档案，避免一项失效导致整份设置回退。
+// 旧恢复记录可能只保存了工作区，不能让它改用新的默认档案自动启动。
+function migrateRetiredRemoteProfiles(value: unknown): unknown {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  const raw = value as Record<string, unknown>;
+  const isRetired = (profile: unknown) =>
+    !!profile && typeof profile === "object" && "mode" in profile && profile.mode === "official";
+  const profiles = raw.webRemoteControlConnections;
+  const first = Array.isArray(profiles) ? profiles[0] : undefined;
+  const retiredDefault = isRetired(first ?? raw.webRemoteControlConnection);
+  const keepContext = (context: unknown) => {
+    if (!context || typeof context !== "object") return true;
+    return "connection" in context && context.connection !== undefined
+      ? !isRetired(context.connection)
+      : !retiredDefault;
+  };
+  const next = { ...raw };
+  if (isRetired(raw.webRemoteControlConnection)) delete next.webRemoteControlConnection;
+  if (Array.isArray(profiles) && profiles.some(isRetired)) {
+    const remaining = profiles.filter((profile) => !isRetired(profile));
+    if (remaining.length) next.webRemoteControlConnections = remaining;
+    else delete next.webRemoteControlConnections;
+  }
+  if (!keepContext(raw.webRemoteControlLastEnabledContext))
+    delete next.webRemoteControlLastEnabledContext;
+  const contexts = raw.webRemoteControlLastEnabledContexts;
+  if (Array.isArray(contexts)) next.webRemoteControlLastEnabledContexts = contexts.filter(keepContext);
+  return next;
+}
+
 const webRemoteControlExternalRelayDeviceSchema = z.object({
   deviceSid: nonEmptyStringSchema,
 });
@@ -635,7 +665,9 @@ export const appSettingsSchema = z.preprocess(
                 sanitizeZCodeEndpointOrigin(
                   migrateLegacyWorkspaceSession(
                     migrateLegacyBuiltinAgentCliProviders(
-                      migrateRemoteBoundaryIntroAcknowledgement(migrateTaskAutoArchiveReset(value)),
+                      migrateRemoteBoundaryIntroAcknowledgement(
+                        migrateTaskAutoArchiveReset(migrateRetiredRemoteProfiles(value)),
+                      ),
                     ),
                   ),
                 ),

@@ -2851,7 +2851,6 @@ const jaJP: Record<string, string> = {
   "webRemoteControl.connection.profileNameHelp": "LAN、トンネル、リレーを区別できる名前を付けてください。",
   "webRemoteControl.connection.direct": "直接接続",
   "webRemoteControl.connection.self-hosted": "セルフホストのリレー",
-  "webRemoteControl.connection.official": "公式リレー",
   "webRemoteControl.connection.listenHost": "待ち受けアドレス",
   "webRemoteControl.connection.port": "ポート（0 で自動選択）",
   "webRemoteControl.connection.publicUrl": "スマートフォン用 URL（任意）",
@@ -2863,8 +2862,6 @@ const jaJP: Record<string, string> = {
     "スマートフォン用 URL を空欄にすると、このコンピューターの IP とポートを使用します。公開リバースプロキシには HTTPS を使用してください。",
   "webRemoteControl.connection.selfHostedHelp":
     "指定した V1 リレーとモバイルページを使用します。スマートフォンからページに、両方の端末からリレーに接続できる必要があります。HTTPS ページには WSS リレーが必要です。",
-  "webRemoteControl.connection.officialHelp":
-    "ZCode の公式リレーと公式 V1 ページ {version} を使用します。両方の端末から zcode.z.ai に接続できる必要があります。サインインせずにスキャンしてペアリングできます。",
   "webRemoteControl.connection.workspaceRequired": "スマートフォンとの接続を開始するにはワークスペースを開いてください。",
   "webRemoteControl.connection.start": "リモート操作を開始",
   "webRemoteControl.connection.ready": "開始するとペアリング用 QR コードが表示されます",

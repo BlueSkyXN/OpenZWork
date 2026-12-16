@@ -1688,7 +1688,6 @@ nodes:
       - replayable
       - direct HTTP remote control
       - self-hosted V1 relay
-      - official V1 relay
       - remote control
       - 手机远控
       - 重连恢复

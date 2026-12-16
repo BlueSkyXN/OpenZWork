@@ -17,7 +17,6 @@ import { isShortcutRecordingActive } from "@/shortcuts/bindings.js";
 import { isRendererReloadNavigation } from "@/lib/rendererNavigation.js";
 import {
   useWebRemoteControlWorkspaceSync,
-  useWebRemoteControlLegacyTaskSync,
   shouldPublishCompleteWorkspaceSnapshot,
 } from "@/root/rootPlatformWorkspaceSync.js";
 
@@ -42,7 +41,6 @@ export function useRootPlatformEffects({
   isDesktop,
   locale,
   localeResolved = true,
-  rootlessLabel,
   tabs,
   reconnectingRemoteWorkspaceKeys = [],
   remoteWorkspaceErrorByWorkspaceKey = {},
@@ -84,7 +82,6 @@ export function useRootPlatformEffects({
   locale: ReturnType<typeof import("@/i18n/IntlProvider.js").useZCodeIntl>["locale"];
   /** IntlProvider 是否已从持久化设置确定语言；未确定前 locale 只是占位初值。 */
   localeResolved?: boolean;
-  rootlessLabel: string;
   tabs: WindowTabState[];
   reconnectingRemoteWorkspaceKeys?: string[];
   remoteWorkspaceErrorByWorkspaceKey?: Record<string, string>;
@@ -276,13 +273,6 @@ export function useRootPlatformEffects({
       .map((tab) => tab.workspacePath);
     platform.syncWindowTabs(paths);
   }, [hasCompletedFullTabRestore, isDesktop, platform, tabs]);
-
-  useWebRemoteControlLegacyTaskSync({
-    platform,
-    tabs,
-    rootlessLabel,
-    enabled: Boolean(isDesktop && webRemoteControlFeatureEnabled && hasCompletedFullTabRestore),
-  });
 
   useWebRemoteControlWorkspaceSync({
     platform,

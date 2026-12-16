@@ -15,7 +15,6 @@ import type {
   WebRemoteControlStartOperationResult,
   WebRemoteControlStatus,
   WebRemoteControlWorkspaceTarget,
-  WebRemoteControlTaskTarget,
 } from "./web-remote-control.js";
 import type {
   WebRemoteControlRendererActionRequest,
@@ -276,7 +275,6 @@ export const PlatformChannels = {
   /** Renderer → Main：同步当前窗口所有 tab 的 workspace 路径 */
   SyncWindowTabs: "zcode:sync-window-tabs",
   /** Renderer → Main：同步当前窗口可供 Web 远程控制切换的 workspace */
-  SyncWebRemoteControlLegacyTasks: "zcode:sync-web-remote-control-legacy-tasks",
   SyncWebRemoteControlWorkspaces: "zcode:sync-web-remote-control-workspaces",
   /** Main → Renderer：手机端请求重连当前窗口里的远程 workspace */
   WebRemoteControlReconnectWorkspace: "zcode:web-remote-control-reconnect-workspace",
@@ -914,13 +912,6 @@ export interface PlatformChannelMap {
   };
   [PlatformChannels.Log]: {
     request: { level: "info" | "warn" | "error"; args: unknown[] };
-    response: void;
-  };
-  [PlatformChannels.SyncWebRemoteControlLegacyTasks]: {
-    request: {
-      tasks: WebRemoteControlTaskTarget[];
-      directory?: import("./web-remote-control.js").WebRemoteControlLegacyDirectory;
-    };
     response: void;
   };
   [PlatformChannels.SyncWebRemoteControlWorkspaces]: {

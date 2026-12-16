@@ -642,6 +642,8 @@ sequenceDiagram
 | TPM03 | 分组视图／手机长按移动；刷新页面                           | 入口可用、归属持久化；分组与当前导航保持；窄屏菜单可操作 |
 | TPM04 | 同名或同路径跨 Host、离线、旧版只读、已删除及当前项目      | 仅符合既有移动边界的目标可选；Host 仍复检迟到提交        |
 
+核心回归 `packages/ui/test/taskProjectMoveMenu.test.ts` 从实际任务行打开菜单，验证「移动到项目」与「移到分组」同时可用，并检查选择目标后提交的任务和项目。分组视图的两个菜单入口由 `packages/ui/test/groupedConversationMenu.test.ts` 单独验证。TPM01～03 的桌面右键、手机长按、持久化和刷新由 `web-remote-v1-connections.test.ts` 在直连模式下验收。
+
 - 删除项目：本地项目及在线远端权威项目沿用 E1 软删除；时间线仍显示其 session；新建 roots 集合完全相等（同 host）的项目时弹窗「发现已删除的项目 P（N 个会话），是否恢复」，恢复即 undelete；侧栏不提供彻底删除。2026-10-24 起设置 → 项目页的批量移除可勾选「同时删除 ZCode 数据」，只对本机项目彻底删除其会话、会话文件、文件检查点与记忆（见 `2026-10-24-project-management.md`「彻底删除数据」）。
 - 远程项目节点：离线或连接失败时显示缓存及离线 / error 状态，不可展开，不可改名、编辑 roots 或主要目录；项目操作仅允许“删除”，语义为从本机移除入口及缓存，远端项目和会话保留。连接级仍可重连或删除本机 host；重连不自动恢复已移除的项目入口。
 - composer：@文件跨 roots 加 root 后缀；skill / subagent 用 qualifiedName；# 提及按项目分组。

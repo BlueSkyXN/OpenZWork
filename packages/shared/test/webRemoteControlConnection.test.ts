@@ -7,6 +7,7 @@ import {
   resolveWebRemoteControlBrowserRelayUrl,
   DEFAULT_WEB_REMOTE_CONTROL_CONNECTION_SETTINGS,
   appSettingsSchema,
+  appSettingsPatchSchema,
   getWebRemoteControlProfileId,
   normalizeWebRemoteControlConnectionProfile,
 } from "../src/index.js";
@@ -24,6 +25,68 @@ describe("V1 connection settings and QR", () => {
       }).success,
     ).toBe(false);
   });
+  it("V1-MA-04 读取旧设置仅移除官方档案和恢复项，新请求拒绝旧模式", () => {
+    const direct = DEFAULT_WEB_REMOTE_CONTROL_CONNECTION_SETTINGS;
+    const retired = { ...direct, mode: "official", profileId: "old" };
+    const relay = {
+      ...direct,
+      profileId: "relay",
+      mode: "self-hosted",
+      relay: { wsUrl: "wss://relay.example/ws", pageUrl: "https://phone.example/" },
+    };
+    const old = { workspacePath: "/old", connection: retired };
+    const valid = { workspacePath: "/keep", connection: relay, initialTaskId: "task" };
+    const raw = {
+      locale: "en-US",
+      webRemoteControlConnection: retired,
+      webRemoteControlConnections: [retired, relay, direct],
+      webRemoteControlLastEnabledContext: old,
+      webRemoteControlLastEnabledContexts: [old, valid, { workspacePath: "/implicit" }],
+    };
+    const settings = appSettingsSchema.parse(raw);
+    expect(settings.locale).toBe("en-US");
+    expect(settings.webRemoteControlConnections).toEqual([relay, direct]);
+    expect(settings.webRemoteControlLastEnabledContexts).toEqual([valid]);
+    expect(settings.webRemoteControlConnection).toBeUndefined();
+    expect(settings.webRemoteControlLastEnabledContext).toBeUndefined();
+    expect(appSettingsSchema.parse(settings)).toEqual(settings);
+    expect(raw.webRemoteControlConnections).toHaveLength(3);
+    expect(webRemoteControlConnectionSettingsSchema.safeParse(retired).success).toBe(false);
+    expect(appSettingsPatchSchema.safeParse({ webRemoteControlConnection: retired }).success).toBe(
+      false,
+    );
+    expect(
+      appSettingsSchema.safeParse({ webRemoteControlConnection: { ...retired, mode: "unknown" } })
+        .success,
+    ).toBe(false);
+  });
+
+  it("只剩官方档案时不自动改为直连，其他旧单档案仍可恢复", () => {
+    const direct = DEFAULT_WEB_REMOTE_CONTROL_CONNECTION_SETTINGS;
+    const retired = { ...direct, mode: "official" };
+    const implicit = { workspacePath: "/before-profiles" };
+    for (const saved of [
+      { webRemoteControlConnection: retired },
+      { webRemoteControlConnections: [retired] },
+    ]) {
+      const settings = appSettingsSchema.parse({
+        ...saved,
+        webRemoteControlLastEnabledContext: implicit,
+        webRemoteControlLastEnabledContexts: [{ ...implicit, connection: retired }],
+      });
+      expect(settings.webRemoteControlConnections).toBeUndefined();
+      expect(settings.webRemoteControlConnection).toBeUndefined();
+      expect(settings.webRemoteControlLastEnabledContext).toBeUndefined();
+      expect(settings.webRemoteControlLastEnabledContexts ?? []).toEqual([]);
+    }
+    expect(
+      appSettingsSchema.parse({
+        webRemoteControlConnection: direct,
+        webRemoteControlLastEnabledContext: implicit,
+      }).webRemoteControlLastEnabledContext,
+    ).toEqual(implicit);
+  });
+
   it("round trips an explicit relay while retaining old origin fallback", () => {
     const url = buildWebRemoteControlExternalQrUrl({
       baseUrl: "https://phone.example/remote/",

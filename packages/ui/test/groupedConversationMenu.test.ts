@@ -11,7 +11,15 @@ import { TooltipProvider } from "@/components/ui/tooltip.js";
 import { GroupedTaskContextMenuContent } from "@/project-sidebar/grouped/task-context-menu-content.js";
 import { TaskList } from "@/TaskList.js";
 
-vi.mock("@/project-sidebar/TaskProjectMoveMenu.js", () => ({ TaskProjectMoveMenu: () => null }));
+vi.mock("@/project-sidebar/ProjectDirectoryProvider.js", () => ({
+  useProjectSelectionDirectory: () => ({
+    projects: [],
+    allProjects: [],
+    service: { moveTask: vi.fn() },
+    refresh: vi.fn(),
+  }),
+}));
+vi.mock("@/hooks/useConfirmDialog.js", () => ({ useConfirmDialog: () => vi.fn() }));
 vi.mock("@/i18n/IntlProvider.js", () => ({
   useZCodeIntl: () => ({
     locale: "en-US",
@@ -95,6 +103,9 @@ it.each([undefined, "只读目录"])(
     );
     fireEvent.contextMenu(screen.getByTestId("grouped-row"));
     const item = await screen.findByTestId("task-copy-markdown");
+    // TPM03：分组行有独立的菜单，项目行回归无法覆盖此处的入口。
+    expect(screen.getByTestId("task-project-move-menu")).toBeTruthy();
+    expect(screen.getByTestId("task-group-move-menu")).toBeTruthy();
     expect(item.getAttribute("data-disabled")).toBeNull();
     expect(screen.getByText("taskList.archive").getAttribute("data-variant")).toBe("destructive");
     fireEvent.click(item);

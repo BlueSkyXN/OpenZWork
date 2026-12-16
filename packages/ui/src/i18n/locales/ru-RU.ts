@@ -2878,7 +2878,6 @@ const ruRU: Record<string, string> = {
     "Дайте подключениям имена, чтобы различать локальную сеть, туннели и ретрансляторы.",
   "webRemoteControl.connection.direct": "Прямое подключение",
   "webRemoteControl.connection.self-hosted": "Собственный ретранслятор",
-  "webRemoteControl.connection.official": "Официальный ретранслятор",
   "webRemoteControl.connection.listenHost": "Адрес прослушивания",
   "webRemoteControl.connection.port": "Порт (0 — автоматически)",
   "webRemoteControl.connection.publicUrl": "URL для телефона (необязательно)",
@@ -2890,8 +2889,6 @@ const ruRU: Record<string, string> = {
     "Оставьте URL для телефона пустым, чтобы использовать IP и порт этого компьютера. Для публичного обратного прокси используйте HTTPS.",
   "webRemoteControl.connection.selfHostedHelp":
     "Используются указанные вами ретранслятор V1 и мобильная страница. Телефон должен иметь доступ к странице, а оба устройства — к ретранслятору. Для страницы HTTPS нужен ретранслятор WSS.",
-  "webRemoteControl.connection.officialHelp":
-    "Используются официальный ретранслятор ZCode и официальная страница V1 {version}. Оба устройства должны иметь доступ к zcode.z.ai. Для сопряжения отсканируйте код, вход не требуется.",
   "webRemoteControl.connection.workspaceRequired":
     "Откройте рабочую область, чтобы подключить телефон.",
   "webRemoteControl.connection.start": "Запустить удалённое управление",

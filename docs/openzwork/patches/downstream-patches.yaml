@@ -184,14 +184,15 @@ patches:
   - id: OW-P009
     title: 旧版手机任务目录吞掉仅时间变化的更新
     kind: product
-    status: fixed
+    status: retired
     upstream:
       since: 3.15.1
       checked: 4.2.0
+      fixedIn: 3.16.2
     trigger: 任务标题、状态和未读等字段不变，仅活动时间变化，或同活动时间的创建时间变化。
     impact: 手机保留旧任务时间和排序，直到其他已比较字段变化或重新获取完整目录。
     cause: 旧协议目录按 updatedAt 和 createdAt 排序，但推送签名遗漏两个时间字段，且签名排序会消除输入数组的顺序变化。
-    fix: 把两个时间字段加入现有任务签名，保持完整投影推送与重复快照去重，bootstrap 读取同一最新投影。v3.17.1 同步复核：上游退役了原回归宿主 webRemoteControlManagerExternalRelay.test.ts，签名实现仍在 webRemoteControlManager.ts（含 OW-P009 标记），回归迁至 webRemoteControlManagerDirectoryPush.test.ts 重建。
+    fix: 上游 3.16.2 已移除旧页任务目录。OpenZWork 取消官方中继后也撤销时间签名补丁，回归检查 bootstrap 不携带旧页任务。历史修复如下。把两个时间字段加入现有任务签名，保持完整投影推送与重复快照去重，bootstrap 读取同一最新投影。v3.17.1 同步复核：上游退役了原回归宿主 webRemoteControlManagerExternalRelay.test.ts，签名实现仍在 webRemoteControlManager.ts（含 OW-P009 标记），回归迁至 webRemoteControlManagerDirectoryPush.test.ts 重建。
     evidence: 上游 3.15.1 快照 aac475566 包含该去重逻辑；3.16.2 快照 3c5b2276 已移除旧任务目录，OpenZWork 为官方 V1 网页兼容保留此路径。两项真实 manager 载荷回归在修复前因没有推送而失败，修复后通过，覆盖时间变化未重排、发生重排、重复投影和随后 bootstrap。 v3.17.2 复核：相关上游文件较 v3.17.1 未变，继续保留现有修复与回归。 v3.18.0 复核：webRemoteControlManager.ts 随 v3.18.0 变化，时间字段签名与 OW-P009 标记保留；webRemoteControlManagerDirectoryPush 回归通过。
     files:
       - packages/desktop/src/main/webRemoteControlManager.ts

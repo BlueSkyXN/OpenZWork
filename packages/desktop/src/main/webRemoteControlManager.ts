@@ -10,13 +10,12 @@ import {
 import {
   buildWebRemoteControlExternalQrUrl,
   getWebRemoteControlProfileId,
-  OFFICIAL_WEB_REMOTE_CONTROL_V1,
+  webRemoteControlConnectionSettingsSchema,
   WEB_REMOTE_CONTROL_OUTBOUND_PAYLOAD_BUFFER_TIMEOUT_MS,
   type ZCodeEndpointUrls,
   type WebRemoteControlConnectionSettings,
   type HostPreparedProjectWorkspace,
   type HostProjectWorkspaceNavigationInput,
-  type HostLegacyProjectCreation,
   resolveUnrecognizedWebRemoteControlRequest,
   resolveWebRemoteControlWorkspaceKey,
   type WebRemoteControlAppPayload,
@@ -35,8 +34,6 @@ import {
   type WebRemoteControlPlatformResponsePayload,
   type WebRemoteControlRpcTransportPayload,
   type WebRemoteControlStartResult,
-  type WebRemoteControlTaskTarget,
-  type WebRemoteControlLegacyDirectory,
   type WebRemoteControlStatus,
   type WebRemoteControlWindowBootstrapResult,
   type WebRemoteControlWorkspaceBridgeOpenPayload,
@@ -233,7 +230,6 @@ interface WebRemoteControlManagerDependencies {
     context: WebRemoteControlContext & {
       kind: "local" | "remote";
       terminalOwnerId?: string;
-      legacyProjectCreation?: HostLegacyProjectCreation;
     },
   ) => Promise<WebRemoteControlHostAttachmentHandle>;
   addTerminalOwner: (windowId: number, ownerId: string) => void;
@@ -322,10 +318,6 @@ function isBridgeableRemoteTarget(target: WebRemoteControlWorkspaceTarget): bool
   return target.kind !== "remote" || Boolean(target.workspaceIdentity && target.remoteSessionId);
 }
 
-function isBridgeableRemoteTask(task: WebRemoteControlTaskTarget): boolean {
-  return task.workspaceKind !== "remote" || Boolean(task.workspaceIdentity && task.remoteSessionId);
-}
-
 function toExternalBridge(
   runtime: WorkspaceBridgeRuntime,
 ): WebRemoteControlExternalWorkspaceBridge {
@@ -386,8 +378,6 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
    * 账号或 endpoint 变化仍由 currentLogin 抛出 auth-required，JWT 未变才保留原 401。
    */
   // OpenZWork(D003/D004)：官方 V2 设备注册与 MobilePush 通知通道不引入；远控走本地 HMAC。
-  const availableTasksByWindowId = new Map<number, WebRemoteControlTaskTarget[]>();
-  const legacyDirectoriesByRuntime = new Map<string, WebRemoteControlLegacyDirectory>();
   const pushedWorkspaceListSignaturesByRuntime = new Map<string, string>();
   const pushedWorkspaceListSignaturesByWindowId = new Map<number, string>();
   let startupRestoreClaimed = false;
@@ -493,6 +483,8 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
     windowId: number,
     context: WebRemoteControlContext,
   ): WebRemoteControlStartAuthorization {
+    // OpenZWork(OZ-F010): 旧窗口的已撤销模式不能取消同档案授权或重置现有配对。
+    if (context.connection !== undefined) webRemoteControlConnectionSettingsSchema.parse(context.connection);
     const now = Date.now();
     const profileId = getWebRemoteControlProfileId(context.connection);
     // 同一档案只保留最近一次 IPC dispatch 对应的内部票据；其他档案可并发启动。
@@ -878,7 +870,6 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
       error: "Desktop disconnected this Web remote control session.",
     });
     runtimes.delete(key);
-    legacyDirectoriesByRuntime.delete(key);
     pushedWorkspaceListSignaturesByRuntime.delete(key);
     endTerminalOwner(runtime);
     cancelBridgeOpen(runtime);
@@ -907,7 +898,6 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
     if (options.disposeWindowAttachments)
       dependencies.disposeWorkspaceHostAttachmentsForWindow(windowId, reason);
     if (!getWindowRuntimes(windowId).length) {
-      availableTasksByWindowId.delete(windowId);
       emitIdleStatus(windowId);
     }
   }
@@ -975,15 +965,6 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
       workspaceByKey.set(resolveWebRemoteControlWorkspaceKey(workspace), workspace);
     }
 
-    if (runtime.connection?.settings.mode === "official") {
-      for (const workspace of legacyDirectoriesByRuntime.get(runtimeKeyFor(runtime))?.workspaces ??
-        []) {
-        // 仅补全本地目录；远端仍以当前窗口的 identity/session 快照为准。
-        if (workspace.kind === "local")
-          workspaceByKey.set(resolveWebRemoteControlWorkspaceKey(workspace), workspace);
-      }
-    }
-
     const currentTarget = getRuntimeWorkspaceTarget(runtime);
     if (isBridgeableRemoteTarget(currentTarget)) {
       const currentKey = resolveWebRemoteControlWorkspaceKey(currentTarget);
@@ -993,30 +974,6 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
     }
 
     return [...workspaceByKey.values()];
-  }
-
-  function getAvailableTasks(runtime: WindowControlRuntime): WebRemoteControlTaskTarget[] {
-    const availableWorkspaceKeys = new Set(
-      getAvailableWorkspaces(runtime).map((workspace) =>
-        resolveWebRemoteControlWorkspaceKey(workspace),
-      ),
-    );
-
-    return (availableTasksByWindowId.get(runtime.windowId) ?? [])
-      .filter(
-        (task) =>
-          isBridgeableRemoteTask(task) &&
-          availableWorkspaceKeys.has(resolveWebRemoteControlWorkspaceKey(task)),
-      )
-      .sort((left, right) => {
-        if (right.updatedAt !== left.updatedAt) {
-          return right.updatedAt - left.updatedAt;
-        }
-        if (right.createdAt !== left.createdAt) {
-          return right.createdAt - left.createdAt;
-        }
-        return right.taskId.localeCompare(left.taskId);
-      });
   }
 
   function getRuntimeInitialViewState(
@@ -1039,12 +996,9 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
   ): WebRemoteControlWindowBootstrapResult {
     return {
       windowControlSessionId: runtime.deviceSid,
-      // 官方旧页会按此字段重定向；省略可选字段以保留固定网页，设备握手仍报告真实版本。
-      ...(runtime.connection?.settings.mode === "official"
-        ? {}
-        : { desktopAppVersion: dependencies.appVersion }),
+      desktopAppVersion: dependencies.appVersion,
       workspaces: getAvailableWorkspaces(runtime),
-      tasks: getAvailableTasks(runtime),
+      tasks: [],
       initialViewState: getRuntimeInitialViewState(runtime),
       mobileViewState: runtime.mobileViewState,
       mobileTaskViewEpoch: runtime.mobileTaskViewEpoch,
@@ -1058,7 +1012,7 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
     const initialViewState = getRuntimeInitialViewState(runtime);
     return {
       workspaces: getAvailableWorkspaces(runtime),
-      tasks: getAvailableTasks(runtime),
+      tasks: [],
       activeWorkspaceKey:
         runtime.mobileViewState?.activeWorkspaceKey ??
         initialViewState?.activeWorkspaceKey ??
@@ -1089,41 +1043,7 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
         ]);
       })
       .sort();
-    const taskSignatureEntries = (result.tasks ?? [])
-      .map((task) => {
-        const workspaceKey = resolveWebRemoteControlWorkspaceKey(task);
-        return JSON.stringify([
-          workspaceKey,
-          task.taskId,
-          // Bugfix：自动标题和用户重命名不会改变 task identity/membership；标题本身必须参与
-          // 首页快照去重，否则手机会一直保留旧文案。
-          task.title,
-          task.workspaceLabel,
-          // OW-P009：活动时间决定列表时间与排序；运行状态不变也要发布，创建时间参与同值排序。
-          task.updatedAt,
-          task.createdAt,
-          // Bugfix：远程 workspace 重连后 workspaceKey 可以保持不变，但 task target 绑定的
-          // remoteSessionId 会轮换；手机必须采用新连接身份，不能把它当成重复任务。
-          task.remoteSessionId ?? "",
-          // Bugfix：手机首页状态来自 renderer 已计算的 displayStatus；旧签名只比较 membership，
-          // running/completed/error 迁移会被误判为重复快照。缺失值按手机 fallback 归一为 idle。
-          task.displayStatus ?? "idle",
-          // 后台工作起止决定手机列表运行层归属（排序），displayStatus 不变也要出新快照。
-          Boolean(task.hasBackgroundWork),
-          // 工作流运行行的数据：phase 灯翻转、run 结束、子代理数变化都要让手机重画那一行。
-          task.workflowActivity ?? null,
-          // Bugfix：unreadAt 是手机蓝点的事实字段；打开任务清除未读时 task membership 不变，
-          // 必须让时间戳到缺失值的迁移触发新快照。
-          typeof task.unreadAt === "number" ? task.unreadAt : "",
-          Boolean(task.pinned),
-          Boolean(task.archived),
-        ]);
-      })
-      .sort();
-
-    // Bugfix：title / connection error 是任意用户可见字符串，不能再用控制字符拼接 tuple；
-    // 否则字段值本身包含分隔符时不同快照可能得到相同签名。JSON tuple 保持字段边界且仍忽略数组顺序。
-    return JSON.stringify([workspaceSignatureEntries, taskSignatureEntries]);
+    return JSON.stringify(workspaceSignatureEntries);
   }
 
   function pushWorkspaceListUpdated(runtime: WindowControlRuntime, force = false): void {
@@ -1238,8 +1158,7 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
     pending: NonNullable<WindowControlRuntime["bridgeOpen"]>,
   ): Promise<WebRemoteControlExternalWorkspaceBridge> {
     let target: WebRemoteControlWorkspaceTarget | undefined;
-    let legacyProjectId: string | undefined;
-    let intent: HostProjectWorkspaceNavigationInput | undefined =
+    const intent: HostProjectWorkspaceNavigationInput | undefined =
       request.project ??
       ((request.fileTreeTaskId || request.taskId) && request.taskHostId
         ? {
@@ -1250,31 +1169,6 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
             },
           }
         : undefined);
-    if (!intent && runtime.connection?.settings.mode === "official") {
-      const directory = legacyDirectoriesByRuntime.get(runtimeKeyFor(runtime));
-      const workspace = directory?.workspaces.find(
-        (item) =>
-          item.kind === "local" &&
-          resolveWebRemoteControlWorkspaceKey(item) === request.workspaceKey,
-      );
-      if (workspace) {
-        const taskId = request.fileTreeTaskId ?? request.taskId;
-        if (taskId) {
-          // 历史沿真实 cwd 查询 Host；不得为了打开任务而 prepare 新草稿或复活目录。
-          intent = { hostId: "local", task: { taskId, workspaceKey: request.workspaceKey } };
-        } else {
-          const projectIds = directory?.projects.find(
-            (p) => p.workspaceKey === request.workspaceKey,
-          )?.projectIds;
-          if (projectIds && projectIds.length > 1)
-            throw new Error("此目录属于多个项目，请在桌面选择项目后新建任务。");
-          if (projectIds?.length === 1) {
-            legacyProjectId = projectIds[0]!;
-            intent = { hostId: "local", projectId: legacyProjectId };
-          }
-        }
-      }
-    }
     if (intent) {
       if ((request.project && request.taskId) || !dependencies.prepareProjectWorkspace)
         throw new Error("Project navigation is unavailable.");
@@ -1293,16 +1187,6 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
           label: prepared.workspacePath,
           ...(prepared.remote ? { connectionState: "connected" as const } : {}),
         };
-      } catch (error) {
-        // 官方旧页没有原生项目错误翻译；在兼容入口给出可执行的目录恢复提示。
-        if (
-          runtime.connection?.settings.mode === "official" &&
-          !request.project &&
-          error instanceof Error &&
-          ["project.primaryRootMissing", "project.primaryRootUnavailable"].includes(error.message)
-        )
-          throw new Error("工作区目录不可用。请恢复目录或在桌面选择有效目录后新建任务。");
-        throw error;
       } finally {
         pending.preparingProject = false;
       }
@@ -1368,16 +1252,6 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
         remoteSessionId: target.remoteSessionId,
         initialTaskId: request.fileTreeTaskId ?? request.taskId,
         kind: target.kind,
-        // 官方 3.15.2 只发送 workspace/envelope；目录准备后把本次意图交给 Host，
-        // 避免首次 createSession 被预留成 NULL。rootless 必须使用准备后的真实 key。
-        ...(legacyProjectId && target.kind === "local"
-          ? {
-              legacyProjectCreation: {
-                workspaceKey: targetWorkspaceKey,
-                projectId: legacyProjectId,
-              },
-            }
-          : {}),
         ...(bridgeRuntime.terminalOwnerId
           ? { terminalOwnerId: bridgeRuntime.terminalOwnerId }
           : {}),
@@ -1839,11 +1713,7 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
       timestamp: Date.now(),
       deviceMid: dependencies.deviceMid,
       deviceName: dependencies.deviceName,
-      // 官方缺省入口仍提供旧网页；显式选择 V1 页面，避免与桌面版本绑定到 OAuth 页面。
-      appVersion:
-        connection?.settings.mode === "official"
-          ? OFFICIAL_WEB_REMOTE_CONTROL_V1.pageVersion
-          : dependencies.appVersion,
+      appVersion: dependencies.appVersion,
       theme,
     });
   }
@@ -2287,29 +2157,6 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
       for (const runtime of getWindowRuntimes(windowId)) pushWorkspaceListUpdated(runtime);
     },
 
-    syncAvailableTasks(
-      windowId: number,
-      tasks: WebRemoteControlTaskTarget[],
-      directory?: WebRemoteControlLegacyDirectory,
-    ): void {
-      const runtimeList = getWindowRuntimes(windowId);
-      if (!runtimeList.length) return;
-      if (directory) {
-        const matched = runtimeList.find(
-          (candidate) => directory.windowControlSessionId === candidate.deviceSid,
-        );
-        if (
-          matched &&
-          matched.connection?.settings.mode !== "official" &&
-          ["running", "connecting", "active"].includes(matched.status)
-        ) {
-          legacyDirectoriesByRuntime.set(runtimeKeyFor(matched), directory);
-        }
-      }
-      availableTasksByWindowId.set(windowId, tasks);
-      for (const runtime of runtimeList) pushWorkspaceListUpdated(runtime);
-    },
-
     async replaceRemoteSession(event: {
       previousSessionId: string;
       sessionId: string;
@@ -2367,7 +2214,6 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
       clearStartAuthorizationsForWindow(windowId);
       await stopWindowRuntime(windowId, "window-disposed", { disposeWindowAttachments: true });
       availableWorkspacesByWindowId.delete(windowId);
-      availableTasksByWindowId.delete(windowId);
       for (const [key] of pushedWorkspaceListSignaturesByRuntime) {
         if (key.startsWith(`${windowId}:`)) pushedWorkspaceListSignaturesByRuntime.delete(key);
       }

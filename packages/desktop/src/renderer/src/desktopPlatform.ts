@@ -101,8 +101,6 @@ export function createDesktopPlatform(options: {
     showExtensionNotification: (payload) => window.zcode.showExtensionNotification(payload),
     onExtensionNotificationClick: (handler) => window.zcode.onExtensionNotificationClick(handler),
     syncWindowTabs: (paths) => window.zcode.syncWindowTabs(paths),
-    syncWebRemoteControlLegacyTasks: (tasks, directory) =>
-      window.zcode.syncWebRemoteControlLegacyTasks?.(tasks, directory),
     syncWebRemoteControlWorkspaces: (workspaces) =>
       window.zcode.syncWebRemoteControlWorkspaces?.(workspaces),
     onWebRemoteControlReconnectWorkspace: (handler) =>

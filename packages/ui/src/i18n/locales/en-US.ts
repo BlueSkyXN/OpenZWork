@@ -3043,7 +3043,6 @@ const enUS: Record<string, string> = {
     "Name entries to distinguish LAN, tunnels, and relays.",
   "webRemoteControl.connection.direct": "Direct access",
   "webRemoteControl.connection.self-hosted": "Self-hosted relay",
-  "webRemoteControl.connection.official": "Official relay",
   "webRemoteControl.connection.listenHost": "Listen address",
   "webRemoteControl.connection.port": "Port (0: auto)",
   "webRemoteControl.connection.publicUrl": "Phone URL (optional)",
@@ -3055,8 +3054,6 @@ const enUS: Record<string, string> = {
     "Leave the phone URL empty to use this computer’s IP and port. Use HTTPS for a public reverse proxy.",
   "webRemoteControl.connection.selfHostedHelp":
     "Uses the V1 relay and mobile page you specify. Your phone must reach the page, and both devices must reach the relay. An HTTPS page requires a WSS relay.",
-  "webRemoteControl.connection.officialHelp":
-    "Uses the ZCode official relay and official V1 page {version}. Both devices must reach zcode.z.ai. Scan to pair without signing in.",
   "webRemoteControl.connection.workspaceRequired": "Open a workspace to start a phone connection.",
   "webRemoteControl.connection.start": "Start remote control",
   "webRemoteControl.connection.ready": "Start to show the pairing QR code",

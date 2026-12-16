@@ -1,10 +1,10 @@
-// OpenZWork 拆分：本地连接设置域（direct/self-hosted/official 三模设置与校验）从 contract.ts
+// OpenZWork 拆分：本地连接设置域（direct/self-hosted 两种模式的设置与校验）从 contract.ts
 // 拆出——contract 保留与上游对齐的 WS V2 契约（≤300 行上限），设置域属 fork 本地扩展。
 import { z } from "zod";
 
 export const webRemoteControlConnectionSettingsSchema = z
   .object({
-    mode: z.enum(["direct", "self-hosted", "official"]),
+    mode: z.enum(["direct", "self-hosted"]),
     profileId: z
       .string()
       .trim()

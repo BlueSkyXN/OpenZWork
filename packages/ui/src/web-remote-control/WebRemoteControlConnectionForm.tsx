@@ -1,7 +1,4 @@
-import {
-  OFFICIAL_WEB_REMOTE_CONTROL_V1,
-  type WebRemoteControlConnectionSettings,
-} from "@zcode/shared";
+import type { WebRemoteControlConnectionSettings } from "@zcode/shared";
 import { Input } from "@/components/ui/input.js";
 import { Button } from "@/components/ui/button.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
@@ -15,10 +12,7 @@ export function WebRemoteControlConnectionHelp({
   const key = mode === "self-hosted" ? "selfHostedHelp" : `${mode}Help`;
   return (
     <p data-testid="web-remote-mode-help" className="text-ui-caption text-foreground-subtle">
-      {intl.formatMessage(
-        { id: `webRemoteControl.connection.${key}` },
-        { version: OFFICIAL_WEB_REMOTE_CONTROL_V1.pageVersion },
-      )}
+      {intl.formatMessage({ id: `webRemoteControl.connection.${key}` })}
     </p>
   );
 }
@@ -55,7 +49,7 @@ export function WebRemoteControlConnectionForm({
         role="group"
         aria-label={text("mode")}
       >
-        {(["direct", "self-hosted", "official"] as const).map((mode) => (
+        {(["direct", "self-hosted"] as const).map((mode) => (
           <Button
             key={mode}
             type="button"
