@@ -227,6 +227,8 @@ node dist/zcode/debug/zcode/bin/zcode.mjs --web \
 
 ## 仓库结构
 
+桌面应用、普通 Web 和远控 Web 共用 React 界面。各端连接的服务、可用功能和窄屏布局见[跨端 UI 架构与维护边界](docs/specs/ui-platform-boundaries-openzwork.md)。
+
 | 目录                                                 | 职责                                       |
 | ---------------------------------------------------- | ------------------------------------------ |
 | `packages/desktop`                                   | Electron Main、Host、Renderer 与桌面打包   |

@@ -13,17 +13,17 @@
 
 `scripts/ci-plan.mjs` 按改动文件决定 PR 层跑哪些组件。规则只往多里算：无法归类的路径、全局配置和构建脚本都按“全部组件”处理。
 
-| 组件                | 作业                          | 内容                                                                                                            | 触发路径（PR 层）                                                                                                                                |
-| ------------------- | ----------------------------- | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 静态                | `static checks`               | typecheck、Lint、格式、SQLite schema、依赖许可、架构、工作流配置回归、Agent workspace typecheck、私有化结构断言 | 每次都跑，只改文档时也有类型检查                                                                                                                 |
-| 单元与 Host、Web UI | `core unit (<platform>)`      | 固定核心套件 `tests/ci/core-tests.json`、仓库脚本回归、Host UI 组合、远控共享 Host、Agent 退出诊断              | 除纯文档外的任何改动                                                                                                                             |
-| CLI                 | `core cli (<platform>)`       | CLI、协议、模型、MCP、ToolSearch、工作流、Zbot Hook、SEA 打包等专项回归                                         | `apps/zcode-cli/**`、CLI 依赖的共享包（shared、session-control、provider、provider-node、model-option-map、formal-proof）                        |
-| App server          | `core appserver (<platform>)` | 远程 server bundle 构建、远程链路冒烟、身份与远程路径行为                                                       | `packages/server/**`、`packages/zcode-server-cli/**`、`packages/services/**`、`packages/client/**`、CLI 与共享包                                 |
-| 桌面 GUI            | `desktop e2e (<platform>)`    | 工作流中枢、项目与插件重启、Zbot 与网页远控三组桌面 E2E                                                         | `packages/desktop/**`、`packages/ui/**`、`packages/web/**`、`packages/services/**`、`packages/server/**`、`packages/e2e-report/**`、CLI 与共享包 |
+| 组件                | 作业                          | 内容                                                                                                            | 触发路径（PR 层）                                                                                                                                                             |
+| ------------------- | ----------------------------- | --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 静态                | `static checks`               | typecheck、Lint、格式、SQLite schema、依赖许可、架构、工作流配置回归、Agent workspace typecheck、私有化结构断言 | 每次都跑，只改文档时也有类型检查                                                                                                                                              |
+| 单元与 Host、Web UI | `core unit (<platform>)`      | 固定核心套件 `tests/ci/core-tests.json`、仓库脚本回归、Host UI 组合、远控共享 Host、Agent 退出诊断              | 除纯文档外的任何改动                                                                                                                                                          |
+| CLI                 | `core cli (<platform>)`       | CLI、协议、模型、MCP、ToolSearch、工作流、Zbot Hook、SEA 打包等专项回归                                         | `apps/zcode-cli/**`、`packages/services/**`、`tests/private-cleanup/**`、CLI 依赖的共享包（shared、session-control、provider、provider-node、model-option-map、formal-proof） |
+| App server          | `core appserver (<platform>)` | 远程 server bundle 构建、远程链路冒烟、身份与远程路径行为                                                       | `packages/server/**`、`packages/zcode-server-cli/**`、`packages/services/**`、`packages/client/**`、CLI 与共享包                                                              |
+| 桌面 GUI            | `desktop e2e (<platform>)`    | 工作流中枢、项目与插件重启、Zbot 与网页远控三组桌面 E2E                                                         | `packages/desktop/**`、`packages/ui/**`、`packages/web/**`、`packages/services/**`、`packages/server/**`、`packages/e2e-report/**`、CLI 与共享包                              |
 
 全局路径（`.github/**`、`scripts/**`、`tests/ci/**`、根目录的 package、lockfile、workspace、mise、tsconfig、turbo、vitest 配置）触发全部组件。只改文档（`docs/**`、`local/**`、根目录 Markdown、`.agents/**` 和 `.claude/**` 下的 Markdown、`apps/zcode-cli/docs/**`，以及包级 `README`/`AGENTS`/`CLAUDE` 或模块 `CONTRACT.md`）时只跑静态检查；`.agents/` 下的脚本和配置，以及 `apps/`、`packages/` 下的运行时模板、内置技能/命令与测试夹具 Markdown 仍按所属组件或全部组件触发。
 
-静态作业在 PR 上以目标分支提交为 SQLite 兼容基线。只改文档时，静态作业另外核对正式用例矩阵、发布指南和功能图文件引用。服务层被 CLI 配置导入回归直接依赖，也触发 CLI 组。私有域清理测试变更触发单元、CLI 与 App server 组。
+静态作业在 PR 上以目标分支提交为 SQLite 兼容基线。只改文档时，静态作业另外核对正式用例矩阵、发布指南和功能图文件引用。CLI 配置导入回归直接依赖服务层。私有域清理测试变更触发单元、CLI 与 App server 组。路径和矩阵由 [CI 计划脚本](../../../scripts/ci-plan.mjs)判定；表中列出主要路径。
 
 汇总按 plan 输出逐项核对。计划内作业必须成功，计划外作业必须跳过。输出缺失、失败、取消或与计划不符都阻止通过。维护扫描只把核心测试计入保证，按操作系统拆分的同一命令需覆盖互补的平台条件。
 
@@ -50,7 +50,7 @@
 
 ## 汇总门禁
 
-`CI result` 在所有作业结束后执行：`plan` 与 `static checks` 必须成功，其余作业必须成功或按计划跳过；失败或取消都令汇总失败。`plan` 失败时下游作业全部跳过，由 `plan` 的结果拦下。
+`CI result` 汇总 `plan`、`static`、`checks` 和 `workflows-hub-e2e`。前两项必须成功；后两组按计划执行时须成功，计划不执行时须跳过，计划内失败或取消会令汇总失败。`plan` 失败时由它的结果拦下。另有只在手动触发并选中桌面测试时运行的 `interactive e2e`，不属于这四项。
 
 ```mermaid
 flowchart LR
