@@ -1,6 +1,6 @@
 # OpenZWork 文档索引
 
-这里列出 OpenZWork 自己编写的全部文档。`docs/` 下其余文档来自上游 ZCode，保持上游原文。布局规则见 [维护模型](maintenance-model.md)。
+这里汇总 OpenZWork 的维护文档、产品规范和测试计划。按主题查找上游文档对应的 OpenZWork 版本，见[文档变体登记表](upstream-doc-variants.yaml)。目录布局见[维护模型](maintenance-model.md)。
 
 | 位置                              | 内容                                              |
 | --------------------------------- | ------------------------------------------------- |
@@ -103,11 +103,10 @@
 - [ZCode v3.18.1 整合验证](upstream/v3.18.1-validation.md)
 - [ZCode v3.18.2 整合](upstream/v3.18.2-integration.md)
 - [ZCode v3.18.2 整合验证](upstream/v3.18.2-validation.md)
-- [ZCode v4.2.0 整合](upstream/v4.2.0-integration.md)
-- [ZCode v4.2.0 整合验证](upstream/v4.2.0-validation.md)
 - [ZCode v4.0.0 整合](upstream/v4.0.0-integration.md)
 - [ZCode v4.0.0 整合验证](upstream/v4.0.0-validation.md)
 - [ZCode v4.2.0 整合](upstream/v4.2.0-integration.md)
+- [ZCode v4.2.0 整合验证](upstream/v4.2.0-validation.md)
 
 ### 下游补丁
 
@@ -145,6 +144,8 @@
 
 ## 产品 spec
 
+- [跨端 UI 架构与维护边界](../specs/ui-platform-boundaries-openzwork.md)
+- [Web 远程控制架构](../web-remote-control/web-remote-control-architecture-openzwork.md)
 - [Zbot 专属工作区与升级](../specs/zbot-workspace-openzwork.md)
 - [Zbot 跨窗口生命周期与会话导航](../specs/zbot-lifecycle-openzwork.md)
 - [浏览器扩展访问边界](../specs/chrome-bridge-security-openzwork.md)
@@ -164,6 +165,7 @@
 - [会话累计用量展示](../specs/session-usage-summary-openzwork.md)
 - [原生会话指标栏](../specs/native-conversation-metrics-openzwork.md)
 - [对话复制、筛选与项目排序](../specs/conversation-controls-openzwork.md)
+- [自动化首页的定时任务](../specs/scheduled-task-copy-openzwork.md)
 - [多机配置包](../specs/config-package-openzwork.md)
 - [外部会话多源导入](../specs/external-session-import-openzwork.md)
 - [自定义命令改名与保存失败](../specs/command-file-update-openzwork.md)
@@ -176,6 +178,7 @@
 
 ## 测试计划与专题文档
 
+- [Zbot 验收](../testing/zbot-e2e-openzwork.md)
 - [CUA 占位影响与验证](../testing/cua-placeholder-boundary-openzwork.md)
 - [系统提示词编辑器实施与验收计划](../testing/system-prompt-editor-plan-openzwork.md)
 - [V1 远程控制连接方式](../web-remote-control/v1-connection-modes-openzwork.md)
