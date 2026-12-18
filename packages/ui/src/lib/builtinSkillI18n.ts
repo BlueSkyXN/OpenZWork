@@ -57,8 +57,8 @@ const BUILTIN_SKILL_DESCRIPTIONS: Record<string, Record<"zh-CN" | "en-US", strin
     "en-US": "Use before any creative work, including creating features, building components, adding functionality, or modifying behavior. Explores user intent, requirements, and design before implementation.",
   },
   "control-browser": {
-    "zh-CN": "控制 ZCode 内置浏览器，用于打开、检查、点击、输入、截图或验证网页和本地开发页面。",
-    "en-US": "Control ZCode's built-in browser to open, inspect, click, type, screenshot, or verify webpages and local development targets.",
+    "zh-CN": "控制 OpenZWork 内置浏览器，用于打开、检查、点击、输入、截图或验证网页和本地开发页面。",
+    "en-US": "Control OpenZWork's built-in browser to open, inspect, click, type, screenshot, or verify webpages and local development targets.",
   },
   "design": {
     "zh-CN": "设计工作流：交付物是写入工作区的 HTML 设计稿、可交互原型或 HTML 演示稿时使用，覆盖需求理解、新建与改版、品牌配色、视觉探索与审查。对话内的交互视图用 visualize，.pptx 文件交给 presentations。",
@@ -113,8 +113,8 @@ const BUILTIN_SKILL_DESCRIPTIONS: Record<string, Record<"zh-CN" | "en-US", strin
     "en-US": "Use when completing tasks, implementing major features, or before merging to verify work meets requirements.",
   },
   "restore-legacy-sessions": {
-    "zh-CN": "检查、规划或执行 ACP 时代 ZCode 旧 session 恢复到新的 ZCode 任务与会话库。",
-    "en-US": "Inspect, plan, or restore old ACP-era ZCode sessions into the new ZCode task and session stores.",
+    "zh-CN": "检查、规划或执行 ACP 时代 ZCode 旧 session 恢复到 OpenZWork 的任务与会话库。",
+    "en-US": "Inspect, plan, or restore old ACP-era ZCode sessions into the OpenZWork task and session stores.",
   },
   "plugin-creator": {
     "zh-CN": "创建、校验 ZCode 插件，并指导本地安装与更新。",

@@ -34,9 +34,13 @@ Windows 安装包构建使用系统自带的 tar.exe 解压预构建工具 ZIP�
 
 正式附件按构建主机的平台和架构选择 OpenTUI、Node FFI、PTY 的原生文件。Linux 优先使用与所装 node-pty 同版本的原生模块。校验器核对包内目标与来源清单，拒绝其他目标的原生 TUI/PTY、编译中间文件和已裁剪的 CUA 插件。Node 24 的 OpenTUI 依赖 koffi 与 unsafe-pointer。面向自托管的 install.sh 仍使用原下载布局。
 
-解压后在项目目录执行解压路径下的 `zcode`（Windows 为 `zcode.cmd`）。启动器使用 PATH 中的 Node.js，保留参数、退出码和工作目录。每个平台在同一次构建中验收实际压缩包的 PTY 启动、resize、退出与 Web 启动；空用户目录的首启界面必须进入无可用模型状态，配置文件路径在终端布局中的显示位置不作为平台门禁。
+解压后在项目目录运行 `zcode/openzwork`（Windows 为 `zcode\openzwork.cmd`）。启动器使用 PATH 中的 Node.js，保留参数、退出码和工作目录。每个平台在同一次构建中验收实际压缩包的 PTY 启动、resize、退出与 Web 启动；空用户目录首启时，输入框可能先于模型检测结果绘制。等输入提示、无可用模型提示和 `openzwork --help` 指引都出现后再缩放和退出。配置文件路径在终端布局中的显示位置不作为平台门禁。
 
-`zcode --web` 以 `--prepare-credentials` 启动 HTTP 子进程。发行版与 `pnpm dev:web` 都通过 `prepareServerEntryCredentials` 在创建 Host 前选定并准备凭据文件。发行版子进程监听就绪后通过 IPC 回报实际端口，由启动器显示地址并按需打开浏览器。IPv6 字面地址在显示和打开的 URL 中使用方括号，绑定地址保留原始主机名。准备或监听失败时向 stderr 报告原因并返回非零。关闭启动器时先通知监听进程关闭连接和业务资源，等待子进程退出。
+独立命令为 `openzwork`。压缩包保留原来的 `zcode/` 目录和 `bin/zcode.mjs` 内部入口，目录加入 PATH 后只提供 `openzwork`。自托管安装器默认在 `~/.local/bin` 创建 `openzwork`，可通过 `OPENZWORK_DIST_BIN_DIR` 选择命令目录，`OPENZWORK_DIST_HOME` 选择运行目录。未设置时兼容同名 `ZCODE_DIST_*` 选项。安装器拒绝使用原版目录或接管其他安装，核对发行包、CLI 与 Web 帮助及内置技能加载后才激活新版本，启动验证失败时恢复原指向。
+
+升级后，请把调用 OpenZWork 的脚本改用 `openzwork`。安装器只在新命令就绪后移除同一安装目录生成的旧 `zcode` 启动脚本，无标记旧脚本只在默认运行目录下认领。其他产品、用户修改过的文件和符号链接保留原样。手动解压的旧版请使用新的空目录，避免混入旧启动器。macOS 或 Linux 可用 `command -v openzwork` 和 `command -v zcode` 分别检查两款应用的入口。
+
+`openzwork --web` 以 `--prepare-credentials` 启动 HTTP 子进程。发行版与 `pnpm dev:web` 都通过 `prepareServerEntryCredentials` 在创建 Host 前选定并准备凭据文件。发行版子进程监听就绪后通过 IPC 回报实际端口，由启动器显示地址并按需打开浏览器。IPv6 字面地址在显示和打开的 URL 中使用方括号，绑定地址保留原始主机名。准备或监听失败时向 stderr 报告原因并返回非零。关闭启动器时先通知监听进程关闭连接和业务资源，等待子进程退出。
 
 HTTP 入口优先使用 `ZCODE_CREDENTIALS_FILE` 指定的绝对路径，否则按同机隔离规则选择共享库或 Server 自有库。准备过程中保留既有 `credential-secret`、已绑定的系统凭据来源和 v2 密文。新建共享库且未配置托管密钥时，按凭据锁、密钥锁的顺序生成私有密钥文件。[同机隔离规则见 v4.0.0 整合说明 §3.1](../upstream/v4.0.0-integration.md)
 

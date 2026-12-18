@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { pathToFileURL } from "node:url";
 import { bundledSkillPackRequiredPaths } from "../apps/zcode-cli/packages/cli/scripts/sea-bundled-skill-assets.mjs";
 
 const execute = promisify(execFile);
@@ -60,7 +61,32 @@ try {
         await readFile(join(sourceRoot, path)),
       );
     }
-    return { source: inspected.skill.metadata.source, bytesRead: inspected.skill.bytesRead };
+    // OpenZWork(OZ-C001)：空 PATH 排除本机其他 CLI。走 current 链接时也必须真的运行验证。
+    const validator = join(
+      packageRoot,
+      "agent/packages/plugin-creator-plugin/skills/plugin-creator/scripts/validate-plugin.mjs",
+    );
+    const plugin = join(workspace, "example");
+    const manifest = join(plugin, ".zcode-plugin/plugin.json");
+    await mkdir(join(plugin, ".zcode-plugin"), { recursive: true });
+    const validate = () =>
+      execute(process.execPath, [validator, plugin], {
+        cwd: workspace,
+        env: { ...env, PATH: workspace },
+      });
+    await writeFile(
+      manifest,
+      JSON.stringify({ name: "example", version: "1.0.0", description: "Example plugin." }),
+    );
+    assert.match((await validate()).stdout, /Plugin manifest is valid/);
+    await writeFile(manifest, JSON.stringify({ name: 123, version: 1 }));
+    await assert.rejects(validate(), /Plugin manifest is invalid/);
+    await rm(plugin, { recursive: true });
+    return {
+      source: inspected.skill.metadata.source,
+      bytesRead: inspected.skill.bytesRead,
+      pluginValidation: "passed",
+    };
   }
   const unpacked = await inspect(join(fixture, "zcode"));
   let installed;
@@ -69,8 +95,17 @@ try {
     const distRoot = resolve(installer, "..");
     await execute("/bin/sh", [installer], {
       cwd: workspace,
-      env: { ...env, ZCODE_DIST_BASE_URL: `file://${distRoot}` },
+      env: { ...env, ZCODE_DIST_BASE_URL: pathToFileURL(distRoot).href },
     });
+    const bin = join(home, ".local/bin");
+    await assert.rejects(readFile(join(bin, "zcode")), { code: "ENOENT" });
+    const version = (
+      await execute(join(bin, "openzwork"), ["--version"], { cwd: workspace, env })
+    ).stdout.trim();
+    const manifest = JSON.parse(
+      await readFile(join(home, ".openzwork/runtime/current/package.json"), "utf8"),
+    );
+    assert.equal(version, manifest.version);
     installed = await inspect(join(home, ".openzwork/runtime/current"));
   }
   console.log(

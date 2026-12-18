@@ -38,7 +38,13 @@
     },
     {
       "capability": "desktop-product-name",
-      "files": []
+      "files": [
+        "packages/ui/test/productBrand-openzwork.test.ts",
+        "packages/desktop/test/about-openzwork.test.ts",
+        "packages/desktop/test/extensionBrand-openzwork.test.ts",
+        "packages/services/test/botProductName-openzwork.test.ts",
+        "packages/zcode-server-cli/test/serverIdentity-openzwork.test.ts"
+      ]
     },
     {
       "capability": "release-version-display",

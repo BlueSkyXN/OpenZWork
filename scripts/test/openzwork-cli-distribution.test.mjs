@@ -1,8 +1,20 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { promisify } from "node:util";
 import { EventEmitter } from "node:events";
 import { once } from "node:events";
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  cp,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { finished } from "node:stream/promises";
@@ -14,6 +26,7 @@ import {
 import {
   closeSmokeWebSocket,
   didTuiExitSuccessfully,
+  isFirstRunTuiReady,
   shouldSkipSmokeCleanup,
   stageOfficialPlugins,
   tarCreateArgs,
@@ -34,6 +47,13 @@ async function write(root, path, text = "") {
   await mkdir(dirname(file), { recursive: true });
   await writeFile(file, text);
 }
+
+test("OZ-C001 · 首启输入框早于模型检测出现时继续等待配置指引", () => {
+  const prompt = "OpenZWork 4.2.0 Starting… Type a prompt";
+  assert.equal(isFirstRunTuiReady(prompt), false);
+  assert.equal(isFirstRunTuiReady(prompt + " No available models."), false);
+  assert.equal(isFirstRunTuiReady(prompt + " No available models. See openzwork --help"), true);
+});
 
 test("platform archives use matching Linux PTY, keep Windows runtime files and omit build objects", async (t) => {
   const root = await temp(t);
@@ -152,8 +172,8 @@ test("CLI smoke timeout reports the stalled stage", async () => {
 test("archive verifier distinguishes required TUI FFI and keyring binding from removed plugins", async (t) => {
   const root = await temp(t);
   for (const path of [
-    "zcode",
-    "zcode.cmd",
+    "openzwork",
+    "openzwork.cmd",
     "agent/node_modules/@mbears/opentui-core-linux-x64/libopentui.so",
     "agent/node_modules/@napi-rs/keyring/index.js",
     "agent/node_modules/@napi-rs/keyring-linux-x64-gnu/keyring.linux-x64-gnu.node",
@@ -163,6 +183,10 @@ test("archive verifier distinguishes required TUI FFI and keyring binding from r
   ])
     await write(root, path);
   assert.deepEqual(await verifyPlatformRuntime(root, "linux-x64"), []);
+  await write(root, "zcode");
+  await write(root, "zcode.cmd");
+  const extra = await verifyPlatformRuntime(root, "linux-x64");
+  assert.equal(extra.filter((error) => error.includes("Unexpected CLI launcher")).length, 2);
   await write(root, "agent/node_modules/@zcode/zcode-cua-plugin/package.json");
   await write(root, "agent/packages/zcode-site-plugin/package.json");
   await write(root, "agent/node_modules/@napi-rs/keyring-darwin-arm64/keyring.darwin-arm64.node");
@@ -185,6 +209,13 @@ test("stageOfficialPlugins stages all retained official plugins and node-repl-ho
     await write(pluginRoot, ".zcode-plugin/plugin.json", JSON.stringify({ name: plugin.name }));
     await write(pluginRoot, "package.json", JSON.stringify({ name: plugin.packageName }));
     await write(pluginRoot, "node_modules/ignored/index.js", "ignored");
+    if (plugin.name === "plugin-creator") {
+      await cp(
+        new URL("../../apps/zcode-cli/packages/plugin-creator-plugin/skills", import.meta.url),
+        join(pluginRoot, "skills"),
+        { recursive: true },
+      );
+    }
     const required = [
       ...(plugin.requiresRuntime !== false
         ? (plugin.requiredRuntimePaths ?? ["dist/mcp/server.js"])
@@ -199,6 +230,7 @@ test("stageOfficialPlugins stages all retained official plugins and node-repl-ho
   const stagedPackages = (await readdir(join(packageRoot, "agent/packages"))).sort();
   assert.equal(stagedPackages.length, 15);
   assert.ok(stagedPackages.includes("zbot-plugin"));
+  await verifyCreatorCommand(root, packageRoot);
   for (const file of ["workspace-hook.js"]) {
     assert.equal(
       await readFile(join(packageRoot, "agent/packages/zbot-plugin/dist", file), "utf8"),
@@ -218,6 +250,77 @@ test("stageOfficialPlugins stages all retained official plugins and node-repl-ho
     ),
     false,
   );
+});
+
+// 直接运行随包脚本和缓存副本。外部 zcode 即使返回成功也必须能被识别。
+async function verifyCreatorCommand(root, packageRoot) {
+  const skill = join(packageRoot, "agent/packages/plugin-creator-plugin/skills/plugin-creator");
+  const validator = join(skill, "scripts/validate-plugin.mjs");
+  const plugin = join(root, "demo plugin");
+  const cli = join(packageRoot, "agent/zcode.cjs");
+  const explicit = join(root, "other CLI.mjs");
+  await write(
+    plugin,
+    ".zcode-plugin/plugin.json",
+    JSON.stringify({ name: "demo", version: "1.0.0" }),
+  );
+  await write(
+    packageRoot,
+    "agent/zcode.cjs",
+    'console.log("package", JSON.stringify(process.argv.slice(2)))',
+  );
+  await write(root, "other CLI.mjs", 'console.log("override")');
+  const env = { HOME: root, PATH: root };
+  if (process.platform !== "win32") {
+    for (const name of ["zcode", "openzwork"]) {
+      await write(root, name, "#!/bin/sh\necho " + name + "\n");
+      await chmod(join(root, name), 0o755);
+    }
+  }
+  const run = async (file, overrides = {}, ...args) =>
+    (
+      await promisify(execFile)(process.execPath, [file, plugin, ...args], {
+        env: { ...env, ...overrides },
+      })
+    ).stdout.trim();
+  const own = "package " + JSON.stringify(["plugins", "validate", plugin]);
+  assert.equal(await run(await realpath(validator), { OPENZWORK_CLI_ENTRY: explicit }), own);
+  if (process.platform !== "win32") {
+    await symlink(packageRoot, join(root, "current"));
+    assert.equal(await run(validator.replace(packageRoot, join(root, "current"))), own);
+  }
+  assert.equal(await run(validator, {}, "--cli", explicit), "override");
+  const cached = join(
+    root,
+    "cache/plugin-creator/0.1.1/skills/plugin-creator/scripts/validate-plugin.mjs",
+  );
+  await mkdir(dirname(cached), { recursive: true });
+  await cp(validator, cached);
+  assert.equal(await run(cached, { OPENZWORK_CLI_ENTRY: cli }), own);
+  assert.equal(await run(cached, { OPENZWORK_CLI_ENTRY: cli }, "--cli", explicit), "override");
+  if (process.platform !== "win32") assert.equal(await run(cached), "openzwork");
+  else await assert.rejects(run(cached), /--cli/);
+  for (const path of [
+    "SKILL.md",
+    "scripts/scaffold-files.mjs",
+    "scripts/create-basic-plugin.mjs",
+  ]) {
+    assert.match(await readFile(join(skill, path), "utf8"), /openzwork plugins validate/);
+  }
+}
+
+test("OZ-C001 · Web 帮助标明运行包来源，版本查询仍只输出发行号", async (t) => {
+  const root = await temp(t);
+  const runner = join(root, "bin/zcode.mjs");
+  await mkdir(dirname(runner));
+  await cp(new URL("../zcode-distribution/runner.mjs", import.meta.url), runner);
+  const version = "4.2.0+openzwork.2";
+  await write(root, "package.json", JSON.stringify({ productName: "OpenZWork", version }));
+  const run = (option) => promisify(execFile)(process.execPath, [runner, "--web", option]);
+  const help = await run("--help");
+  assert.equal(help.stdout.split("\n")[0], `OpenZWork Web ${version}`);
+  assert.match(help.stdout, /openzwork --web \[--host/);
+  assert.equal((await run("--version")).stdout.trim(), version);
 });
 
 test("Web only advertises the port confirmed by its own child", { timeout: 15000 }, async (t) => {

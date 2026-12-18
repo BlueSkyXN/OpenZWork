@@ -11,7 +11,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
-import enUS from "@/i18n/locales/en-US.js";
+import { LOCALE_MESSAGES } from "@/i18n/localeMessages.js";
 import type { SettingsSearchResult } from "@/settings-search/contract.js";
 import {
   isSettingsSectionAvailable,
@@ -58,11 +58,11 @@ export function SettingsSearch({
             sectionLabel,
             keys: settingsNavigationSearchKeys([
               intl.formatMessage({ id: item.id }),
-              enUS[item.id] ?? "",
+              LOCALE_MESSAGES["en-US"][item.id] ?? "",
             ]),
             descriptionKeys: [
               intl.formatMessage({ id: item.description }),
-              enUS[item.description] ?? "",
+              LOCALE_MESSAGES["en-US"][item.description] ?? "",
             ],
             visibility: item.visibility,
           }),
@@ -73,7 +73,7 @@ export function SettingsSearch({
             setting: undefined,
             label: sectionLabel,
             sectionLabel,
-            keys: settingsNavigationSearchKeys([sectionLabel, enUS[section.titleId] ?? ""]),
+            keys: settingsNavigationSearchKeys([sectionLabel, LOCALE_MESSAGES["en-US"][section.titleId] ?? ""]),
             descriptionKeys: [],
             visibility: "all" as const,
           },

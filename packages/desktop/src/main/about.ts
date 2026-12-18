@@ -4,6 +4,9 @@ import { arch, hostname, platform, release, type, version as osVersion } from "n
 import { join } from "node:path";
 import {
   DEFAULT_LOCALE,
+  OPENZWORK_APP_NAME,
+  OPENZWORK_APP_NAME_DEV,
+  OPENZWORK_APP_NAME_PREVIEW,
   toZhOrEnLocale,
   type Locale,
   ZCODE_BUILD_TIME,
@@ -53,7 +56,10 @@ interface AboutSnapshotOptions {
   };
 }
 
-const ABOUT_APPLICATION_NAME = "ZCode Desktop App";
+// OpenZWork(OZ-C001)：系统面板和自绘弹窗共用产品身份，测试的进程别名不作为产品名。
+function aboutApplicationName(name: string) {
+  return name === OPENZWORK_APP_NAME_PREVIEW || name === OPENZWORK_APP_NAME_DEV ? name : OPENZWORK_APP_NAME;
+}
 // 自定义 About 内容本体是 256x280；原生窗口如果同尺寸会让内容贴满透明窗口边界。
 // 这里给 BrowserWindow 额外留出背景呼吸空间，避免正式 About 看起来比 demo 更局促。
 const ABOUT_WINDOW_WIDTH = 256;
@@ -62,7 +68,7 @@ const ABOUT_WINDOW_HEIGHT = 312;
 const ABOUT_MESSAGES: Record<
   "zh-CN" | "en-US",
   {
-    aboutTitle: string;
+    aboutTitle: (name: string) => string;
     versionLabel: string;
     okButtonLabel: string;
     optimizedForAppleSilicon: string;
@@ -70,18 +76,18 @@ const ABOUT_MESSAGES: Record<
   }
 > = {
   "zh-CN": {
-    aboutTitle: "关于 ZCode",
+    aboutTitle: (name) => `关于 ${name}`,
     versionLabel: "版本",
     okButtonLabel: "确定",
     optimizedForAppleSilicon: "已针对 Apple Silicon 优化。",
-    copyright: (year) => `版权所有 © ${year} ZCode。`,
+    copyright: (year) => `基于 ZCode 构建\n上游版权 © ${year} Z.AI Co., Ltd`,
   },
   "en-US": {
-    aboutTitle: "About ZCode",
+    aboutTitle: (name) => `About ${name}`,
     versionLabel: "version",
     okButtonLabel: "OK",
     optimizedForAppleSilicon: "Optimized for Apple Silicon.",
-    copyright: (year) => `Copyright © ${year} ZCode.`,
+    copyright: (year) => `Based on ZCode\nUpstream © ${year} Z.AI Co., Ltd`,
   },
 };
 
@@ -193,8 +199,11 @@ export function formatAboutDetail(snapshot: AboutSnapshot): string {
   ].join("\n");
 }
 
+// 上游署名与 LICENSE.Apache-2.0.txt 一致，年份不随当前系统时间滚动。
+const UPSTREAM_COPYRIGHT_YEAR = 2026;
+
 export function formatAboutCopyright(
-  year = new Date().getFullYear(),
+  year = UPSTREAM_COPYRIGHT_YEAR,
   locale: Locale = DEFAULT_LOCALE,
 ): string {
   return getAboutMessages(locale).copyright(year);
@@ -213,13 +222,13 @@ export function formatAboutOptimizationLine(
 
 export function createSystemAboutPanelOptions(
   snapshot: AboutSnapshot,
-  year = new Date().getFullYear(),
+  year = UPSTREAM_COPYRIGHT_YEAR,
   locale: Locale = DEFAULT_LOCALE,
 ): AboutPanelOptionsOptions {
   const messages = getAboutMessages(locale);
   const credits = formatAboutOptimizationLine(snapshot, locale);
   return {
-    applicationName: ABOUT_APPLICATION_NAME,
+    applicationName: OPENZWORK_APP_NAME,
     applicationVersion: `${messages.versionLabel} ${snapshot.appVersion}`,
     copyright: formatAboutCopyright(year, locale),
     // 设计原因：macOS About Panel 的 credits 区最接近参考图里的硬件优化说明位置。
@@ -244,6 +253,7 @@ export async function showAboutDialog(
     buildMetadata: readBuildMetadata(),
   });
   const aboutMessages = getAboutMessages(locale);
+  const applicationName = aboutApplicationName(app.getName());
   // 之前只有 macOS 使用自绘 About，Windows/Linux 仍走原生 message box。
   // 问题原因：各平台原生消息框的排版、图标和按钮样式差异很大，无法复用 macOS 参考样式。
   // 这里统一使用自绘 modal，保证 About 的品牌展示和多语言文案在三端一致。
@@ -260,7 +270,7 @@ export async function showAboutDialog(
     maximizable: false,
     fullscreenable: false,
     show: false,
-    title: aboutMessages.aboutTitle,
+    title: aboutMessages.aboutTitle(applicationName),
     icon: existsSync(iconPath) ? iconPath : undefined,
     webPreferences: {
       contextIsolation: true,
@@ -275,7 +285,7 @@ export async function showAboutDialog(
   void aboutWindow.loadURL(
     `data:text/html;charset=utf-8,${encodeURIComponent(
       createCustomAboutDialogHtml({
-        applicationName: ABOUT_APPLICATION_NAME,
+        applicationName,
         appVersion: snapshot.appVersion,
         copyright: formatAboutCopyright(undefined, locale),
         optimizationLine: formatAboutOptimizationLine(snapshot, locale),

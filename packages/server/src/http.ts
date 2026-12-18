@@ -263,7 +263,7 @@ export function createHttpRequestAccess(
   const loopback = isLoopback(bound);
   if (!loopback && !authenticated && !allowUnauthenticatedLan) {
     throw new Error(
-      "Set ZCODE_SERVER_AUTH_TOKEN for LAN access, or use zcode --web --no-token explicitly.",
+      "Set ZCODE_SERVER_AUTH_TOKEN for LAN access, or use openzwork --web --no-token explicitly.",
     );
   }
   const trusted = new Set([bound]);

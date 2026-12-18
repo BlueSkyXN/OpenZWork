@@ -443,10 +443,21 @@ test(
     try {
       // 最小发行目录：latest.json + releases/<version>/tar.gz，负载为 stub CLI（机制级 UAT，
       // 不含真实 CLI 构建——见文件头注的覆盖声明）。
-      mkdirSync(join(stageDir, "zcode", "bin"), { recursive: true });
+      for (const dir of ["bin", "web", "agent", "server"]) {
+        mkdirSync(join(stageDir, "zcode", dir), { recursive: true });
+      }
+      writeFileSync(
+        join(stageDir, "zcode/package.json"),
+        JSON.stringify({ name: "zcode-runtime", productName: "OpenZWork", version }),
+      );
+      for (const file of ["web/index.html", "agent/zcode.cjs", "server/entry-http.js"]) {
+        writeFileSync(join(stageDir, "zcode", file), "fixture");
+      }
       writeFileSync(
         join(stageDir, "zcode", "bin", "zcode.mjs"),
-        'console.log(`uat-cli ${process.argv.slice(2).join(" ")}`);\n',
+        `if (process.argv.includes("--help")) console.log((process.argv.includes("--web") ? "OpenZWork Web " : "OpenZWork ") + "${version}");
+         else if (process.argv.slice(2).join(" ") === "--json skills list") console.log(JSON.stringify({ skills: [{ name: "dynamic-workflows", source: "bundled" }] }));
+         else console.log("uat-cli " + process.argv.slice(2).join(" "));`,
       );
       mkdirSync(join(distRoot, "releases", version), { recursive: true });
       const tarball = `zcode-${version}.tar.gz`;
@@ -484,7 +495,8 @@ test(
         "current symlink must point at the release",
       );
 
-      const binCommand = join(home, ".local", "bin", "zcode");
+      assert.equal(existsSync(join(home, ".local", "bin", "zcode")), false);
+      const binCommand = join(home, ".local", "bin", "openzwork");
       assert.equal(existsSync(binCommand), true, "bin command must be created");
       const runOutput = execFileSync("/bin/sh", [binCommand, "--version"], {
         encoding: "utf8",

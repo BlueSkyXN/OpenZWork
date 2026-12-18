@@ -69,6 +69,16 @@
 - OpenZWork 文档放在 `docs/openzwork/` 或带 `-openzwork` 后缀，索引见 `docs/openzwork/README.md`。
 - 新增功能、改变上游行为、裁剪上游功能时，在同一个 PR 中更新 `docs/openzwork/ledger.yaml`，条目带着核心 CI 中运行的保证；提交后执行 `pnpm openzwork:scan --check`。
 
+## 产品命名与兼容性
+
+新增、修改或合入上游文案时，按 [OZ-C001 产品命名规则](docs/specs/identity-and-data-isolation-openzwork.md#产品命名规则)逐处判断名称指代的对象。
+
+1. 产品名用 OpenZWork，自带或管理的组件用 OpenZWork Agent、OpenZWork Server、OpenZWork CLI 等。授权、更新、删除和迁移等操作要写清涉及的产品和数据。
+2. 品牌调整不改核心库、包名、进程名、运行文件、服务 ID、协议、环境变量或持久化标识。独立 CLI 只提供 `openzwork`（Windows 为 `openzwork.cmd`），不占用 `zcode`。远端服务、内置 Agent 的技术命令和路径按实际值保留。安装时核对命令和运行目录的归属。内置工具调用本产品时用明确入口，禁止默认查找 PATH 中的 `zcode`。
+3. 应用注册和用户级数据根 `.openzwork` 与官方版隔离。项目级 `.zcode/`、`zcode.json` 和 `.zcodeignore` 保持兼容。
+4. 上游来源、第三方、版权和共享组件使用真实名称。共用的 ZCode 浏览器连接器按实际连接实例显示应用名。
+5. 仅在展示层按语义调整文案，保留翻译键和动态参数，禁止全局替换。改动 Agent 提示词或解决同机兼容冲突时，单独设计和验证。
+
 ## UI 与平台边界
 
 - 遵守 `DESIGN.md`，复用已有组件。涉及跨端 UI 时先读[跨端 UI 架构与维护边界](docs/specs/ui-platform-boundaries-openzwork.md)，按受影响的 Desktop、普通 Web 和远控 Web 场景检查布局、交互、主题和国际化。

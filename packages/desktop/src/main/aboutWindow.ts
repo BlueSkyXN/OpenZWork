@@ -116,6 +116,7 @@ export function createCustomAboutDialogHtml(input: CustomAboutDialogHtmlInput): 
       }
 
       .meta {
+        white-space: pre-line;
         margin-top: 28px;
         display: flex;
         flex-direction: column;

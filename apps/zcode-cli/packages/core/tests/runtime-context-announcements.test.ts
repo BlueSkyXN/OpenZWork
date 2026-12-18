@@ -246,6 +246,69 @@ describe("runtime context announcements", () => {
     return { cold, coldStore };
   };
 
+  it("OZ-C001 · identifies the product once in the main environment, leaving the CLI prefix intact", async () => {
+    runtime = createRuntime({ now, contextSourcePort: environmentPort() }, config);
+    await runtime.executeTurn("first");
+    expect(requests[0]!.messages[0]!.content).toBe("You are ZCode, an interactive agent");
+    expect(JSON.stringify(requests[0]!.messages)).toContain("OpenZWork Agent");
+    runtime.setSessionModelSelection(createTestModelSelection("test/main-next"));
+    runtime.setWorkingDirectory("/outside");
+    await runtime.executeTurn("second");
+    expect(contextEntries(runtime).filter((entry) => entry.content.includes("OpenZWork Agent"))).toHaveLength(1);
+  });
+
+  it.each(["same", "cwd", "model"])(
+    "OZ-C001 · supplements a restored legacy environment once without rewriting it (%s)",
+    async (change) => {
+      // 旧版已有完整环境块，但没有产品行。用相同结构的角色配置写入并冷恢复为默认主会话。
+      const settings = createDefaultSystemPromptSettings();
+      settings.sections.role = { mode: "replace", content: "Legacy role." };
+      runtime = createRuntime({ now, contextSourcePort: environmentPort() }, { ...config, systemPromptSettings: settings });
+      await runtime.executeTurn("A user can mention OpenZWork Agent.");
+      const environments = (value: typeof runtime) =>
+        contextEntries(value).filter((entry) => entry.metadata?.source === "environment");
+      const full = environments(runtime)[0]!;
+      expect(full.metadata?.environment?.full).toBe(true);
+      expect(full.content).not.toContain("OpenZWork Agent");
+      const { cold } = await coldRuntimeWith(skillPort, config, { contextSourcePort: environmentPort() });
+      if (change === "cwd") cold.setWorkingDirectory("/outside");
+      if (change === "model") cold.setSessionModelSelection(createTestModelSelection("test/main-next"));
+      await cold.executeTurn("resume");
+      const notices = environments(cold);
+      expect(notices[0]).toEqual(full);
+      expect(notices).toHaveLength(2);
+      expect(notices[1]).toMatchObject({ metadata: { environment: { full: false } } });
+      expect(notices[1]!.content).toContain("You are OpenZWork Agent, based on ZCode.");
+      if (change === "cwd") expect(notices[1]!.content).toContain("/outside");
+      expect(JSON.stringify(requests.at(-1)!.messages)).toContain("You are OpenZWork Agent");
+      await cold.executeTurn("again");
+      expect(environments(cold)).toHaveLength(2);
+    },
+  );
+
+  it.each(["role", "replace", "workflow", "disabled"])(
+    "OZ-C001 · preserves the requested identity and environment scope (%s)",
+    async (scope) => {
+      const settings = createDefaultSystemPromptSettings();
+      if (scope === "role") settings.sections.role = { mode: "replace", content: "Custom role." };
+      if (scope === "replace") {
+        settings.mode = "replace";
+        settings.replacement = "Custom prompt.";
+      }
+      if (scope === "disabled") settings.sections.env_info = { mode: "disabled", content: "" };
+      runtime = createRuntime(
+        { now, contextSourcePort: environmentPort() },
+        {
+          ...config,
+          systemPromptSettings: settings,
+          ...(scope === "workflow" ? { workflowActor: { name: "reviewer" } } : {}),
+        },
+      );
+      await runtime.executeTurn("first");
+      expect(JSON.stringify(requests[0]!.messages)).not.toContain("OpenZWork Agent");
+    },
+  );
+
   it("announces environment and model for a custom system prompt", async () => {
     runtime = createRuntime(
       { now, contextSourcePort: environmentPort() },
@@ -259,6 +322,7 @@ describe("runtime context announcements", () => {
       "date",
     ]);
     expect(String(requests[0]!.messages[1]!.content)).toBe("\nHost override.");
+    expect(contextEntries(runtime).some((entry) => entry.content.includes("OpenZWork Agent"))).toBe(false);
   });
 
   it.each([false, true])(
@@ -275,6 +339,7 @@ describe("runtime context announcements", () => {
       runtime = createRuntime({ now, contextSourcePort }, childConfig, { mcs });
       await runtime.executeTurn("first child task");
       const initial = contextEntries(runtime);
+      expect(initial.some((entry) => entry.content.includes("OpenZWork Agent"))).toBe(false);
       expect(initial.map((entry) => entry.metadata?.source)).toEqual([
         "environment",
         "model",
@@ -1869,6 +1934,10 @@ describe("runtime context announcements", () => {
       // 冷恢复得到相同布局。
       const { cold } = await coldRuntimeWith();
       expect(layout(cold)).toEqual(live);
+      for (const value of [runtime, cold]) {
+        const environment = contextEntries(value).filter((entry) => entry.metadata?.source === "environment");
+        expect(environment.filter((entry) => entry.content.includes("OpenZWork Agent"))).toHaveLength(1);
+      }
     },
   );
 
@@ -2312,6 +2381,7 @@ describe("runtime context announcements", () => {
     expect(systemText).not.toContain("ZCode Desktop Context");
     expect(systemText).not.toContain(directory);
     const [full] = environmentEntries(runtime);
+    expect(full!.content).toContain("OpenZWork Agent");
     expect(full!.content).toContain(
       ` - Is a git repository: true\n - Visualization directory for this session: ${directory}\n - Platform: linux`,
     );

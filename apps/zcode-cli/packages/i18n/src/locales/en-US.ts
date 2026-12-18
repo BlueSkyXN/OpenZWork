@@ -11,9 +11,9 @@ export const enUS: ZCodeCopy = {
     help: (version, productName, distributionVersion) => `${productName} ${distributionVersion ?? `Agent CLI ${version}`}
 
 Usage:
-  zcode [command] [options]
+  openzwork [command] [options]
 
-With no command, zcode opens the full-screen TUI. Use zcode -p "<prompt>" for a single reply and zcode app-server for stdio.${distributionVersion ? "\n  zcode --web       Open the Web UI (zcode --web --help for options)" : ""}
+With no command, openzwork opens the full-screen TUI. Use openzwork -p "<prompt>" for a single reply and openzwork app-server for stdio.${distributionVersion ? "\n  openzwork --web       Open the Web UI (openzwork --web --help for options)" : ""}
 
 Commands:
   app-server Run the ZCode Protocol stdio app server
@@ -101,7 +101,7 @@ Slash Commands:
       typePrompt: "Type a question and press Enter.",
     },
     loginRequired: {
-      help: "See zcode --help for a configuration example. Save, restart, then use /model.",
+      help: "See openzwork --help for a configuration example. Save, restart, then use /model.",
       message:
         "No available models. Configure a provider in your personal model settings.",
       status: "No available models.",

@@ -13,6 +13,7 @@ import {
   bundledSkillPackSkillsDirectory,
 } from "../../apps/zcode-cli/packages/cli/scripts/sea-bundled-skill-assets.mjs";
 import { officialSeaPlugins } from "../../apps/zcode-cli/packages/cli/scripts/sea-official-plugin-assets.mjs";
+import { stagePluginCreatorCommands } from "../../apps/zcode-cli/packages/bootstrap/src/app/official-plugin-cache-fs.ts";
 import { stageCredentialKeyring } from "../stage-credential-keyring.mjs";
 import { stagePlatformPty } from "./platform-archive-openzwork.mjs";
 import { promisify } from "node:util";
@@ -68,6 +69,11 @@ export function shouldSkipSmokeCleanup({
   conptyLoaded = false,
 } = {}) {
   return conptyLoaded && platform === "win32";
+}
+
+// OpenZWork(OZ-C001)：输入框可能比模型探测先渲染，首帧不能证明空配置引导已出现。
+export function isFirstRunTuiReady(visible) {
+  return /输入提示词|Type a prompt/i.test(visible) && /No available models\./i.test(visible) && /openzwork --help/.test(visible);
 }
 
 export function didTuiExitSuccessfully(event, platform = process.platform) {
@@ -215,6 +221,7 @@ export async function stageOfficialPlugins(
         filter: (source) => shouldCopyOfficialPluginAsset(sourceRoot, source),
       });
     }
+    if (plugin.name === "plugin-creator") await stagePluginCreatorCommands(targetRoot);
     for (const relPath of requiredFiles) {
       const stagedAsset = resolve(targetRoot, ...relPath.split("/"));
       if (!(await stat(stagedAsset).catch(() => undefined))?.isFile()) {

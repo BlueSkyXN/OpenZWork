@@ -92,34 +92,34 @@ Agent 源码修改后，执行 `pnpm --filter @zcode/cli... build` 并重启服�
 ### OpenZWork 命令行版
 
 <!-- OpenZWork(OZ-F011): Release 提供可直接解压的独立 CLI。 -->
-在 [Releases](https://github.com/BlueSkyXN/OpenZWork/releases) 中有 `OpenZWork-CLI-*.tar.gz` 附件的版本可直接下载。选择 macOS arm64、Linux x64（glibc）或 Windows x64 附件，安装 Node.js 24.14.0 并解压。在自己的项目目录执行 `/解压位置/zcode/zcode`，Windows PowerShell 使用 `& "C:\解压位置\zcode\zcode.cmd"`。首次使用先按[个人模型配置示例](apps/zcode-cli/docs/usage/03-config.md)添加供应商和模型，也可以在桌面端的「设置 → 模型设置」中添加。
+在 [Releases](https://github.com/BlueSkyXN/OpenZWork/releases) 中有 `OpenZWork-CLI-*.tar.gz` 附件的版本可直接下载。选择 macOS arm64、Linux x64（glibc）或 Windows x64 附件，安装 Node.js 24.14.0 并解压。在自己的项目目录执行 `/解压位置/zcode/openzwork`，Windows PowerShell 使用 `& "C:\解压位置\zcode\openzwork.cmd"`。首次使用先按[个人模型配置示例](apps/zcode-cli/docs/usage/03-config.md)添加供应商和模型，也可以在桌面端的「设置 → 模型设置」中添加。
 
-命令行发行包包含 TUI、Web 和 Agent，统一使用 `zcode` 启动：无参数进入 TUI；第一个参数为 `--web` 时启动 Web；其他参数交给现有 Agent CLI 处理。两种模式都在本机运行，无需 Electron。
+将解压后的 `zcode/` 目录加入 `PATH` 后，运行 `openzwork` 进入终端界面，运行 `openzwork --web` 启动 Web，其他参数交给 Agent CLI。OpenZWork 不占用官方版的 `zcode` 命令。旧脚本如需启动 OpenZWork，请把命令名改为 `openzwork`。
 
 ```bash
 # 默认进入终端交互界面
-zcode
+openzwork
 
 # 启动 Web 界面
-zcode --web
+openzwork --web
 
 # 指定项目和端口，不自动打开浏览器
-zcode --web --workspace /path/to/project --port 3030 --no-open
+openzwork --web --workspace /path/to/project --port 3030 --no-open
 
 # 查看 CLI 或 Web 参数
-zcode --help
-zcode --web --help
+openzwork --help
+openzwork --web --help
 ```
 
 Web 模式默认工作目录为当前目录，监听 `127.0.0.1`，默认不启用访问令牌，自动选择空闲端口并打开浏览器。访问终端输出的地址，按 `Ctrl+C` 停止服务。局域网访问可使用 `--host 0.0.0.0`；监听非本机地址时默认生成访问令牌，使用终端输出的带令牌链接。可通过 `--token` 指定令牌或 `--no-token` 关闭令牌认证。
 
 开发后端与直接启动的 HTTP 服务默认监听 `127.0.0.1`。直接监听局域网地址时，设置 `ZCODE_SERVER_AUTH_TOKEN` 为 API 和 WebSocket 启用认证。程序接口使用 `authToken`。浏览器使用启动器或开发服务器显示的地址。
 
-构建方式见下方打包章节。`pnpm build:zcode` 只生成发行包，不会替换 `PATH` 中已有的 `zcode`。如果命令仍指向旧安装或其他源码目录，macOS / Linux 可用 `command -v zcode` 检查，Windows 可用 `where.exe zcode` 检查。
+构建方式见下方打包章节。`pnpm build:zcode` 只生成发行包。macOS 和 Linux 可用 `command -v openzwork` 查看命令路径，Windows 可用 `where.exe openzwork`。
 
 ### CLI 源码开发
 
-CLI 的模型配置、非交互调用、工具与扩展、批量评测和轨迹记录见 [CLI 使用指南](apps/zcode-cli/docs/usage/README.md)。
+CLI 的模型配置、非交互调用、工具与扩展、批量评测和轨迹记录见 [CLI 使用指南](apps/zcode-cli/docs/usage/README.md)。该指南用 `zcode` 代指源码构建的 CLI。使用 OpenZWork 发行包时，将示例开头的命令换成 `openzwork`，其余参数和文件路径保持原样。
 
 直接开发 TUI 或 Agent 时，运行源码入口：
 
@@ -132,7 +132,7 @@ pnpm --filter @zcode/cli... build
 node apps/zcode-cli/packages/cli/dist/zcode.cjs --help
 ```
 
-这个入口直接运行 Agent CLI，不经过发行包的 `--web` 分流。开发 Web 用 `pnpm dev:web`；验证统一的 `zcode` 命令，用下方解压后的 `bin/zcode.mjs`。
+这个入口直接运行 Agent CLI，不经过发行包的 `--web` 分流。开发 Web 用 `pnpm dev:web`；验证统一的 `openzwork` 命令，用下方解压后的 `bin/zcode.mjs`。
 
 ### UI Plugin 开发
 
@@ -204,7 +204,7 @@ pnpm build:zcode --help
 - `releases/<version>/sha256.txt`：校验摘要。
 - `latest.json`、`install.sh`：版本索引和安装脚本。
 
-完整目录可上传到配置的下载根地址。安装脚本从该地址下载运行包，默认安装到 `~/.openzwork/runtime`，并在 `~/.local/bin` 创建 `zcode` 命令。安装目录可通过 `ZCODE_DIST_HOME` 修改，命令目录可通过 `ZCODE_DIST_BIN_DIR` 修改。
+完整目录可上传到配置的下载根地址。安装脚本从该地址下载运行包，默认安装到 `~/.openzwork/runtime`，并在 `~/.local/bin` 创建 `openzwork` 命令。如与 ZCode 同机安装，用 `OPENZWORK_DIST_HOME` 和 `OPENZWORK_DIST_BIN_DIR` 分别指定运行目录和命令目录。未设置时仍读取 `ZCODE_DIST_HOME` 和 `ZCODE_DIST_BIN_DIR`。请为两款产品选择不同的运行目录，命令目录可以共用。
 
 旧 Lite 用户需要改用上述构建命令、环境变量和新的安装脚本。新安装不会删除旧 Lite 目录，也不会迁移或删除已有会话数据。
 

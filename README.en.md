@@ -92,34 +92,34 @@ After changing Agent source code, run `pnpm --filter @zcode/cli... build` and re
 ### OpenZWork CLI distribution
 
 <!-- OpenZWork(OZ-F011): GitHub Releases provide standalone CLI archives. -->
-For versions with an `OpenZWork-CLI-*.tar.gz` attachment on [Releases](https://github.com/BlueSkyXN/OpenZWork/releases), extract the archive for macOS arm64, Linux x64 (glibc), or Windows x64 and install Node.js 24.14.0. From your project directory, run `/path/to/extracted/zcode/zcode` or, in PowerShell, `& "C:\path to extracted\zcode\zcode.cmd"`. To set up a model, follow the [personal configuration example](apps/zcode-cli/docs/usage/03-config.md) or add a provider in the desktop model settings.
+For versions with an `OpenZWork-CLI-*.tar.gz` attachment on [Releases](https://github.com/BlueSkyXN/OpenZWork/releases), extract the archive for macOS arm64, Linux x64 (glibc), or Windows x64 and install Node.js 24.14.0. From your project directory, run `/path/to/extracted/zcode/openzwork` or, in PowerShell, `& "C:\path to extracted\zcode\openzwork.cmd"`. To set up a model, follow the [personal configuration example](apps/zcode-cli/docs/usage/03-config.md) or add a provider in the desktop model settings.
 
-The command-line distribution includes the TUI, Web client, and Agent behind one `zcode` command. With no arguments it starts the TUI; a leading `--web` starts Web mode; all other arguments go to the existing Agent CLI. Both modes run locally without Electron.
+Add the extracted `zcode/` directory to `PATH` to run `openzwork` for the TUI or `openzwork --web` for Web mode. Other arguments go to the Agent CLI. The `zcode` command stays available for the original ZCode app. Update scripts that launch OpenZWork to use `openzwork`.
 
 ```bash
 # Start the terminal UI by default
-zcode
+openzwork
 
 # Start the Web interface
-zcode --web
+openzwork --web
 
 # Set the project and port without opening a browser automatically
-zcode --web --workspace /path/to/project --port 3030 --no-open
+openzwork --web --workspace /path/to/project --port 3030 --no-open
 
 # Show CLI or Web options
-zcode --help
-zcode --web --help
+openzwork --help
+openzwork --web --help
 ```
 
 In Web mode, it uses the current directory as the workspace, listens on `127.0.0.1` without token authentication by default, selects an available port, and opens a browser. Use the URL printed in the terminal and press `Ctrl+C` to stop the service. For LAN access, use `--host 0.0.0.0`; listening on a non-local address generates an access token by default. Use the token-bearing URL printed in the terminal. Set a token with `--token`, or disable token authentication with `--no-token`.
 
 The development backend and the HTTP entry point listen on `127.0.0.1` by default. Set `ZCODE_SERVER_AUTH_TOKEN` when binding the HTTP entry point to a LAN address. Programmatic callers use `authToken`. Open the address printed by the launcher or development server.
 
-See Packaging below for build instructions. `pnpm build:zcode` only creates the distribution; it does not replace an existing `zcode` on `PATH`. If the command still points to an older installation or another checkout, check it with `command -v zcode` on macOS / Linux or `where.exe zcode` on Windows.
+See Packaging below for build instructions. `pnpm build:zcode` only creates the distribution. Check the launcher path with `command -v openzwork` on macOS or Linux, or `where.exe openzwork` on Windows.
 
 ### CLI Source Development
 
-See the [CLI usage guide (Chinese)](apps/zcode-cli/docs/usage/README.md) for model configuration, non-interactive runs, tools and extensions, batch evaluation, and trajectory capture.
+See the [CLI usage guide (Chinese)](apps/zcode-cli/docs/usage/README.md) for model configuration, non-interactive runs, tools and extensions, batch evaluation, and trajectory capture. The guide uses `zcode` as a placeholder for the source build. With an OpenZWork release, replace the leading command with `openzwork` and keep the arguments and file paths unchanged.
 
 Use the source entry when developing the TUI or Agent:
 
@@ -198,7 +198,7 @@ The version defaults to the root `package.json` version. Output is written to `d
 - `releases/<version>/sha256.txt`: checksum file.
 - `latest.json` and `install.sh`: version index and installer.
 
-Upload the entire directory to the configured download base URL. The installer downloads the runtime package from that URL, installs it to `~/.openzwork/runtime` by default, and creates the `zcode` command in `~/.local/bin`. Override these directories with `ZCODE_DIST_HOME` and `ZCODE_DIST_BIN_DIR`, respectively.
+Upload the entire directory to the configured download base URL. The installer downloads the runtime package from that URL, installs it to `~/.openzwork/runtime` by default, and creates the `openzwork` command in `~/.local/bin`. Use `OPENZWORK_DIST_HOME` and `OPENZWORK_DIST_BIN_DIR` to override these locations. The installer falls back to `ZCODE_DIST_HOME` and `ZCODE_DIST_BIN_DIR`. OpenZWork and ZCode can share a command directory, but each needs its own runtime directory.
 
 Existing Lite users should switch to the new build command, environment variables, and installer. Installation does not remove old Lite directories or migrate/delete session data.
 
