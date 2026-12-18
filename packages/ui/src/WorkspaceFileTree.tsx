@@ -69,8 +69,9 @@ export function FileManagerPane({
   );
   const setNavigationPreferenceOpen = useZCodeStore((state) => state.setFileManagerNavigationOpen);
   // 空白文件标签需要先显示目录供用户选择；仅覆盖当前标签，不改写工作区的历史偏好。
-  const [initialNavigationOpenOverride, setInitialNavigationOpenOverride] = useState<true | null>(
-    source ? null : true,
+  // OpenZWork(OZ-F015)：工作台交付文件在窄栏先展示正文。临时覆盖只属于该页签，手动开关仍走原偏好。
+  const [initialNavigationOpenOverride, setInitialNavigationOpenOverride] = useState<boolean | null>(
+    !source ? true : source.type === "file" && source.preferPreview ? false : null,
   );
   const [compactNavigationOpenOverride, setCompactNavigationOpenOverride] = useState<
     boolean | null

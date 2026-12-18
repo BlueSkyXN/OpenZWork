@@ -20,6 +20,7 @@ export function useZbotWorkspace(target: Target) {
   const { overview, service, refresh } = api;
   const enabled = Boolean(overview?.enabled && service);
   const nav = useRef<ZbotTaskNavigation | null>(null);
+  const enterMobileChat = useRef<(() => void) | null>(null);
   const [first, setFirst] = useState(false);
   const [requested, request] = useState<boolean | null>(null);
   const [wide, setWide] = useState(false);
@@ -129,6 +130,7 @@ export function useZbotWorkspace(target: Target) {
   return {
     ...api,
     nav,
+    enterMobileChat,
     enabled,
     active,
     primary,
@@ -142,6 +144,7 @@ export function useZbotWorkspace(target: Target) {
     request,
     mobile: target.mobile,
     isWebRemoteControl: target.isWebRemoteControl,
+    workspaceRemoteSessionId: target.workspaceRemoteSessionId,
     openAutomations: target.openAutomations,
     initialDraft: () => draft.current.text,
     changeDraft: (text: string) => {

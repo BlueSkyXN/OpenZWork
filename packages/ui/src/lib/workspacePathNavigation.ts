@@ -4,6 +4,7 @@ const WORKSPACE_PATH_OPEN_REQUEST_EVENT = "zcode:workspace-path-open-request";
 
 export interface WorkspacePathOpenRequest extends MessageFileLinkTarget {
   serviceScope?: "workspace" | "base-local";
+  preferPreview?: true; // OpenZWork(OZ-F015)：交付列表选中的是文档，优先展示正文。
 }
 
 export function selectWorkspacePathFileService<T>(

@@ -1677,3 +1677,22 @@ patches:
     refs:
       - docs/specs/zbot-openzwork.md
     retire: 上游按已执行的运行身份完成幂等结算，并隔离同批历史写入故障。
+
+  - id: OW-P081
+    title: 配对手机横屏后正在阅读的文件被自动关闭
+    kind: product
+    status: fixed
+    priority: P2
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 手机远控预览文件时从竖屏切到跨过 767px 断点的横屏。
+    impact: 用户丢失正在查看的预览，切回竖屏后仍要重新打开。
+    cause: 远控从覆盖式布局进入分栏，首次测得的窄对话列触发了桌面缩窗的右侧面板收起规则。
+    evidence: 配对网页从 390 × 844 切换为 844 × 390 后对话仅宽 114px，窗口尺寸变化结束时命中 480px 阈值，预览宽度从 456px 降到零。
+    files:
+      - packages/ui/src/app-shell/WorkspaceShellLayout.tsx
+    fix: 区分远控覆盖式布局与普通分栏。离开覆盖式布局时保留当前预览，对话过窄则收起左栏并恢复正常的分栏比例。
+    regression:
+      - packages/desktop/test/e2e/conversation-session/zbot/conversation-session-zbot-assistant-models.test.ts
+    refs:
+      - docs/specs/zbot-openzwork.md
+    retire: 上游能区分配对设备布局切换和普通桌面缩窗，实测横竖屏切换后预览及草稿均可继续使用。

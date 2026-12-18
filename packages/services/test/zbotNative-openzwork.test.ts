@@ -1,6 +1,7 @@
 // OZ-F015：Host 内 Zbot 服务的委托记录、跟进、核心会话与返工（docs/specs/zbot-openzwork.md）。
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { link, mkdtemp, mkdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { buildServerRemoteWorkspaceIdentity } from "@zcode/shared";
 import { getAppConfigDir, getZCodeDataRootDir, setDataBaseDir } from "../src/paths.js";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -1926,4 +1927,134 @@ it("OZ-F015 冷启动先转换资料，单个损坏的小 bot 不阻塞其他助
     host.dispose();
     setDataBaseDir(null);
   }
+});
+
+it("ZB-37 最近文件按名册和工作区隔离，只列已有文档与完成委托指向的项目文件", async () => {
+  const h = harness();
+  expect((await h.service.listDeliveryFiles()).files).toEqual([]);
+  expect(h.projects.ensure).not.toHaveBeenCalled();
+  const started = await h.service.startCore({ prompt: "周报", requestId: "begin" });
+  const core = started.session!.workspacePath;
+  const docs = join(core, "交付");
+  const project = join(root, "项目");
+  await mkdir(docs);
+  await mkdir(project);
+  await mkdir(join(core, ".private"));
+  await writeFile(join(core, "AGENTS.md"), "instructions");
+  await writeFile(join(core, "MEMORY.md"), "private");
+  await writeFile(join(core, ".private", "internal.xlsx"), "hidden");
+  await writeFile(join(core, "tool.sh"), "shell");
+  await writeFile(join(core, "~$编辑中.docx"), "lock");
+  await writeFile(join(root, "outside.docx"), "out");
+  await link(join(root, "outside.docx"), join(core, "alias.docx"));
+  await writeFile(join(docs, "周报.md"), "report");
+  await writeFile(join(project, "周报.md"), "delivered");
+  await writeFile(join(project, "未提及的文件.pdf"), "ignored");
+  await writeFile(join(project, "草稿.xlsx"), "ignored");
+  await writeFile(join(project, "资料.pptx"), "deck");
+  await writeFile(join(project, "另一来源.docx"), "ignored");
+  await utimes(join(docs, "周报.md"), 100, 100);
+  if (process.platform !== "win32") {
+    await symlink(project, join(core, "elsewhere"));
+    await symlink(join(project, "未提及的文件.pdf"), join(core, "linked.pdf"));
+    await symlink(join(root, "outside.docx"), join(project, "escape.docx"));
+  }
+  const target = { sourceServerId: HOST, workspacePath: project, sessionId: "project" };
+  for (const [n, t, status, preview] of [
+    [
+      1,
+      target,
+      "completed",
+      "[周报](周报.md) [同一个](./周报.md) [交付](资料.pptx) [越界](../outside.docx) [链接](escape.docx) [缺失](missing.pdf)",
+    ],
+    [2, target, "failed", "[草稿](草稿.xlsx)"],
+    [3, { ...target, sourceServerId: "other" }, "completed", "[引用](另一来源.docx)"],
+    [
+      4,
+      {
+        ...target,
+        workspaceIdentity: buildServerRemoteWorkspaceIdentity({
+          serverId: "other",
+          workspacePath: project,
+        }),
+      },
+      "completed",
+      "[引用](另一来源.docx)",
+    ],
+  ] as const) {
+    const { id } = store.insertDelegation({
+      assistantId: "core",
+      target: t,
+      commandId: "cmd-" + n,
+      kind: "send",
+      title: "整理材料",
+      createdAt: n,
+    });
+    store.updateDelegation(id, { status, preview, settledAt: 10 + n }, 10 + n);
+  }
+  const { files } = await h.service.listDeliveryFiles();
+  expect(files.map((x) => x.path).sort()).toEqual(
+    [join(docs, "周报.md"), join(project, "周报.md"), join(project, "资料.pptx")].sort(),
+  );
+  expect(files.at(-1)).toMatchObject({
+    source: "assistant",
+    title: "Zbot",
+    session: started.session,
+    relativePath: "交付/周报.md",
+  });
+  expect(files[0]).toMatchObject({ source: "delegation", title: "整理材料", session: target });
+  await rm(join(docs, "周报.md"));
+  expect((await h.service.listDeliveryFiles()).files).toHaveLength(2);
+  await h.service.setEnabled(false);
+  await expect(h.service.listDeliveryFiles()).rejects.toMatchObject({ code: "unavailable" });
+});
+
+it("ZB-37 按小 Bot 专属目录归属交付，不能从名册中的任意目录枚举文件", async () => {
+  const h = harness();
+  const id = "companion-" + "a".repeat(32);
+  const path = join(root, id);
+  await mkdir(path);
+  await writeFile(join(path, "演示.pptx"), "sample");
+  const data = {
+    requestId: "unit",
+    name: "资料助理",
+    role: "整理",
+    directories: [],
+    chat: { mode: "inherit-core" as const },
+  };
+  store.companions.reserve(id, data, path, HOST, "test", 1);
+  store.companions.activate(
+    id,
+    { sourceServerId: HOST, workspacePath: path, sessionId: "worker" },
+    1,
+  );
+  const other = join(root, "untrusted");
+  await mkdir(other);
+  await writeFile(join(other, "private.md"), "hidden");
+  addWorker(other);
+  const { files } = await h.service.listDeliveryFiles();
+  expect(files).toHaveLength(1);
+  expect(files[0]).toMatchObject({
+    source: "assistant",
+    title: "资料助理",
+    path: join(path, "演示.pptx"),
+  });
+});
+
+it("ZB-37 按修改时间取最近 24 份，目录达到扫描上限时返回部分结果提示", async () => {
+  const h = harness();
+  const { session } = await h.service.startCore({ prompt: "整理交付", requestId: "begin" });
+  const root = session!.workspacePath;
+  for (let i = 0; i < 30; i++) {
+    const file = join(root, "文档" + i + ".md");
+    await writeFile(file, "report");
+    await utimes(file, 100 + i, 100 + i);
+  }
+  const result = await h.service.listDeliveryFiles();
+  expect(result.partial).toBe(false);
+  expect(result.files.map((f) => f.relativePath)).toEqual(
+    Array.from({ length: 24 }, (_, i) => "文档" + (29 - i) + ".md"),
+  );
+  for (let i = 0; i < 25; i++) await mkdir(join(root, "目录" + i));
+  expect((await h.service.listDeliveryFiles()).partial).toBe(true);
 });

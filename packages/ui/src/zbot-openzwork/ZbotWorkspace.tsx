@@ -117,6 +117,19 @@ function Welcome({ state }: { state: ZbotWorkspaceState }) {
   );
 }
 
+/** 手机首页不挂载工具面板。只借用当前首页的进入会话动作，不改变选中的工作区或任务。 */
+export function ZbotMobileHome({ navigateToChat }: { navigateToChat: () => void }) {
+  const enter = useZbotSurface()?.enterMobileChat;
+  useLayoutEffect(() => {
+    if (!enter) return;
+    enter.current = navigateToChat;
+    return () => {
+      if (enter.current === navigateToChat) enter.current = null;
+    };
+  }, [enter, navigateToChat]);
+  return null;
+}
+
 export function ZbotWorkspaceBoundary({
   value,
   children,

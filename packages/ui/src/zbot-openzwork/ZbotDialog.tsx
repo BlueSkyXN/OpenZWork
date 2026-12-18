@@ -16,6 +16,7 @@ import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { ZbotInteraction } from "./ZbotInteraction.js";
 import { ZbotCompanions } from "./ZbotCompanions.js";
 import { ZbotDelegations } from "./ZbotDelegations.js";
+import { ZbotDeliveryFiles } from "./ZbotDeliveryFiles.js";
 import { ZbotPreferences } from "./ZbotPreferences.js";
 import type { ZbotAttentionItem } from "./contract.js";
 import type { ZbotWorkspaceState } from "./useZbotWorkspace.js";
@@ -170,8 +171,9 @@ export function ZbotDialog({ state }: { state: ZbotWorkspaceState }) {
               variant="ghost"
               size="icon-md"
               className={action}
-              title={t("discuss.refresh")}
-              aria-label={t("discuss.refresh")}
+              data-testid="zbot-workbench-refresh"
+              title={t("work.refresh")}
+              aria-label={t("work.refresh")}
               onClick={() => void onRefresh()}
             >
               <RefreshCw />
@@ -246,85 +248,106 @@ export function ZbotDialog({ state }: { state: ZbotWorkspaceState }) {
                     {t("dialog.openChat")}
                   </Button>
                 )}
-                <section className="space-y-2">
-                  <h3 className="flex items-center gap-2 text-ui-base font-medium">
-                    <Inbox className="size-4" />
-                    {t("tabs.attention")}
-                    <span className="text-ui-sm text-foreground-subtle">
-                      {overview.attention.length || ""}
+                {!overview.attention.length && !running.length ? (
+                  <div
+                    className="flex flex-wrap items-center gap-x-5 gap-y-1 text-ui-sm text-foreground-subtle"
+                    data-testid="zbot-activity-summary"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <Inbox className="size-3.5" />
+                      {t("tabs.attention")} 0
                     </span>
-                  </h3>
-                  {overview.attention.length ? (
-                    <ul className="flex flex-col gap-1" data-testid="zbot-attention-list">
-                      {overview.attention.map((item) => {
-                        const key = JSON.stringify([
-                          item.session.sourceServerId,
-                          item.session.sessionId,
-                        ]);
-                        return (
-                          <li key={key} className="flex flex-col gap-1 rounded-lg px-2 py-1.5">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <div className="min-w-0 basis-full">
-                                <div className="truncate text-ui-base text-foreground">
-                                  {item.title}
+                    <span className="inline-flex items-center gap-1.5">
+                      <CircleDashed className="size-3.5" />
+                      {t("status.running")} 0
+                    </span>
+                  </div>
+                ) : (
+                  <>
+                    <section className="space-y-2">
+                      <h3 className="flex items-center gap-2 text-ui-base font-medium">
+                        <Inbox className="size-4" />
+                        {t("tabs.attention")}
+                        <span className="text-ui-sm text-foreground-subtle">
+                          {overview.attention.length || ""}
+                        </span>
+                      </h3>
+                      {overview.attention.length ? (
+                        <ul className="flex flex-col gap-1" data-testid="zbot-attention-list">
+                          {overview.attention.map((item) => {
+                            const key = JSON.stringify([
+                              item.session.sourceServerId,
+                              item.session.sessionId,
+                            ]);
+                            return (
+                              <li key={key} className="flex flex-col gap-1 rounded-lg px-2 py-1.5">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <div className="min-w-0 basis-full">
+                                    <div className="truncate text-ui-base text-foreground">
+                                      {item.title}
+                                    </div>
+                                    <div className="truncate text-ui-sm text-muted-foreground">
+                                      {item.attention?.message ??
+                                        intl.formatMessage({ id: attentionLabel(item) })}
+                                    </div>
+                                  </div>
+                                  <Button
+                                    variant={handling === key ? "secondary" : "outline"}
+                                    size="sm"
+                                    data-testid="zbot-attention-handle"
+                                    aria-expanded={handling === key}
+                                    onClick={() =>
+                                      setHandling((current) => (current === key ? null : key))
+                                    }
+                                  >
+                                    {intl.formatMessage({ id: "zbot.interaction.handle" })}
+                                  </Button>
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => open(item.session)}
+                                  >
+                                    {intl.formatMessage({ id: "zbot.session.open" })}
+                                  </Button>
                                 </div>
-                                <div className="truncate text-ui-sm text-muted-foreground">
-                                  {item.attention?.message ??
-                                    intl.formatMessage({ id: attentionLabel(item) })}
-                                </div>
-                              </div>
-                              <Button
-                                variant={handling === key ? "secondary" : "outline"}
-                                size="sm"
-                                data-testid="zbot-attention-handle"
-                                aria-expanded={handling === key}
-                                onClick={() =>
-                                  setHandling((current) => (current === key ? null : key))
-                                }
-                              >
-                                {intl.formatMessage({ id: "zbot.interaction.handle" })}
-                              </Button>
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() => open(item.session)}
-                              >
-                                {intl.formatMessage({ id: "zbot.session.open" })}
-                              </Button>
-                            </div>
-                            {handling === key ? (
-                              <ZbotInteraction
-                                session={item.session}
-                                {...(isWebRemoteControl ? { isWebRemoteControl: true } : {})}
-                                onSettled={onRefresh}
-                              />
-                            ) : null}
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  ) : (
-                    <p className="pl-6 text-ui-sm text-foreground-subtle">
-                      {intl.formatMessage({ id: "zbot.attention.empty" })}
-                    </p>
-                  )}
-                </section>
-                <section className="space-y-2">
-                  <h3 className="flex items-center gap-2 text-ui-base font-medium">
-                    <CircleDashed className="size-4" />
-                    {t("status.running")}
-                  </h3>
-                  {running.length ? (
-                    <ZbotDelegations
-                      service={service}
-                      delegations={running}
-                      onOpenSession={open}
-                      onChanged={onRefresh}
-                    />
-                  ) : (
-                    <p className="pl-6 text-ui-sm text-foreground-subtle">{t("work.noRunning")}</p>
-                  )}
-                </section>
+                                {handling === key ? (
+                                  <ZbotInteraction
+                                    session={item.session}
+                                    {...(isWebRemoteControl ? { isWebRemoteControl: true } : {})}
+                                    onSettled={onRefresh}
+                                  />
+                                ) : null}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      ) : (
+                        <p className="pl-6 text-ui-sm text-foreground-subtle">
+                          {intl.formatMessage({ id: "zbot.attention.empty" })}
+                        </p>
+                      )}
+                    </section>
+                    <section className="space-y-2">
+                      <h3 className="flex items-center gap-2 text-ui-base font-medium">
+                        <CircleDashed className="size-4" />
+                        {t("status.running")}
+                      </h3>
+                      {running.length ? (
+                        <ZbotDelegations
+                          service={service}
+                          delegations={running}
+                          onOpenSession={open}
+                          onChanged={onRefresh}
+                        />
+                      ) : (
+                        <p className="pl-6 text-ui-sm text-foreground-subtle">
+                          {t("work.noRunning")}
+                        </p>
+                      )}
+                    </section>
+                  </>
+                )}
+                <ZbotDeliveryFiles state={state} />
                 <Plans state={state} />
                 <section className="space-y-2">
                   <h3 className="flex items-center gap-2 text-ui-base font-medium">

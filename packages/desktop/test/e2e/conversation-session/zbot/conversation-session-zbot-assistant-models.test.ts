@@ -1,9 +1,13 @@
 // OZ-F015：Zbot 默认开启与设置开关（ZB-01），在 Zbot 里就地处理另一条会话的审批（ZB-05），助理的对话模型（docs/specs/zbot-openzwork.md
 // 「助理的模型」ZB-11、ZB-12、ZB-16），以及网页远控打开同一个 Zbot（ZB-08）、面板在不同宽度、
 // 主题与语言下的布局（ZB-09）。
-import { join } from "node:path";
+import { copyFile, mkdir, utimes, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { chromium, type Browser } from "playwright-core";
 import {
+  TID_PREVIEW_PANE,
+  TID_SIDE_PANE_TOGGLE,
   TID_CHAT_MODEL_SELECT_GROUP,
   TID_CHAT_MODEL_SELECT_ITEM,
   TID_SETTINGS_BACK_BUTTON,
@@ -61,6 +65,37 @@ const FIRST_THOUGHT = "high";
 const INLINE_MARKER = "E2E_ZBOT_INLINE";
 const INLINE_TOOL_CALL = "toolu_zbot_inline_write";
 const INLINE_TITLE = "Zbot inline approval";
+
+const DELIVERY_TEXT = "本轮共核对 18 个里程碑，优先处理交付时间变更。";
+const DELIVERY_NAME = "项目周报.md";
+
+// ZB-37：只在 WDIO 的隔离工作目录旁准备文件，实际预览仍经过 Host 和工作区文件服务。
+async function prepareDeliveries() {
+  const root = join(dirname(DEFAULT_WORKSPACE), ".openzwork", "zbot", "assistants", "core", "交付");
+  const samples = fileURLToPath(
+    new URL(
+      "../../fixtures/fs/conversation-session/conversation-session-attachment-side-pane-preview/",
+      import.meta.url,
+    ),
+  );
+  await mkdir(root, { recursive: true });
+  const now = Date.now() / 1000;
+  for (const [idx, format, title] of [
+    [1, "docx", "需求评审纪要"],
+    [2, "xlsx", "里程碑清单"],
+    [3, "pptx", "项目复盘"],
+  ] as const) {
+    const target = join(root, title + "." + format);
+    await copyFile(join(samples, "sample." + format), target);
+    await utimes(target, now - idx * 60, now - idx * 60);
+  }
+  const archive = join(dirname(root), "归档");
+  await mkdir(archive, { recursive: true });
+  const archivedReport = join(archive, DELIVERY_NAME);
+  await writeFile(archivedReport, "# 上期周报\n");
+  await utimes(archivedReport, now - 86400, now - 86400);
+  await writeFile(join(root, DELIVERY_NAME), "# 项目周报\n\n" + DELIVERY_TEXT + "\n");
+}
 
 const css = (value: string) => `[data-testid="${value}"]`;
 
@@ -414,6 +449,48 @@ describe("Zbot 助理模型 E2E", () => {
       await $(css("plugin-store-sidebar-open") + " svg").getSize(),
     );
     await browser.saveScreenshot(join(artifacts, "zb31-workbench.png"));
+    await setPluginPresentation({ width: 1280, height: 820, theme: "zai-light", locale: "zh-CN" });
+    await prepareDeliveries();
+    await $(css("zbot-workbench-refresh")).click();
+    await $(css("zbot-delivery-file")).waitForDisplayed({ timeout: 15000 });
+    const deliveries = $(css("zbot-deliveries"));
+    expect((await $$(css("zbot-delivery-file"))).length).toBe(3);
+    expect(await deliveries.getText()).toContain(DELIVERY_NAME);
+    expect(await deliveries.getText()).not.toContain("SOUL.md");
+    await clickInPanel("zbot-delivery-more");
+    expect((await $$(css("zbot-delivery-file"))).length).toBe(5);
+    expect(await deliveries.getText()).toContain("归档");
+    expect(await deliveries.getText()).toContain("交付");
+    expect(await $(css("zbot-activity-summary")).isDisplayed()).toBe(true);
+    expect(await deliveries.getText()).toContain("项目复盘.pptx");
+    await browser.saveScreenshot(join(artifacts, "zb37-files.png"));
+    await clickInPanel("zbot-delivery-file");
+    await browser.waitUntil(
+      async () => (await $(css(TID_PREVIEW_PANE)).getText()).includes(DELIVERY_TEXT),
+      {
+        timeout: 15000,
+        timeoutMsg: "工作台未能在实际预览器打开主助理交付的 Markdown 文件",
+      },
+    );
+    const navigation = $("[data-file-manager-pane] button[aria-expanded]");
+    expect(await navigation.getAttribute("aria-expanded")).toBe("false");
+    await browser.saveScreenshot(join(artifacts, "zb37-preview.png"));
+    await navigation.click();
+    await expect(navigation).toHaveAttribute("aria-expanded", "true");
+    await navigation.click();
+    await expect(navigation).toHaveAttribute("aria-expanded", "false");
+    // OW-P081：普通桌面仍自动收起右栏，重新展开后保留原标签和正文。
+    const paneToggle = $(css(TID_SIDE_PANE_TOGGLE));
+    await expect(paneToggle).toHaveAttribute("aria-expanded", "true");
+    await setPluginPresentation({ width: 910, height: 820, theme: "zai-light", locale: "zh-CN" });
+    await expect(paneToggle).toHaveAttribute("aria-expanded", "false");
+    await setPluginPresentation({ width: 1280, height: 820, theme: "zai-light", locale: "zh-CN" });
+    await paneToggle.click();
+    await expect($(css(TID_PREVIEW_PANE))).toHaveText(expect.stringContaining(DELIVERY_TEXT));
+    // 文件预览由工具面板页签持有。
+    await $("[data-side-pane-tab-id][data-active] button").click();
+    await $(css(TID_PREVIEW_PANE)).waitForExist({ reverse: true, timeout: 10000 });
+    await setPluginPresentation({ width: 1280, height: 820, theme: "zai-light", locale: "en-US" });
     // ZB-12：已打开的助理会话切换模型。
     await openZbotModels();
     await chooseChatModel(UPSTREAM_MODEL);
@@ -441,6 +518,48 @@ describe("Zbot 助理模型 E2E", () => {
 
   it("ZB-05：在 Zbot 里就地允许另一条会话的写文件审批，原会话随之继续", async function () {
     this.timeout(240_000);
+    await startDraftFromProject(DEFAULT_WORKSPACE);
+    await prepareV4ConversationE2E({ skipProvider: true });
+    // ZB-37：在普通项目内打开主助理的文件，预览应使用助理目录，不能在当前项目下找同名文件。
+    await setPluginPresentation({ width: 1280, height: 820, theme: "zai-light", locale: "zh-CN" });
+    for (const [ext, renderer] of [
+      ["docx", '[data-office-preview-kind="docx"]:not([data-office-preview-pending])'],
+      ["xlsx", '[data-office-preview-kind="excel"] canvas'],
+      ["pptx", "[data-zcode-pptx-render-surface]"],
+    ] as const) {
+      await openZbotDialog();
+      await $(css("zbot-delivery-more")).waitForDisplayed({ timeout: 15000 });
+      if (ext === "pptx") await clickInPanel("zbot-delivery-more");
+      const file = $(css("zbot-delivery-file") + '[title$=".' + ext + '"]');
+      await file.waitForClickable({ timeout: 15000 });
+      await file.click();
+      await browser
+        .waitUntil(
+          async () =>
+            browser.execute(
+              (id, selector) => {
+                const pane = document.querySelector('[data-testid="' + id + '"]');
+                return (
+                  Boolean(pane?.querySelector(selector)) && !pane?.querySelector('[role="alert"]')
+                );
+              },
+              TID_PREVIEW_PANE,
+              renderer,
+            ),
+          { timeout: 25000, timeoutMsg: "没有在工作区预览器打开交付文件 " + ext },
+        )
+        .catch(async (error) => {
+          await browser.saveScreenshot(join(artifacts, "zb37-" + ext + "-failure.png"));
+          throw error;
+        });
+      await browser.saveScreenshot(join(artifacts, "zb37-" + ext + ".png"));
+      await $("[data-side-pane-tab-id][data-active] button").click();
+      await $(css(TID_PREVIEW_PANE)).waitForExist({ reverse: true, timeout: 10000 });
+    }
+    await openZbotDialog();
+    await clickInPanel("zbot-delivery-source");
+    await $(css("zbot-sidebar-open") + '[aria-current="page"]').waitForExist({ timeout: 15000 });
+    await waitForV4UserMessageContaining(FIRST_MARKER);
     await startDraftFromProject(DEFAULT_WORKSPACE);
     await prepareV4ConversationE2E({ skipProvider: true });
     await sendV4Prompt(`${INLINE_MARKER} 写文件`);
@@ -578,6 +697,25 @@ describe("Zbot 助理模型 E2E", () => {
     // 桌面已有核心会话：手机显示「打开对话」，而不是第一条消息输入框。
     await page.getByTestId("zbot-open-chat").waitFor({ timeout: 15_000 });
     expect(await page.getByTestId("zbot-start-input").count()).toBe(0);
+    await page.getByTestId("zbot-delivery-file").first().click({ timeout: 15000 });
+    await page
+      .getByTestId(TID_PREVIEW_PANE)
+      .getByText(DELIVERY_TEXT, { exact: false })
+      .first()
+      .waitFor({ timeout: 15000 })
+      .catch(async (error) => {
+        await page.screenshot({ path: join(artifacts, "zb38-home-failure.png") });
+        throw error;
+      });
+    await page.screenshot({ path: join(artifacts, "zb38-home-preview.png") });
+    await page
+      .locator("[data-side-pane-tab-id][data-active] button")
+      .first()
+      .click({ timeout: 10000 });
+    await page.getByTestId(TID_PREVIEW_PANE).waitFor({ state: "hidden", timeout: 10000 });
+    await showMobileTaskHome(page);
+    await page.getByTestId("zbot-sidebar-manage").click({ timeout: 15000 });
+    await page.getByTestId("zbot-dialog").waitFor({ timeout: 15000 });
     await page.getByTestId("zbot-preferences").click();
     await page.getByTestId("zbot-tab-models").click();
     const reasoning = page.getByTestId("zbot-model-chat-reasoning");
@@ -643,6 +781,90 @@ describe("Zbot 助理模型 E2E", () => {
     await page.getByText(FIRST_MARKER, { exact: false }).first().waitFor({ timeout: 30_000 });
     expect(await page.getByText(unavailable).count()).toBe(0);
     await page.screenshot({ path: join(artifacts, "zb34-core.png") });
+    // ZB-38：配对手机必须看到同一来源并能从预览返回，不能只验证列表。
+    const mobileDraft = "根据这份周报整理一份跟进清单";
+    const mobileEditor = page.getByTestId(TID_V4_COMPOSER_INPUT);
+    await mobileEditor.fill(mobileDraft, { timeout: 15000 });
+    await mobileEditor.getByText(mobileDraft, { exact: false }).first().waitFor({ timeout: 10000 });
+    await page.getByTestId("zbot-workbench-show").click({ timeout: 15000 });
+    const mobileFiles = page.getByTestId("zbot-deliveries");
+    await mobileFiles.getByText(DELIVERY_NAME, { exact: true }).waitFor({ timeout: 15000 });
+    expect(
+      await mobileFiles.evaluate((node) => node.scrollWidth - node.clientWidth),
+    ).toBeLessThanOrEqual(1);
+    await page.waitForFunction(() => {
+      const dialog = document
+        .querySelector('[data-testid="zbot-dialog"]')
+        ?.closest('[role="dialog"]');
+      return (
+        !!dialog &&
+        getComputedStyle(dialog).opacity === "1" &&
+        !dialog.getAnimations().some((a) => a.playState === "running")
+      );
+    });
+    await page.screenshot({ path: join(artifacts, "zb38-files.png") });
+    await mobileFiles.getByTestId("zbot-delivery-file").first().click();
+    await page
+      .getByTestId(TID_PREVIEW_PANE)
+      .getByText(DELIVERY_TEXT, { exact: false })
+      .first()
+      .waitFor({ timeout: 15000 });
+    await page.screenshot({ path: join(artifacts, "zb38-preview.png") });
+    // OW-P081：等分栏完成自动收起再查正文，避免只读到旋转前正在卸载的预览。
+    for (const size of [
+      { width: 844, height: 390 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize(size);
+      await page
+        .locator('[data-mobile-page="chat"]')
+        .waitFor({ state: size.width === 390 ? "visible" : "hidden", timeout: 10000 });
+      if (size.width === 844) {
+        await page.waitForFunction(
+          () => {
+            const sidebar = document.querySelector('[data-workspace-sidebar-panel="true"]');
+            const chat = document.querySelector("#conversation");
+            return (
+              sidebar &&
+              sidebar.getBoundingClientRect().width < 1 &&
+              chat &&
+              chat.getBoundingClientRect().width >= 360
+            );
+          },
+          undefined,
+          { timeout: 10000 },
+        );
+      }
+      await page
+        .getByTestId(TID_PREVIEW_PANE)
+        .getByText(DELIVERY_TEXT, { exact: false })
+        .first()
+        .waitFor({ timeout: 15000 })
+        .catch(async (error) => {
+          await page.screenshot({ path: join(artifacts, "zb38-rotate-failure.png") });
+          throw error;
+        });
+      if (size.width === 844)
+        await page.screenshot({ path: join(artifacts, "zb38-landscape.png") });
+    }
+    await page
+      .locator("[data-side-pane-tab-id][data-active] button")
+      .first()
+      .click({ timeout: 10000 });
+    await page.getByTestId(TID_PREVIEW_PANE).waitFor({ state: "hidden", timeout: 10000 });
+    await mobileEditor.getByText(mobileDraft, { exact: false }).first().waitFor({ timeout: 10000 });
+    await page.waitForFunction(
+      () =>
+        !document
+          .querySelector("[data-mobile-side-pane-overlay]")
+          ?.getAnimations({ subtree: true })
+          .some(
+            (a) =>
+              a.playState === "running" && a.effect?.getComputedTiming().iterations !== Infinity,
+          ),
+    );
+    await page.screenshot({ path: join(artifacts, "zb38-draft.png") });
+    await mobileEditor.fill("");
     await showMobileTaskHome(page);
     await page.getByTestId("zbot-sidebar-companion").click();
     await page.getByText(workerMarker, { exact: false }).first().waitFor({ timeout: 30_000 });

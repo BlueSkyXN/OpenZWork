@@ -45,7 +45,7 @@ import {
   useRemotePaneSessionLookup,
 } from "@/v4/usePaneSessionPersistence.js";
 import { requestV4ComposerDraftWorkspaceTransfer } from "@/v4/composer/composerDraftWorkspaceTransfer.js";
-import { useZbotWorkspace, ZbotWorkspaceBoundary, ZbotStage } from "@/zbot-openzwork/index.js"; // OpenZWork(OZ-F015)
+import { useZbotWorkspace, ZbotWorkspaceBoundary, ZbotStage, ZbotMobileHome } from "@/zbot-openzwork/index.js"; // OpenZWork(OZ-F015)
 import { ProjectComposerMenu, ProjectDirectoryProvider } from "@/project-sidebar/index.js";
 import { DesktopTopOverlay } from "@/DesktopTopOverlay.js";
 import { DesktopWindowFrame } from "@/DesktopWindowFrame.js";
@@ -698,6 +698,9 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
       return;
     }
 
+    // OW-P081：手机远控从覆盖式布局转成分栏时，左右面板会同时挤压对话。
+    // 此次扩宽应让左栏让位，不能把正在阅读的预览当成桌面缩窗时的右栏关掉。
+    let wasMobileOverlay = isWebRemoteControlShell && getIsWebRemoteControlMobileViewport();
     const readConversationWidthPx = () =>
       conversationPanelElementRef.current?.getBoundingClientRect().width ?? null;
 
@@ -724,6 +727,13 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
     };
 
     const runAutoCollapseForWindowResize = () => {
+      const mobileOverlay = isWebRemoteControlShell && getIsWebRemoteControlMobileViewport();
+      const fromMobileOverlay = wasMobileOverlay && !mobileOverlay;
+      wasMobileOverlay = mobileOverlay;
+      if (mobileOverlay) {
+        return;
+      }
+
       const widthPx = readConversationWidthPx();
       if (widthPx === null) {
         return;
@@ -741,6 +751,14 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
 
       // 功能说明：自动收起只响应用户改变窗口尺寸后的 conversation 实际宽度。
       // 不监听 conversation 自身 ResizeObserver，避免用户手动打开面板时又被策略关回去。
+      if (fromMobileOverlay && latestIsSidePaneOpen) {
+        if (widthPx < CONVERSATION_AUTO_COLLAPSE_SIDEBAR_WIDTH_PX) {
+          collapseSidebarIfStillNarrow();
+          // 覆盖式预览带来的宽度比例会把横屏输入区压到约 168px，采用已有分栏初始值。
+          sidePanePanelRef.current?.resize(SIDE_PANE_DEFAULT_EXPANDED_SIZE);
+        }
+        return;
+      }
       if (latestIsSidePaneOpen && widthPx < CONVERSATION_AUTO_COLLAPSE_SIDE_PANE_WIDTH_PX) {
         logger.info("[WorkspaceShellLayout] conversation 过窄，自动收起右侧面板", {
           widthPx: Math.round(widthPx),
@@ -758,6 +776,9 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
     };
 
     const handleWindowResize = () => {
+      if (isWebRemoteControlShell && getIsWebRemoteControlMobileViewport()) {
+        wasMobileOverlay = true;
+      }
       if (conversationAutoCollapseResizeTimerRef.current !== null) {
         window.clearTimeout(conversationAutoCollapseResizeTimerRef.current);
       }
@@ -779,7 +800,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
       }
       window.removeEventListener("resize", handleWindowResize);
     };
-  }, [workspaceMainView]);
+  }, [workspaceMainView, isWebRemoteControlShell, sidePanePanelRef]);
 
   useEffect(() => {
     workspaceSidebarPanelWidthPxRef.current = workspaceSidebarPanelWidthPx;
@@ -1860,6 +1881,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
             type: "file",
             title: getPathLeaf(target.path),
             path: target.path,
+            ...(target.preferPreview ? { preferPreview: true as const } : {}), // OpenZWork(OZ-F015)
             // Bugfix：这里曾只传 path，链接里的行号被丢弃，预览总停在第 1 行。
             // 每次点击带上新的 focusRequestId，复用已打开的同文件 tab 时也能重新定位。
             ...buildFileLinkLineFocus(target.lineRanges),
@@ -2235,7 +2257,12 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
         webRemoteControlTerminalTransportState={webRemoteControlTerminalTransportState}
         isSidePaneOpen={isSidePaneOpen}
         onCloseSidePane={isSidePaneOpen ? handleToggleSidePane : undefined}
-        renderTaskHome={renderWorkspaceSidebar}
+        renderTaskHome={(mobile) => (
+          <>
+            <ZbotMobileHome navigateToChat={mobile.navigateToChat} />
+            {renderWorkspaceSidebar(mobile)}
+          </>
+        )}
         switcher={webRemoteControlWorkspaceSwitcher}
         renderChatHeader={() =>
           shouldRenderWorkspaceHeader ? (
