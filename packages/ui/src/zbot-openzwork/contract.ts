@@ -1,6 +1,9 @@
 export type {
   IModelSelectionService,
   IZbotService,
+  ZbotDiscussion,
+  ZbotDiscussionSource,
+  ZbotDiscussionTarget,
   IZbotCompanionService,
   ZbotCompanion,
   ZbotCompanionCreate,
@@ -31,4 +34,4 @@ export type ZbotTaskNavigation = (
   workspacePath: string,
   taskId: string,
   workspaceIdentity?: string,
-) => Promise<{ status: "opened" | "unavailable" }>;
+) => Promise<{ status: "opened" | "unavailable"; reason?: string }>;

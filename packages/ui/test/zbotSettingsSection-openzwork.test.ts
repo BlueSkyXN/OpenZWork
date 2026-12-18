@@ -64,6 +64,7 @@ function zbotService(initial: ZbotOverview, setEnabled: IZbotService["setEnabled
       current = next;
       return next;
     }),
+    getSoul: vi.fn(async () => ({ name: "", content: "", revision: "v0" })),
     onDidChange: () => ({ dispose: () => undefined }),
   };
   return host.service;

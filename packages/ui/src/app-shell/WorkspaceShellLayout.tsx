@@ -45,6 +45,7 @@ import {
   useRemotePaneSessionLookup,
 } from "@/v4/usePaneSessionPersistence.js";
 import { requestV4ComposerDraftWorkspaceTransfer } from "@/v4/composer/composerDraftWorkspaceTransfer.js";
+import { useZbotWorkspace, ZbotWorkspaceBoundary, ZbotStage } from "@/zbot-openzwork/index.js"; // OpenZWork(OZ-F015)
 import { ProjectComposerMenu, ProjectDirectoryProvider } from "@/project-sidebar/index.js";
 import { DesktopTopOverlay } from "@/DesktopTopOverlay.js";
 import { DesktopWindowFrame } from "@/DesktopWindowFrame.js";
@@ -2111,6 +2112,17 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
     />
   );
   const sidePanePanel = renderSidePanePanel();
+  const zbot = useZbotWorkspace({
+    workspacePath: workspaceAbsPath, workspaceIdentity, workspaceRemoteSessionId, activeTaskId,
+    isWebRemoteControl: isWebRemoteControlShell, mobile: isWebRemoteControlShell && isWebRemoteControlMobileViewport,
+    inChat: workspaceMainView === "chat", showChat: showChatMainView,
+    openAutomations: isWebRemoteControlShell ? undefined : () => handleOpenAutomations(),
+    openRemote: webRemoteControlWorkspaceSwitcher ? async (target) => {
+      const key = target.workspaceIdentity?.trim() || target.workspacePath;
+      if (key === workspaceKey) handleSelectTaskInChat(target.workspacePath, target.sessionId, target.workspaceIdentity);
+      else await webRemoteControlWorkspaceSwitcher.switchWorkspace(key, { taskId: target.sessionId, mobileNavigationIntent: "chat" });
+    } : undefined,
+  });
   // 修复原因：Draft 之前维护一套独立轻量 header，导致 side pane、caption 安全区和拖拽入口
   // 与 Task Header 分叉。桌面端统一复用 WorkspaceHeader，只由 variant 裁剪 task 专属内容；
   // 手机远控无 active task 时仍不渲染桌面 chrome，继续遵守 replayable overlay 边界。
@@ -2235,7 +2247,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
             >
               <WorkspaceHeader
                 onOpenCodeViewer={handleOpenCodeViewer}
-                variant={activeTaskId === null ? "draft" : "task"}
+                variant={activeTaskId === null || zbot.empty ? "draft" : "task"}
                 draftDropTargetController={
                   activeTaskId === null ? draftHeaderDropTargetController : undefined
                 }
@@ -2246,7 +2258,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
                 remoteTarget={workspaceRemoteTarget}
                 localWorkspacePath={workspaceLocalPathForRemoteMcpSync}
                 projectName={projectName}
-                activeTaskTitle={activeTaskTitle}
+                activeTaskTitle={zbot.name ?? activeTaskTitle}
                 activeTaskChangeSummary={activeTaskChangeSummary}
                 activeTaskId={activeTaskId}
                 activeTraceId={activeTraceId}
@@ -2388,6 +2400,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
                   activeSessionId，避免新建 v4 session 因 meta 缓存未刷新而停在 draft。 */}
                 {/* Bug 根因：计划详情功能只给桌面 V4WorkspaceChatArea 接了回调，手机卡片因此
                   显示按钮却无法打开抽屉；两端必须复用同一个 renderer Side Pane 入口。 */}
+                <ZbotStage>
                 <V4ChatPane
                   allowEscapeStopOutsidePane={
                     isWorkspaceVisible && !isSidePaneOpen && !isSidePaneVisible
@@ -2434,6 +2447,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
                   searchResultHighlightRequest={activeSearchResultHighlightRequest}
                   onSearchResultHighlightDone={onSearchResultHighlightDone}
                 />
+                </ZbotStage>
               </ScopedErrorBoundary>
             </div>
           )
@@ -2646,7 +2660,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
                           <WorkspaceHeader
                             onOpenCodeViewer={handleOpenCodeViewer}
                             reserveWindowControls={!isSidePaneVisible}
-                            variant={activeTaskId === null ? "draft" : "task"}
+                            variant={activeTaskId === null || zbot.empty ? "draft" : "task"}
                             draftDropTargetController={
                               activeTaskId === null ? draftHeaderDropTargetController : undefined
                             }
@@ -2657,7 +2671,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
                             remoteTarget={workspaceRemoteTarget}
                             localWorkspacePath={workspaceLocalPathForRemoteMcpSync}
                             projectName={projectName}
-                            activeTaskTitle={activeTaskTitle}
+                            activeTaskTitle={zbot.name ?? activeTaskTitle}
                             activeTaskChangeSummary={activeTaskChangeSummary}
                             activeTaskId={activeTaskId}
                             activeTraceId={activeTraceId}
@@ -2846,6 +2860,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
                               {viewedCreation ? (
                                 <ManagedWorktreeCreationView creation={viewedCreation} />
                               ) : (
+                                <ZbotStage>
                                 <V4WorkspaceChatArea
                                   allowEscapeStopOutsidePane={
                                     isWorkspaceVisible && !isSidePaneOpen && !isSidePaneVisible
@@ -2911,6 +2926,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
                                   searchResultHighlightRequest={activeSearchResultHighlightRequest}
                                   onSearchResultHighlightDone={onSearchResultHighlightDone}
                                 />
+                                </ZbotStage>
                               )}
                             </ScopedErrorBoundary>
                           </main>
@@ -3015,7 +3031,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
       isWindowsDesktop={isWindowsDesktop}
       headerTestId={TID_APP_HEADER}
     >
-      {isWebRemoteControlShell ? renderRemoteShell(wideContent) : wideContent}
+      <ZbotWorkspaceBoundary value={zbot}>{isWebRemoteControlShell ? renderRemoteShell(wideContent) : wideContent}</ZbotWorkspaceBoundary>
     </DesktopWindowFrame>
   );
 });

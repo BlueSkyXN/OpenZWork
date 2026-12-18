@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { IZbotService, ZbotDelegation, ZbotSessionRef } from "@/zbot-openzwork/contract.js";
 import { createUuid } from "@zcode/shared";
 import { Button } from "@/components/ui/button.js";
-import { Textarea } from "@/components/ui/textarea.js";
+import { SettingsFormTextarea } from "@/settings/SettingsFormTextarea.js";
 import { toast } from "@/components/ui/toast.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { logger } from "@/logger.js";
@@ -42,7 +42,7 @@ function Revision(props: { service: IZbotService; delegation: ZbotDelegation; on
   };
   return (
     <div className="flex flex-col gap-2 pt-2">
-      <Textarea
+      <SettingsFormTextarea
         value={text}
         rows={2}
         placeholder={intl.formatMessage({ id: "zbot.delegation.revisionPlaceholder" })}
@@ -103,6 +103,15 @@ export function ZbotDelegations(props: {
                 {intl.formatMessage({ id: "zbot.session.open" })}
               </Button>
             </div>
+            {!isOpen && delegation.preview && (
+              <button
+                type="button"
+                className="mt-1 line-clamp-2 w-full text-left text-ui-sm text-foreground-subtle [overflow-wrap:anywhere] hover:text-foreground"
+                onClick={() => setExpanded(delegation.id)}
+              >
+                {delegation.preview}
+              </button>
+            )}
             {isOpen ? (
               <div className="pt-2">
                 {delegation.preview ? (

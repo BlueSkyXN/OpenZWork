@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
+import { Bot } from "lucide-react";
 import { createUuid } from "@zcode/shared";
 import { ModelChoiceField, type ModelChoice } from "@/auxiliary-models-openzwork/index.js";
 import { Button } from "@/components/ui/button.js";
 import { Input } from "@/components/ui/input.js";
-import { Textarea } from "@/components/ui/textarea.js";
+import { SettingsFormTextarea } from "@/settings/SettingsFormTextarea.js";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog.js";
 import { useModelSelectionServiceView } from "@/hooks/useModelSelectionView.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
@@ -19,6 +20,27 @@ import type {
   ZbotCompanion,
   ZbotSessionRef,
 } from "@/zbot-openzwork/contract.js";
+
+// 宽度有限时优先显示项目名。同名时直接展示完整目录，避免误选；触屏也可以展开核对路径。
+function Directory({ path, choices }: { path: string; choices: readonly string[] }) {
+  const basename = (value: string) => value.split(/[\\/]/).filter(Boolean).at(-1) ?? value;
+  const name = basename(path);
+  const duplicate = choices.some((item) => item !== path && basename(item) === name);
+  return (
+    <details
+      className="min-w-0 flex-1 text-ui-sm text-foreground-subtle"
+      open={duplicate || undefined}
+    >
+      <summary
+        className="cursor-pointer break-all py-1 text-foreground compact-web:py-2"
+        title={path}
+      >
+        {name}
+      </summary>
+      <span className="block select-text break-all">{path}</span>
+    </details>
+  );
+}
 
 export function ZbotCompanions(props: {
   companions: IZbotCompanionService;
@@ -126,7 +148,10 @@ export function ZbotCompanions(props: {
         {state?.companions.map((bot) => (
           <li key={bot.id} className="grid gap-2 rounded-md border border-border p-2">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="min-w-0 flex-1 break-words font-medium">{bot.name}</span>
+              <span className="flex min-w-0 basis-full items-center gap-2 break-words font-medium">
+                <Bot className="size-3.5 shrink-0" />
+                <span className="min-w-0 [overflow-wrap:anywhere]">{bot.name}</span>
+              </span>
               {bot.session ? (
                 <Button
                   variant="outline"
@@ -165,8 +190,8 @@ export function ZbotCompanions(props: {
             {bot.directories.length > 0 && (
               <ul>
                 {bot.directories.map((dir) => (
-                  <li className="break-all text-ui-xs" key={dir}>
-                    {dir}
+                  <li className="min-w-0" key={dir}>
+                    <Directory path={dir} choices={bot.directories} />
                   </li>
                 ))}
               </ul>
@@ -191,6 +216,7 @@ export function ZbotCompanions(props: {
           if (!cannotCreate) void act(create);
         }}
       >
+        <h3 className="text-ui-base font-medium">{label("zbot.companion.create")}</h3>
         <label className="grid gap-1">
           {label("zbot.soul.name")}
           <Input
@@ -203,7 +229,7 @@ export function ZbotCompanions(props: {
         </label>
         <label className="grid gap-1">
           {label("zbot.companion.role")}
-          <Textarea
+          <SettingsFormTextarea
             data-testid="zbot-companion-role"
             maxLength={roleLimit}
             rows={2}
@@ -216,8 +242,10 @@ export function ZbotCompanions(props: {
           <fieldset className="grid max-h-32 gap-1 overflow-auto">
             <legend>{label("zbot.companion.directories")}</legend>
             {state.directories.map((dir) => (
-              <label key={dir} className="flex items-center gap-2 break-all">
+              <div key={dir} className="flex min-w-0 items-start gap-2">
                 <input
+                  className="mt-1.5 shrink-0 compact-web:size-5"
+                  aria-label={dir}
                   data-testid="zbot-companion-root"
                   type="checkbox"
                   value={dir}
@@ -225,8 +253,8 @@ export function ZbotCompanions(props: {
                   disabled={busy || (!dirs.includes(dir) && dirs.length >= 8)}
                   onChange={(e) => toggleDir(dir, e.target.checked)}
                 />
-                {dir}
-              </label>
+                <Directory path={dir} choices={state.directories} />
+              </div>
             ))}
           </fieldset>
         )}

@@ -87,7 +87,11 @@ export function useProjectTaskNavigation(
         );
         if (props.webRemoteControlWorkspaceSwitcher) {
           if (!task) throw new Error("project.task-not-found");
+          // OpenZWork(OZ-F015)：跨目录由新 Root 接管。旧窗口 selectionResult 会把已打开误报成失败。
+          let switched = false;
+          let failed = false;
           await openWebRemoteControlTask({
+            onWorkspaceOpened: () => { switched = true; },
             switcher: props.webRemoteControlWorkspaceSwitcher,
             activeWorkspacePath: props.workspacePath,
             activeWorkspaceIdentity: activeWorkspaceIdentity ?? undefined,
@@ -107,10 +111,11 @@ export function useProjectTaskNavigation(
             onTaskOpen: props.onWebRemoteTaskOpen,
             onSwitchingChange: props.onWebRemoteTaskSwitchingChange,
             setError: (error) => {
-              if (error) toast(error);
+              if (error) { failed = true; toast(error); }
             },
           });
-          return selectionResult();
+          if (failed) return { status: "unavailable", reason: "project.remote-notified" };
+          return switched ? { status: "opened" } : selectionResult();
         }
         if (identity && task && remoteService) {
           const directory = await remoteService.readDirectory();
