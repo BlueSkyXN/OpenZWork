@@ -260,9 +260,10 @@ export function projectPluginCreatorAsset(plugin: string, path: string, bytes: B
   if (!path.endsWith("/validate-plugin.mjs"))
     return Buffer.from(text.replaceAll("zcode plugins validate", "openzwork plugins validate"));
 
-  // 入口和脚本都可能经过 current 链接。比较真实路径，否则 Node 会成功退出却没有执行校验。
+  // Windows 短路径或保留 current 链接时，模块 URL 与磁盘长路径可能不同，脚本会空跑。
+  // 优先采用 Node 的入口判定；旧版 Node 统一解析两侧的真实路径，导入模块时不执行命令。
   const projected = text
-    .replace('import { pathToFileURL }', 'import { fileURLToPath, pathToFileURL }')
+    .replace('import { pathToFileURL }', 'import { fileURLToPath }')
     .replace('validatePlugin(path, cli = "zcode") {', `validatePlugin(path, cli) {
   if (cli === undefined) {
     if (import.meta.url.endsWith("/packages/plugin-creator-plugin/skills/plugin-creator/scripts/validate-plugin.mjs")) {
@@ -273,11 +274,14 @@ export function projectPluginCreatorAsset(plugin: string, path: string, bytes: B
       cli = "openzwork";
     } else throw new Error("Pass --cli with the OpenZWork bin/zcode.mjs entrypoint.");
   }`)
-    .replace("pathToFileURL(resolve(process.argv[1]))", "pathToFileURL(await realpath(process.argv[1]).catch(() => resolve(process.argv[1])))")
+    .replace(
+      "process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href",
+      "import.meta.main ?? (process.argv[1] && await realpath(fileURLToPath(import.meta.url)) === await realpath(process.argv[1]).catch(() => undefined))",
+    )
     .replace("zcode.exe or the CLI JavaScript entrypoint", "the OpenZWork bin/zcode.mjs entrypoint")
     .replace("zcode-executable-or-js-entry", "openzwork-executable-or-js-entry")
     .replace("ZCode plugin validation failed", "OpenZWork plugin validation failed");
-  if (!projected.includes("OPENZWORK_CLI_ENTRY") || !projected.includes("await realpath(process.argv[1])"))
+  if (!projected.includes("OPENZWORK_CLI_ENTRY") || !projected.includes("import.meta.main ??"))
     throw new Error("Review the updated plugin-creator validation entrypoint for OpenZWork.");
   return Buffer.from(projected);
 }

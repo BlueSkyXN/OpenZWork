@@ -479,9 +479,9 @@ async function resolveSeedSource(
   const seaSource = resolveSeaSeedSource();
   try {
     const source = seaSource ?? await resolveFilesystemSeedSource(signal);
-    // OpenZWork(OZ-C001)：旧验证脚本仍调用 zcode。初读与写后复核必须得到相同构建标识。
+    // OpenZWork(OZ-C001)：刷新旧版会误调 zcode 或在 Windows 短路径下空跑的验证脚本，初读和复核共用同一标识。
     const creator = source?.plugins.find((plugin) => plugin.definition.name === "plugin-creator");
-    if (creator) creator.buildIdentity = (creator.buildIdentity ?? "") + ":openzwork-cli-1";
+    if (creator) creator.buildIdentity = (creator.buildIdentity ?? "") + ":openzwork-cli-2";
     return source;
   } catch (error) {
     if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? ""))

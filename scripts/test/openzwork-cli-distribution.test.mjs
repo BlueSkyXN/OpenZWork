@@ -285,11 +285,27 @@ async function verifyCreatorCommand(root, packageRoot) {
     ).stdout.trim();
   const own = "package " + JSON.stringify(["plugins", "validate", plugin]);
   assert.equal(await run(await realpath(validator), { OPENZWORK_CLI_ENTRY: explicit }), own);
-  if (process.platform !== "win32") {
-    await symlink(packageRoot, join(root, "current"));
-    assert.equal(await run(validator.replace(packageRoot, join(root, "current"))), own);
-  }
+  const current = join(root, "current");
+  await symlink(packageRoot, current, process.platform === "win32" ? "junction" : "dir");
+  const linked = validator.replace(packageRoot, current);
+  assert.equal(await run(linked), own);
   assert.equal(await run(validator, {}, "--cli", explicit), "override");
+  // Windows 临时目录可能使用短路径。保留主入口链接也能重现 URL 与真实路径不一致的情况。
+  assert.equal(
+    await run(linked, { NODE_OPTIONS: "--preserve-symlinks-main" }, "--cli", explicit),
+    "override",
+  );
+  await write(
+    root,
+    "import-only.mjs",
+    'import { pathToFileURL } from "node:url"; const mod = await import(pathToFileURL(process.argv[2])); console.log(typeof mod.validatePlugin);',
+  );
+  const imported = await promisify(execFile)(
+    process.execPath,
+    [join(root, "import-only.mjs"), validator],
+    { env },
+  );
+  assert.equal(imported.stdout.trim(), "function");
   const cached = join(
     root,
     "cache/plugin-creator/0.1.1/skills/plugin-creator/scripts/validate-plugin.mjs",

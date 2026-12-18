@@ -292,14 +292,14 @@ describe("bundled official plugin cache resilience", () => {
     }
   });
 
-  it("OZ-C001 refreshes the old plugin-creator cache even when its upstream version is unchanged", async () => {
+  it.each([undefined, ":openzwork-cli-1"])("OZ-C001 refreshes the old plugin-creator cache without changing the plugin version (%s)", async (previousBuild) => {
     const storageRoot = await createStorageRoot(cleanups);
     const root = join(storageRoot, OFFICIAL_CACHE_ROOT, "plugin-creator", "0.1.1");
     const validator = join(root, "skills/plugin-creator/scripts/validate-plugin.mjs");
     const marker = join(root, ".zcode-plugin-seed.json");
     await resolveOfficialPluginRoots({ storageRoot });
     const old = JSON.parse(await readFile(marker, "utf8"));
-    delete old.buildIdentity;
+    old.buildIdentity = previousBuild;
     await writeFile(marker, JSON.stringify(old));
     await writeFile(validator, 'export function validatePlugin(path, cli = "zcode") {}');
     await resolveOfficialPluginRoots({ storageRoot });
