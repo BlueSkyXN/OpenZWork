@@ -147,6 +147,18 @@ export function ZbotDialog({ state }: { state: ZbotWorkspaceState }) {
     <div
       className="flex h-full min-h-0 min-w-0 flex-col bg-background text-foreground compact-web:[&_button]:min-h-10 compact-web:[&_input:not([type=checkbox])]:min-h-10"
       data-testid="zbot-dialog"
+      // 主会话的默认右栏缩窄时可以收起；用户开始处置或编辑后，继续在抽屉显示。
+      onClickCapture={(event) => {
+        if (
+          state.docked &&
+          event.target instanceof Element &&
+          event.target.closest("button, summary")
+        )
+          state.request(true);
+      }}
+      onChangeCapture={() => {
+        if (state.docked) state.request(true);
+      }}
     >
       <div className="flex min-h-12 shrink-0 items-center gap-1 border-b border-border px-3">
         {settings && (

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // OZ-F015：原生 Zbot 入口与面板（docs/specs/zbot-openzwork.md「界面」）。
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { createElement, Fragment, type ComponentProps } from "react";
+import { createElement, Fragment, useLayoutEffect, type ComponentProps } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { IZbotService, ZbotOverview, ZbotDeliveryFiles } from "@zcode/services";
 import { addWorkspacePathOpenRequestListener } from "@/lib/workspacePathNavigation.js";
@@ -14,8 +14,13 @@ import {
   ZbotStage,
 } from "@/zbot-openzwork/index.js";
 
-function ZbotNavEntry(props: ComponentProps<typeof Entry>) {
+function ZbotNavEntry({
+  wide = false,
+  ...props
+}: ComponentProps<typeof Entry> & { wide?: boolean; activeTaskId?: string }) {
   const value = useZbotWorkspace(props);
+  const setWide = value.setWide;
+  useLayoutEffect(() => setWide(wide), [setWide, wide]);
   return createElement(ZbotWorkspaceBoundary, {
     value,
     children: createElement(
@@ -545,4 +550,67 @@ it("ZB-37 点击预览与助理结束刷新重叠时，按最近一次点击和�
   } finally {
     cleanupOpen();
   }
+});
+
+it("ZB-39 右栏与抽屉切换不重建角色表单，不提交未保存文字", async () => {
+  const saveSoul = vi.fn();
+  const service = zbotService({ enabled: true, delegations: [], attention: [] }, { saveSoul });
+  const view = (wide: boolean) =>
+    createElement(ZbotNavEntry, { wide, navigateToTask: host.activeTask });
+  const screenView = render(view(true));
+  fireEvent.click(await screen.findByTestId("zbot-sidebar-manage"));
+  fireEvent.click(await screen.findByTestId("zbot-preferences"));
+  const field = (await screen.findByTestId("zbot-soul-content")) as HTMLTextAreaElement;
+  fireEvent.change(field, { target: { value: "尚未保存的角色要求" } });
+  for (const wide of [false, true]) {
+    screenView.rerender(view(wide));
+    expect(!!screen.queryByTestId("zbot-workbench")).toBe(wide);
+    expect(screen.queryByTestId("zbot-soul-content")).toBe(field);
+    expect(field.value).toBe("尚未保存的角色要求");
+  }
+  expect(service.getSoul).toHaveBeenCalledOnce();
+  expect(saveSoul).not.toHaveBeenCalled();
+});
+
+it("ZB-39 主会话的默认工作台缩窄时只保留已开始的返工编辑", async () => {
+  zbotService({
+    enabled: true,
+    core: { workspacePath: coreSession.workspacePath, projectId: "p", session: coreSession },
+    delegations: [
+      {
+        id: "a",
+        assistantId: "core",
+        target: { ...coreSession, sessionId: "worker" },
+        title: "校对周报",
+        commandId: "c1",
+        kind: "send",
+        status: "completed",
+        createdAt: 1,
+        settledAt: 2,
+        preview: "初稿已完成",
+      },
+    ],
+    attention: [],
+  });
+  const view = (wide: boolean) =>
+    createElement(ZbotNavEntry, {
+      wide,
+      navigateToTask: host.activeTask,
+      workspacePath: coreSession.workspacePath,
+      activeTaskId: coreSession.sessionId,
+    });
+  const current = render(view(true));
+  await screen.findByTestId("zbot-workbench");
+  current.rerender(view(false));
+  expect(screen.queryByTestId("zbot-dialog")).toBeNull();
+  current.rerender(view(true));
+  fireEvent.click(await screen.findByText("校对周报"));
+  const field = (await screen.findByPlaceholderText(
+    "zbot.delegation.revisionPlaceholder",
+  )) as HTMLTextAreaElement;
+  fireEvent.change(field, { target: { value: "补上负责人" } });
+  current.rerender(view(false));
+  expect(screen.queryByDisplayValue("补上负责人")).toBe(field);
+  fireEvent.click(screen.getByTestId("zbot-workbench-close"));
+  expect(screen.queryByTestId("zbot-dialog")).toBeNull();
 });

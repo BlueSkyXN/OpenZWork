@@ -534,8 +534,28 @@ describe("Zbot 助理模型 E2E", () => {
     await $("[data-side-pane-tab-id][data-active] button").click();
     await $(css(TID_PREVIEW_PANE)).waitForExist({ reverse: true, timeout: 10000 });
     await setPluginPresentation({ width: 1280, height: 820, theme: "zai-light", locale: "en-US" });
-    // ZB-12：已打开的助理会话切换模型。
+    // ZB-39：刚关预览时分栏还在变化；切换为抽屉后，已打开的设置和输入不能丢失。
     await openZbotModels();
+    await $(css("zbot-tab-soul")).click();
+    const roleDraft = "在回复开头先写结论（未保存）";
+    const role = $(css("zbot-soul-content"));
+    await role.waitForDisplayed();
+    await role.setValue(roleDraft);
+    for (const width of [480, 1280]) {
+      await setPluginPresentation({ width, height: 820, theme: "zai-light", locale: "en-US" });
+      const slot = width === 480 ? '[role="dialog"]' : css("zbot-workbench");
+      const draft = $(slot + " " + css("zbot-soul-content"));
+      await draft.waitForDisplayed({
+        timeout: 5000,
+        timeoutMsg: "跨宽度切换后工作台离开了角色设置",
+      });
+      expect(await draft.getValue()).toBe(roleDraft);
+      await assertDialogFits("role-" + width);
+      await browser.saveScreenshot(join(artifacts, "zb39-role-" + width + ".png"));
+    }
+    await $(css("zbot-tab-models")).click();
+    await $(css("zbot-model-chat")).waitForDisplayed();
+    // ZB-12：已打开的助理会话切换模型。
     await chooseChatModel(UPSTREAM_MODEL);
     await closeZbotDialog();
     let config = await getV4ModelConfig();
