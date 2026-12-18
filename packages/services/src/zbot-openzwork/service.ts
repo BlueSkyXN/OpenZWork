@@ -455,14 +455,21 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
   async function startCore(input: ZbotStartInput, textOnly = false) {
     const gen = generation;
     const store = await activeStore(gen);
-    return startCoreTurn(input, textOnly, {
-      store,
-      deps,
-      client,
-      now,
-      ensure: () => ensureCore(store, gen, true),
-      current: () => assertCurrent(gen),
-      changed: () => changed.fire(),
+    // 名册的条件更新只能拦住第二次绑定，拦不住另一窗口先建出孤立会话。
+    // 存储初始化可能迁移工作区，先等它完成，再在跨 Host 锁内重新核对开关和绑定。
+    return lockAssistant(dirname(deps.coreWorkspacePath), "core", async () => {
+      assertCurrent(gen);
+      if (!(await enabled(true)))
+        throw new SessionControlError("unavailable", "Zbot is not enabled");
+      return startCoreTurn(input, textOnly, {
+        store,
+        deps,
+        client,
+        now,
+        ensure: () => ensureCore(store, gen, true),
+        current: () => assertCurrent(gen),
+        changed: () => changed.fire(),
+      });
     });
   }
 
@@ -473,6 +480,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     if (!host) throw new Error("zbot.discuss.unavailable");
     return {
       host,
+      generation: gen,
       store,
       client,
       now,

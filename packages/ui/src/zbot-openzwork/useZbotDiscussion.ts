@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -88,6 +89,13 @@ export function useZbotDiscussion(params: {
   // 只在发起本轮的输入框暂存引用意图。桌面或手机重读历史不会替另一端选择引文。
   const [next, setNext] = useState<{ scope: Scope; id: string } | null>(null);
   const pending = useRef<{ scope: Scope; id: string; fingerprint: string } | null>(null);
+  // 切走时撤销旧输入框的回执写入资格，提交本身仍由发起它的草稿结算。
+  useLayoutEffect(
+    () => () => {
+      pending.current = null;
+    },
+    [scope],
+  );
   const sequence = useRef(0);
   useEffect(() => {
     if (!scope) return;
@@ -185,14 +193,15 @@ export function useZbotDiscussion(params: {
           targets,
           question,
         });
-        if (pending.current?.id === id) pending.current = null;
+        if (pending.current?.id !== id) return true;
+        pending.current = null;
         // V4 草稿随 claim / restore / finalize 一起结算，异步回执不能改写后来输入的收件人。
         setNext({ scope, id });
         setError(null);
         refresh((x) => x + 1);
         return true;
       } catch {
-        setError({ scope, id: "error" });
+        if (pending.current?.id === id) setError({ scope, id: "error" });
         return false;
       }
     },
@@ -285,12 +294,16 @@ export function useDiscussionMentions(active: boolean, query: string) {
   return useMemo(() => {
     const lookup = new Map<MentionItem, ZbotDiscussionTarget>();
     const items: MentionItem[] = [];
+    let prefer = false;
+    // 普通会话与文件同名时，不能因回车选中文件的习惯把问题发给另一个会话。
+    const prefix = query.trim().toLocaleLowerCase();
+    const rank = (target: ZbotDiscussionTarget) => {
+      if (!prefix || target.kind === "session") return 0;
+      const name = target.name.toLocaleLowerCase();
+      return name === prefix ? 2 : Number(name.startsWith(prefix));
+    };
     if (active && result && selected)
-      for (const t of [...result.rows].sort(
-        (a, b) =>
-          Number(b.name.toLocaleLowerCase().startsWith(query.toLocaleLowerCase())) -
-          Number(a.name.toLocaleLowerCase().startsWith(query.toLocaleLowerCase())),
-      )) {
+      for (const t of [...result.rows].sort((a, b) => rank(b) - rank(a))) {
         if (selected.some((item) => discussionKey(item) === discussionKey(t))) continue;
         if (!query && items.length >= 4) break;
         const item: MentionItem = {
@@ -302,6 +315,7 @@ export function useDiscussionMentions(active: boolean, query: string) {
           markdown: "",
           disabled: selected.length >= 8,
         };
+        if (!items.length) prefer = !item.disabled && rank(t) > 0;
         lookup.set(item, t);
         items.push(item);
       }
@@ -310,10 +324,7 @@ export function useDiscussionMentions(active: boolean, query: string) {
         ? [
             {
               id: "zbot-discuss",
-              prefer: Boolean(
-                query.trim() &&
-                items[0]?.label.toLocaleLowerCase().startsWith(query.trim().toLocaleLowerCase()),
-              ),
+              prefer,
               title: intl.formatMessage({ id: "zbot.discuss.invite" }),
               showHeader: true,
               items,

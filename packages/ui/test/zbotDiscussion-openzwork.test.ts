@@ -111,6 +111,54 @@ it("原生 @ 只接受面板选中的对象，同名引用与粘贴文本不会�
   expect(h.startDiscussion).not.toHaveBeenCalled();
 });
 
+it("同名普通会话仍可手选，但不抢占原生 @ 引用的首选项", async () => {
+  const h = fixture();
+  vi.mocked(h.service.listDiscussionTargets).mockResolvedValue([other]);
+  const chat = renderHook(() => useDraftDiscussion({ service: h.service, ...source }));
+  await waitFor(() => expect(chat.result.current).not.toBeNull());
+  const scope = chat.result.current!;
+  const menu = renderHook(() => useDiscussionMentions(true, "质量"), {
+    wrapper: ({ children }: { children: ReactNode }) =>
+      createElement(DiscussionContext.Provider, { value: scope }, children),
+  });
+  await waitFor(() => expect(menu.result.current.groups[0]?.items).toHaveLength(1));
+  expect(menu.result.current.groups[0]?.prefer).toBe(false);
+  act(() => menu.result.current.getAction(menu.result.current.groups[0]!.items[0]!)!());
+  expect(chat.result.current?.targets).toEqual([other]);
+});
+
+it("第一条会话的迟到回执不清掉第二条会话刚选定的请教结果", async () => {
+  const h = fixture();
+  const first = Promise.withResolvers<ZbotDiscussion>();
+  h.startDiscussion.mockReturnValueOnce(first.promise);
+  const chat = renderHook(
+    (sessionId) => {
+      const origin = { ...source, sessionId };
+      return useZbotDiscussion({
+        ...origin,
+        service: h.service,
+        intent: encodeIntent(origin, { targets: [worker] }),
+        onIntent: vi.fn(),
+      });
+    },
+    { initialProps: "a" },
+  );
+  await waitFor(() => expect(chat.result.current?.blocked).toBe(false));
+  const waiting = chat.result.current!.submit("旧问题", [], false);
+  chat.rerender("b");
+  await waitFor(() => expect(chat.result.current?.blocked).toBe(false));
+  await act(async () => {
+    expect(await chat.result.current!.submit("新问题", [], false)).toBe(true);
+  });
+  const id = chat.result.current?.submittedId;
+  expect(id).toBeTruthy();
+  await act(async () => {
+    first.resolve(record);
+    expect(await waiting).toBe(true);
+  });
+  expect(chat.result.current?.submittedId).toBe(id);
+});
+
 it("请教只发正文和显式引文，失败可原样重试，成功后回到原项目并可引用", async () => {
   const h = fixture();
   const chat = renderHook(() => useDraftDiscussion({ service: h.service, ...source }));

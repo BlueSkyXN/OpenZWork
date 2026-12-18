@@ -365,14 +365,21 @@ describe("Zbot 助理模型 E2E", () => {
     await setPluginPresentation({ width: 1280, height: 820, theme: "zai-light", locale: "zh-CN" });
     await $(css("zbot-sidebar-open")).waitForClickable();
     await $(css("zbot-sidebar-open")).click();
-    const starter = $(css("zbot-start-input"));
+    let starter = $(css("zbot-start-input"));
     await starter.waitForDisplayed();
-    expect(await starter.isFocused()).toBe(true);
+    await expect(starter).toBeFocused();
     expect(await $(css("sidebar-primary-navigation")).$(css("zbot-start-input")).isExisting()).toBe(
       false,
     );
     await starter.setValue("帮我整理今天需要确认的事项");
     await browser.saveScreenshot(join(artifacts, "zb31-start.png"));
+    await $(css("zbot-welcome-close")).click();
+    await $(css("zbot-welcome")).waitForExist({ reverse: true });
+    await $(css("zbot-sidebar-open")).click();
+    starter = $(css("zbot-start-input"));
+    await starter.waitForDisplayed();
+    await expect(starter).toBeFocused();
+    expect(await starter.getValue()).toBe("帮我整理今天需要确认的事项");
     await openZbotDialog();
     await closeZbotDialog();
     expect(await starter.getValue()).toBe("帮我整理今天需要确认的事项");
@@ -787,7 +794,10 @@ describe("Zbot 助理模型 E2E", () => {
     expect(zbotRow).toEqual(pluginRow);
     const paired = mobile?.contexts()[0]?.pages()[0];
     if (!paired || !origin.sessionId) throw new Error("未取得配对窗口或原项目会话");
-    await showMobileTaskHome(paired);
+    await showMobileTaskHome(paired).catch(async (error) => {
+      await paired.screenshot({ path: join(artifacts, "zb29-mobile-home-failure.png") });
+      throw error;
+    });
     await paired
       .getByTestId(testId(TID_TASK_ITEM, origin.sessionId))
       .first()

@@ -521,6 +521,37 @@ it("打开 Zbot 建立专属工作区，只写一次岗位模板；第一条消�
   expect(await readFile(join(root, "core", "AGENTS.md"), "utf8")).toBe("用户改过的岗位");
 });
 
+it("ZB-31 两个 Host 同时首发只创建一条核心会话，后到者收到原绑定", async () => {
+  const other = await ZbotStore.open(join(root, "zbot.sqlite"), join(root, "backup"));
+  const a = harness();
+  const b = harness({ openStore: async () => other });
+  try {
+    await a.service.openCore();
+    // 模拟会话创建的异步往返，让两条并发请求都有机会读取绑定。
+    const create = a.control.createSession.getMockImplementation()!;
+    const slowCreate: typeof create = async (...args) => {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      return create(...args);
+    };
+    a.control.createSession.mockImplementation(slowCreate);
+    b.control.createSession.mockImplementation(slowCreate);
+    const replies = await Promise.all([
+      a.service.startCore({ prompt: "窗口 A", requestId: "first-a" }),
+      b.service.startCore({ prompt: "窗口 B", requestId: "first-b" }),
+    ]);
+    expect(
+      a.control.createSession.mock.calls.length + b.control.createSession.mock.calls.length,
+    ).toBe(1);
+    expect(replies.map((r) => r.creation).sort()).toEqual(["created", "existing"]);
+    expect(replies[0].session).toEqual(replies[1].session);
+    expect(other.getAssistant("core")?.session).toEqual(replies[0].session);
+  } finally {
+    a.service.dispose();
+    b.service.dispose();
+    other.close();
+  }
+});
+
 it("只记录名册会话已接纳的命令，同一命令只记一次", async () => {
   const { service } = harness();
   const core = await service.openCore();
@@ -1078,6 +1109,29 @@ it("ZB-30 停用时请教入口不可用，拒绝新请求，重新启用后可�
   expect(control.sendToSession).not.toHaveBeenCalled();
   await service.setEnabled(true);
   await expect(service.getDiscussions(source)).resolves.toEqual([]);
+});
+
+it("ZB-30 停用后重开不再把上一代未确认的请教当作正在发送", async () => {
+  const { service, control, input, source } = discussionHarness();
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const send = control.sendToSession.getMockImplementation()!;
+  control.sendToSession.mockImplementationOnce(async (...args) => {
+    entered.resolve();
+    await release.promise;
+    return send(...args);
+  });
+  try {
+    await service.startDiscussion({ ...input, targets: [input.targets[2]!] });
+    await entered.promise;
+    expect((await service.getDiscussions(source))?.[0]?.replies[0]?.status).toBe("pending");
+    await service.setEnabled(false);
+    await service.setEnabled(true);
+    expect((await service.getDiscussions(source))?.[0]?.replies[0]?.status).toBe("unknown");
+    expect(control.sendToSession).toHaveBeenCalledOnce();
+  } finally {
+    release.resolve();
+  }
 });
 
 it("ZB-30 拒绝自身、跨来源、归档及重复目标，收件不全不触发汇总", async () => {

@@ -19,6 +19,7 @@ import { toAppRef, toRef } from "./session-refs.js";
 
 interface Ports {
   host: string;
+  generation: number;
   store: ZbotStore;
   client(write: boolean): Promise<{ handle: AppControlServiceHandle; context: AppTrustedContext }>;
   startCore(input: ZbotStartInput): Promise<ZbotStartResult & { commandId?: string }>;
@@ -35,8 +36,8 @@ export function createDiscussionPort(
   ports: (fresh: boolean) => Promise<Ports>,
   onDidChangeDiscussion: ZbotDiscussionPort["onDidChangeDiscussion"],
 ): ZbotDiscussionPort {
-  // 进程内只标记当前正在观察的请求，避免事件回读与等待回执重复读取同一条会话历史。
-  const live = new Set<string>();
+  // 停用会使旧观察者失去写回资格。重开后即使旧 RPC 仍在等待，也应按落盘命令恢复状态。
+  const live = new Map<string, number>();
   return {
     onDidChangeDiscussion,
     async getDiscussionOrigin(recipient, commandId) {
@@ -230,14 +231,14 @@ async function observe(p: Ports, r: ZbotDiscussionReply, wait: boolean) {
 async function discussionHistory(
   p: Ports,
   source: ZbotDiscussionSource,
-  live: ReadonlySet<string>,
+  live: ReadonlyMap<string, number>,
 ) {
   const from = origin(p, source);
   if (isAssistant(p, from)) return null;
   const history = p.store.discussions.history(key(from));
   // 窗口重新打开时只核对已提交命令，不因读历史重新发问或触发汇总。
   for (const d of history) {
-    if (live.has(d.requestId)) continue;
+    if (live.get(d.requestId) === p.generation) continue;
     for (const r of d.replies) {
       if (r.status === "pending" && !r.commandId) r.status = "unknown";
       if (r.commandId && (r.status === "unknown" || r.status === "sent")) {
@@ -251,7 +252,7 @@ async function discussionHistory(
   return history;
 }
 
-async function beginDiscussion(p: Ports, input: ZbotDiscussionInput, live: Set<string>) {
+async function beginDiscussion(p: Ports, input: ZbotDiscussionInput, live: Map<string, number>) {
   const from = origin(p, input.source),
     question = input.question?.trim();
   if (
@@ -288,7 +289,7 @@ async function beginDiscussion(p: Ports, input: ZbotDiscussionInput, live: Set<s
       .map((t) => ({ ...t, status: "pending" })),
   };
   if (!db.claim(key(from), fingerprint, record)) return db.find(input.requestId, fingerprint)!;
-  live.add(record.requestId);
+  live.set(record.requestId, p.generation);
   const notify = () => {
     p.current();
     db.save(record);

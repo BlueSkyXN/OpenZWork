@@ -12,6 +12,7 @@ function Welcome({ state }: { state: ZbotWorkspaceState }) {
   const t = (id: string) => intl.formatMessage({ id: "zbot." + id });
   const ref = useRef<HTMLTextAreaElement>(null);
   const [text, setText] = useState(state.initialDraft);
+  const [manualCopy, setManualCopy] = useState(false);
   useLayoutEffect(() => {
     if (!state.visible) ref.current?.focus();
   }, [state.visible]);
@@ -31,6 +32,7 @@ function Welcome({ state }: { state: ZbotWorkspaceState }) {
           variant="ghost"
           size="icon-lg"
           className="compact-web:size-10"
+          data-testid="zbot-welcome-close"
           aria-label={t("work.close")}
           onClick={state.dismiss}
         >
@@ -63,25 +65,52 @@ function Welcome({ state }: { state: ZbotWorkspaceState }) {
             }}
             disabled={state.sending}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !state.mobile) {
+              if (
+                !state.hasDestination &&
+                e.key === "Enter" &&
+                !e.shiftKey &&
+                !e.nativeEvent.isComposing &&
+                !state.mobile
+              ) {
                 e.preventDefault();
                 void state.start();
               }
             }}
           />
-          <div className="flex items-center justify-between gap-2 pl-1">
-            <span className="text-ui-sm text-foreground-subtle">{t("work.firstHint")}</span>
-            <Button
-              size="icon-lg"
-              type="submit"
-              className="shrink-0 rounded-full compact-web:size-10"
-              data-testid="zbot-start-send"
-              disabled={state.sending || !text.trim()}
-              aria-label={t("start.send")}
-            >
-              <ArrowUp />
-            </Button>
-          </div>
+          {state.hasDestination ? (
+            <div className="flex flex-wrap items-center justify-end gap-2 pl-1">
+              <span role="status" className="min-w-40 flex-1 text-ui-sm text-foreground-subtle">
+                {t(manualCopy ? "start.manualCopy" : "start.existing")}
+              </span>
+              <Button
+                type="button"
+                className="compact-web:min-h-10"
+                data-testid="zbot-start-copy"
+                onClick={async () => {
+                  if ((await state.resume(!manualCopy && Boolean(text.trim()))) === false) {
+                    setManualCopy(true);
+                    ref.current?.select();
+                  }
+                }}
+              >
+                {t(manualCopy || !text.trim() ? "session.open" : "start.copyOpen")}
+              </Button>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-2 pl-1">
+              <span className="text-ui-sm text-foreground-subtle">{t("work.firstHint")}</span>
+              <Button
+                size="icon-lg"
+                type="submit"
+                className="shrink-0 rounded-full compact-web:size-10"
+                data-testid="zbot-start-send"
+                disabled={state.sending || !text.trim()}
+                aria-label={t("start.send")}
+              >
+                <ArrowUp />
+              </Button>
+            </div>
+          )}
         </form>
       </div>
     </div>

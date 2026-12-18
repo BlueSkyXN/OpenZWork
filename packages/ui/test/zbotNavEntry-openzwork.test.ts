@@ -116,6 +116,45 @@ it("点击主助理或小 bot 直达独立会话，折叠只隐藏下属", async
   expect(screen.getByTestId("zbot-sidebar-open")).toBeTruthy();
 });
 
+it("关闭首发页后收到创建回执，保留用户当前所在的会话", async () => {
+  const result = Promise.withResolvers<Awaited<ReturnType<IZbotService["startCore"]>>>();
+  const startCore = vi.fn(() => result.promise);
+  zbotService({ enabled: true, core: null, delegations: [], attention: [] }, { startCore });
+  render(createElement(ZbotNavEntry, { navigateToTask: host.activeTask }));
+  fireEvent.click(await screen.findByTestId("zbot-sidebar-open"));
+  fireEvent.change(screen.getByTestId("zbot-start-input"), { target: { value: "准备周报" } });
+  fireEvent.click(screen.getByTestId("zbot-start-send"));
+  expect(startCore).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: "zbot.work.close" }));
+  await act(async () => result.resolve({ creation: "created", session: coreSession }));
+  expect(host.activeTask).not.toHaveBeenCalled();
+  expect(screen.queryByTestId("zbot-welcome")).toBeNull();
+});
+
+it("其他窗口率先创建时保留未发送文字，由用户复制并打开已有对话", async () => {
+  const startCore = vi.fn(async () => ({ creation: "existing" as const, session: coreSession }));
+  zbotService({ enabled: true, core: null, delegations: [], attention: [] }, { startCore });
+  render(createElement(ZbotNavEntry, { navigateToTask: host.activeTask }));
+  fireEvent.click(await screen.findByTestId("zbot-sidebar-open"));
+  fireEvent.change(screen.getByTestId("zbot-start-input"), { target: { value: "准备周报" } });
+  fireEvent.click(screen.getByTestId("zbot-start-send"));
+  await act(async () => {});
+  expect(host.activeTask).not.toHaveBeenCalled();
+  expect((screen.getByTestId("zbot-start-input") as HTMLTextAreaElement).value).toBe("准备周报");
+  const writeText = vi.fn(async () => {});
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  try {
+    fireEvent.click(screen.getByTestId("zbot-start-copy"));
+    await waitFor(() =>
+      expect(host.activeTask).toHaveBeenCalledWith("/zbot/core", "core-1", undefined),
+    );
+    expect(writeText).toHaveBeenCalledWith("准备周报");
+    expect(startCore).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("未启用或服务不可用时不显示入口", async () => {
   render(createElement(ZbotNavEntry, { navigateToTask: host.activeTask }));
   expect(screen.queryByTestId("zbot-sidebar-open")).toBeNull();
