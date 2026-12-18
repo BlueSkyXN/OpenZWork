@@ -505,7 +505,7 @@ entries:
     kind: feature
     status: active
     title: Zbot 个人工作助理
-    summary: Zbot 是原生的个人 agent，默认开启，开关在「设置 → Zbot」；查资料、整理、写文档自己做，改项目代码交给项目里的会话。Host 管理核心与小 bot 的普通会话、模型、SOUL.md、委托、派工授权、定时放行和结果回流（委托有结果时唤醒发起的助理），两类自动运行共用每日上限。桌面与配对远控共用主区对话和工作台，跨窗口同时首发只创建一条主会话。项目会话可请教、汇总或引用，收件人随草稿恢复，迟到回执按发起会话隔离。随包插件携带岗位模板和资料 Hook，不进插件市场。
+    summary: Zbot 是原生的个人 agent，默认开启，开关在「设置 → Zbot」；查资料、整理、写文档自己做，改项目代码交给项目里的会话。Host 按已执行的运行身份补齐丢失的派发回执，管理核心与小 bot 的普通会话、模型、SOUL.md、委托、派工授权、定时放行和结果回流（委托有结果时唤醒发起的助理），两类自动运行共用每日上限。桌面与配对远控共用主区对话和工作台，跨窗口同时首发只创建一条主会话。项目会话可请教、汇总或引用，收件人随草稿恢复，迟到回执按发起会话隔离。随包插件携带岗位模板和资料 Hook，不进插件市场。
     spec:
       - docs/specs/zbot-openzwork.md
       - docs/specs/zbot-workspace-openzwork.md
@@ -565,6 +565,7 @@ entries:
       - packages/desktop/src/host/index.ts
       - packages/desktop/src/main/desktopHostProcess.ts
       - packages/desktop/src/main/desktopCronScheduler.ts
+      - packages/desktop/src/host/cronRunLifecycle.ts
       - packages/desktop/src/scheduler/index.ts
       - packages/desktop/src/scheduler/schedulerProtocol.ts
       - packages/desktop/src/scheduler/schedulerProtocol.d.ts
@@ -628,6 +629,7 @@ entries:
       - packages/services/test/zbotReports-openzwork.test.ts
       - packages/services/test/zbotSchedules-openzwork.test.ts
       - packages/services/test/automationManualClaimOwner-openzwork.test.ts
+      - packages/desktop/test/cronRunLifecycle-openzwork.test.ts
       - packages/ui/test/zbotNavEntry-openzwork.test.ts
       - packages/ui/test/zbotDiscussion-openzwork.test.ts
       - packages/ui/test/zbotSettingsSection-openzwork.test.ts

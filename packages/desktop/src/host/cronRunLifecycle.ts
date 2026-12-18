@@ -8,6 +8,7 @@ export interface CronRunLifecycleRepo {
     runId: string,
     outcome: ZCodeAutomationRunOutcome,
     error?: string,
+    terminalSessionId?: string,
   ): Promise<void>;
   markRunDispatch(params: {
     runId: string;
@@ -54,13 +55,14 @@ export async function recordCronRunOutcomeBestEffort(
   params: CronRunLifecycleIdentity & {
     repo: CronRunLifecycleRepo;
     outcome: ZCodeAutomationRunOutcome;
+    terminalSessionId?: string;
     error?: string;
     logWarn: LogWarn;
   },
 ): Promise<void> {
   try {
     // OW-P073：派发前已落历史。迟到的运行状态只能更新原行，补建 claimed 行会让已删手动任务重新入队。
-    await params.repo.markRunOutcome(params.runId, params.outcome, params.error);
+    await params.repo.markRunOutcome(params.runId, params.outcome, params.error, params.terminalSessionId);
   } catch (error) {
     params.logWarn(
       `回写定时任务运行结果失败 automation=${params.automationId} runId=${params.runId}`,
@@ -116,12 +118,14 @@ export async function settleManualDispatchFailureBestEffort(
 export async function settleCronRunTerminalOutcome(
   params: CronRunLifecycleIdentity & {
     repo: CronRunLifecycleRepo;
+    taskId: string;
     outcome: Exclude<ZCodeAutomationRunOutcome, "running">;
     error?: string;
     logWarn: LogWarn;
   },
 ): Promise<void> {
-  await recordCronRunOutcomeBestEffort(params);
+  // OW-P080：只有已匹配输入 ID 的真实终态能证明本轮确实执行过，提交异常不能冒充执行失败。
+  await recordCronRunOutcomeBestEffort({ ...params, terminalSessionId: params.taskId });
   if (params.trigger !== "manual") return;
   await releaseManualClaimBestEffort(params);
 }

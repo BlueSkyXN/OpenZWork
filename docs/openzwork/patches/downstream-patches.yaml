@@ -1654,3 +1654,26 @@ patches:
       - packages/ui/test/browser/manual-review/pending/floating-layer-hit-regions.test.mjs
       - https://github.com/radix-ui/primitives/pull/3897
     retire: 上游依赖的 ESM 和 CommonJS 入口均已包含等效修复，移除补丁后两种卸载顺序和浏览器点击回归仍通过。
+
+  - id: OW-P080
+    title: 派发回执丢失时已执行任务被重派或改记跳过
+    kind: product
+    status: fixed
+    priority: P1
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 会话已写回执行结果，派发状态未写入，或同批计划中的一项写运行历史失败。
+    impact: 手动运行被重复提交，定时历史同时显示成功和跳过，或同批其他任务错过执行。
+    cause: 恢复只判断派发状态，没有核对已执行的证据。同批认领后按顺序在同一段异常处理内提交。
+    evidence: 修复前两个 SQLite 连接复现已执行的手动运行被重领，过期窗口覆盖成功历史。模拟同批第一条历史写入失败时，第二条未派发。修复后另用触发器拒绝计数写入，重开任务库能补结算且不重发。
+    files:
+      - packages/services/src/session/automationRepo.ts
+      - packages/desktop/src/host/cronRunLifecycle.ts
+      - packages/desktop/src/scheduler/index.ts
+      - packages/desktop/test/e2e/automations/schedule/automations-run-now-host-mismatch.test.ts
+    fix: Host 通过已匹配输入的终态交付会话身份。按运行 ID 恢复已有执行证据时复用正常的计数事务。提交前单项异常只交还它自己的锁，同批其他计划继续。
+    regression:
+      - packages/services/test/automationManualClaimOwner-openzwork.test.ts
+      - packages/desktop/test/cronRunLifecycle-openzwork.test.ts
+    refs:
+      - docs/specs/zbot-openzwork.md
+    retire: 上游按已执行的运行身份完成幂等结算，并隔离同批历史写入故障。

@@ -142,6 +142,14 @@ function bindAutomationToForeignHostTask(title: string, taskId: string): void {
   // Node 内置 SQLite 只提供同步 DatabaseSync；此处在 Electron 进程退出后的屏障内一次写入并关闭。
   const database = new DatabaseSync(tasksDatabasePath());
   try {
+    // OW-P080：正常首轮在真实终态和派发回执到齐后只能计一次，历史仍能回到这条会话。
+    const completed = database.prepare(`SELECT r.run_id, r.session_id, r.dispatch_status, r.outcome,
+      a.run_count, a.scheduled_run_count FROM automation_runs r
+      JOIN automations a ON r.automation_id = a.automation_id WHERE a.title = ? AND r.trigger = 'manual'`).all(title);
+    expect(completed).toEqual([expect.objectContaining({
+      run_id: expect.stringContaining(":manual:"), session_id: taskId, dispatch_status: "dispatched",
+      outcome: "succeeded", run_count: 1, scheduled_run_count: 0,
+    })]);
     const bound = database
       .prepare("UPDATE automations SET target_task_id = ? WHERE title = ?")
       .run(taskId, title);

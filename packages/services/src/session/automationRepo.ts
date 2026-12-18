@@ -160,6 +160,9 @@ const deletableRun = `(dispatch_status <> 'claimed' OR (
   )
 ))`;
 
+// OW-P080：running 在发送前就会写入。失败也可能来自提交被拒，只有对应会话的结束事件才提供会话 ID。
+const executedRun = "(outcome IN ('succeeded','stopped') OR (outcome = 'failed' AND session_id IS NOT NULL))";
+
 export interface ClaimedManualAutomationRun {
   automation: ZCodeAutomation;
   run: ZCodeAutomationRun;
@@ -988,6 +991,8 @@ export class AutomationRepo {
         const automationId = row["a_automation_id"] as string;
         const runId = row["r_run_id"] as string;
         if (pending.has(runId)) continue; // OW-P073：回执等待落库期间不能重复派发。
+        // OW-P080：旧 Host 可能只写回了执行结果，恢复时补齐这一轮的统计，不能再次提交。
+        if (row["r_outcome"] && this.recoverExecutedRun(runId, now)) continue;
         const res = claimAutomation.run({ id: automationId, now, run_id: runId });
         if (res.changes !== 1) continue;
         claimRun.run({ run_id: runId, now });
@@ -1086,7 +1091,7 @@ export class AutomationRepo {
         `UPDATE automations
         SET run_count = @run_count,
             scheduled_run_count = @scheduled_run_count,
-            last_run_at = @dispatched_at,
+            last_run_at = MAX(COALESCE(last_run_at, 0), @dispatched_at),
             dispatch_status = 'dispatched',
             dispatch_attempts = 0,
             retry_at = NULL,
@@ -1185,60 +1190,76 @@ export class AutomationRepo {
     });
   }
 
-  /** OW-P073：同一 runId 的回执可能重放。认领状态、历史和排期计数在同一事务内结算。 */
-  async settleScheduledRun(runId: string, receipt: ScheduledReceipt): Promise<void> {
-    await this.ensureReady();
+  // OW-P080：派发回执和丢回执后的恢复共用同一个事务入口。事务内不能跨 await 让出连接。
+  private writeDispatch<T>(write: () => T): T {
     const db = this.getDatabase();
     db.exec("BEGIN IMMEDIATE");
     try {
-      const run = db.prepare(
-        `UPDATE automation_runs
-         SET dispatch_status = ?, session_id = COALESCE(?, session_id), error = ?, updated_at = ?
-         WHERE run_id = ? AND trigger = 'schedule' AND dispatch_status = 'claimed'
-         RETURNING automation_id, workspace_key, scheduled_at`,
-      ).get(
-        receipt.ok ? "dispatched" : "failed_to_dispatch",
-        receipt.ok ? receipt.sessionId : null,
-        receipt.ok ? null : receipt.error,
-        receipt.at,
-        runId,
-      ) as Pick<AutomationRunRow, "automation_id" | "workspace_key" | "scheduled_at"> | undefined;
-      if (run) {
-        const row = this.getRow(run.automation_id, run.workspace_key);
-        if (!row || runId !== scheduledRunId(row, run.scheduled_at)) {
-          // OW-P073：重启前的回执只提交上面的运行历史，不能消费重启后的次数。
-          db.exec("COMMIT");
-          return;
-        }
-        if (row.next_run_at === run.scheduled_at) {
-          const nextRunAt = computeAutomationNextRunAt(rowToAutomation(row), receipt.at);
-          if (receipt.ok) this.advanceScheduledDispatch(row, { dispatchedAt: receipt.at, nextRunAt }, runId);
-          else this.failScheduledDispatch(row, { failedAt: receipt.at, kind: receipt.kind, error: receipt.error, nextRunAt }, runId);
-        } else if (receipt.ok) {
-          // OW-P073：同一轮计数中的改期保留新排期，达到次数上限时结束计划。
-          const completed = row.recurring === 0 && row.scheduled_run_count + 1 >= (row.max_runs ?? 1) ? 1 : 0;
-          db.prepare(
-            `UPDATE automations SET run_count = run_count + 1, scheduled_run_count = scheduled_run_count + 1,
-              last_run_at = MAX(COALESCE(last_run_at, 0), @at),
-              dispatch_status = CASE WHEN last_scheduled_run_id = @run_id THEN 'dispatched' ELSE dispatch_status END,
-              dispatch_attempts = CASE WHEN last_scheduled_run_id = @run_id THEN 0 ELSE dispatch_attempts END,
-              retry_at = CASE WHEN last_scheduled_run_id = @run_id THEN NULL ELSE retry_at END,
-              last_error = CASE WHEN last_scheduled_run_id = @run_id THEN NULL ELSE last_error END,
-              ${releaseScheduledOwner},
-              lifecycle_status = CASE WHEN @completed = 1 THEN 'completed' ELSE lifecycle_status END,
-              enabled = CASE WHEN @completed = 1 THEN 0 ELSE enabled END,
-              next_run_at = CASE WHEN @completed = 1 THEN NULL ELSE next_run_at END,
-              updated_at = @at
-             WHERE automation_id = @id`,
-          ).run({ at: receipt.at, completed, id: row.automation_id, run_id: runId });
-        } else {
-          this.releaseScheduledClaim(row.automation_id, runId, receipt.at);
-        }
-      }
+      const result = write();
       db.exec("COMMIT");
+      return result;
     } catch (error) {
       db.exec("ROLLBACK");
       throw error;
+    }
+  }
+
+  /** OW-P073：同一 runId 的回执可能重放。认领状态、历史和排期计数在同一事务内结算。 */
+  async settleScheduledRun(runId: string, receipt: ScheduledReceipt): Promise<void> {
+    await this.ensureReady();
+    this.writeDispatch(() => {
+      if (!receipt.ok && this.recoverExecutedRun(runId, receipt.at)) return;
+      this.applyScheduledReceipt(runId, receipt);
+    });
+  }
+
+  private applyScheduledReceipt(runId: string, receipt: ScheduledReceipt, confirmed = false, rescheduleAt = receipt.at): void {
+    const db = this.getDatabase();
+    const run = db.prepare(
+      `UPDATE automation_runs
+       SET dispatch_status = ?, session_id = COALESCE(session_id, ?),
+           error = CASE WHEN outcome = 'failed' AND session_id IS NOT NULL THEN error ELSE ? END, updated_at = ?
+       WHERE run_id = ? AND trigger = 'schedule' AND dispatch_status <> 'dispatched'
+         AND (dispatch_status = 'claimed' OR ?)
+       RETURNING automation_id, workspace_key, scheduled_at`,
+    ).get(
+      receipt.ok ? "dispatched" : "failed_to_dispatch",
+      receipt.ok ? receipt.sessionId : null,
+      receipt.ok ? null : receipt.error,
+      receipt.at,
+      runId,
+      confirmed ? 1 : 0,
+    ) as Pick<AutomationRunRow, "automation_id" | "workspace_key" | "scheduled_at"> | undefined;
+    if (run) {
+      const row = this.getRow(run.automation_id, run.workspace_key);
+      if (!row || runId !== scheduledRunId(row, run.scheduled_at)) {
+        // OW-P073：重启前的回执只提交上面的运行历史，不能消费重启后的次数。
+        return;
+      }
+      if (row.next_run_at === run.scheduled_at) {
+        const nextRunAt = computeAutomationNextRunAt(rowToAutomation(row), rescheduleAt);
+        if (receipt.ok) this.advanceScheduledDispatch(row, { dispatchedAt: receipt.at, nextRunAt }, runId);
+        else this.failScheduledDispatch(row, { failedAt: receipt.at, kind: receipt.kind, error: receipt.error, nextRunAt }, runId);
+      } else if (receipt.ok) {
+        // OW-P073：同一轮计数中的改期保留新排期，达到次数上限时结束计划。
+        const completed = row.recurring === 0 && row.scheduled_run_count + 1 >= (row.max_runs ?? 1) ? 1 : 0;
+        db.prepare(
+          `UPDATE automations SET run_count = run_count + 1, scheduled_run_count = scheduled_run_count + 1,
+            last_run_at = MAX(COALESCE(last_run_at, 0), @at),
+            dispatch_status = CASE WHEN last_scheduled_run_id = @run_id THEN 'dispatched' ELSE dispatch_status END,
+            dispatch_attempts = CASE WHEN last_scheduled_run_id = @run_id THEN 0 ELSE dispatch_attempts END,
+            retry_at = CASE WHEN last_scheduled_run_id = @run_id THEN NULL ELSE retry_at END,
+            last_error = CASE WHEN last_scheduled_run_id = @run_id THEN NULL ELSE last_error END,
+            ${releaseScheduledOwner},
+            lifecycle_status = CASE WHEN @completed = 1 THEN 'completed' ELSE lifecycle_status END,
+            enabled = CASE WHEN @completed = 1 THEN 0 ELSE enabled END,
+            next_run_at = CASE WHEN @completed = 1 THEN NULL ELSE next_run_at END,
+            updated_at = @at
+           WHERE automation_id = @id`,
+        ).run({ at: receipt.at, completed, id: row.automation_id, run_id: runId });
+      } else {
+        this.releaseScheduledClaim(row.automation_id, runId, receipt.at);
+      }
     }
   }
 
@@ -1347,6 +1368,10 @@ export class AutomationRepo {
     const db = this.getDatabase();
     db.exec("BEGIN IMMEDIATE");
     try {
+      if (this.recoverExecutedRun(runId, now)) {
+        db.exec("COMMIT");
+        return;
+      }
       const run = db.prepare("SELECT * FROM automation_runs WHERE run_id=? AND dispatch_status='claimed'").get(runId) as unknown as AutomationRunRow | undefined;
       if (run) {
         db.prepare("UPDATE automation_runs SET dispatch_status='skipped', error=?, updated_at=? WHERE run_id=?").run(reason, now, runId);
@@ -1391,6 +1416,7 @@ export class AutomationRepo {
 
   /** OW-P073：旧版先写历史后推进槽位。持写事务补齐同一次认领，重放其他槽位只读原结果。 */
   private recoverSettledSlot(runId: string, now: number): boolean {
+    if (this.recoverExecutedRun(runId, now)) return true;
     const run = this.getDatabase().prepare(
       `SELECT automation_id, workspace_key, scheduled_at, dispatch_status, updated_at
        FROM automation_runs WHERE run_id = ? AND trigger = 'schedule' AND dispatch_status IN ('dispatched', 'skipped')`,
@@ -1441,7 +1467,8 @@ export class AutomationRepo {
           error = NULL,
           attempts = attempts + 1,
           updated_at = excluded.updated_at
-        WHERE automation_runs.trigger <> 'schedule' OR automation_runs.dispatch_status NOT IN ('dispatched','skipped')`,
+        WHERE automation_runs.dispatch_status NOT IN ('dispatched','skipped')
+          AND NOT COALESCE(${executedRun}, 0)`,
       )
       .run({
         run_id: params.runId,
@@ -1505,7 +1532,7 @@ export class AutomationRepo {
             session_id = COALESCE(@session_id, session_id),
             error = @error,
             updated_at = @now
-        WHERE run_id = @run_id`,
+        WHERE run_id = @run_id AND dispatch_status <> 'dispatched' AND NOT COALESCE(${executedRun}, 0)`, // OW-P080：迟到的派发失败不能撤销执行证据。
       )
       .run({
         run_id: params.runId,
@@ -1529,55 +1556,33 @@ export class AutomationRepo {
     dispatchedAt: number;
   }): Promise<boolean> {
     await this.ensureReady();
-    const db = this.getDatabase();
-    db.exec("BEGIN IMMEDIATE");
-    try {
-      const run = db
-        .prepare(
-          `SELECT automation_id, workspace_key, dispatch_status
-          FROM automation_runs
-          WHERE run_id = @run_id AND trigger = 'manual'`,
-        )
-        .get({ run_id: params.runId }) as
-        | Pick<AutomationRunRow, "automation_id" | "workspace_key" | "dispatch_status">
-        | undefined;
-      if (!run || run.dispatch_status === "dispatched") {
-        db.exec("COMMIT");
-        return false;
-      }
+    return this.writeDispatch(() => this.applyManualDispatch(params.runId, params.sessionId ?? null, params.dispatchedAt));
+  }
 
-      db.prepare(
-        `UPDATE automation_runs
-        SET dispatch_status = 'dispatched',
-            session_id = COALESCE(@session_id, session_id),
-            error = NULL,
-            updated_at = @now
-        WHERE run_id = @run_id AND trigger = 'manual' AND dispatch_status <> 'dispatched'`,
-      ).run({
-        run_id: params.runId,
-        session_id: params.sessionId ?? null,
-        now: params.dispatchedAt,
-      });
-      const automationUpdate = db
-        .prepare(
-          `UPDATE automations
-          SET run_count = run_count + 1,
-              last_run_at = @dispatched_at,
-              updated_at = @now
-          WHERE automation_id = @automation_id AND workspace_key = @workspace_key`,
-        )
-        .run({
-          automation_id: run.automation_id,
-          workspace_key: run.workspace_key,
-          dispatched_at: params.dispatchedAt,
-          now: params.dispatchedAt,
-        });
-      db.exec("COMMIT");
-      return automationUpdate.changes > 0;
-    } catch (error) {
-      db.exec("ROLLBACK");
-      throw error;
-    }
+  private applyManualDispatch(runId: string, sessionId: string | null, at: number): boolean {
+    const db = this.getDatabase();
+    const run = db.prepare(`UPDATE automation_runs
+      SET dispatch_status = 'dispatched', session_id = COALESCE(session_id, ?),
+          error = CASE WHEN outcome = 'failed' AND session_id IS NOT NULL THEN error ELSE NULL END, updated_at = ?
+      WHERE run_id = ? AND trigger = 'manual' AND dispatch_status <> 'dispatched'
+      RETURNING automation_id, workspace_key`).get(sessionId, at, runId) as
+      Pick<AutomationRunRow, "automation_id" | "workspace_key"> | undefined;
+    if (!run) return false;
+    return db.prepare(`UPDATE automations
+      SET run_count = run_count + 1, last_run_at = MAX(COALESCE(last_run_at, 0), ?), updated_at = MAX(updated_at, ?)
+      WHERE automation_id = ? AND workspace_key = ?`)
+      .run(at, at, run.automation_id, run.workspace_key).changes > 0;
+  }
+
+  // OW-P080：恢复和实时终态共用派发计数。运行时间沿用原证据，下一次排期从恢复时刻向后计算。
+  private recoverExecutedRun(runId: string, now: number): boolean {
+    const run = this.getDatabase().prepare(`SELECT trigger, session_id, updated_at FROM automation_runs
+      WHERE run_id = ? AND dispatch_status <> 'dispatched' AND ${executedRun}`)
+      .get(runId) as Pick<AutomationRunRow, "trigger" | "session_id" | "updated_at"> | undefined;
+    if (!run) return false;
+    if (run.trigger === "manual") this.applyManualDispatch(runId, run.session_id, run.updated_at);
+    else this.applyScheduledReceipt(runId, { ok: true, sessionId: run.session_id, at: run.updated_at }, true, now);
+    return true;
   }
 
   /** session runtime 回写运行结果（running / succeeded / failed / stopped）。 */
@@ -1585,23 +1590,20 @@ export class AutomationRepo {
     runId: string,
     outcome: ZCodeAutomationRunOutcome,
     error?: string,
+    terminalSessionId?: string,
   ): Promise<void> {
     await this.ensureReady();
-    this.getDatabase()
-      .prepare(
-        `UPDATE automation_runs
-        SET outcome = CASE
-              WHEN @outcome = 'running' AND outcome IS NOT NULL AND outcome <> 'running' THEN outcome
-              ELSE @outcome
-            END,
-            error = CASE
-              WHEN @outcome = 'running' AND outcome IS NOT NULL AND outcome <> 'running' THEN error
-              ELSE COALESCE(@error, error)
-            END,
-            updated_at = @now
-        WHERE run_id = @run_id`,
-      )
-      .run({ run_id: runId, outcome, error: error ?? null, now: Date.now() });
+    const now = Date.now();
+    // OW-P080：先独立保存执行证据。即使后面的计数写入失败，恢复时仍可据此阻止再次派发。
+    const run = this.getDatabase().prepare(`UPDATE automation_runs
+      SET outcome = @outcome, session_id = COALESCE(@session, session_id),
+          error = @error, updated_at = @now
+      WHERE run_id = @run_id AND (outcome IS NULL OR outcome = 'running'
+        OR (outcome = 'failed' AND session_id IS NULL AND @outcome <> 'running'))
+      RETURNING dispatch_status`)
+      .get({ run_id: runId, outcome, session: terminalSessionId ?? null, error: error ?? null, now });
+    if (run && run.dispatch_status !== "dispatched" && outcome !== "running" && (outcome !== "failed" || terminalSessionId))
+      this.writeDispatch(() => this.recoverExecutedRun(runId, now));
   }
 
   /** 错过触发窗口：落一条 skipped run（session_id=null），不计 run_count。 */
@@ -1622,7 +1624,8 @@ export class AutomationRepo {
           dispatch_status, error, attempts, created_at, updated_at
         ) VALUES (@run_id, @automation_id, @workspace_key, @scheduled_at, @trigger, 'skipped', @reason, 0, @now, @now)
         ON CONFLICT(run_id) DO UPDATE SET
-          dispatch_status = 'skipped', error = excluded.error, updated_at = excluded.updated_at`,
+          dispatch_status = 'skipped', error = excluded.error, updated_at = excluded.updated_at
+        WHERE dispatch_status <> 'dispatched' AND NOT COALESCE(${executedRun}, 0)`,
       )
       .run({
         run_id: params.runId,
