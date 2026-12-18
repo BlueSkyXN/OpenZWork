@@ -189,33 +189,38 @@ async function toggleZbotInSettings(): Promise<void> {
   await prepareV4ConversationE2E({ skipProvider: true });
 }
 
+// 窄窗会自动收起项目栏，放宽窗口后仍保持收起。等动画结束再点开关或项目行，
+// 否则会把正在淡出的入口判定为可点击，或一直等一个仍被隐藏的项目。
+function readSidebarState() {
+  return browser.execute(() => {
+    const panel = document.querySelector('[data-workspace-sidebar-panel="true"]');
+    const sidebar = panel?.querySelector(":scope > aside");
+    if (!panel || !sidebar || panel.getAnimations().length) return null;
+    return sidebar.getAttribute("aria-hidden") === "true" ? "collapsed" : "expanded";
+  });
+}
+
+async function expandSidebarIfNeeded(): Promise<boolean> {
+  const state = await readSidebarState();
+  if (state === "collapsed") {
+    const toggle = $('button[aria-label="Toggle sidebar"], button[aria-label="切换侧边栏"]');
+    if (await toggle.isClickable()) await toggle.click().catch(() => undefined);
+  }
+  return state === "expanded";
+}
+
 async function openZbotDialog(): Promise<void> {
   const entry = $(css("zbot-sidebar-manage"));
-  const sidebar = $('[data-workspace-sidebar-panel="true"] > aside');
-  const toggle = $('button[aria-label="Toggle sidebar"], button[aria-label="切换侧边栏"]');
-  // 窄窗口下侧栏默认收起，像用户一样先展开侧栏。修复原因：窗口刚缩小时侧栏还在 200ms 的宽度与
-  // 淡出过渡中，入口一时判定为可点，点下去却落在主区时间线上（element click intercepted），或者
-  // 淡出结束后再也点不到。改为轮询：侧栏过渡结束后再判断；入口可点就点，被拦截时下一轮重试
-  // （拦截时 WebDriver 不会点到别的元素）；侧栏已收起（aside 的 aria-hidden 随收起立即设置）就点展开。
   await browser.waitUntil(
     async () => {
-      const animating = await browser.execute(
-        () =>
-          (document.querySelector('[data-workspace-sidebar-panel="true"]')?.getAnimations()
-            .length ?? 0) > 0,
-      );
-      if (animating) return false;
-      if (await entry.isClickable()) {
-        try {
-          await entry.click();
-          return true;
-        } catch {
-          return false;
-        }
+      if (!(await expandSidebarIfNeeded()) || !(await entry.isClickable())) return false;
+      // 测量后窗口仍可能开始变化，点击被拦截时重新确认侧栏状态。
+      try {
+        await entry.click();
+        return true;
+      } catch {
+        return false;
       }
-      if ((await sidebar.getAttribute("aria-hidden")) === "true" && (await toggle.isClickable()))
-        await toggle.click().catch(() => undefined);
-      return false;
     },
     { timeout: 30_000, interval: 500, timeoutMsg: "侧栏没有出现 Zbot 入口" },
   );
@@ -549,6 +554,13 @@ describe("Zbot 助理模型 E2E", () => {
         timeout: 5000,
         timeoutMsg: "跨宽度切换后工作台离开了角色设置",
       });
+      if (width === 480) {
+        // 等窄窗真正收起项目栏，避免快速回放在尺寸调整结束前就恢复宽窗，漏测下一次项目导航。
+        await browser.waitUntil(async () => (await readSidebarState()) === "collapsed", {
+          timeout: 10000,
+          timeoutMsg: "窄窗未完成项目侧栏自动收起",
+        });
+      }
       expect(await draft.getValue()).toBe(roleDraft);
       await assertDialogFits("role-" + width);
       await browser.saveScreenshot(join(artifacts, "zb39-role-" + width + ".png"));
@@ -581,6 +593,11 @@ describe("Zbot 助理模型 E2E", () => {
 
   it("ZB-05：在 Zbot 里就地允许另一条会话的写文件审批，原会话随之继续", async function () {
     this.timeout(240_000);
+    // ZB-39 放宽桌面后，先像用户一样展开项目栏，再从原项目建立审批会话。
+    await browser.waitUntil(expandSidebarIfNeeded, {
+      timeout: 15000,
+      timeoutMsg: "未能重新展开项目侧栏",
+    });
     await startDraftFromProject(DEFAULT_WORKSPACE);
     await prepareV4ConversationE2E({ skipProvider: true });
     // ZB-37：在普通项目内打开主助理的文件，预览应使用助理目录，不能在当前项目下找同名文件。
