@@ -40,6 +40,16 @@ function usesMainSessionSettings(config: PromptPreferenceConfig): boolean {
   );
 }
 
+// OpenZWork(OZ-C001)：产品说明只用于默认交互身份，不能覆盖专用角色或用户选择的系统提示词。
+export function shouldAnnounceProduct(config: PromptPreferenceConfig): boolean {
+  const settings = config.systemPromptSettings;
+  return (
+    usesMainSessionSettings(config) &&
+    settings?.mode !== "replace" &&
+    (settings?.sections.role?.mode ?? "default") === "default"
+  );
+}
+
 export function mainSessionPromptSettings(
   config: PromptPreferenceConfig,
 ): SystemPromptSettings | undefined {

@@ -1,4 +1,4 @@
-import { chmod, copyFile, cp, mkdir, readdir, stat } from "node:fs/promises";
+import { chmod, copyFile, cp, lstat, mkdir, readdir, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { keyringPlatformPackage } from "../stage-credential-keyring.mjs";
 
@@ -79,9 +79,19 @@ export async function verifyPlatformRuntime(root, target) {
     ),
     join(pty, "prebuilds", target, platform === "win32" ? "conpty.node" : "pty.node"),
     ...(platform === "darwin" ? [join(pty, "prebuilds", target, "spawn-helper")] : []),
-    join(root, "zcode"),
-    join(root, "zcode.cmd"),
+    join(root, "openzwork"),
+    join(root, "openzwork.cmd"),
   ];
+  // 用户可能直接把解压目录加入 PATH，旧名和同名链接都会遮蔽官方命令。
+  for (const name of ["zcode", "zcode.cmd", "zcode.exe"]) {
+    const path = join(root, name);
+    if (
+      await lstat(path).catch((error) => {
+        if (error.code !== "ENOENT") throw error;
+      })
+    )
+      errors.push(`Unexpected CLI launcher: ${path}`);
+  }
   for (const path of required) {
     if (!(await stat(path).catch(() => undefined))?.isFile())
       errors.push(`Missing platform runtime: ${path}`);

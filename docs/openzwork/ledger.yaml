@@ -688,17 +688,31 @@ entries:
     kind: change
     status: active
     title: 产品身份与用户级数据根
-    summary: 用户级数据根改为 .openzwork，桌面、CLI/TUI 和 Web 入口使用本产品身份。
-    spec: docs/specs/identity-and-data-isolation-openzwork.md
+    summary: 用户级数据根为 .openzwork，独立 CLI 只提供 openzwork。保留上游来源、共享扩展名和内部技术标识。
+    spec:
+      - docs/specs/identity-and-data-isolation-openzwork.md
+      - docs/specs/chrome-bridge-security-openzwork.md
+      - docs/specs/system-prompt-settings-openzwork.md
     paths:
       - packages/desktop/test/windowsInstallerNshStructure.test.ts
       - tests/private-cleanup/identity-paths.test.ts
       - packages/shared/src/productIdentity.ts
       - packages/shared/src/node/userHomeBoundary.ts
+      - packages/ui/src/i18n/productBrand-openzwork.json
+      - scripts/zcode-distribution/install-runtime-openzwork.mjs
+      - apps/zcode-cli/packages/core/src/context/prompt-settings/contract.ts
     hooks:
       - apps/zcode-cli/packages/cli/src/main.ts
       - apps/zcode-cli/packages/cli/src/cli-types.ts
       - apps/zcode-cli/packages/cli/src/run.ts
+      - apps/zcode-cli/packages/cli/src/commands-command.ts
+      - apps/zcode-cli/packages/cli/src/skills-command.ts
+      - apps/zcode-cli/packages/cli/src/plugins-command.ts
+      - apps/zcode-cli/packages/cli/src/hooks-trust-command.ts
+      - apps/zcode-cli/packages/cli/src/prompt-command.ts
+      - packages/server/src/http.ts
+      - scripts/build-zcode.mjs
+      - scripts/zcode-distribution-smoke.mjs
       - apps/zcode-cli/packages/cli/src/help.ts
       - apps/zcode-cli/packages/cli/src/tui-command.ts
       - apps/zcode-cli/packages/cli/src/command-center/handlers/model.ts
@@ -721,6 +735,11 @@ entries:
       - packages/services/src/paths.ts
       - packages/zcode-server-cli/src/runtime/paths.ts
       - scripts/zcode-distribution/installer.mjs
+      - scripts/zcode-distribution.test.mjs
+      - scripts/zcode-distribution/assets.mjs
+      - packages/desktop/scripts/prepare-agent-node-bundle.mjs
+      - apps/zcode-cli/packages/bootstrap/src/app/bundled-plugins.ts
+      - apps/zcode-cli/packages/bootstrap/src/app/official-plugin-cache-fs.ts
       - packages/desktop/scripts/desktop-product-identity.mjs
       - packages/desktop/scripts/devElectronAppBundle.mjs
       - packages/desktop/src/main/desktopFinderOpenFolderWorkflow.ts
@@ -741,7 +760,41 @@ entries:
       - packages/desktop/src/main/file-open-apps/executableOpenGuard.ts
       - packages/desktop/src/main/desktopCommandHandlers.ts
       - scripts/test/worktree-purge-admission.test.ts
-    source: "PR #21、PR #69"
+      - apps/zcode-cli/packages/core/src/context/sections/env-info.ts
+      - apps/zcode-cli/packages/core/src/runtime/methods/context-refresh.ts
+      - apps/zcode-cli/packages/core/src/tool/search/mcp-diagnostics.ts
+      - apps/zcode-cli/packages/core/tests/tool-search/provider-diagnostics.json
+      - packages/desktop/resources/chrome-extension/_locales/en/messages.json
+      - packages/desktop/resources/chrome-extension/_locales/zh_CN/messages.json
+      - packages/desktop/resources/chrome-extension/manifest.json
+      - packages/desktop/resources/chrome-extension/popup.css
+      - packages/desktop/resources/chrome-extension/popup.js
+      - packages/desktop/resources/chrome-extension/service-worker.js
+      - packages/desktop/src/host/browserControlMainBridge.ts
+      - packages/desktop/src/host/sourceServerConnectionManager.ts
+      - packages/desktop/src/main/about.ts
+      - packages/desktop/src/main/aboutWindow.ts
+      - packages/desktop/src/main/desktopOAuthDeepLink.ts
+      - packages/desktop/src/main/pluginSandbox/host.ts
+      - packages/desktop/src/main/pluginSandbox/permissionGate.ts
+      - packages/desktop/src/main/pluginSandbox/permissions.ts
+      - packages/server/src/remote/remoteAssetPreflight.ts
+      - packages/server/src/source-server/sourceServerProbe.ts
+      - packages/services/src/bots/feishuChannelRuntime.ts
+      - packages/services/src/bots/messages.ts
+      - packages/services/src/bots/telegramChannelRuntime.ts
+      - packages/services/src/bots/weixinChannelRuntime.ts
+      - packages/shared/src/zcode-agent-policy.ts
+      - packages/ui/src/WindowsTopLeftLogo.tsx
+      - packages/ui/src/WorkspaceSidebarFooter.tsx
+      - packages/ui/src/i18n/localeMessages.ts
+      - packages/ui/src/lib/builtinSkillI18n.ts
+      - packages/ui/src/settings-search/SettingsSearch.tsx
+      - packages/ui/src/settings/mcpSettingsShared.ts
+      - packages/web/src/web-remote-control/domain/webRemoteControlScreenCopy.ts
+      - packages/zcode-server-cli/src/cli.ts
+      - packages/zcode-server-cli/src/runtime/updateCommand.ts
+    source: "PR #21、PR #69，身份与数据隔离规范的产品命名规则 N1～N8"
     tests:
       - apps/zcode-cli/packages/adapters/tests/skill-catalog.test.ts
       - scripts/test/openzwork-cli-distribution.test.mjs
@@ -752,6 +805,18 @@ entries:
       - packages/services/test/home-resource-isolation.test.ts
       - packages/services/test/paths-isolation.test.ts
       - packages/desktop/test/e2e/desktop-shell/manual-review/pending/desktop-product-name.test.ts
+      - apps/zcode-cli/packages/core/tests/runtime-context-announcements.test.ts
+      - apps/zcode-cli/packages/bootstrap/tests/bundled-plugins-resilience.test.ts
+      - packages/desktop/test/about-openzwork.test.ts
+      - packages/desktop/test/chromeBridgeSecurity-openzwork.test.ts
+      - packages/desktop/test/extensionBrand-openzwork.test.ts
+      - packages/services/test/botProductName-openzwork.test.ts
+      - packages/zcode-server-cli/test/serverIdentity-openzwork.test.ts
+      - scripts/test/zcode-distribution-installer.test.mjs
+      - tests/private-cleanup/remote-chain-local.test.ts
+      - packages/ui/test/productBrand-openzwork.test.ts
+      - apps/zcode-cli/packages/core/tests/tool-search/diagnostics.test.ts
+      - apps/zcode-cli/packages/core/tests/prompt-snapshot.test.ts
   - id: OZ-C002
     kind: change
     status: active

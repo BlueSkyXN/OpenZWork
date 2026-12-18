@@ -39,6 +39,12 @@ async function main(): Promise<void> {
   // 真实 zcode CLI 进程里仍可能有少量路径直接读取 process.env。
   // 入口先清洗用户 shell 注入的 NODE_ENV、代理和证书变量；网络变量只封存给后续 Bash/tool 子进程恢复。
   applyCliRuntimeEnvSanitization(process.env);
+  // OpenZWork(OZ-C001)：共享插件缓存不能固定到首次启动它的安装。每个 Agent 给工具传自己的入口。
+  if (!isStorageCommand && !argv.includes("--prepare-storage")) {
+    const entry = process.argv[1];
+    if (entry && /[\\/]zcode\.cjs$/i.test(entry)) process.env.OPENZWORK_CLI_ENTRY = entry;
+    else delete process.env.OPENZWORK_CLI_ENTRY;
+  }
   const isProtocol = isStorageCommand || isProtocolServerInvocation(argv);
   const isTui = isTuiInvocation(argv);
   if (isProtocol) installProtocolStderrBoundary(process.stderr);

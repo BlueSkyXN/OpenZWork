@@ -13,6 +13,7 @@ import { pathToFileURL } from "node:url";
 import {
   closeSmokeWebSocket,
   didTuiExitSuccessfully,
+  isFirstRunTuiReady,
   shouldSkipSmokeCleanup,
   tarSupportsForceLocal,
   tarExtractArgs,
@@ -51,15 +52,18 @@ try {
   for (const locale of ["en-US", "zh-CN"]) {
     const { stdout } = await exec(process.execPath, [runner, "--locale", locale, "--help"], { cwd: workspace, env });
     assert.ok(stdout.includes(`OpenZWork ${version}`));
-    assert.match(stdout, /zcode --web/);
+    assert.match(stdout, /openzwork --web/);
+    assert.doesNotMatch(stdout, /\bzcode (?:--web|-p |app-server|\[command\])/u);
   }
-  const launcher = join(root, "zcode");
+  const launcher = join(root, "openzwork");
   const invoke = (args) => process.platform === "win32"
-    ? exec(process.env.ComSpec ?? "cmd.exe", ["/d", "/c", "zcode.cmd", ...args], { cwd: root, env })
+    ? exec(process.env.ComSpec ?? "cmd.exe", ["/d", "/c", "openzwork.cmd", ...args], { cwd: root, env })
     : exec(launcher, args, { cwd: workspace, env });
   assert.equal((await invoke(["--version"])).stdout.trim(), version);
   const diagnostics = JSON.parse((await invoke(["--cwd", workspace, "doctor", "--json"])).stdout);
   assert.equal(diagnostics.runtime.cwd, workspace);
+  assert.equal(diagnostics.cli.name, "zcode");
+  assert.equal(diagnostics.cli.processName, "zcode-cli");
   assert.equal(diagnostics.cli.version, (await exec(process.execPath, [runner, "version"], { cwd: workspace, env })).stdout.trim());
   const require = createRequire(join(root, "package.json"));
   const pty = require("node-pty");
@@ -89,15 +93,16 @@ try {
       // 修复：TUI 渲染器会在相邻字符之间插入 SGR/光标定位序列，原始 PTY 输出里的提示词不连续；
       // 先去掉终端控制序列再匹配可见文本，避免界面已就绪却被判定为超时。
       const visible = stripVTControlCharacters(screen);
-      return /输入提示词|Type a prompt/i.test(visible);
+      return isFirstRunTuiReady(visible);
     },
-    "TUI initialized render",
+    "TUI first-run model configuration guide",
     () => stripVTControlCharacters(screen),
   );
   const visible = stripVTControlCharacters(screen);
   assert.match(visible, /OpenZWork/);
   assert.ok(visible.includes(version), "Sidebar must show the distribution version");
   assert.match(visible, /No available models\./i);
+  assert.match(visible, /openzwork --help/);
   terminal.resize(80, 24);
   assert.equal(terminalExit, undefined, screen);
   assert.doesNotMatch(screen, /Cannot find (?:module|package)|ERR_MODULE_NOT_FOUND/);

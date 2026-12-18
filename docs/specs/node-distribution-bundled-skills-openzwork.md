@@ -16,5 +16,6 @@
 
 - 合成目录验证完整技能树（含额外引用文件）复制；缺各必需文件、目录代替必需文件均失败。
 - 用真实构建 tarball 在仓库外空 HOME/cwd 解包，清理宿主 ZCODE\_\*、NODE_PATH/NODE_OPTIONS；实际发行 CLI list/inspect dynamic-workflows 成功且来源 bundled，三文件与源码字节一致。
-- 全新临时 HOME 用真实 install.sh 安装真实负载，同样执行实际 CLI 检查；不发送模型请求，不接触真实用户目录。
+- 全新临时 HOME 用真实 install.sh 安装真实负载，同样执行实际 CLI 检查。安装器激活前也要验证技能列表包含内置的 `dynamic-workflows`，插件初始化失败须保留可用版本。验收不发送模型请求，不接触真实用户目录。
+- 解压目录和 `current` 入口分别运行 plugin-creator 的验证脚本，验证合法插件能通过、非法插件会被拒绝。脚本必须调用包内 CLI，不能从 PATH 误调其他安装。
 - Web 共享该 Agent 资产。可另做本地 HTTP 启动冒烟，但真实模型工作流执行、SSH/WSL/Docker 和完整离线验收仍独立未完成。

@@ -58,7 +58,7 @@ function getSidebarProfileName(user?: UserInfo | null): string {
     return username;
   }
 
-  return "ZCode";
+  return "OpenZWork";
 }
 
 function getSidebarProfileBadge(

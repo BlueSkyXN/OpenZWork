@@ -350,7 +350,8 @@ test("automatic drafts use generated notes and recover lost create responses; ex
     );
     assert.equal(id, mode === "existing" ? 1 : 2);
     const notes = await readFile(notesFile, "utf8");
-    assert.equal(notes.includes("zcode.cmd"), mode === "new");
+    assert.equal(notes.includes("openzwork.cmd"), mode === "new");
+    assert.equal(notes.includes("zcode.cmd"), false);
     assert.equal(notes.includes("Node.js 24.14.0"), mode === "new");
     if (mode === "existing" || mode === "custom") {
       assert.equal(notes, mode === "existing" ? "Reviewed notes" : "Custom notes");

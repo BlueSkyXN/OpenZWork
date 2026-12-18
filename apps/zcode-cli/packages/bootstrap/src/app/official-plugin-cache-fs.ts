@@ -245,3 +245,50 @@ export async function readOfficialPluginBuildIdentity(
     throw error;
   }
 }
+
+// OpenZWork(OZ-C001)：只适配随包分发和写入缓存的副本。校验脚本属于上游技能，原文件保持不变。
+const creatorAssets = [
+  "skills/plugin-creator/SKILL.md",
+  "skills/plugin-creator/scripts/create-basic-plugin.mjs",
+  "skills/plugin-creator/scripts/scaffold-files.mjs",
+  "skills/plugin-creator/scripts/validate-plugin.mjs",
+];
+
+export function projectPluginCreatorAsset(plugin: string, path: string, bytes: Buffer): Buffer {
+  if (plugin !== "plugin-creator" || !creatorAssets.includes(path)) return bytes;
+  const text = bytes.toString("utf8");
+  if (!path.endsWith("/validate-plugin.mjs"))
+    return Buffer.from(text.replaceAll("zcode plugins validate", "openzwork plugins validate"));
+
+  // Windows 短路径或保留 current 链接时，模块 URL 与磁盘长路径可能不同，脚本会空跑。
+  // 优先采用 Node 的入口判定；旧版 Node 统一解析两侧的真实路径，导入模块时不执行命令。
+  const projected = text
+    .replace('import { pathToFileURL }', 'import { fileURLToPath }')
+    .replace('validatePlugin(path, cli = "zcode") {', `validatePlugin(path, cli) {
+  if (cli === undefined) {
+    if (import.meta.url.endsWith("/packages/plugin-creator-plugin/skills/plugin-creator/scripts/validate-plugin.mjs")) {
+      cli = fileURLToPath(new URL("../../../../../zcode.cjs", import.meta.url));
+    } else if (isAbsolute(process.env.OPENZWORK_CLI_ENTRY ?? "")) {
+      cli = process.env.OPENZWORK_CLI_ENTRY;
+    } else if (process.platform !== "win32") {
+      cli = "openzwork";
+    } else throw new Error("Pass --cli with the OpenZWork bin/zcode.mjs entrypoint.");
+  }`)
+    .replace(
+      "process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href",
+      "import.meta.main ?? (process.argv[1] && await realpath(fileURLToPath(import.meta.url)) === await realpath(process.argv[1]).catch(() => undefined))",
+    )
+    .replace("zcode.exe or the CLI JavaScript entrypoint", "the OpenZWork bin/zcode.mjs entrypoint")
+    .replace("zcode-executable-or-js-entry", "openzwork-executable-or-js-entry")
+    .replace("ZCode plugin validation failed", "OpenZWork plugin validation failed");
+  if (!projected.includes("OPENZWORK_CLI_ENTRY") || !projected.includes("import.meta.main ??"))
+    throw new Error("Review the updated plugin-creator validation entrypoint for OpenZWork.");
+  return Buffer.from(projected);
+}
+
+export async function stagePluginCreatorCommands(root: string): Promise<void> {
+  for (const name of creatorAssets) {
+    const file = join(root, name);
+    await writeFile(file, projectPluginCreatorAsset("plugin-creator", name, await readFile(file)));
+  }
+}

@@ -222,8 +222,8 @@ async function stageZCodePackage({ packageRoot, version, platformArchive }) {
   const runner = resolve(packageRoot, "bin", "zcode.mjs");
   await cp(resolve(root, "scripts/zcode-distribution/runner.mjs"), runner);
   await chmod(runner, 0o755);
-  await writeFile(resolve(packageRoot, "zcode"), '#!/usr/bin/env node\nimport "./bin/zcode.mjs";\n', { mode: 0o755 });
-  await writeFile(resolve(packageRoot, "zcode.cmd"), '@echo off\r\nnode "%~dp0bin\\zcode.mjs" %*\r\nexit /b %errorlevel%\r\n');
+  await writeFile(resolve(packageRoot, "openzwork"), '#!/usr/bin/env node\nimport "./bin/zcode.mjs";\n', { mode: 0o755 });
+  await writeFile(resolve(packageRoot, "openzwork.cmd"), '@echo off\r\nnode "%~dp0bin\\zcode.mjs" %*\r\nexit /b %errorlevel%\r\n');
 
   await writeFile(
     resolve(packageRoot, "package.json"),

@@ -1,14 +1,73 @@
 # Spec：产品身份与用户级数据根隔离（WP-03）
 
-状态：现行有效。本文落实 `local/implementation-design/WP-03-identity.md` §3 步骤 5 要求的 spec 交付物
-（OpenZWork 产品 spec 统一位于 `docs/specs/`，文件名带 `-openzwork` 后缀，见 [OpenZWork 文档索引](../openzwork/README.md)）。
+本文是 [OpenZWork 台账](../openzwork/ledger.yaml) 中 OZ-C001 的产品规范，适用于 Desktop、Web、手机远控、CLI/TUI、Agent、Server 和发行安装流程。
 
 ## 目的与范围
 
-OpenZWork 是 ZCode 开源版本的净化＋特调版。产品必须在用户机器上与官方 ZCode 的用户级数据
-（`~/.zcode`）完全隔离：不读取、不写入、不复用其目录与命名空间，避免隐式继承官方账号、
-凭据、配置与运行状态。本 spec 约束**用户级数据根**的解析与引用，以及 Desktop 显示名称；
-项目仓库内部目录不在数据根隔离范围内。
+OpenZWork 基于 ZCode 独立发行。两者同机安装时，用户应能分清正在授权、更新或删除的是哪一方的应用、服务和数据。OpenZWork 使用独立的应用注册和用户数据根，保留项目配置、脚本和插件依赖的技术标识。
+
+OpenZWork 不读取、写入或复用官方用户目录 `~/.zcode`，不隐式继承其账号、凭据、配置或运行状态。用户主动恢复历史会话等例外限于下文登记的范围。普通项目中的 `.zcode/` 继续按项目配置处理。
+
+## 产品命名规则
+
+逐处判断名称指代的对象。同一句话可以包含产品名、命令和来源名，例如「用 `openzwork` 启动 OpenZWork CLI，从 ZCode 恢复历史会话」。
+
+先保留用于定位、调用、匹配、解析或持久化的标识（N3），再识别上游、第三方和共享组件（N4、N5）。其余按本产品和受管组件命名（N1、N2），最后判断能否省略主语（N6）。归属不清时，查实际安装路径、数据读写位置、来源绑定和调用方，不能仅凭文件名、翻译键或代码来源判断。
+
+有冲突时，先保护来源署名、用户数据隔离和既有接口。文案先让用户认清操作对象，再考虑品牌一致和简洁。
+
+| 编号 | 对象                   | 规则与示例                                                                                                             |
+| ---- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| N1   | 产品本身               | 应用、菜单、关于窗口、启动页和发行名称用 OpenZWork。具体实例按渠道区分 OpenZWork、OpenZWork Preview 和 OpenZWork Dev。 |
+| N2   | 本产品管理的组件       | 使用 OpenZWork Agent、OpenZWork Server、OpenZWork CLI、OpenZWork TUI、OpenZWork Runtime 和 OpenZWork 内置浏览器。      |
+| N3   | 技术标识和用户输入值   | 命令、路径、进程名和协议标识按实际值显示，如「OpenZWork Server 的启动文件为 `zcode-server.cjs`」。                     |
+| N4   | 上游、第三方与历史数据 | 使用真实来源名，如「基于 ZCode 构建」「从 ZCode 导入」。保留原有署名、许可和上游文档原文。                             |
+| N5   | 共享组件               | 分开显示组件名和连接对象。例如「ZCode 浏览器连接器」可同时列出 OpenZWork 和 ZCode。                                    |
+| N6   | 普通操作和状态         | 上下文能唯一确定对象时可省略产品名，如「正在导入技能」「保存工作流」。                                                 |
+| N7   | 同机安装               | 同时核对公开命令和它实际加载的运行目录。不能接管原版、其他安装或归属不明的入口和运行版本。                             |
+| N8   | 内置工具调用本产品     | 使用当前发行包的明确入口。独立运行时允许显式指定 CLI，不能靠 PATH 中碰巧存在的 `zcode` 选择产品。                      |
+
+授权、删除、覆盖、迁移、安装、更新、卸载和重启的确认及指引必须明确操作对象。导入、导出和同步还须写清来源与目标。插件市场按实际来源标注，用户配置的镜像称「资源下载地址」，不推断为官方服务。
+
+### 技术标识与产品隔离
+
+- 同一字段兼顾展示和程序识别时，保留原值，只在展示处映射。例如设置同步可显示「OpenZWork Agent」，保留来源值 `zcode`、翻译键 `settingsSync.agent.zcode` 和既有读写路径。
+- 品牌调整不改核心库、包名（`@zcode/*`）、源码目录、类型、函数、构建和测试标识。新增上游模块沿用上游约定，OpenZWork 独立功能按[维护模型](../openzwork/maintenance-model.md)命名和放置。
+- 保留子进程名（`zcode-host-*`、`zcode-cli`、`zcode-mcp-*`）、运行文件、服务注册 ID、管道、锁及诊断前缀。资源管理器可补充进程用途，保留原始进程名。
+- 保留 `window.zcode`、`ZCODE_*`、IPC/RPC、stdio、WebSocket、请求头、工具名、插件 ID、Provider 和 Agent ID，以及数据库、迁移编号、缓存键和序列化格式。禁止为改名引入第二套包、环境变量或协议，也不迁移已有数据。
+- 保持正式版 App ID `work.openzwork.app`、`openzwork://`、各渠道的安装身份及用户根 `.openzwork`。保留项目级 `zcode.json`、`.zcode/`、`.zcodeignore` 和已有 `.openzwork/config.json` 的兼容规则。
+- 独立 CLI 的公开命令只用 `openzwork`（Windows 为 `openzwork.cmd`）。`zcode` 留给原版，不创建别名、转发文件或同名启动器。既有远端服务、内部程序文件、进程和协议继续使用原标识。
+
+### 共享扩展与 Agent 身份
+
+- [浏览器扩展](chrome-bridge-security-openzwork.md)保留扩展名、Manifest 的 `key`、扩展 ID、候选端口和握手协议。弹窗按已连接实例分别展示握手中的 `appName`。无连接时显示「未连接到桌面应用」，已连接但缺少名称时显示「未知桌面应用」。显示名不得参与鉴权、路由或标签页归属判断。
+- 面向用户的内置 Agent 自称「OpenZWork Agent」，介绍来源时可说明基于 ZCode。设置、授权、更新等指引使用目标产品的名称，例如「前往 OpenZWork 的 MCP 设置完成授权」。示例中的命令、路径和配置键遵循 N3。
+- 保留上游 CLI 身份前缀、工具协议、技能原文和专用子代理、工作流的角色。产品说明通过 OpenZWork 的运行环境上下文提供，尊重用户自定义提示词的作用范围。涉及模型输入的变更单独验证新会话、历史恢复、独立 CLI 和子代理，不改写历史消息或提示词快照。
+- 旧会话恢复时，若当前上下文保留了旧环境块且尚无产品说明，符合条件的主会话只补发一次说明。可与模型或目录变更合并，使用已有环境公告记录去重。保留旧消息原文，普通对话中引用说明不影响判断。
+
+### 翻译、上游同步与验收
+
+按翻译键归类，在语言回退合并后、插入动态参数前，只处理已确认的静态模板。涉及多个对象、词形变化或操作范围的句子按语言单独覆盖。已裁剪功能的遗留文案单独登记，核实入口不可达。禁止全局替换或改写用户内容、动态参数、模型输出、原始日志及第三方返回值。
+
+逐语言覆盖须与审核时的原始模板完整匹配。上游改变模板时，界面保留新原文，核心测试指出语言和键，复核来源、技术标识和占位符后再更新覆盖。
+
+合入上游时复核新增和语义变化的键、数据路径、系统注册及共享入口。核对全部支持语言的最终文案、占位符、设置搜索和翻译表以外的原生提示。CI 应拦截含 `ZCode` 且尚未归类的新增翻译键，按分类检查最终文案，允许保留来源名和技术标识。以下场景按实际行为验收，不以全仓 `ZCode` 出现次数判定。
+
+| 场景             | 验收要求                                                                                                                  |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| 关于窗口与权限   | 打开关于窗口核对产品名和实际版本，来源说明与版权署名分开。麦克风权限指引能让用户在系统设置中找到当前应用。                |
+| 删除与同步       | 确认框明确「同时删除该项目在 OpenZWork 中的数据」，能区分项目文件和应用数据。同步页能区分 OpenZWork、ZCode 与第三方来源。 |
+| 远端已有官方服务 | 安装提示指向 OpenZWork Server，部署落在 `~/.openzwork/server`，原版服务及其数据保持原状。                                 |
+| 同机多实例       | 扩展分别覆盖未连接、单连接、多连接和名称缺失。CLI 安装分别检查入口空闲、本安装已有入口和被其他安装占用。                  |
+| 混合文案         | 「在 OpenZWork 中编辑 `.zcode/config.json`」保留真实路径。项目名或参数中包含 `ZCode` 时逐字保留。                         |
+
+### 展示实现与回归入口
+
+- UI 的十种语言共用 `packages/ui/src/i18n/productBrand-openzwork.json` 分类。只映射已登记的产品名和组件名，特例逐语言提供正文。已裁剪文案保留在源表，不能假设仍有旧登录入口。未归类的新增名称由 `packages/ui/test/productBrand-openzwork.test.ts` 在核心套件中报告。搜索读取与界面一致的英文值。
+- 远端安装提示明确 OpenZWork Server。升级提示按已有 controller/server 判定，目标未明确时只描述版本不兼容。开发直连、用户自建镜像和原版插件来源按真实归属描述。
+- 关于弹窗、桌面系统面板和渠道名称见下方 DPN-05。升级、卸载、机器人帮助、权限和错误提示只修改可读说明。协议值、CLI 参数、JSON、诊断匹配值、用户命名、历史恢复来源和系统注册标记保持原样。
+- Server CLI 普通卸载确认显示 OpenZWork Server。`uninstall --json` 的两段英文确认提示由 R3 卸载流程按原文匹配，首问保留 `ZCode Server`，答复均为 `DELETE`。测试在临时目录取消第二次确认，不实际卸载。
+- 按[独立包启动说明](../openzwork/release/automatic-github-release.md#独立包内容与启动)核实公开命令。双向安装、旧版升级和系统注册按实际平台分别验收。真实交付的产品显示与模拟数据检查分开记录。
 
 ## 唯一事实源与核心不变量
 
@@ -31,7 +90,7 @@ OpenZWork 是 ZCode 开源版本的净化＋特调版。产品必须在用户机
   - 远端 agent 复用该根下的 node 与 `zcode-server.cjs`，并经 `ZCODE_SERVER_RUNTIME_ROOT`
     解析 runtime tools。
 - 发行安装脚本（`scripts/zcode-distribution/installer.mjs`）：`INSTALL_DIR` 默认
-  `$HOME/.openzwork/runtime`，`ZCODE_DIST_HOME` 可显式覆盖。
+  `$HOME/.openzwork/runtime`，`OPENZWORK_DIST_HOME` 可显式覆盖，旧选项 `ZCODE_DIST_HOME` 仍可用。
 - 全局 saved workflows：`{home}/.openzwork/workflows`（contracts 的
   `SAVED_WORKFLOW_GLOBAL_DIR` 派生自 `OPENZWORK_DATA_DIR_NAME`）。
 
@@ -63,7 +122,7 @@ OpenZWork 是 ZCode 开源版本的净化＋特调版。产品必须在用户机
 HOME 路径构造点后修复以下用户级落盘位置；项目级 `.zcode/**` 豁免与内部标识符命名不变：
 
 | 落点                                                                                      | 修复前                                                          | 修复后                                                                                                 |
-| ----------------------------------------------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | --------------- | ---------------------------------------------- |
+| ----------------------------------------------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | 个性化指令文件（设置页读写）                                                              | `{home}/.zcode/AGENTS.md`                                       | `{home}/.openzwork/AGENTS.md`（与 Agent 读取同根）                                                     |
 | data-sync hooks/skills/commands 读写与写权限预检                                          | `~/.zcode/cli/config.json`、`~/.zcode/commands`、`~/.zcode/cli` | `~/.openzwork/cli/config.json`、`~/.openzwork/commands`、`~/.openzwork/cli`                            |
 | dev-docs stdio 流量日志                                                                   | `~/.zcode/v2/dev/stdio-traffic`                                 | `~/.openzwork/v2/dev/stdio-traffic`                                                                    |
@@ -71,7 +130,7 @@ HOME 路径构造点后修复以下用户级落盘位置；项目级 `.zcode/**`
 | 远端 docker 验证脚本 server root                                                          | `/root/.zcode/server`                                           | `/root/.openzwork/server`（与 `REMOTE_BASE` 同源）                                                     |
 | Windows 安装器所有权清单                                                                  | `.zcode-install-manifest`                                       | `.openzwork-install-manifest`；读旧安装目录双名兼容，嵌套数据目录保护同时识别 `.zcode` 与 `.openzwork` |
 | scratch 工作区根                                                                          | `~/ZCodeProject`                                                | `~/OpenZWorkProject`；旧目录是用户既有工作区数据，保留不迁移                                           |
-| E2E 夹具用户级路径（worker-selection、bot-worker、session-creation-resend、VP28 种子 DB） | `.zcode/cli                                                     | v2/...`                                                                                                | `.openzwork/cli | v2/...`；VP28 行内旧后端历史路径按数据语义保留 |
+| E2E 夹具用户级路径（worker-selection、bot-worker、session-creation-resend、VP28 种子 DB） | `.zcode/cli`、`.zcode/v2`                                       | `.openzwork/cli`、`.openzwork/v2`。VP28 行内旧后端历史路径按数据语义保留                               |
 
 不迁移原则：旧 `~/ZCodeProject` 数据、旧清单名（仅读取兼容）、旧后端数据中的历史
 workspace 路径一律保留原样，不做自动迁移；与 [旧 ZCode 记忆隔离](memory-migration-openzwork.md)
@@ -233,16 +292,15 @@ flowchart LR
 
 验收场景：
 
-| 编号   | 场景                               | 预期                                                               |
-| ------ | ---------------------------------- | ------------------------------------------------------------------ |
-| DPN-01 | Windows / Linux 托盘从中文切到英文 | tooltip 为 OpenZWork；打开与关于菜单采用对应语言，原有命令仍可执行 |
-| DPN-02 | 创建桌面主窗口                     | 页面加载前默认标题为 OpenZWork；显式指定的标题仍被透传             |
-| DPN-03 | 启动、重载桌面页面                 | document.title 与原生窗口标题均为 OpenZWork                        |
-| DPN-04 | 打开桌面工作区帮助菜单             | 关于菜单使用对应语言的 OpenZWork 文案                              |
+| 编号   | 场景                               | 预期                                                                        |
+| ------ | ---------------------------------- | --------------------------------------------------------------------------- |
+| DPN-01 | Windows / Linux 托盘从中文切到英文 | tooltip 为 OpenZWork；打开与关于菜单采用对应语言，原有命令仍可执行          |
+| DPN-02 | 创建桌面主窗口                     | 页面加载前默认标题为 OpenZWork；显式指定的标题仍被透传                      |
+| DPN-03 | 启动、重载桌面页面                 | document.title 与原生窗口标题均为 OpenZWork                                 |
+| DPN-04 | 打开桌面工作区帮助菜单             | 关于菜单使用对应语言的 OpenZWork 文案                                       |
+| DPN-05 | 点击关于菜单，读取实际窗口内容     | 对话框标题及正文指向 OpenZWork，显示真实版本和 ZCode 来源，关闭后回到工作区 |
 
-自动化位置：`packages/desktop/test/desktopTray.test.ts`、`desktopWindowChrome.test.ts`，以及
-`packages/desktop/test/e2e/desktop-shell/manual-review/pending/desktop-product-name.test.ts`。Windows 通知区域、
-任务栏缩略图与已有固定快捷方式的实际显示仍需 Windows 安装包验收。
+[桌面产品名称候选用例](../../packages/desktop/test/e2e/desktop-shell/manual-review/pending/desktop-product-name.test.ts)覆盖 DPN-03～DPN-05。DPN-01、DPN-02 需单独验证。Windows 通知区域、任务栏缩略图与已有固定快捷方式的实际显示仍需 Windows 安装包验收。
 
 该候选用例不发送模型请求，使用共享 replay fixture 定向运行：
 
@@ -264,13 +322,19 @@ E2E_PROVIDER_REPLAY_FIXTURE_PATH=packages/desktop/test/e2e/fixtures/upstream/com
   新建项目条目默认使用 `.zcode/config.json`；已有旧 fork 同名项继续写原文件。删除覆盖项后可见
   其下层原条目，不将删除扩散到其他文件。未知 JSON 字段和 `enabled:false` 必须保留。
 - Windows Shell 使用 OpenZWork 正式、Preview、Dev 各自的注册键与名称；不修改或删除旧
-  `ZCode.OpenInZCode` 键，避免误伤原版。独立 CLI 仍叫 `zcode`，安装器只替换可确认属于本安装根
-  的入口；其他文件或符号链接必须保留并报错，用户可选择已有 `ZCODE_DIST_BIN_DIR` 安装位置。
+  `ZCode.OpenInZCode` 键，避免误伤原版。独立 CLI 使用 `openzwork`。若该名称已由其他安装或符号链接占用，保留原条目并在下载前报错，可用 `OPENZWORK_DIST_BIN_DIR` 选择其他目录。
 - 数据根迁移由设置服务保存计划，完整重启后、Host/Agent/调度器启动前执行。复制范围、失败恢复
   和验收见 [数据目录说明](../desktop/configurable-data-directory-openzwork.md)。Main 只编排启动，不修改会话事实。
 
 ## 独立 CLI、终端与 Web
 
-独立包的产品名使用 `OPENZWORK_APP_NAME`。发布启动器提供包内发行号，帮助和宽屏侧栏展示产品身份。独立包的 `--version` 输出发行号，`version` 和诊断中的 Agent 版本使用 CLI 构建号。中英文帮助均说明 TUI、单次 prompt、Web 和 stdio 服务的入口。命令示例使用实际名称 `zcode`。
+独立包的产品名使用 `OPENZWORK_APP_NAME`。发布启动器提供包内发行号，帮助和宽屏侧栏展示产品身份。独立包的 `--version` 输出发行号，`version` 和诊断中的 Agent 版本使用 CLI 构建号。中英文帮助均说明 TUI、单次 prompt、Web 和 stdio 服务的入口。命令示例使用 `openzwork`。`openzwork --web --help` 显示包内产品名、Web 入口与发行号，`openzwork --web --version` 仅输出发行号。
+
+- 安装脚本只在选定命令目录创建 `openzwork`。压缩包保留内部目录 `zcode/`、`bin/zcode.mjs` 及原有下载布局，根启动器为 `openzwork` 和 `openzwork.cmd`。用户在 Shell 脚本中调用本产品时须更新旧命令名。`doctor --json` 的 CLI 标识、`zcode-cli` 进程名和远端 `server/bin/zcode` 不变。
+- 自托管安装器优先读取 `OPENZWORK_DIST_HOME` 和 `OPENZWORK_DIST_BIN_DIR`，未设置时兼容 `ZCODE_DIST_HOME` 和 `ZCODE_DIST_BIN_DIR`。这两个专用选项仅隔离并存产品的安装位置。相对目录按安装时的工作目录解析。拒绝指入 `~/.zcode` 的目录（包括符号链接）、越界的版本目录和归属不明的 `current`。在下载前检查入口与安装根，切换前再次核对。
+- 发行包须包含匹配产品与版本的清单、启动文件、Agent、Web 和服务端入口。先在隔离环境验证 CLI 和 Web 帮助，执行 `--json skills list` 确认插件缓存能初始化且内置技能可用，再切换 `current` 并从命令目录实测入口。重复安装同一版本也须保留可用版本直到验证通过。激活失败恢复原指向，只清理本次创建的文件。
+- 升级先校验新命令的归属，再安装运行时并建立新入口。新入口可用后，只移除同目录中指向本安装根、内容完整匹配旧版的 OpenZWork 启动脚本。无标记旧脚本仅认默认的 `~/.openzwork/runtime`，自定义目录中的无标记文件保持原样。外部文件、目录、符号链接以及用户改写的脚本均不得移除。安装失败不得提前移除旧入口。
+- 逐项验证干净安装、两种安装顺序、旧版升级、重复安装、新命令冲突、参数转发与失败保留。对照中英文帮助、Web 入口、子命令、TUI 提示及发行说明，确认不会引导用户执行另一款产品。
+- 内置 plugin-creator 保留显式 `--cli` 优先。包内验证使用同一包的 Agent 绝对路径；共用缓存里的脚本由当前 CLI 进程通过 `OPENZWORK_CLI_ENTRY` 提供本次入口，不能把上次安装的绝对路径写进缓存。脱离客户端手动运行时只查找 `openzwork`，Windows 使用 `--cli` 指定 JavaScript 入口。打包和更新缓存时只适配指定文件，保留上游技能源文件。用不同的产品入口和带有 `zcode` 的 PATH 验证选路。验证脚本作为入口运行时必须执行校验，Windows 短路径、目录链接与保留链接的启动方式都要覆盖。作为模块导入时不得触发命令。
 
 TUI 启动画面和空会话使用单行产品名。无可选模型时显示当前进程实际采用的个人模型配置路径与配置方法，`/model` 的空列表按当前界面语言提示。终端分栏或使用中文时，路径可折行，提示保持在输入框上方。发行验收分开断言输入就绪和产品身份。Web 启动消息、初始页面和连接后的标签页使用同一品牌。

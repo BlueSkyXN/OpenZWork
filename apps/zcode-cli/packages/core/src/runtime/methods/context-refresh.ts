@@ -16,6 +16,7 @@ import type {
 } from "../../context/types.js";
 import {
   buildEnvironmentAnnouncement,
+  PRODUCT_ANNOUNCEMENT,
   buildGitSystemContextSection,
   buildModelSection,
   environmentSnapshot,
@@ -50,6 +51,7 @@ import { resolveGenUiOutputDirectory } from "../helpers/gen-ui-output.js";
 import {
   mainSessionIncludesSkillsListing,
   mainSessionPromptSettings,
+  shouldAnnounceProduct,
 } from "../../context/prompt-settings/contract.js";
 import { collectSkillsListingAttachment } from "../../skills/listing.js";
 import { currentSkillCatalog } from "./context.js";
@@ -197,7 +199,7 @@ export function buildRuntimeContextAnnouncements(
   // 正式请求与 context 组成预演走同一份规则，预演出的环境公告与真实首个请求一致。
   const environment = includeEnvironment && input.environment && withDesktopContext(runtime, input.environment);
   const announcement = environment
-    ? buildEnvironmentAnnouncement(environment, previous, hasFullBlock)
+    ? buildEnvironmentAnnouncement(environment, previous, hasFullBlock, needsProductAnnouncement(runtime, entries))
     : null;
   if (announcement) attachments.push(environmentAttachment(announcement));
   const identity = buildModelSection(input.model)!;
@@ -570,13 +572,14 @@ export function restateContextAfterCompact(
 ): RuntimeAttachmentEntry[] {
   return [
     ...(runtime.latestContextBuildResult?.sections.some((section) => section.source === "env_info")
-      ? restateEnvironmentAndModel(preCompactEntries, keptEntries)
+      ? restateEnvironmentAndModel(runtime, preCompactEntries, keptEntries)
       : []),
     ...restateLatestAnnouncements(preCompactEntries, keptEntries),
   ];
 }
 
 function restateEnvironmentAndModel(
+  runtime: AgentRuntimeInternal,
   preCompactEntries: readonly RuntimeMessageEntry[],
   keptEntries: readonly RuntimeMessageEntry[],
 ): RuntimeAttachmentEntry[] {
@@ -585,7 +588,9 @@ function restateEnvironmentAndModel(
     const snapshot = preCompactEntries
       .map(environmentOf)
       .findLast((value) => value !== undefined)?.snapshot;
-    const announcement = snapshot ? buildEnvironmentAnnouncement(snapshot, undefined, false) : null;
+    const announcement = snapshot
+      ? buildEnvironmentAnnouncement(snapshot, undefined, false, needsProductAnnouncement(runtime, keptEntries))
+      : null;
     if (announcement) attachments.push(environmentAttachment(announcement));
   }
   const latestModel = lastAnnouncedAttachments(preCompactEntries).get("model");
@@ -593,6 +598,13 @@ function restateEnvironmentAndModel(
     attachments.push(systemReminderAttachmentEntry("model", latestModel.content));
   }
   return attachments;
+}
+
+// OpenZWork(OZ-C001)：只认当前上下文中由运行时发出的环境公告。对话引用或旧版完整块都不能代替它。
+function needsProductAnnouncement(runtime: AgentRuntimeInternal, entries: readonly RuntimeMessageEntry[]) {
+  return shouldAnnounceProduct(runtime.config) && !entries.some((entry) =>
+    entry.kind === "attachment" && environmentOf(entry) && entry.content.split("\n").includes(PRODUCT_ANNOUNCEMENT),
+  );
 }
 
 // 已恢复和克隆的条目在 hydrate / clone 时校验过 environment 元数据，这里直接读取。

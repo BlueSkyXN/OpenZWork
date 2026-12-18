@@ -10,6 +10,7 @@ import { buildDesktopContextContent } from "./desktop.js";
 
 const ENVIRONMENT_HEADING = "# Environment";
 const ENVIRONMENT_UPDATE_HEADING = "# Environment update";
+export const PRODUCT_ANNOUNCEMENT = " - You are OpenZWork Agent, based on ZCode. Refer to this application, its settings and updates as OpenZWork. Keep literal commands, paths and protocol names unchanged.";
 // 修复原因：Windows 上 Bash 工具实际由 cmd.exe 执行，但工具名与描述都说 bash，模型照 bash 写命令
 // （冻结重放 36–42% 的下一步用了 cmd 不认的 Unix 命令）。Shell 为 cmd.exe 时把这段放进 Shell 行括号，
 // 完整块与换入 cmd.exe 的 update 都是。实验验证的是中文原文放在标题前（降到 1.3%，保留集 0.3%）；
@@ -147,6 +148,7 @@ export function buildEnvironmentAnnouncement(
   next: EnvironmentSnapshot,
   previous: EnvironmentSnapshot | undefined,
   hasFullBlock: boolean,
+  announceProduct = false,
 ): { content: string; environment: EnvironmentAnnouncement } | null {
   // shell 跟随最新设置，新 runtime（冷恢复）可能读到另一个 shell；与目录一样只追加变化行，不整块重发。
   const full =
@@ -161,11 +163,13 @@ export function buildEnvironmentAnnouncement(
       previous?.shell === WINDOWS_CMD_SHELL_DISPLAY_NAME &&
       next.shell !== WINDOWS_CMD_SHELL_DISPLAY_NAME;
     return {
-      content: buildEnvInfoContent(next, leftCmd ? previous.shell : undefined),
+      content: buildEnvInfoContent(next, leftCmd ? previous.shell : undefined, announceProduct),
       environment: { full, snapshot: next },
     };
   }
   const lines = [ENVIRONMENT_UPDATE_HEADING];
+  // OpenZWork(OZ-C001)：恢复的旧环境块没有身份说明，随首次增量补发，原始块保持原样。
+  if (announceProduct) lines.push(PRODUCT_ANNOUNCEMENT);
   if (previous.cwd !== next.cwd) {
     lines.push(` - ${WORKING_DIRECTORY_LABEL}: ${next.cwd} (was ${previous.cwd})`);
   }
@@ -255,7 +259,7 @@ export function buildGitSystemContextSection(envInfo: EnvInfo): ContextSection |
   };
 }
 
-function buildEnvInfoContent(info: EnvironmentSnapshot, previousShell?: string): string {
+function buildEnvInfoContent(info: EnvironmentSnapshot, previousShell?: string, announceProduct = false): string {
   const directories = info.additionalWorkingDirectories;
   const lines: string[] = [
     ENVIRONMENT_HEADING,
@@ -274,6 +278,7 @@ function buildEnvInfoContent(info: EnvironmentSnapshot, previousShell?: string):
     ` - ${OS_VERSION_LABEL}: ${info.osVersion}`,
     ` - ${UNTRUSTED_DOWNLOADS_NOTE}`,
   ];
+  if (announceProduct) lines.push(PRODUCT_ANNOUNCEMENT);
   const desktop = desktopContextText(info);
   return desktop ? `${lines.join("\n")}\n\n${desktop}` : lines.join("\n");
 }

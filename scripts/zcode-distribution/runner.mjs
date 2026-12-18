@@ -15,9 +15,11 @@ const webRoot = join(root, "web");
 const agentEntry = join(root, "agent", "zcode.cjs");
 
 function usage() {
-  return `Usage:
-  zcode --web [--host <host>] [--port <port>] [--workspace <path>] [--open|--no-open] [--token <token>|--no-token]
-  zcode --version
+  return `${productName} Web ${version}
+
+Usage:
+  openzwork --web [--host <host>] [--port <port>] [--workspace <path>] [--open|--no-open] [--token <token>|--no-token]
+  openzwork --version
 `;
 }
 

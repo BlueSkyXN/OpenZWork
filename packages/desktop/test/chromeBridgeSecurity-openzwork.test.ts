@@ -1,4 +1,6 @@
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 import { ChromeExtensionBrowserBackend } from "../src/main/browserView/chromeExtension/chromeExtensionBrowserBackend.js";
@@ -56,6 +58,7 @@ async function worker() {
   const current = { url: allowed[0], pendingUrl: "", id: 7 };
   const event = { addListener: vi.fn() };
   const onUpdated = { addListener: vi.fn() };
+  const onConnect = { addListener: vi.fn() };
   const debug = {
     onEvent: event,
     onDetach: event,
@@ -69,10 +72,10 @@ async function worker() {
     action: { setBadgeText: vi.fn(), setBadgeBackgroundColor: vi.fn() },
     debugger: debug,
     tabs: { get: async () => current, query: async () => [current], onRemoved: event, onUpdated },
-    runtime: { onMessage: event, onStartup: event, onInstalled: event },
+    runtime: { onConnect, onMessage: event, onStartup: event, onInstalled: event },
   };
   const api = runInNewContext(
-    source + "\n;({dispatch, handleMessage, workerReady, onLinkClosed})",
+    source + "\n;({dispatch, handleMessage, workerReady, onLinkClosed, linkFor})",
     {
       chrome,
       URL,
@@ -88,8 +91,89 @@ async function worker() {
   await api.workerReady;
   const call = (method: string, params = {}) =>
     api.dispatch(1, method, { tabId: 7, ...params }, () => {});
-  return { current, debug, call, api, update: onUpdated.addListener.mock.calls[0][0] };
+  return { current, debug, call, api, onConnect, update: onUpdated.addListener.mock.calls[0][0] };
 }
+
+it("OZ-C001 · 弹窗订阅当前连接，缺失名称不冒充官方客户端，断开只移除所属实例", async () => {
+  const { api, onConnect } = await worker();
+  // 初始探测失败会回到 idle，等四个端口本轮探测结束后再模拟 welcome。
+  await vi.waitFor(() => {
+    for (const port of [47821, 47822, 47823, 47824]) expect(api.linkFor(port).state).toBe("idle");
+  });
+  const postMessage = vi.fn();
+  const remove = vi.fn();
+  onConnect.addListener.mock.calls[0][0]({
+    name: "zcode-bridge-status",
+    postMessage,
+    onDisconnect: { addListener: remove },
+  });
+  const opened = () =>
+    postMessage.mock.lastCall?.[0].links.filter((link: { state: string }) => link.state === "open");
+  expect(opened()).toEqual([]);
+  const connect = async (port: number, appName?: string) => {
+    const socket = { readyState: 1, close: vi.fn() };
+    const link = api.linkFor(port);
+    Object.assign(link, { state: "awaitingWelcome", socket });
+    await api.handleMessage(
+      link,
+      socket,
+      JSON.stringify({ type: "welcome", app: "zcode", protocolVersion: 1, appName }),
+    );
+    return link;
+  };
+  const one = await connect(47821, "OpenZWork");
+  await connect(47822, "ZCode");
+  await connect(47823, "   ");
+  expect(opened().map((link: { appName?: string }) => link.appName)).toEqual([
+    "OpenZWork",
+    "ZCode",
+    undefined,
+  ]);
+  await api.onLinkClosed(one);
+  expect(opened().map((link: { port: number }) => link.port)).toEqual([47822, 47823]);
+  remove.mock.calls[0][0]();
+  postMessage.mockClear();
+  await connect(47821, "OpenZWork Preview");
+  expect(postMessage).not.toHaveBeenCalled();
+});
+
+it("OZ-C001 · 首次安装与旧版目录同步使用同一扩展身份", async () => {
+  const temp = await mkdtemp(join(tmpdir(), "bridge-brand-"));
+  const resourcesPath = resolve(import.meta.dirname, "../resources");
+  const original = Object.getOwnPropertyDescriptor(process, "resourcesPath");
+  vi.doMock("electron", () => ({ app: { isPackaged: true } }));
+  vi.doMock("@zcode/services/node", () => ({ getAppConfigDir: () => temp }));
+  try {
+    Object.defineProperty(process, "resourcesPath", { configurable: true, value: resourcesPath });
+    const { syncChromeExtensionDirectory, resolveChromeExtensionInstallDirectory } =
+      await import("../src/main/browserView/chromeExtension/chromeExtensionIpc.js");
+    const target = join(temp, "browser-extension");
+    expect(resolveChromeExtensionInstallDirectory()).toBe(target);
+    const manifest = join(target, "manifest.json");
+    const bundled = JSON.parse(
+      await readFile(join(resourcesPath, "chrome-extension/manifest.json"), "utf8"),
+    );
+    await syncChromeExtensionDirectory({ onlyIfInstalled: true });
+    await expect(readFile(manifest, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await syncChromeExtensionDirectory()).toBe(target);
+    expect(JSON.parse(await readFile(manifest, "utf8"))).toEqual(bundled);
+    const old = { ...bundled, version: "0.1.5" };
+    expect(bundled.version).not.toBe(old.version);
+    await writeFile(manifest, JSON.stringify(old));
+    await writeFile(join(target, "popup.js"), "// previous version");
+    await syncChromeExtensionDirectory({ onlyIfInstalled: true });
+    const current = JSON.parse(await readFile(manifest, "utf8"));
+    expect(current.version).toBe(bundled.version);
+    expect(Boolean(current.key) && current.key === old.key).toBe(true);
+    expect(await readFile(join(target, "popup.js"), "utf8")).toContain("zcode-bridge-status");
+  } finally {
+    if (original) Object.defineProperty(process, "resourcesPath", original);
+    else Reflect.deleteProperty(process, "resourcesPath");
+    vi.doUnmock("electron");
+    vi.doUnmock("@zcode/services/node");
+    await rm(temp, { recursive: true, force: true });
+  }
+});
 
 describe("OW-P077 Chrome 扩展访问边界", () => {
   it("Main 在认领前拒绝受限地址，允许普通网页和精确空白页", async () => {

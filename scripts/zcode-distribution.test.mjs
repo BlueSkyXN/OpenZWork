@@ -21,10 +21,13 @@ async function fixture(t) {
     await mkdir(join(root, name), { recursive: true });
   }
   await cp(runnerSource, join(root, "bin/zcode.mjs"));
-  await writeFile(join(root, "package.json"), JSON.stringify({ type: "module", productName: "OpenZWork", version: "1.2.3" }));
+  await writeFile(join(root, "web/index.html"), "<title>OpenZWork</title>");
+  await writeFile(join(root, "package.json"), JSON.stringify({ name: "zcode-runtime", type: "module", productName: "OpenZWork", version: "1.2.3" }));
   await writeFile(
     join(root, "agent/zcode.cjs"),
     `
+if (process.argv.slice(2).join(" ") === "--json skills list") { console.log(JSON.stringify({ skills: [{ name: "dynamic-workflows", source: "bundled" }] })); process.exit(0); }
+if (process.argv.includes("--help")) console.log("OpenZWork " + process.env.OPENZWORK_CLI_RELEASE_VERSION);
 process.stdout.write(JSON.stringify({ release: process.env.OPENZWORK_CLI_RELEASE_VERSION, argv: process.argv.slice(2), entry: process.argv[1], cwd: process.cwd() }));
 process.exitCode = Number(process.env.FIXTURE_EXIT_CODE || 0);
 `,
@@ -152,7 +155,7 @@ test("Web mode passes its runtime configuration and terminates its child on shut
   assert.deepEqual(await exited, [0, null]);
 });
 
-test("installer creates zcode and the installed command defaults to CLI", async (t) => {
+test("installer creates openzwork and the installed command defaults to CLI", async (t) => {
   const { directory, root } = await fixture(t);
   const downloads = join(directory, "downloads");
   const releaseDir = join(downloads, "releases/1.2.3");
@@ -169,16 +172,18 @@ test("installer creates zcode and the installed command defaults to CLI", async 
   await exec("sh", [installer], {
     env: {
       ...process.env,
+      OPENZWORK_DIST_HOME: "",
+      OPENZWORK_DIST_BIN_DIR: "",
       ZCODE_DIST_BASE_URL: `file://${downloads}/`,
       ZCODE_DIST_HOME: installRoot,
       ZCODE_DIST_BIN_DIR: bin,
     },
   });
   await rm(root, { recursive: true });
-  const result = await exec(join(bin, "zcode"), [], { cwd: directory });
+  const result = await exec(join(bin, "openzwork"), [], { cwd: directory });
   assert.deepEqual(JSON.parse(result.stdout).argv, []);
-  const webHelp = await exec(join(bin, "zcode"), ["--web", "--help"]);
-  assert.match(webHelp.stdout, /zcode --web/);
+  const webHelp = await exec(join(bin, "openzwork"), ["--web", "--help"]);
+  assert.match(webHelp.stdout, /openzwork --web/);
 });
 
 test("node-pty prebuild patch keeps the official native that matches the official JS", async (t) => {

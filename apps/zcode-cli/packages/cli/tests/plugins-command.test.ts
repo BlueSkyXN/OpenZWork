@@ -430,7 +430,7 @@ test("plugins update reports version transitions and up-to-date state", async ()
     ["update", "hello@market"],
   );
   assert.equal(code, 0);
-  assert.match(changed.stdout.output(), /Updated plugin hello@market from 1\.2\.0 to 2\.0\.0\. Restart zcode to apply\./);
+  assert.match(changed.stdout.output(), /Updated plugin hello@market from 1\.2\.0 to 2\.0\.0\. Restart openzwork to apply\./);
 
   const same = context([]);
   await runPluginsCommand(

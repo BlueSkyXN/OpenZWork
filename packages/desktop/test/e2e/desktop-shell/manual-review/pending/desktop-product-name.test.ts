@@ -54,7 +54,7 @@ describe("桌面产品名称", () => {
     await expectProductWindowTitle();
   });
 
-  it("DPN-04：工作区帮助菜单显示 OpenZWork", async () => {
+  it("DPN-04、DPN-05：从帮助菜单打开关于窗口并核对产品身份", async () => {
     await switchToWorkspaceRendererWindow("");
     await skipOccupationOnboardingIfPresent();
     await waitForTestIdByDom(TID_WORKSPACE_HELP_MENU_TRIGGER);
@@ -65,5 +65,28 @@ describe("桌面产品名称", () => {
     );
     await expect(about).toBeDisplayed();
     await expect(about).toHaveText(/^(About|关于) OpenZWork$/u);
+
+    // OpenZWork(OZ-C001)：菜单和自绘窗口使用不同文案，须打开窗口验证实际内容。
+    const original = await browser.getWindowHandle();
+    const before = new Set(await browser.getWindowHandles());
+    await about.click();
+    const handle = await browser.waitUntil(async () =>
+      (await browser.getWindowHandles()).find((item) => !before.has(item)),
+    );
+    await browser.switchToWindow(handle);
+    try {
+      await $("#about-title").waitForDisplayed();
+      const title = await $("#about-title").getText();
+      expect(title).toMatch(/^OpenZWork(?: Preview| Dev)?\s+(?:版本|version)\s+\d+/u);
+      expect(await $(".meta").getText()).toContain("ZCode");
+      const artifactDir = process.env.ZCODE_E2E_ARTIFACT_DIR;
+      if (artifactDir) {
+        await mkdir(artifactDir, { recursive: true });
+        await browser.saveScreenshot(join(artifactDir, "DPN-05.png"));
+      }
+      await $(".ok-button").click();
+    } finally {
+      await browser.switchToWindow(original);
+    }
   });
 });

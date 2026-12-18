@@ -13,6 +13,7 @@ import {
   createOfficialPluginCacheRetryBudget,
   collectOfficialPluginSourceFiles,
   getOfficialPluginCacheRetryAttempts,
+  projectPluginCreatorAsset,
   isTransientOfficialPluginCacheFsError,
   type OfficialPluginCacheRetryBudget,
   removeOfficialPluginCacheDirectory,
@@ -361,7 +362,9 @@ async function prepareBundledOfficialPlugins(
               const outputPath = join(temporaryRoot, ...file.path.split("/"));
               await mkdir(dirname(outputPath), { recursive: true });
               signal?.throwIfAborted();
-              await writeFile(outputPath, bytes, { signal });
+              // OpenZWork(OZ-C001)：SEA 摘要先校验上游原件，缓存与随包脚本共用同一套入口规则。
+              const output = projectPluginCreatorAsset(plugin.definition.name, file.path, bytes);
+              await writeFile(outputPath, output, { signal });
               signal?.throwIfAborted();
               await chmod(outputPath, modeForSeedFile(file.path, file.mode));
             }
@@ -474,9 +477,12 @@ async function resolveSeedSource(
   signal: AbortSignal,
 ): Promise<OfficialPluginSeedSource | undefined> {
   const seaSource = resolveSeaSeedSource();
-  if (seaSource) return seaSource;
   try {
-    return await resolveFilesystemSeedSource(signal);
+    const source = seaSource ?? await resolveFilesystemSeedSource(signal);
+    // OpenZWork(OZ-C001)：刷新旧版会误调 zcode 或在 Windows 短路径下空跑的验证脚本，初读和复核共用同一标识。
+    const creator = source?.plugins.find((plugin) => plugin.definition.name === "plugin-creator");
+    if (creator) creator.buildIdentity = (creator.buildIdentity ?? "") + ":openzwork-cli-2";
+    return source;
   } catch (error) {
     if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? ""))
       throw Object.assign(new Error("Plugin seed source disappeared", { cause: error }), {

@@ -1,18 +1,19 @@
 {
   "extensionName": { "message": "ZCode Browser Bridge" },
   "extensionDescription": {
-    "message": "Lets the ZCode desktop app control the Chrome tabs it opens, using this Chrome profile's sign-ins."
+    "message": "Lets a connected desktop app control the Chrome tabs it opens, using this Chrome profile's sign-ins."
   },
   "popupTitle": { "message": "ZCode Browser Bridge" },
-  "statusConnected": { "message": "Connected to ZCode" },
-  "statusDisconnected": { "message": "ZCode is not running" },
-  "statusConnecting": { "message": "Looking for ZCode…" },
+  "statusConnected": { "message": "Connected desktop apps" },
+  "statusUnknown": { "message": "Unknown desktop app" },
+  "statusDisconnected": { "message": "No desktop app connected" },
+  "statusConnecting": { "message": "Connecting to a desktop app…" },
   "controlledTabs": {
-    "message": "Tabs controlled by ZCode: $COUNT$",
+    "message": "Tabs under control: $COUNT$",
     "placeholders": { "count": { "content": "$1" } }
   },
   "popupHint": {
-    "message": "ZCode opens its tabs in a \"ZCode\" tab group. Chrome shows a debugging bar while ZCode controls a tab; click Cancel there to stop it."
+    "message": "Tabs opened by desktop apps appear in the \"ZCode\" group. To stop control, click Cancel in the Chrome debugging bar."
   },
   "reconnect": { "message": "Reconnect" }
 }

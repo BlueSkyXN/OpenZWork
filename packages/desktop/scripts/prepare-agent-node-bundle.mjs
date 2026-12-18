@@ -17,6 +17,7 @@ import { basename, dirname, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { runCommand } from "../../../scripts/spawn-command.mjs";
+import { stagePluginCreatorCommands } from "../../../apps/zcode-cli/packages/bootstrap/src/app/official-plugin-cache-fs.ts";
 import { stageAgentBundle } from "./stage-agent-bundle.mjs";
 import {
   isSharpRequiredByComputerUse,
@@ -423,7 +424,7 @@ async function stageBundle() {
   await stageAgentBundle({ repoRoot, platformKey });
 }
 
-function stageOfficialPlugins() {
+async function stageOfficialPlugins() {
   for (const plugin of officialPluginPackages) {
     const sourceRoot = resolve(repoRoot, plugin.relativePath);
     const manifestPath = resolve(sourceRoot, ".zcode-plugin", "plugin.json");
@@ -441,6 +442,7 @@ function stageOfficialPlugins() {
         filter: shouldCopyOfficialPluginAsset,
       });
     }
+    if (plugin.packageName === "@zcode/plugin-creator-plugin") await stagePluginCreatorCommands(targetRoot);
     for (const relativePath of plugin.requiredSeedPaths ?? []) {
       const stagedAssetPath = resolve(targetRoot, ...relativePath.split("/"));
       if (!existsSync(stagedAssetPath)) {
@@ -528,7 +530,7 @@ function stageSharpForNodeReplPlugin() {
 buildCliBundle();
 buildOfficialPluginRuntimes();
 await stageBundle();
-stageOfficialPlugins();
+await stageOfficialPlugins();
 stageBundledSkillPack();
 // fork 净化：上游在此调用 stageKoffiForCuaPlugin（CUA 插件 koffi native 依赖，D-14 删除面），不随入。
 await stageBundledNpmRuntime();

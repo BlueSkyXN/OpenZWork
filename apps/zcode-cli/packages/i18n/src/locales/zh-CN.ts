@@ -11,9 +11,9 @@ export const zhCN: ZCodeCopy = {
     help: (version, productName, distributionVersion) => `${productName} ${distributionVersion ?? `Agent CLI ${version}`}
 
 用法:
-  zcode [command] [options]
+  openzwork [command] [options]
 
-运行 zcode 打开终端界面，zcode -p "<问题>" 执行单次提问，zcode app-server 启动 stdio 服务。${distributionVersion ? "\n  zcode --web       打开 Web 界面（zcode --web --help 查看参数）" : ""}
+运行 openzwork 打开终端界面，openzwork -p "<问题>" 执行单次提问，openzwork app-server 启动 stdio 服务。${distributionVersion ? "\n  openzwork --web       打开 Web 界面（openzwork --web --help 查看参数）" : ""}
 
 命令:
   app-server 运行 ZCode Protocol stdio app server
@@ -100,7 +100,7 @@ Slash Commands:
       typePrompt: "输入问题后按 Enter。",
     },
     loginRequired: {
-      help: "配置示例见 zcode --help。保存后重启，输入 /model 选择模型。",
+      help: "配置示例见 openzwork --help。保存后重启，输入 /model 选择模型。",
       message: "没有可用模型。请在个人模型配置中添加供应商。",
       status: "没有可用模型",
       title: "需要配置模型",

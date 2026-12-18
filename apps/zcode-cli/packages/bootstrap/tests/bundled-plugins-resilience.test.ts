@@ -292,6 +292,24 @@ describe("bundled official plugin cache resilience", () => {
     }
   });
 
+  it.each([undefined, ":openzwork-cli-1"])("OZ-C001 refreshes the old plugin-creator cache without changing the plugin version (%s)", async (previousBuild) => {
+    const storageRoot = await createStorageRoot(cleanups);
+    const root = join(storageRoot, OFFICIAL_CACHE_ROOT, "plugin-creator", "0.1.1");
+    const validator = join(root, "skills/plugin-creator/scripts/validate-plugin.mjs");
+    const marker = join(root, ".zcode-plugin-seed.json");
+    await resolveOfficialPluginRoots({ storageRoot });
+    const old = JSON.parse(await readFile(marker, "utf8"));
+    old.buildIdentity = previousBuild;
+    await writeFile(marker, JSON.stringify(old));
+    await writeFile(validator, 'export function validatePlugin(path, cli = "zcode") {}');
+    await resolveOfficialPluginRoots({ storageRoot });
+    const script = await readFile(validator, "utf8");
+    expect(script).toContain("OPENZWORK_CLI_ENTRY");
+    expect(script).not.toContain('cli = "zcode"');
+    expect(script).not.toContain(process.argv[1]);
+    expect(await readFile(join(root, "skills/plugin-creator/SKILL.md"), "utf8")).toContain("openzwork plugins validate");
+  });
+
   it("shares a startup deadline and keeps timeout degradation until a new owner", async () => {
     vi.useFakeTimers();
     const preparation = createOfficialPluginPreparation({ startupTimeoutMs: 3_000 });

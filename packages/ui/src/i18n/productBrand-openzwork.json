@@ -1,0 +1,657 @@
+{
+  "product": [
+    "project.browseHint",
+    "project.trustFoldersDescription",
+    "git.managedWorktree.error.not-managed",
+    "git.managedWorktree.dialog.description",
+    "occupationOnboarding.modeDescription",
+    "occupationOnboarding.description",
+    "occupationOnboarding.memoryDescription",
+    "startup.global.silent",
+    "startup.global.help",
+    "startup.global.error.lock_timeout",
+    "conversation.row.unreadable",
+    "bots.description",
+    "bots.setup.guide.weixin.create.2",
+    "bots.setup.guide.weixin.create.3",
+    "bots.setup.guide.webhook.create.1",
+    "bots.setup.guide.webhook.bind.1",
+    "bots.runtime.telegramLongPollingHandledElsewhere",
+    "remote.link.localVersion",
+    "remote.sourceServerBoundaryDescription",
+    "settings.source.remoteServiceOtherClientsNotice",
+    "settings.source.stopRemoteServiceStartupReconnectNotice",
+    "settings.source.connectionNameHint",
+    "settings.source.controllerUpdateRequired",
+    "chat.message.link.openInZCode",
+    "settings.terminalFontFamilyDescription",
+    "settings.migration.sectionDescription",
+    "settings.browser.import.helperVerificationFailed",
+    "settings.browser.import.adminConfirmDescription",
+    "settings.mcp.failureAdvice.runtime_unavailable",
+    "settings.mcp.failureAdvice.oauth_authorization_failed",
+    "settings.mcpServers.import.importing",
+    "settings.modelProvider.help.contextWindow",
+    "settings.skills.import.mode.copy.description",
+    "settings.skills.import.mode.symlink.description",
+    "settings.skills.import.importing",
+    "settings.plugins.store.extension.requiresUpdate",
+    "settings.plugins.store.extension.incompatibleHint",
+    "settings.plugins.store.extension.description",
+    "settings.plugins.import.mode.copy.description",
+    "settings.plugins.import.mode.symlink.description",
+    "settings.plugins.import.importing",
+    "settings.commands.import.mode.copy.description",
+    "settings.commands.import.mode.symlink.description",
+    "settings.commands.import.importing",
+    "settingsSync.discovery.helper",
+    "onboarding.stepDescription.migration",
+    "onboarding.agentsFile.confirmDescription",
+    "voiceInput.error.permissionDenied.mac",
+    "voiceInput.error.permissionDenied.windows",
+    "git.managedWorktree.manage.confirm.discardChanges",
+    "remote.error.sourceServerReleaseDnsFailed.reason",
+    "project.connectAndBrowseHint",
+    "sourceServer.controllerUpdateAvailableToast",
+    "chat.changeSummary.rewindDialog.description",
+    "settingsSync.action.finish",
+    "onboarding.welcome.start",
+    "chat.placeholder.newTask",
+    "chat.placeholder.newTaskMobile",
+    "chat.modelSwitch.contextWindowGuard.description",
+    "titleBar.menu.help.about",
+    "startup.global.servicesFailed",
+    "startup.global.error.startup_status_timeout",
+    "startup.global.error.transport_closed",
+    "startup.global.error.unsupported_runtime",
+    "welcome.title",
+    "logout.confirm.title",
+    "workspaceSidebar.unavailableLocalDirectory",
+    "settings.modelProvider.help.followRecommendedConfig"
+  ],
+  "component": [
+    "remote.downgradeConfirmDescription",
+    "modelTrajectory.empty",
+    "remote.error.sourceServerInstallRequired",
+    "remote.phase.deploy",
+    "remote.phaseSub.identifyNew",
+    "remote.sourceServerInstallTitle",
+    "remote.sourceServerInstallDescription",
+    "settings.source.reinstallRequired",
+    "settings.source.reinstallRemoteServiceDescription",
+    "settings.source.updateAvailable",
+    "settings.source.updateProgress",
+    "settings.source.updatePhase.installing",
+    "settings.zcodeInteractionBehaviorDescription",
+    "settings.mcp.description",
+    "settings.mcp.statusOnlyUnsupported",
+    "settings.skills.agent.glm",
+    "settings.subagents.description",
+    "settings.commands.description",
+    "settings.commands.source.zcodeAgent",
+    "settings.plugins.zcodeOnly",
+    "settingsSync.agent.zcode",
+    "workflows.hub.empty.hint",
+    "workflows.hub.detail.whenToUse.help",
+    "workflows.hub.detail.script.note",
+    "chat.toolCall.workflow.saveRun.lead",
+    "chat.toolCall.workflow.saveRun.lead.hint",
+    "chat.toolCall.workflow.saveRun.lead.sending",
+    "git.managedWorktree.manage.unsupportedDevice",
+    "chat.error.runtimeRecycledReconnectFailed",
+    "chat.slash.emptyUnavailable"
+  ],
+  "shared": ["settings.browser.otherBrowser.notInstalled"],
+  "source": ["plugin.discovery.official"],
+  "removed": [
+    "forceUpdate.title",
+    "settings.modelProvider.codingPlan.purchase.teamMemberNoticeDescription",
+    "settings.usage.billingBanner.description",
+    "settings.usage.entitlementServerMcpUsage",
+    "sidebar.usage.plan.mcp",
+    "sidebar.usage.plan.zcodeMcp",
+    "sidebar.usage.plan.zcodeMcpDescription",
+    "chat.toolbar.computerUse.tooltip.ready",
+    "chat.toolbar.computerUse.tooltip.error",
+    "chat.quota.mcp.quotaExhausted",
+    "chat.quota.mcp.codingPlanRequired",
+    "feedback.submit.template.section.copyErrorHeading"
+  ],
+  "custom": [
+    "projectManagement.confirm.data.option",
+    "projectManagement.confirm.data.optionOne",
+    "remote.error.sourceServerUpgradeRequired",
+    "ssh.assetInstallModeDescription",
+    "remote.kind.server.note",
+    "server.description",
+    "settings.mcp.failure.not_authenticated",
+    "settings.mcp.failureAdvice.not_authenticated",
+    "settings.browser.otherBrowser.unavailable"
+  ],
+  "overrides": {
+    "zh-CN": {
+      "projectManagement.confirm.data.option": {
+        "source": "同时删除它们的 ZCode 数据",
+        "display": "同时删除这些项目在 OpenZWork 中的数据"
+      },
+      "projectManagement.confirm.data.optionOne": {
+        "source": "同时删除它的 ZCode 数据",
+        "display": "同时删除该项目在 OpenZWork 中的数据"
+      },
+      "remote.error.sourceServerUpgradeRequired": {
+        "source": "远程设备与当前 ZCode Desktop 版本不兼容，需要先升级。",
+        "display": "OpenZWork 桌面端与远端服务版本不兼容。请按提示升级相应组件。"
+      },
+      "ssh.assetInstallModeDescription": {
+        "source": "远端服务器下载可减少上传等待，但服务器需要能访问 ZCode CDN，并具备下载、解压和校验工具。",
+        "display": "在远端直接下载可减少上传等待。远端服务器需要能访问已配置的资源下载地址，并具备下载、解压和校验工具。"
+      },
+      "remote.kind.server.note": {
+        "source": "Server（直连已运行的 ZCode 服务）仅在开发模式下显示。",
+        "display": "Server（直连已运行的兼容服务）仅在开发模式下显示。"
+      },
+      "server.description": {
+        "source": "连接已经运行的 ZCode server。",
+        "display": "直接连接已运行的兼容服务。"
+      },
+      "settings.mcp.failure.not_authenticated": {
+        "source": "当前未登录，请先登录 ZCode。",
+        "display": "此 MCP 服务器需要身份验证。"
+      },
+      "settings.mcp.failureAdvice.not_authenticated": {
+        "source": "请先登录 ZCode，再刷新 MCP 状态。若账号仍显示已登录，请重新登录后重试。",
+        "display": "请检查此 MCP 服务器的认证配置，完成授权后刷新状态。"
+      },
+      "settings.browser.otherBrowser.unavailable": {
+        "source": "连接端口被占用。请关闭多余的 ZCode 实例后重启 ZCode。",
+        "display": "连接端口不可用。请检查是否启动了多余的 OpenZWork 或 ZCode 实例，关闭多余实例后重启 OpenZWork。"
+      },
+      "settings.mcp.statusOnlyUnsupported": {
+        "source": "当前 ZCode Agent 不支持 OAuth 状态刷新。请升级或重启 OpenZWork，然后重新打开 MCP 设置进行完整刷新。",
+        "display": "当前 OpenZWork Agent 不支持刷新 OAuth 状态。请升级或重启 OpenZWork，然后重新打开 MCP 设置进行完整刷新。"
+      },
+      "remote.downgradeConfirmDescription": {
+        "source": "远端 ZCode 服务将从 {current} 切换到与本机桌面端相同的 {version}。仍在使用新版本桌面端的设备连接时，需要再次更新远端。旧版本可能无法完整显示新版本写入的内容。",
+        "display": "远端 OpenZWork Server 将从 {current} 切换到与本机桌面端相同的 {version}。使用新版桌面端的设备再次连接时，需要重新更新远端服务。旧版可能无法完整显示新版写入的内容。"
+      },
+      "settings.source.controllerUpdateRequired": {
+        "source": "需要先升级当前 ZCode Desktop，不能从这里更新 Server。",
+        "display": "请先升级本机的 OpenZWork 桌面端。当前无法在这里更新远端服务。"
+      },
+      "git.managedWorktree.manage.unsupportedDevice": {
+        "source": "这台设备的 ZCode 版本不支持管理 worktree，请先更新远端服务。",
+        "display": "这台设备上的 OpenZWork 版本不支持管理 worktree，请先更新远端的 OpenZWork Server。"
+      },
+      "startup.global.error.lock_timeout": {
+        "source": "等待数据库写锁超时。请检查其他 ZCode 或 CLI 进程是否仍在更新数据，待其完成后点击重试。",
+        "display": "等待数据库写锁超时。请检查是否有其他 OpenZWork 或 CLI 进程正在更新同一数据目录，待其完成后重试。"
+      },
+      "settings.source.remoteServiceOtherClientsNotice": {
+        "source": "其他电脑上的 ZCode 若连着这台设备，可能会重新启动远端服务。",
+        "display": "其他电脑上的 OpenZWork 若仍连接到这台设备，可能会重新启动远端服务。"
+      },
+      "settings.zcodeInteractionBehaviorDescription": {
+        "source": "在 ZCode 运行时将后续操作加入队列，或引导至下一轮工具调用后运行。",
+        "display": "在 OpenZWork Agent 运行时，将后续操作加入队列，或引导至下一轮工具调用后运行。"
+      },
+      "settings.browser.import.helperVerificationFailed": {
+        "source": "ZCode 的 Windows 安全导入组件校验失败，Cookie 未导入。请重新安装或更新 OpenZWork。",
+        "display": "OpenZWork 的 Windows 安全导入组件校验失败，Cookie 未导入。请重新安装或更新 OpenZWork。"
+      },
+      "onboarding.agentsFile.confirmDescription": {
+        "source": "将从 {source} 复制到 {target}。\n如果目标文件已存在，ZCode 默认 AGENTS 配置会被覆盖。",
+        "display": "将从 {source} 复制到 {target}。\n如果目标文件已存在，OpenZWork 的默认 AGENTS 配置会被覆盖。"
+      },
+      "chat.error.runtimeRecycledReconnectFailed": {
+        "source": "ZCode agent runtime 已被回收，重连未成功",
+        "display": "OpenZWork Agent 运行环境已被回收，未能重新连接。"
+      }
+    },
+    "en-US": {
+      "projectManagement.confirm.data.option": {
+        "source": "Also delete their ZCode data",
+        "display": "Also delete these projects’ data in OpenZWork"
+      },
+      "projectManagement.confirm.data.optionOne": {
+        "source": "Also delete its ZCode data",
+        "display": "Also delete this project’s data in OpenZWork"
+      },
+      "remote.error.sourceServerUpgradeRequired": {
+        "source": "remote device is incompatible with this ZCode Desktop version and must be upgraded.",
+        "display": "OpenZWork Desktop and the remote service are incompatible. Update the component indicated below."
+      },
+      "ssh.assetInstallModeDescription": {
+        "source": "Remote server download reduces upload waiting, but the server must reach the ZCode CDN and have download, extract, and checksum tools.",
+        "display": "Downloading on the remote server avoids waiting for uploads. The server needs access to the configured download source and tools to download, extract and verify files."
+      },
+      "remote.kind.server.note": {
+        "source": "Server (direct connection to a running ZCode service) is shown only in development builds.",
+        "display": "Server (direct connection to a running compatible service) is available only in development builds."
+      },
+      "server.description": {
+        "source": "Connect to an already running ZCode server.",
+        "display": "Connect to a compatible service that is already running."
+      },
+      "settings.mcp.failure.not_authenticated": {
+        "source": "You are not signed in. Sign in to ZCode to use this MCP server.",
+        "display": "This MCP server requires authentication."
+      },
+      "settings.mcp.failureAdvice.not_authenticated": {
+        "source": "Sign in to ZCode, then refresh the MCP status. If the account still appears signed in, sign in again and retry.",
+        "display": "Check this MCP server’s authentication settings, then refresh its status after authorizing it."
+      },
+      "settings.browser.otherBrowser.unavailable": {
+        "source": "The connection port is busy. Close extra ZCode windows or instances and restart ZCode.",
+        "display": "The connection port is unavailable. Check for extra OpenZWork or ZCode instances, close any extras, then restart OpenZWork."
+      },
+      "settings.mcp.statusOnlyUnsupported": {
+        "source": "This ZCode Agent cannot refresh OAuth status. Upgrade or restart OpenZWork, then reopen MCP settings to run a full refresh.",
+        "display": "This OpenZWork Agent cannot refresh OAuth status. Upgrade or restart OpenZWork, then reopen MCP settings to run a full refresh."
+      }
+    },
+    "ja-JP": {
+      "projectManagement.confirm.data.option": {
+        "source": "ZCode のデータも削除する",
+        "display": "これらのプロジェクトの OpenZWork 内のデータも削除する"
+      },
+      "projectManagement.confirm.data.optionOne": {
+        "source": "ZCode のデータも削除する",
+        "display": "このプロジェクトの OpenZWork 内のデータも削除する"
+      },
+      "remote.error.sourceServerUpgradeRequired": {
+        "source": "リモートデバイスはこのバージョンの ZCode Desktop と互換性がないため、アップグレードが必要です。",
+        "display": "OpenZWork デスクトップとリモートサービスのバージョンに互換性がありません。案内に従って該当コンポーネントを更新してください。"
+      },
+      "ssh.assetInstallModeDescription": {
+        "source": "リモートサーバーでダウンロードするとアップロードの待ち時間を短縮できますが、サーバーが ZCode CDN に接続でき、ダウンロード・展開・チェックサム用のツールを備えている必要があります。",
+        "display": "リモートで直接ダウンロードするとアップロードの待ち時間を短縮できます。サーバーから設定済みのダウンロード先に接続でき、ダウンロード、展開、検証のツールが必要です。"
+      },
+      "remote.kind.server.note": {
+        "source": "Server（実行中の ZCode サービスへの直接接続）は開発ビルドでのみ表示されます。",
+        "display": "サーバー（実行中の互換サービスに直接接続）は開発ビルドでのみ表示されます。"
+      },
+      "server.description": {
+        "source": "既に実行中の ZCode サーバーに接続します。",
+        "display": "実行中の互換サービスに接続します。"
+      },
+      "settings.mcp.failure.not_authenticated": {
+        "source": "サインインしていません。この MCP サーバーを使用するには ZCode にサインインしてください。",
+        "display": "この MCP サーバーには認証が必要です。"
+      },
+      "settings.mcp.failureAdvice.not_authenticated": {
+        "source": "ZCode にサインインしてから MCP の状態を更新してください。アカウントがサインイン済みに見える場合は、サインインし直してください。",
+        "display": "この MCP サーバーの認証設定を確認し、認証後に状態を更新してください。"
+      },
+      "settings.browser.otherBrowser.unavailable": {
+        "source": "接続ポートが使用中です。余分な ZCode を終了してから ZCode を再起動してください。",
+        "display": "接続ポートを使用できません。余分な OpenZWork または ZCode を終了し、OpenZWork を再起動してください。"
+      },
+      "settings.mcp.statusOnlyUnsupported": {
+        "source": "この ZCode Agent は OAuth の状態を更新できません。OpenZWork をアップグレードまたは再起動してから、MCP 設定を開き直して完全な更新を実行してください。",
+        "display": "この OpenZWork Agent は OAuth の状態を更新できません。OpenZWork をアップグレードまたは再起動してから、MCP 設定を開き直して完全な更新を実行してください。"
+      }
+    },
+    "ko-KR": {
+      "projectManagement.confirm.data.option": {
+        "source": "ZCode 데이터도 함께 삭제",
+        "display": "OpenZWork에 저장된 해당 프로젝트들의 데이터도 삭제"
+      },
+      "projectManagement.confirm.data.optionOne": {
+        "source": "ZCode 데이터도 함께 삭제",
+        "display": "OpenZWork에 저장된 이 프로젝트의 데이터도 삭제"
+      },
+      "remote.error.sourceServerUpgradeRequired": {
+        "source": "원격 기기가 이 ZCode Desktop 버전과 호환되지 않아 업그레이드해야 합니다.",
+        "display": "OpenZWork 데스크톱과 원격 서비스의 버전이 호환되지 않습니다. 안내에 따라 해당 구성 요소를 업데이트하세요."
+      },
+      "ssh.assetInstallModeDescription": {
+        "source": "원격 서버에서 다운로드하면 업로드 대기 시간이 줄지만, 서버가 ZCode CDN에 접속할 수 있어야 하며 다운로드, 압축 해제, 체크섬 도구가 있어야 합니다.",
+        "display": "원격 서버에서 직접 다운로드하면 업로드 대기 시간이 줄어듭니다. 서버에서 설정된 다운로드 주소에 접근할 수 있어야 하며 다운로드, 압축 해제, 검증 도구가 필요합니다."
+      },
+      "remote.kind.server.note": {
+        "source": "Server(실행 중인 ZCode 서비스에 직접 연결)는 개발 빌드에서만 표시됩니다.",
+        "display": "서버(실행 중인 호환 서비스에 직접 연결)는 개발 모드에서만 표시됩니다."
+      },
+      "server.description": {
+        "source": "이미 실행 중인 ZCode 서버에 연결합니다.",
+        "display": "실행 중인 호환 서비스에 연결합니다."
+      },
+      "settings.mcp.failure.not_authenticated": {
+        "source": "로그인하지 않았습니다. 이 MCP 서버를 사용하려면 ZCode에 로그인하세요.",
+        "display": "이 MCP 서버에는 인증이 필요합니다."
+      },
+      "settings.mcp.failureAdvice.not_authenticated": {
+        "source": "ZCode에 로그인한 뒤 MCP 상태를 새로고침하세요. 계정이 로그인된 것으로 보이면 다시 로그인하고 재시도하세요.",
+        "display": "이 MCP 서버의 인증 설정을 확인하고 인증 후 상태를 새로 고치세요."
+      },
+      "settings.browser.otherBrowser.unavailable": {
+        "source": "연결 포트가 사용 중입니다. 추가로 실행 중인 ZCode를 닫고 ZCode를 다시 시작하세요.",
+        "display": "연결 포트를 사용할 수 없습니다. 추가로 실행 중인 OpenZWork 또는 ZCode 인스턴스를 닫고 OpenZWork를 다시 시작하세요."
+      }
+    },
+    "ru-RU": {
+      "projectManagement.confirm.data.option": {
+        "source": "Также удалить их данные ZCode",
+        "display": "Также удалить данные этих проектов в OpenZWork"
+      },
+      "projectManagement.confirm.data.optionOne": {
+        "source": "Также удалить его данные ZCode",
+        "display": "Также удалить данные этого проекта в OpenZWork"
+      },
+      "remote.error.sourceServerUpgradeRequired": {
+        "source": "Удалённое устройство несовместимо с этой версией ZCode Desktop и требует обновления.",
+        "display": "Версии OpenZWork и удалённой службы несовместимы. Следуйте инструкциям по обновлению нужного компонента."
+      },
+      "ssh.assetInstallModeDescription": {
+        "source": "Загрузка на удалённом сервере сокращает ожидание, но сервер должен иметь доступ к CDN ZCode и инструменты для загрузки, распаковки и проверки контрольных сумм.",
+        "display": "Прямая загрузка на сервер сокращает ожидание передачи файлов. Серверу нужен доступ к указанному источнику и инструменты для загрузки, распаковки и проверки файлов."
+      },
+      "remote.kind.server.note": {
+        "source": "Сервер (прямое подключение к запущенному сервису ZCode) показывается только в dev-сборках.",
+        "display": "Сервер (прямое подключение к работающей совместимой службе) доступен только в режиме разработки."
+      },
+      "server.description": {
+        "source": "Подключение к уже запущенному серверу ZCode.",
+        "display": "Подключиться к работающей совместимой службе."
+      },
+      "settings.mcp.failure.not_authenticated": {
+        "source": "Вы не вошли. Войдите в ZCode, чтобы использовать этот MCP-сервер.",
+        "display": "Этот сервер MCP требует аутентификации."
+      },
+      "settings.mcp.failureAdvice.not_authenticated": {
+        "source": "Войдите в ZCode и обновите статус MCP. Если учётная запись кажется выполнившей вход, войдите снова и повторите попытку.",
+        "display": "Проверьте настройки аутентификации этого сервера MCP и обновите статус после авторизации."
+      },
+      "settings.browser.otherBrowser.unavailable": {
+        "source": "Порт подключения занят. Закройте лишние экземпляры ZCode и перезапустите ZCode.",
+        "display": "Порт подключения недоступен. Закройте лишние экземпляры OpenZWork или ZCode, затем перезапустите OpenZWork."
+      },
+      "settings.mcp.statusOnlyUnsupported": {
+        "source": "Этот ZCode Agent не умеет обновлять статус OAuth. Обновите или перезапустите OpenZWork и снова откройте настройки MCP для полного обновления.",
+        "display": "Этот OpenZWork Agent не умеет обновлять статус OAuth. Обновите или перезапустите OpenZWork и снова откройте настройки MCP для полного обновления."
+      }
+    },
+    "es-ES": {
+      "projectManagement.confirm.data.option": {
+        "source": "Eliminar también sus datos de ZCode",
+        "display": "Eliminar también los datos de estos proyectos en OpenZWork"
+      },
+      "projectManagement.confirm.data.optionOne": {
+        "source": "Eliminar también sus datos de ZCode",
+        "display": "Eliminar también los datos de este proyecto en OpenZWork"
+      },
+      "remote.error.sourceServerUpgradeRequired": {
+        "source": "El dispositivo remoto no es compatible con esta versión de ZCode Desktop y debe actualizarse.",
+        "display": "OpenZWork y el servicio remoto no son compatibles. Actualiza el componente indicado."
+      },
+      "ssh.assetInstallModeDescription": {
+        "source": "La descarga en el servidor remoto reduce la espera de subida, pero el servidor debe poder acceder a la CDN de ZCode y disponer de herramientas de descarga, extracción y verificación de checksum.",
+        "display": "La descarga directa reduce la espera de subida. El servidor remoto necesita acceso al origen de descarga configurado y herramientas para descargar, extraer y verificar los archivos."
+      },
+      "remote.kind.server.note": {
+        "source": "Servidor (conexión directa a un servicio de ZCode en ejecución) solo se muestra en compilaciones de desarrollo.",
+        "display": "Servidor (conexión directa a un servicio compatible en ejecución) solo aparece en el modo de desarrollo."
+      },
+      "server.description": {
+        "source": "Conéctate a un servidor de ZCode que ya esté en ejecución.",
+        "display": "Conectar con un servicio compatible en ejecución."
+      },
+      "settings.mcp.failure.not_authenticated": {
+        "source": "No has iniciado sesión. Inicia sesión en ZCode para usar este servidor MCP.",
+        "display": "Este servidor MCP requiere autenticación."
+      },
+      "settings.mcp.failureAdvice.not_authenticated": {
+        "source": "Inicia sesión en ZCode y luego actualiza el estado de MCP. Si la cuenta sigue apareciendo con la sesión iniciada, vuelve a iniciar sesión e inténtalo de nuevo.",
+        "display": "Revisa la autenticación del servidor MCP y actualiza el estado tras autorizarlo."
+      },
+      "settings.browser.otherBrowser.unavailable": {
+        "source": "El puerto de conexión está ocupado. Cierra las ventanas o instancias adicionales de ZCode y reinicia ZCode.",
+        "display": "El puerto no está disponible. Cierra las instancias adicionales de OpenZWork o ZCode y reinicia OpenZWork."
+      }
+    },
+    "pt-BR": {
+      "projectManagement.confirm.data.option": {
+        "source": "Excluir também os dados do ZCode deles",
+        "display": "Excluir também os dados destes projetos no OpenZWork"
+      },
+      "projectManagement.confirm.data.optionOne": {
+        "source": "Excluir também os dados do ZCode dele",
+        "display": "Excluir também os dados deste projeto no OpenZWork"
+      },
+      "remote.error.sourceServerUpgradeRequired": {
+        "source": "O dispositivo remoto não é compatível com esta versão do ZCode Desktop e precisa ser atualizado.",
+        "display": "O OpenZWork e o serviço remoto são incompatíveis. Atualize o componente indicado."
+      },
+      "ssh.assetInstallModeDescription": {
+        "source": "O download no servidor remoto reduz a espera do upload, mas o servidor precisa acessar a CDN do ZCode e ter ferramentas de download, extração e verificação de checksum.",
+        "display": "O download direto reduz a espera pelo envio. O servidor remoto precisa acessar a origem de download configurada e ter ferramentas para baixar, extrair e verificar os arquivos."
+      },
+      "remote.kind.server.note": {
+        "source": "Servidor (conexão direta a um serviço ZCode em execução) é exibido apenas em builds de desenvolvimento.",
+        "display": "Servidor (conexão direta a um serviço compatível em execução) aparece apenas no modo de desenvolvimento."
+      },
+      "server.description": {
+        "source": "Conecte-se a um servidor ZCode já em execução.",
+        "display": "Conectar a um serviço compatível em execução."
+      },
+      "settings.mcp.failure.not_authenticated": {
+        "source": "Você não está conectado. Entre no ZCode para usar este servidor MCP.",
+        "display": "Este servidor MCP requer autenticação."
+      },
+      "settings.mcp.failureAdvice.not_authenticated": {
+        "source": "Entre no ZCode e atualize o status do MCP. Se a conta ainda aparecer como conectada, entre novamente e tente de novo.",
+        "display": "Verifique a autenticação do servidor MCP e atualize o status após a autorização."
+      },
+      "settings.browser.otherBrowser.unavailable": {
+        "source": "A porta de conexão está ocupada. Feche janelas ou instâncias extras do ZCode e reinicie o ZCode.",
+        "display": "A porta está indisponível. Feche as instâncias extras do OpenZWork ou ZCode e reinicie o OpenZWork."
+      }
+    },
+    "id-ID": {
+      "projectManagement.confirm.data.option": {
+        "source": "Hapus juga data ZCode-nya",
+        "display": "Hapus juga data proyek-proyek ini di OpenZWork"
+      },
+      "projectManagement.confirm.data.optionOne": {
+        "source": "Hapus juga data ZCode-nya",
+        "display": "Hapus juga data proyek ini di OpenZWork"
+      },
+      "remote.error.sourceServerUpgradeRequired": {
+        "source": "Perangkat jarak jauh tidak kompatibel dengan versi ZCode Desktop ini dan harus diperbarui ke versi yang lebih baru.",
+        "display": "Versi OpenZWork dan layanan jarak jauh tidak kompatibel. Perbarui komponen sesuai petunjuk."
+      },
+      "ssh.assetInstallModeDescription": {
+        "source": "Mengunduh di server jarak jauh mengurangi waktu tunggu unggahan, tetapi server harus dapat mengakses CDN ZCode dan memiliki alat untuk mengunduh, mengekstrak, serta memverifikasi checksum.",
+        "display": "Unduhan langsung mengurangi waktu tunggu unggahan. Server jarak jauh memerlukan akses ke sumber unduhan yang dikonfigurasi dan alat untuk mengunduh, mengekstrak, serta memverifikasi berkas."
+      },
+      "remote.kind.server.note": {
+        "source": "Opsi Server (koneksi langsung ke layanan ZCode yang sedang berjalan) hanya ditampilkan pada build pengembangan.",
+        "display": "Server (koneksi langsung ke layanan kompatibel yang berjalan) hanya tersedia dalam mode pengembangan."
+      },
+      "server.description": {
+        "source": "Hubungkan ke server ZCode yang sudah berjalan.",
+        "display": "Hubungkan ke layanan kompatibel yang sudah berjalan."
+      },
+      "settings.mcp.failure.not_authenticated": {
+        "source": "Anda belum masuk. Masuk ke ZCode untuk menggunakan server MCP ini.",
+        "display": "Server MCP ini memerlukan autentikasi."
+      },
+      "settings.mcp.failureAdvice.not_authenticated": {
+        "source": "Masuk ke ZCode, lalu segarkan status MCP. Jika akun masih terlihat sudah masuk, masuk kembali dan coba lagi.",
+        "display": "Periksa pengaturan autentikasi server MCP ini, lalu segarkan status setelah otorisasi."
+      },
+      "settings.browser.otherBrowser.unavailable": {
+        "source": "Port koneksi sedang digunakan. Tutup jendela atau instans ZCode tambahan, lalu mulai ulang ZCode.",
+        "display": "Port koneksi tidak tersedia. Tutup instans OpenZWork atau ZCode yang berlebih dan mulai ulang OpenZWork."
+      }
+    },
+    "hi-IN": {
+      "projectManagement.confirm.data.option": {
+        "source": "इनका ZCode डेटा भी हटाएँ",
+        "display": "OpenZWork में इन प्रोजेक्ट का डेटा भी हटाएँ"
+      },
+      "projectManagement.confirm.data.optionOne": {
+        "source": "इसका ZCode डेटा भी हटाएँ",
+        "display": "OpenZWork में इस प्रोजेक्ट का डेटा भी हटाएँ"
+      },
+      "remote.error.sourceServerUpgradeRequired": {
+        "source": "रिमोट डिवाइस ZCode Desktop के इस वर्शन के साथ संगत नहीं है। डिवाइस को अपग्रेड करना ज़रूरी है।",
+        "display": "OpenZWork और रिमोट सेवा के वर्शन संगत नहीं हैं। बताए गए घटक को अपडेट करें।"
+      },
+      "ssh.assetInstallModeDescription": {
+        "source": "रिमोट सर्वर पर डाउनलोड करने से अपलोड का इंतज़ार कम होता है। इसके लिए सर्वर को ZCode CDN तक पहुँच और डाउनलोड, एक्सट्रैक्शन व चेकसम जाँच के टूल चाहिए।",
+        "display": "रिमोट सर्वर पर सीधे डाउनलोड करने से अपलोड का समय बचता है। सर्वर को कॉन्फ़िगर किए गए डाउनलोड स्रोत तक पहुँच और फ़ाइलें डाउनलोड करने, निकालने और जाँचने के टूल चाहिए।"
+      },
+      "remote.kind.server.note": {
+        "source": "सर्वर (चल रही ZCode सेवा से सीधा कनेक्शन) का विकल्प केवल डेवलपमेंट बिल्ड में दिखता है।",
+        "display": "सर्वर (चल रही संगत सेवा से सीधा कनेक्शन) सिर्फ़ डेवलपमेंट मोड में दिखता है।"
+      },
+      "server.description": {
+        "source": "पहले से चल रहे ZCode सर्वर से कनेक्ट करें।",
+        "display": "पहले से चल रही संगत सेवा से कनेक्ट करें।"
+      },
+      "settings.mcp.failure.not_authenticated": {
+        "source": "आपने लॉगिन नहीं किया है। इस MCP सर्वर का इस्तेमाल करने के लिए ZCode में लॉगिन करें।",
+        "display": "इस MCP सर्वर के लिए पुष्टि करना ज़रूरी है।"
+      },
+      "settings.mcp.failureAdvice.not_authenticated": {
+        "source": "ZCode में लॉगिन करें, फिर MCP की स्थिति रीफ़्रेश करें। अगर खाता अब भी लॉगिन दिखता है, तो दोबारा लॉगिन करके फिर कोशिश करें।",
+        "display": "इस MCP सर्वर की पुष्टि की सेटिंग जाँचें और अनुमति देने के बाद स्थिति रीफ़्रेश करें।"
+      },
+      "settings.browser.otherBrowser.unavailable": {
+        "source": "कनेक्शन पोर्ट इस्तेमाल में है। ZCode की अतिरिक्त विंडो या इंस्टेंस बंद करें और ZCode रीस्टार्ट करें।",
+        "display": "कनेक्शन पोर्ट उपलब्ध नहीं है। OpenZWork या ZCode के अतिरिक्त इंस्टेंस बंद करें और OpenZWork को रीस्टार्ट करें।"
+      }
+    },
+    "tr-TR": {
+      "projectManagement.confirm.data.option": {
+        "source": "Projelerin ZCode verilerini de sil",
+        "display": "Bu projelerin OpenZWork içindeki verilerini de sil"
+      },
+      "projectManagement.confirm.data.optionOne": {
+        "source": "Projenin ZCode verilerini de sil",
+        "display": "Bu projenin OpenZWork içindeki verilerini de sil"
+      },
+      "remote.error.sourceServerUpgradeRequired": {
+        "source": "Uzak cihaz bu ZCode Desktop sürümüyle uyumlu değil. Cihazın daha yeni bir sürüme yükseltilmesi gerekiyor.",
+        "display": "OpenZWork ile uzak hizmetin sürümleri uyumsuz. Belirtilen bileşeni güncelleyin."
+      },
+      "ssh.assetInstallModeDescription": {
+        "source": "Dosyaları uzak sunucuda indirmek yükleme için bekleme süresini kısaltır. Sunucunun ZCode CDN’e erişebilmesi ve dosya indirme, arşiv açma ve sağlama toplamı doğrulama araçlarına sahip olması gerekir.",
+        "display": "Doğrudan indirme, yükleme için bekleme süresini kısaltır. Uzak sunucu yapılandırılan indirme adresine erişebilmeli ve indirme, arşiv açma ve doğrulama araçlarına sahip olmalıdır."
+      },
+      "remote.kind.server.note": {
+        "source": "Sunucu seçeneği (çalışan bir ZCode hizmetine doğrudan bağlantı) yalnızca geliştirme derlemelerinde gösterilir.",
+        "display": "Sunucu (çalışan uyumlu bir hizmete doğrudan bağlantı) yalnızca geliştirme modunda görünür."
+      },
+      "server.description": {
+        "source": "Çalışmakta olan bir ZCode sunucusuna bağlanın.",
+        "display": "Çalışmakta olan uyumlu bir hizmete bağlanın."
+      },
+      "settings.mcp.failure.not_authenticated": {
+        "source": "Oturum açmadınız. Bu MCP sunucusunu kullanmak için ZCode'da oturum açın.",
+        "display": "Bu MCP sunucusu kimlik doğrulaması gerektiriyor."
+      },
+      "settings.mcp.failureAdvice.not_authenticated": {
+        "source": "ZCode'da oturum açıp MCP durumunu yenileyin. Hesapta hâlâ oturum açık görünüyorsa yeniden oturum açıp tekrar deneyin.",
+        "display": "Bu MCP sunucusunun kimlik doğrulama ayarlarını kontrol edin ve yetkilendirmeden sonra durumu yenileyin."
+      },
+      "settings.browser.otherBrowser.unavailable": {
+        "source": "Bağlantı noktası kullanımda. Fazladan açık olan ZCode pencerelerini veya örneklerini kapatıp ZCode'u yeniden başlatın.",
+        "display": "Bağlantı noktası kullanılamıyor. Fazladan çalışan OpenZWork veya ZCode örneklerini kapatıp OpenZWork uygulamasını yeniden başlatın."
+      },
+      "bots.setup.guide.weixin.create.3": {
+        "source": "ZCode'un yerleşik iLink istemcisi, uzun yoklama için `/ilink/bot/getupdates`, yanıtlar için `/ilink/bot/sendmessage` uç noktasını kullanır.",
+        "display": "OpenZWork uygulamasının yerleşik iLink istemcisi, uzun yoklama için `/ilink/bot/getupdates`, yanıtlar için `/ilink/bot/sendmessage` uç noktasını kullanır."
+      },
+      "bots.setup.guide.webhook.create.1": {
+        "source": "Webhook modu, üçüncü taraf üründe yerleşik bir bot gerektirmez. Entegrasyonunuzun mesajları POST ile ZCode'a göndermesi yeterlidir.",
+        "display": "Webhook modu, üçüncü taraf üründe yerleşik bir bot gerektirmez. Entegrasyonunuzun mesajları POST ile OpenZWork uygulamasına göndermesi yeterlidir."
+      },
+      "bots.setup.guide.webhook.bind.1": {
+        "source": "ZCode'un `/api/bots/webhook` uç noktasına POST ile bir özel mesaj geri çağrısı gönderin.",
+        "display": "OpenZWork uygulamasının `/api/bots/webhook` uç noktasına POST ile bir özel mesaj geri çağrısı gönderin."
+      },
+      "remote.sourceServerBoundaryDescription": {
+        "source": "ZCode'u kapatsanız veya bilgisayarınızı uyku moduna alsanız bile uzak görevler çalışmaya devam eder.",
+        "display": "OpenZWork uygulamasını kapatsanız veya bilgisayarınızı uyku moduna alsanız bile uzak görevler çalışmaya devam eder."
+      },
+      "settings.source.stopRemoteServiceStartupReconnectNotice": {
+        "source": "“Başlangıçta otomatik olarak yeniden bağlan” seçeneği açık olduğu için ZCode'u bir sonraki açışınızda uzak hizmet yeniden başlatılacak.",
+        "display": "“Başlangıçta otomatik olarak yeniden bağlan” seçeneği açık olduğu için OpenZWork uygulamasını bir sonraki açışınızda uzak hizmet yeniden başlatılacak."
+      },
+      "settings.source.connectionNameHint": {
+        "source": "Yalnızca bu bağlantıyı ZCode'daki diğer bağlantılardan ayırt etmek için kullanılır.",
+        "display": "Yalnızca bu bağlantıyı OpenZWork uygulamasındaki diğer bağlantılardan ayırt etmek için kullanılır."
+      },
+      "chat.message.link.openInZCode": {
+        "source": "ZCode'da aç",
+        "display": "OpenZWork uygulamasında aç"
+      },
+      "settings.mcp.failureAdvice.runtime_unavailable": {
+        "source": "Bu MCP sunucusunu çalıştıran cihazda gerekli çalışma zamanı ortamını kurun veya yapılandırın. ZCode'un başlatma komutunu bulabildiğinden emin olun.",
+        "display": "Bu MCP sunucusunu çalıştıran cihazda gerekli çalışma zamanı ortamını kurun veya yapılandırın. OpenZWork uygulamasının başlatma komutunu bulabildiğinden emin olun."
+      },
+      "settings.mcp.failureAdvice.oauth_authorization_failed": {
+        "source": "Bu MCP sunucusunun yetkilendirme bağlantısını yeniden açın. Tarayıcıda yetkilendirmeyi tamamlayıp ZCode'a dönün ve durumu yenileyin.",
+        "display": "Bu MCP sunucusunun yetkilendirme bağlantısını yeniden açın. Tarayıcıda yetkilendirmeyi tamamlayıp OpenZWork uygulamasına dönün ve durumu yenileyin."
+      },
+      "settings.mcpServers.import.importing": {
+        "source": "MCP sunucuları ZCode'a aktarılıyor...",
+        "display": "MCP sunucuları OpenZWork uygulamasına aktarılıyor..."
+      },
+      "settings.skills.import.mode.copy.description": {
+        "source": "Beceri dizininin tamamını ZCode'a kopyalar. Harici ajanın dizininde daha sonra yapılan değişiklikler otomatik olarak eşitlenmez.",
+        "display": "Beceri dizininin tamamını OpenZWork uygulamasına kopyalar. Harici ajanın dizininde daha sonra yapılan değişiklikler otomatik olarak eşitlenmez."
+      },
+      "settings.skills.import.mode.symlink.description": {
+        "source": "Harici ajanın beceri dizinine sembolik bağlantı oluşturur. Kaynakta daha sonra yapılan değişiklikler ZCode'a yansır. Becerinin çalışması için kaynak yolu erişilebilir kalmalıdır.",
+        "display": "Harici ajanın beceri dizinine sembolik bağlantı oluşturur. Kaynakta daha sonra yapılan değişiklikler OpenZWork uygulamasına yansır. Becerinin çalışması için kaynak yolu erişilebilir kalmalıdır."
+      },
+      "settings.skills.import.importing": {
+        "source": "Beceriler ZCode'a aktarılıyor",
+        "display": "Beceriler OpenZWork uygulamasına aktarılıyor"
+      },
+      "settings.plugins.store.extension.incompatibleHint": {
+        "source": "Bu eklenti daha yeni bir ZCode sürümü gerektiriyor. Önce ZCode’u güncelleyin, ardından eklentiyi yükleyin.",
+        "display": "Bu eklenti daha yeni bir OpenZWork sürümü gerektiriyor. Önce OpenZWork uygulamasını güncelleyin, ardından eklentiyi yükleyin."
+      },
+      "settings.plugins.import.mode.copy.description": {
+        "source": "Eklenti dizininin tamamını ZCode'a kopyalar ve plugins.dirs ayarına ekler. Harici ajanın dizininde daha sonra yapılan değişiklikler otomatik olarak eşitlenmez.",
+        "display": "Eklenti dizininin tamamını OpenZWork uygulamasına kopyalar ve plugins.dirs ayarına ekler. Harici ajanın dizininde daha sonra yapılan değişiklikler otomatik olarak eşitlenmez."
+      },
+      "settings.plugins.import.importing": {
+        "source": "Eklentiler ZCode'a aktarılıyor...",
+        "display": "Eklentiler OpenZWork uygulamasına aktarılıyor..."
+      },
+      "settings.commands.import.mode.copy.description": {
+        "source": "Komut dosyasını ZCode'a kopyalar. Harici ajanın dosyasında sonradan yapılan değişiklikler otomatik olarak eşitlenmez.",
+        "display": "Komut dosyasını OpenZWork uygulamasına kopyalar. Harici ajanın dosyasında sonradan yapılan değişiklikler otomatik olarak eşitlenmez."
+      },
+      "settings.commands.import.importing": {
+        "source": "Komutlar ZCode'a aktarılıyor",
+        "display": "Komutlar OpenZWork uygulamasına aktarılıyor"
+      },
+      "onboarding.agentsFile.confirmDescription": {
+        "source": "ZCode, {source} dosyasını {target} konumuna kopyalayacak.\nHedef dosya zaten varsa ZCode’un varsayılan AGENTS yapılandırmasının üzerine yazılacak.",
+        "display": "OpenZWork, {source} dosyasını {target} konumuna kopyalayacak.\nHedef dosya zaten varsa OpenZWork uygulamasının varsayılan AGENTS yapılandırmasının üzerine yazılacak."
+      },
+      "workflows.hub.empty.hint": {
+        "source": "Sohbette ZCode ile bir iş akışı tasarlayın. Çalıştığında ZCode’dan iş akışını bir projeye kaydetmesini isteyin. Yalnızca açık projeler burada görünür.",
+        "display": "Sohbette OpenZWork ile bir iş akışı tasarlayın. Çalıştığında OpenZWork uygulamasından iş akışını bir projeye kaydetmesini isteyin. Yalnızca açık projeler burada görünür."
+      },
+      "workflows.hub.detail.whenToUse.help": {
+        "source": "ZCode’un bu iş akışını hangi durumlarda seçmesi gerektiğini belirtir.",
+        "display": "OpenZWork uygulamasının bu iş akışını hangi durumlarda seçmesi gerektiğini belirtir."
+      },
+      "chat.toolCall.workflow.saveRun.lead.sending": {
+        "source": "ZCode'a iletildi…",
+        "display": "OpenZWork uygulamasına iletildi…"
+      },
+      "settingsSync.action.finish": {
+        "source": "ZCode'u kullanmaya başla",
+        "display": "OpenZWork uygulamasını kullanmaya başla"
+      }
+    }
+  }
+}

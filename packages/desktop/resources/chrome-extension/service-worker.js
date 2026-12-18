@@ -71,6 +71,7 @@ async function checkedTab(tabId) {
 
 /** @type {Map<number, {port: number, socket?: WebSocket, state: "idle"|"probing"|"connecting"|"awaitingWelcome"|"open"|"closing", attempts: number, timer?: ReturnType<typeof setTimeout>, pingTimer?: ReturnType<typeof setInterval>, appName?: string}>} */
 const links = new Map();
+const statusPorts = new Set();
 /** tabId -> the ZCode port that is debugging it. A tab belongs to one ZCode instance at a time. */
 const debuggees = new Map();
 
@@ -160,9 +161,11 @@ async function connect(port) {
   const link = linkFor(port);
   if (link.state !== "idle") return;
   link.state = "probing";
+  publishStatus();
   const server = await probe(port);
   if (!server) {
     link.state = "idle";
+    publishStatus();
     scheduleReconnect(link);
     return;
   }
@@ -172,6 +175,7 @@ async function connect(port) {
     socket = new WebSocket(`ws://127.0.0.1:${port}${BRIDGE_PATH}`);
   } catch {
     link.state = "idle";
+    publishStatus();
     scheduleReconnect(link);
     return;
   }
@@ -206,6 +210,7 @@ async function onLinkClosed(link) {
   // OW-P077: 旧调试器清理完成后才能在同一端口重连，避免旧清理任务解除新连接的调试器。
   link.state = "closing";
   link.appName = undefined;
+  publishStatus();
   if (link.pingTimer) clearInterval(link.pingTimer);
   link.pingTimer = undefined;
   // After ZCode disconnects, its tabs must not keep the debugging bar; the tabs themselves stay with the user.
@@ -234,7 +239,7 @@ async function handleMessage(link, socket, raw) {
     }
     link.state = "open";
     link.attempts = 0;
-    link.appName = typeof message.appName === "string" ? message.appName : "ZCode";
+    link.appName = typeof message.appName === "string" ? message.appName.trim() || undefined : undefined;
     link.pingTimer = setInterval(() => send(link, { type: "ping" }), PING_INTERVAL_MS);
     void refreshBadge();
     return;
@@ -577,6 +582,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 });
 
 async function refreshBadge() {
+  publishStatus();
   const connected = [...links.values()].some((link) => link.state === "open");
   await chrome.action.setBadgeText({ text: debuggees.size > 0 ? String(debuggees.size) : "" });
   await chrome.action.setBadgeBackgroundColor({ color: connected ? "#2563eb" : "#6b7280" });
@@ -607,16 +613,37 @@ async function releaseStaleDebuggers() {
   );
 }
 
+// OpenZWork(OZ-C001)：弹窗订阅 worker 的连接快照。应用名称只用于展示，路由仍按端口处理。
+function bridgeStatus() {
+  return {
+    links: [...links.values()].map(({ port, state, appName }) => ({ port, state, appName })),
+    controlledTabs: debuggees.size,
+  };
+}
+
+function publishStatus() {
+  if (!statusPorts.size) return;
+  const status = bridgeStatus();
+  for (const port of statusPorts) {
+    try {
+      port.postMessage(status);
+    } catch {
+      // 弹窗可能已关闭，onDisconnect 尚未到达。
+      statusPorts.delete(port);
+    }
+  }
+}
+
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== "zcode-bridge-status") return;
+  statusPorts.add(port);
+  port.onDisconnect.addListener(() => statusPorts.delete(port));
+  publishStatus();
+});
+
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message?.type === "zcode-bridge-status") {
-    sendResponse({
-      links: [...links.values()].map((link) => ({
-        port: link.port,
-        state: link.state,
-        appName: link.appName,
-      })),
-      controlledTabs: debuggees.size,
-    });
+    sendResponse(bridgeStatus());
     return false;
   }
   if (message?.type === "zcode-bridge-reconnect") {
