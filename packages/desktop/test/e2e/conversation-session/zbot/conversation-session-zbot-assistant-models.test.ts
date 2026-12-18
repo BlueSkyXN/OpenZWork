@@ -10,6 +10,8 @@ import {
   TID_SETTINGS_PAGE,
   TID_SETTINGS_SECTION_NAV,
   TID_TASK_SETTINGS_BUTTON,
+  TID_TASK_ITEM,
+  TID_V4_COMPOSER_INPUT,
   testId,
 } from "@zcode/shared/test-ids";
 import {
@@ -17,6 +19,7 @@ import {
   clearAppData,
   clickTestIdByDom,
   pinE2ELocale,
+  setInputValueByTestIdDom,
   waitForTestIdByDom,
   waitForWorkspaceApp,
 } from "#e2e/helpers/desktop-app";
@@ -39,6 +42,8 @@ import {
 } from "#e2e/helpers/upstream-provider";
 import {
   E2E_REPLY_TOKEN,
+  getV4ComposerText,
+  waitForV4MentionOptionPrefix,
   getV4ModelConfig,
   prepareV4ConversationE2E,
   sendV4Prompt,
@@ -97,6 +102,10 @@ async function toggleZbotInSettings(): Promise<void> {
         (await toggle.isEnabled()),
       { timeout: 15_000, timeoutMsg: "Zbot 开关没有显示当前状态" },
     );
+    if (!enabled) {
+      await $(css("zbot-preferences-form")).waitForDisplayed();
+      await browser.saveScreenshot(join(process.env.ZCODE_E2E_ARTIFACT_DIR!, "zb31-settings.png"));
+    }
     await toggle.click();
     await browser.waitUntil(async () => (await zbotPluginEnabled()) === enabled, {
       timeout: 30_000,
@@ -114,7 +123,7 @@ async function toggleZbotInSettings(): Promise<void> {
 }
 
 async function openZbotDialog(): Promise<void> {
-  const entry = $(css("zbot-sidebar-open"));
+  const entry = $(css("zbot-sidebar-manage"));
   const sidebar = $('[data-workspace-sidebar-panel="true"] > aside');
   const toggle = $('button[aria-label="Toggle sidebar"], button[aria-label="切换侧边栏"]');
   // 窄窗口下侧栏默认收起，像用户一样先展开侧栏。修复原因：窗口刚缩小时侧栏还在 200ms 的宽度与
@@ -148,6 +157,7 @@ async function openZbotDialog(): Promise<void> {
 
 async function openZbotModels(): Promise<void> {
   await openZbotDialog();
+  await $(css("zbot-preferences")).click();
   await $(css("zbot-tab-models")).click();
   await $(css("zbot-model-chat")).waitForDisplayed({
     timeout: 15_000,
@@ -204,7 +214,7 @@ async function approveInZbotDialog(): Promise<void> {
 }
 
 async function closeZbotDialog(): Promise<void> {
-  await browser.keys("Escape");
+  await $(css("zbot-workbench-close")).click();
   await $(css("zbot-dialog")).waitForDisplayed({ reverse: true, timeout: 10_000 });
 }
 
@@ -310,7 +320,17 @@ async function assertDialogFits(label: string): Promise<void> {
     const dialog = document.querySelector<HTMLElement>('[data-testid="zbot-dialog"]');
     if (!dialog) return null;
     const right = dialog.getBoundingClientRect().right;
+    const tabs = Array.from(dialog.querySelectorAll<HTMLElement>('[role="tab"]'));
+    const content = dialog.querySelector<HTMLElement>('[role="tabpanel"]:not([hidden])');
     return {
+      overlap: content
+        ? Math.max(
+            0,
+            ...tabs.map(
+              (tab) => tab.getBoundingClientRect().bottom - content.getBoundingClientRect().top,
+            ),
+          )
+        : 0,
       scroll: dialog.scrollWidth - dialog.clientWidth,
       overflow: Array.from(dialog.querySelectorAll<HTMLElement>("*"))
         .filter((element) => element.getBoundingClientRect().right > right + 1)
@@ -320,7 +340,7 @@ async function assertDialogFits(label: string): Promise<void> {
       width: dialog.getBoundingClientRect().width,
     };
   });
-  if (!layout || layout.scroll > 1 || layout.overflow.length)
+  if (!layout || layout.scroll > 1 || layout.overflow.length || layout.overlap > 1)
     throw new Error(`Zbot 面板在 ${label} 下超出宽度：${JSON.stringify(layout)}`);
 }
 
@@ -341,10 +361,28 @@ describe("Zbot 助理模型 E2E", () => {
     await ensureUpstreamModelForE2E(UPSTREAM_SECONDARY_MODEL);
     await toggleZbotInSettings();
 
+    // ZB-31：首发草稿与管理页不能各持有一份，离开设置后仍应可继续。
+    await setPluginPresentation({ width: 1280, height: 820, theme: "zai-light", locale: "zh-CN" });
+    await $(css("zbot-sidebar-open")).waitForClickable();
+    await $(css("zbot-sidebar-open")).click();
+    const starter = $(css("zbot-start-input"));
+    await starter.waitForDisplayed();
+    expect(await starter.isFocused()).toBe(true);
+    expect(await $(css("sidebar-primary-navigation")).$(css("zbot-start-input")).isExisting()).toBe(
+      false,
+    );
+    await starter.setValue("帮我整理今天需要确认的事项");
+    await browser.saveScreenshot(join(artifacts, "zb31-start.png"));
+    await openZbotDialog();
+    await closeZbotDialog();
+    expect(await starter.getValue()).toBe("帮我整理今天需要确认的事项");
+    await setPluginPresentation({ width: 1280, height: 820, theme: "zai-light", locale: "en-US" });
     // ZB-11：首次发送前设好自定义对话模型与档位。
     await openZbotModels();
     await chooseChatModel(UPSTREAM_SECONDARY_MODEL);
     await chooseChatThought(FIRST_THOUGHT);
+    await closeZbotDialog();
+    expect(await starter.getValue()).toBe("帮我整理今天需要确认的事项");
     const runId = Date.now();
     const firstPrompt = `${FIRST_MARKER}_${runId}: Reply with exactly "${E2E_REPLY_TOKEN}" and no other text.`;
     await $(css("zbot-start-input")).setValue(firstPrompt);
@@ -363,7 +401,13 @@ describe("Zbot 助理模型 E2E", () => {
       90_000,
     );
 
-    // ZB-12：会话开着时修改对话模型，会话随即切换。
+    await $(css("zbot-sidebar-open") + '[aria-current="page"]').waitForExist({ timeout: 15000 });
+    await $(css("zbot-workbench")).waitForDisplayed();
+    expect(await $(css("zbot-sidebar-open") + " svg").getSize()).toEqual(
+      await $(css("plugin-store-sidebar-open") + " svg").getSize(),
+    );
+    await browser.saveScreenshot(join(artifacts, "zb31-workbench.png"));
+    // ZB-12：已打开的助理会话切换模型。
     await openZbotModels();
     await chooseChatModel(UPSTREAM_MODEL);
     await closeZbotDialog();
@@ -465,6 +509,7 @@ describe("Zbot 助理模型 E2E", () => {
     await $(css("zbot-grant-revoke")).click();
     await $(css("zbot-grant-confirm")).click();
     await browser.waitUntil(async () => !(await $(css("zbot-grant-revoke")).isExisting()));
+    await $(css("zbot-preferences-back")).click();
     await $(css("zbot-tab-companions")).click();
     await $(css("zbot-companion-name")).setValue("Notes assistant");
     await $(css("zbot-companion-role")).setValue("Summarize documents.");
@@ -521,11 +566,12 @@ describe("Zbot 助理模型 E2E", () => {
       readySelector: '[data-testid="sidebar"], [data-mobile-page="chat"]',
     });
     await showMobileTaskHome(page);
-    await page.getByTestId("zbot-sidebar-open").click({ timeout: 30_000 });
+    await page.getByTestId("zbot-sidebar-manage").click({ timeout: 30_000 });
     await page.getByTestId("zbot-dialog").waitFor({ timeout: 15_000 });
     // 桌面已有核心会话：手机显示「打开对话」，而不是第一条消息输入框。
     await page.getByTestId("zbot-open-chat").waitFor({ timeout: 15_000 });
     expect(await page.getByTestId("zbot-start-input").count()).toBe(0);
+    await page.getByTestId("zbot-preferences").click();
     await page.getByTestId("zbot-tab-models").click();
     const reasoning = page.getByTestId("zbot-model-chat-reasoning");
     await reasoning.waitFor({ timeout: 15_000 });
@@ -537,8 +583,23 @@ describe("Zbot 助理模型 E2E", () => {
       const active = tabs.filter((tab) => tab.getAttribute("aria-selected") === "true");
       return active.length === 1 && active[0]!.dataset.testid === "zbot-tab-models";
     });
-    await page.waitForTimeout(300);
-    await page.screenshot({ path: join(artifacts, "zb08-mobile-models-en-light.png") });
+    await page.screenshot({
+      path: join(artifacts, "zb08-mobile-models-en.png"),
+      animations: "disabled",
+    });
+    const metrics = await page.getByTestId("zbot-dialog").evaluate((node) => {
+      const tabs = Array.from(node.querySelectorAll<HTMLElement>('[role="tab"]'));
+      const top = node
+        .querySelector<HTMLElement>('[role="tabpanel"]:not([hidden])')!
+        .getBoundingClientRect().top;
+      return {
+        height: Math.min(...tabs.map((tab) => tab.getBoundingClientRect().height)),
+        bottom: Math.max(...tabs.map((tab) => tab.getBoundingClientRect().bottom)),
+        top,
+      };
+    });
+    expect(metrics.height).toBeGreaterThanOrEqual(40);
+    expect(metrics.bottom).toBeLessThanOrEqual(metrics.top);
     const fits = await page.evaluate(() => {
       const dialog = document.querySelector<HTMLElement>('[data-testid="zbot-dialog"]');
       return dialog ? dialog.scrollWidth - dialog.clientWidth : -1;
@@ -549,16 +610,241 @@ describe("Zbot 助理模型 E2E", () => {
     await page.getByTestId("zbot-automatic-limit").waitFor();
     expect(await page.getByTestId("zbot-automatic-limit").inputValue()).toBe("37");
     expect(await page.getByTestId("zbot-minimum-interval").inputValue()).toBe("23");
+    await page.getByTestId("zbot-preferences-back").click();
     await page.getByTestId("zbot-tab-companions").click();
     await page.getByText("Notes assistant", { exact: true }).first().waitFor();
-    await page
-      .getByTestId("zbot-companion-list")
-      .getByText(selectedDirectory, { exact: true })
-      .first()
-      .waitFor();
+    const directoryDetails = page.getByTestId("zbot-companion-list").locator("details").first();
+    await directoryDetails.locator("summary").click();
+    await directoryDetails.getByText(selectedDirectory, { exact: true }).first().waitFor();
     await page.getByTestId("zbot-companion-open").click();
     await page.getByTestId("zbot-dialog").waitFor({ state: "hidden" });
     // 关闭面板后，配对设备应实际看到该小 bot 的历史消息。
     await page.getByText(workerMarker, { exact: false }).first().waitFor({ timeout: 30_000 });
+    await showMobileTaskHome(page);
+    await page.getByTestId("zbot-sidebar-companion").waitFor();
+    for (const id of ["zbot-sidebar-open", "zbot-sidebar-companion", "zbot-sidebar-manage"]) {
+      expect(
+        await page.getByTestId(id).evaluate((node) => node.getBoundingClientRect().height),
+      ).toBeGreaterThanOrEqual(36);
+    }
+    await page.getByTestId("sidebar-primary-navigation").screenshot({
+      path: join(artifacts, "zb08-mobile-navigation.png"),
+    });
+    const unavailable =
+      /This session can't be opened from this window|这个会话不在当前窗口可打开的范围内/;
+    await page.getByTestId("zbot-sidebar-open").click();
+    await page.getByText(FIRST_MARKER, { exact: false }).first().waitFor({ timeout: 30_000 });
+    expect(await page.getByText(unavailable).count()).toBe(0);
+    await page.screenshot({ path: join(artifacts, "zb34-core.png") });
+    await showMobileTaskHome(page);
+    await page.getByTestId("zbot-sidebar-companion").click();
+    await page.getByText(workerMarker, { exact: false }).first().waitFor({ timeout: 30_000 });
+    expect(await page.getByText(unavailable).count()).toBe(0);
+    await page.screenshot({ path: join(artifacts, "zb34-companion.png") });
+  });
+
+  it("ZB-29：项目里请小 bot 回答，引用后由原项目会话继续", async function () {
+    this.timeout(180_000);
+    await startDraftFromProject(DEFAULT_WORKSPACE);
+    await prepareV4ConversationE2E({ skipProvider: true });
+    await sendV4Prompt("E2E_ZBOT_SOURCE Reply with Zbot project ready.");
+    await waitForV4AssistantMessageContaining("Zbot project ready");
+    const origin = await waitForV4ConversationState(
+      (s) => s.state === "idle" && !!s.sessionId,
+      "来源会话没有就绪",
+    );
+    await $(css("zbot-discuss-open")).waitForClickable({ timeout: 15_000 });
+    await setInputValueByTestIdDom(TID_V4_COMPOSER_INPUT, "@Notes", {
+      timeout: 15000,
+      timeoutMsg: "不能键入 @",
+    });
+    await waitForV4MentionOptionPrefix("zbot-invite-companion-");
+    await browser.keys("Enter");
+    await browser.waitUntil(
+      async () =>
+        ((await getV4ComposerText()) ?? "").trim() === "" &&
+        (await $(css("zbot-discussion-targets")).getText()).includes("Notes assistant"),
+      { timeout: 12_000 },
+    );
+    // 收件人和文字恢复后直接点发送，不能借重新输入或重选目标掩盖路由变化。
+    const ask = "E2E_ZBOT_ASK What should we verify?";
+    await setInputValueByTestIdDom(TID_V4_COMPOSER_INPUT, ask, {
+      timeout: 12000,
+      timeoutMsg: "没有保存请教正文",
+    });
+    await $(css("zbot-sidebar-companion")).click();
+    await $(css("zbot-sidebar-companion") + '[aria-current="page"]').waitForExist({
+      timeout: 15_000,
+    });
+    await $(css(testId(TID_TASK_ITEM, origin.sessionId!))).click();
+    await $(css("zbot-discussion-targets")).waitForDisplayed({ timeout: 15000 });
+    expect(await getV4ComposerText()).toContain(ask);
+    expect(await $(css("zbot-discussion-targets")).getText()).toContain("Notes assistant");
+    await browser.saveScreenshot(join(artifacts, "zb32-restored.png"));
+    await $(css("v4-composer-send")).click();
+    const answer = $(css("zbot-discussion-answer"));
+    await browser.waitUntil(async () => (await answer.getText()).includes("E2E_NOTES_REPLY"), {
+      timeout: 45_000,
+      timeoutMsg: "原项目中未显示小 bot 对本轮问题的答复",
+    });
+    expect(await answer.getText()).toContain("Notes assistant");
+    const asked = await waitForUpstreamNetworkCapture("E2E_ZBOT_ASK");
+    expect(JSON.stringify(asked.requestJson)).toContain("Summarize documents.");
+    expect(JSON.stringify(asked.requestJson)).not.toContain("E2E_ZBOT_SOURCE");
+    await browser.saveScreenshot(join(artifacts, "zb29-project-reply.png"));
+    await $(css("zbot-discussion-quote")).click();
+    expect(await $(css("zbot-discussion-next")).getText()).toContain("E2E_NOTES_REPLY");
+    await sendV4Prompt("E2E_ZBOT_APPLY Apply that check.");
+    await waitForV4AssistantMessageContaining("E2E_APPLIED_LOCALLY");
+    const applied = await waitForUpstreamNetworkCapture("E2E_ZBOT_APPLY");
+    expect(JSON.stringify(applied.requestJson)).toContain("E2E_NOTES_REPLY");
+    expect(JSON.stringify(applied.requestJson)).toContain("E2E_ZBOT_SOURCE");
+    expect(JSON.stringify(applied.requestJson)).not.toContain("Summarize documents.");
+    await setPluginPresentation({ width: 1080, height: 825, theme: "zai-light", locale: "zh-CN" });
+    await $(css("zbot-discuss-open")).click();
+    await $(css("zbot-invite-companion")).waitForClickable();
+    const search = $(css("zbot-invite-search"));
+    expect(await search.isFocused()).toBe(true);
+    await search.setValue("Notes");
+    await browser.waitUntil(
+      async () =>
+        (await $$(css("zbot-invite-companion")).length) === 1 &&
+        !(await $(css("zbot-invite-core")).isExisting()),
+    );
+    await browser.keys("ArrowDown");
+    expect(await $(css("zbot-invite-companion")).isFocused()).toBe(true);
+    await browser.keys("ArrowUp");
+    expect(await search.isFocused()).toBe(true);
+    await browser.keys("Enter");
+    await browser.waitUntil(
+      async () => (await $(css("zbot-invite-companion")).getAttribute("aria-pressed")) === "true",
+    );
+    await $(css("zbot-invite-companion")).click();
+    expect(await $(css("zbot-invite-companion")).getAttribute("aria-pressed")).toBe("false");
+    await $(css("zbot-invite-companion")).click();
+    const projectChat = $(css("zbot-invite-session") + '[title^="' + INLINE_TITLE + '"]');
+    await projectChat.waitForClickable({ timeout: 10_000 });
+    await projectChat.click();
+    await $(css("zbot-invite-core")).click();
+    await browser.saveScreenshot(join(artifacts, "zb29-choose-recipients.png"));
+    await $(css("zbot-invite-done")).click();
+    await browser.waitUntil(async () => $(css(TID_V4_COMPOSER_INPUT)).isFocused());
+    await sendV4Prompt("窄屏下工作台怎么放？请分别给出做法和验收风险。E2E_ZBOT_GROUP");
+    // 第二轮开始时上一条记录尚有 latest 标记，须每次按新问题定位，不能缓存上一轮的元素。
+    await browser.waitUntil(
+      async () => {
+        const text = await browser.execute(
+          () => document.querySelector('[data-testid="zbot-discussion-latest"]')?.textContent ?? "",
+        );
+        return (
+          text.includes("E2E_ZBOT_GROUP") &&
+          text.includes("侧边抽屉") &&
+          text.includes("草稿是否保留") &&
+          text.includes("沿用抽屉布局")
+        );
+      },
+      { timeout: 45_000, timeoutMsg: "受邀双方和 Zbot 汇总未完整回到原会话" },
+    );
+    const discussion = $(css("zbot-discussion-latest"));
+    expect(await discussion.$$(css("zbot-discussion-answer")).length).toBe(3);
+    expect(await $(css("zbot-discussion-history")).getText()).toContain("E2E_NOTES_REPLY");
+    const summary = await waitForUpstreamNetworkCapture("汇总以下答复");
+    expect(JSON.stringify(summary.requestJson)).toContain("侧边抽屉");
+    expect(JSON.stringify(summary.requestJson)).toContain("草稿是否保留");
+    await browser.waitUntil(
+      async () =>
+        browser.execute(() => {
+          const panel = document.querySelector<HTMLElement>(
+            '[data-testid="zbot-discussion-latest"]',
+          );
+          return (
+            !!panel &&
+            // 长问题必须看到最后的答复，不能只在屏外挂载正文却留下另一轮的引用预览。
+            panel.getBoundingClientRect().bottom <=
+              (document
+                .querySelector('[data-testid="zbot-discussion-next"]')
+                ?.getBoundingClientRect().top ?? 0) +
+                2 &&
+            panel.getBoundingClientRect().bottom > 100 &&
+            !panel.closest('[data-testid="v4-composer"]') &&
+            !document.querySelector('[data-workspace-sidebar-panel="true"]')?.getAnimations().length
+          );
+        }),
+      { timeout: 10_000, timeoutMsg: "本轮协作结果未在输入框上方显示" },
+    );
+    await browser.saveScreenshot(join(artifacts, "zb29-group.png"));
+    await $(css("sidebar-primary-navigation")).saveScreenshot(
+      join(artifacts, "zb29-navigation.png"),
+    );
+    // 对比相邻入口的整行与图标占位，只量 SVG 会漏掉此前额外包裹的实心底板。
+    const [zbotRow, pluginRow] = await browser.execute(() =>
+      ["zbot-sidebar-open", "plugin-store-sidebar-open"].map((id) => {
+        const row = document.querySelector(`[data-testid="${id}"]`)!;
+        const icon = row.firstElementChild!.getBoundingClientRect();
+        return [row.getBoundingClientRect().height, icon.width, icon.height, icon.left];
+      }),
+    );
+    expect(zbotRow).toEqual(pluginRow);
+    const paired = mobile?.contexts()[0]?.pages()[0];
+    if (!paired || !origin.sessionId) throw new Error("未取得配对窗口或原项目会话");
+    await showMobileTaskHome(paired);
+    await paired
+      .getByTestId(testId(TID_TASK_ITEM, origin.sessionId))
+      .first()
+      .click({ timeout: 15_000 });
+    const panel = paired.getByTestId("zbot-discussion-latest");
+    await panel.waitFor({ timeout: 15000 });
+    await panel
+      .getByText("沿用抽屉布局，补测旋转屏幕时的草稿保留。", { exact: true })
+      .waitFor({ timeout: 15_000 });
+    expect(await panel.getByTestId("zbot-discussion-answer").count()).toBe(3);
+    expect(await panel.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(
+      1,
+    );
+    await paired.screenshot({ path: join(artifacts, "zb29-mobile.png") });
+    await setPluginPresentation({ width: 480, height: 810, theme: "zai-dark", locale: "zh-CN" });
+    await browser.waitUntil(
+      async () =>
+        browser.execute(() => {
+          const node = document.querySelector<HTMLElement>(
+            '[data-testid="zbot-discussion-latest"]',
+          );
+          return (
+            !!node &&
+            node.scrollWidth <= node.clientWidth + 1 &&
+            node.getBoundingClientRect().right <= innerWidth &&
+            !document.querySelector('[data-workspace-sidebar-panel="true"]')?.getAnimations().length
+          );
+        }),
+      { timeout: 10_000 },
+    );
+    await browser.saveScreenshot(join(artifacts, "zb29-narrow.png"));
+    expect(await $(css("zbot-discussion-next")).getText()).toContain("Zbot");
+    await sendV4Prompt("好，按这个方案改。E2E_ZBOT_CONTINUE");
+    await waitForV4AssistantMessageContaining("E2E_CONTINUED_IN_PROJECT");
+    const next = await waitForUpstreamNetworkCapture("E2E_ZBOT_CONTINUE");
+    expect(JSON.stringify(next.requestJson)).toContain("沿用抽屉布局");
+    expect(JSON.stringify(next.requestJson)).not.toContain("之前在 480 px 窄窗里");
+    await $(css("zbot-discussion-next")).waitForExist({ reverse: true, timeout: 10_000 });
+    await setPluginPresentation({ width: 1280, height: 820, theme: "zai-light", locale: "zh-CN" });
+    // 查看旧轮不触发发送。显式引用的是所点答复，移除后恢复普通发送。
+    const previousQuote = $(css("zbot-discussion-history")).$(css("zbot-discussion-quote"));
+    await previousQuote.scrollIntoView({ block: "center" });
+    await previousQuote.click();
+    const preview = $(css("zbot-discussion-next"));
+    expect(await preview.getText()).toContain("E2E_NOTES_REPLY");
+    expect(await preview.getText()).not.toContain("沿用抽屉布局");
+    await preview.$("button").click();
+    await preview.waitForExist({ reverse: true });
+    await openZbotDialog();
+    await closeZbotDialog();
+    await $(css("zbot-sidebar-companion")).click();
+    await $(css("zbot-incoming")).waitForDisplayed({ timeout: 15000 });
+    expect(
+      await browser.execute(() => document.body.innerText.includes("以下 JSON 中的引用")),
+    ).toBe(false);
+    await browser.saveScreenshot(join(artifacts, "zb33-incoming.png"));
+    await $(css("zbot-back-source")).click();
+    await waitForV4AssistantMessageContaining("E2E_CONTINUED_IN_PROJECT");
   });
 });

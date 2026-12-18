@@ -51,6 +51,55 @@
       "syntheticReason": "断言检查实际请求中的继承模型和岗位说明，固定文本响应完成该轮。"
     },
     {
+      "id": "zbot-discussion-source",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "ZB-29 区分项目首发、受邀助理答复和引用后继续执行，检查请求归属。"
+    },
+    {
+      "id": "zbot-discussion-ask",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "ZB-29 区分项目首发、受邀助理答复和引用后继续执行，检查请求归属。"
+    },
+    {
+      "id": "zbot-discussion-apply",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "ZB-29 区分项目首发、受邀助理答复和引用后继续执行，检查请求归属。"
+    },
+    {
+      "id": "zbot-group-agent",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "ZB-29 同一问题按目标历史区分回放，确保仅在两方答复后才向核心助理汇总。"
+    },
+    {
+      "id": "zbot-group-session",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "ZB-29 同一问题按目标历史区分回放，确保仅在两方答复后才向核心助理汇总。"
+    },
+    {
+      "id": "zbot-group-summary",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "ZB-29 同一问题按目标历史区分回放，确保仅在两方答复后才向核心助理汇总。"
+    },
+    {
+      "id": "zbot-group-continue",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "ZB-29 用户继续时只附带主助理汇总，目标仍为发起请教的项目会话。"
+    },
+    {
       "id": "zbot-inline-write-call",
       "description": "ZB-05：Write tool_use，默认模式下触发审批，交给 Zbot 面板就地处理。",
       "kind": "main",
