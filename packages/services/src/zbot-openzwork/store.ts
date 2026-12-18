@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { GRANT_SQL, ZbotGrantStore } from "#src/zbot-openzwork/grant-store.js";
 import { COMPANION_SQL, ZbotCompanionStore } from "#src/zbot-openzwork/companion-store.js";
+import { DISCUSSION_SQL, ZbotDiscussionStore } from "./discussion-store.js";
 import { mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname } from "node:path";
@@ -204,10 +205,12 @@ export class ZbotStore {
   readonly automatic: ZbotAutomaticStore;
   readonly grants: ZbotGrantStore;
   readonly companions: ZbotCompanionStore;
+  readonly discussions: ZbotDiscussionStore;
   private constructor(private readonly db: DatabaseSyncType) {
     this.automatic = new ZbotAutomaticStore(db);
     this.grants = new ZbotGrantStore(db);
     this.companions = new ZbotCompanionStore(db);
+    this.discussions = new ZbotDiscussionStore(db);
   }
 
   static async open(path: string, backupDirectory: string): Promise<ZbotStore> {
@@ -258,6 +261,12 @@ export class ZbotStore {
             touchedTables: ["zbot_delegations"],
             sql: `ALTER TABLE zbot_delegations ADD COLUMN observed_epoch TEXT;
               ALTER TABLE zbot_delegations ADD COLUMN observed_revision INTEGER;`,
+          },
+          {
+            id: "0007_zbot_discussions",
+            appVersion: "4.2.0-openzwork",
+            touchedTables: ["zbot_discussions"],
+            sql: DISCUSSION_SQL,
           },
         ],
         { database: "zbot", backupDirectories: [backupDirectory] },
@@ -323,14 +332,14 @@ export class ZbotStore {
       .run(JSON.stringify(selection), assistantId, sessionId);
   }
 
-  saveCore(input: { workspacePath: string; projectId: string; now: number }): ZbotAssistantRow {
+  saveCore(input: { workspacePath: string; projectId?: string; now: number }): ZbotAssistantRow {
     this.db
       .prepare(
         `INSERT INTO zbot_assistants (id, kind, name, workspace_path, project_id, created_at, updated_at)
          VALUES ('core', 'core', 'Zbot', @workspace, @project, @now, @now)
-         ON CONFLICT(id) DO UPDATE SET workspace_path = @workspace, project_id = @project, updated_at = @now`,
+         ON CONFLICT(id) DO UPDATE SET workspace_path = @workspace, project_id = COALESCE(@project, zbot_assistants.project_id), updated_at = @now`,
       )
-      .run({ workspace: input.workspacePath, project: input.projectId, now: input.now });
+      .run({ workspace: input.workspacePath, project: input.projectId ?? null, now: input.now });
     return this.getAssistant("core")!;
   }
 

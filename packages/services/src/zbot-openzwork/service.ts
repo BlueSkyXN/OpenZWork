@@ -28,8 +28,8 @@ import {
   type ZbotRevisionInput,
   type ZbotRevisionResult,
   type ZbotStartInput,
-  type ZbotStartResult,
   type ZbotSessionRef,
+  type ZbotDiscussionSource,
 } from "#src/zbot-openzwork/contract.js";
 import {
   auxiliaryOverride,
@@ -37,7 +37,7 @@ import {
   sameSelection,
   zbotModelSettingsSchema,
 } from "#src/zbot-openzwork/models.js";
-import type { ZbotAssistantRow, ZbotStore } from "#src/zbot-openzwork/store.js";
+import type { ZbotStore } from "#src/zbot-openzwork/store.js";
 import {
   buildStoredOverview,
   createCausalPluginReader,
@@ -45,6 +45,10 @@ import {
 } from "#src/zbot-openzwork/overview-probe.js";
 import { bindZbotReportSender, ZbotReportDelivery } from "#src/zbot-openzwork/report-delivery.js";
 import { createZbotDelegationTracker } from "#src/zbot-openzwork/tracking.js";
+import { createDiscussionPort } from "./discussion.js";
+import { startCoreTurn, type ZbotWorkspacePort, type ZbotProjectPort } from "./core-session.js";
+
+export type { ZbotWorkspacePort, ZbotProjectPort } from "./core-session.js";
 
 const OVERVIEW_WAIT_MS = 300;
 const POLL_MS = 30_000;
@@ -54,31 +58,6 @@ export interface ZbotPluginState {
   enabled: boolean;
   /** 插件包目录，岗位模板从这里读取。 */
   rootPath?: string;
-}
-
-export interface ZbotWorkspacePort {
-  /** 建立专属工作区与助理标记，并在缺少时写入岗位模板；返回规范化后的目录。 */
-  prepare(
-    path: string,
-    templateRoot: string | undefined,
-    assistantId: string,
-    sessionId?: string,
-  ): Promise<string>;
-  /** SOUL.md 不存在时写入初始内容，已有时保留。 */
-  ensureSoul(
-    workspacePath: string,
-    initial: string,
-    profile?: ZbotAssistantRow["profile"],
-  ): Promise<void>;
-  /** 读取 SOUL.md；不存在时为空字符串。 */
-  readSoul(workspacePath: string): Promise<string>;
-  /** 整份写入 SOUL.md（先写临时文件再改名，Hook 读到的总是完整文件）。 */
-  writeSoul(workspacePath: string, content: string): Promise<void>;
-}
-
-export interface ZbotProjectPort {
-  /** 按目录查找或新建项目，返回项目 ID。项目库是唯一事实源。 */
-  ensure(workspacePath: string, name: string, dedicated?: boolean): Promise<string>;
 }
 
 export interface ZbotServiceDeps {
@@ -159,6 +138,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
   const now = deps.now ?? Date.now;
   const pollMs = deps.pollMs ?? POLL_MS;
   const changed = new Emitter<void>();
+  const discussionChanged = new Emitter<ZbotDiscussionSource>();
   const scheduleChanges = deps.scheduleUsageChanged?.(() => changed.fire());
   const lifetime = new AbortController();
   let generation = 0;
@@ -240,9 +220,10 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     return !lifetime.signal.aborted && knownEnabled === true;
   }
 
-  async function activeStore(gen: number): Promise<ZbotStore> {
+  async function activeStore(gen: number, fresh = true): Promise<ZbotStore> {
     assertCurrent(gen);
-    if (!(await enabled(true))) throw new SessionControlError("unavailable", "Zbot is not enabled");
+    if (!(await enabled(fresh)))
+      throw new SessionControlError("unavailable", "Zbot is not enabled");
     assertCurrent(gen);
     const store = await deps.store();
     assertCurrent(gen);
@@ -293,8 +274,8 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     deps.logger.info(undefined, "zbot core session released: original session deleted");
   }
 
-  /** 目录、标记与项目每个进程只准备一次；显式打开 Zbot 时重新准备（目录可能被删）。 */
-  let prepared: Promise<{ workspacePath: string; projectId: string }> | undefined;
+  // 配置只准备目录和资料，发出第一条消息或显式打开项目时才登记，避免设置产生空项目。
+  let prepared: Promise<string> | undefined;
   async function prepareCore(store: ZbotStore, gen: number, refresh: boolean) {
     if (refresh || !prepared)
       prepared = (async () => {
@@ -306,11 +287,9 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
           "core",
         );
         assertCurrent(gen);
-        const projectId = await deps.projects.ensure(workspacePath, "Zbot");
-        assertCurrent(gen);
-        const core = store.saveCore({ workspacePath, projectId, now: now() });
+        const core = store.saveCore({ workspacePath, now: now() });
         await deps.workspace.ensureSoul(workspacePath, CORE_SOUL, core.profile);
-        return { workspacePath, projectId };
+        return workspacePath;
       })();
     const current = prepared;
     try {
@@ -323,8 +302,11 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
 
   async function ensureCore(store: ZbotStore, gen: number, refresh = false): Promise<ZbotCore> {
     assertCurrent(gen);
-    const { workspacePath, projectId } = await prepareCore(store, gen, refresh);
+    const workspacePath = await prepareCore(store, gen, refresh);
     assertCurrent(gen);
+    const projectId = await deps.projects.ensure(workspacePath, "Zbot");
+    assertCurrent(gen);
+    store.saveCore({ workspacePath, projectId, now: now() });
     await verifyCore(store, gen).catch((error) =>
       deps.logger.warn(undefined, `zbot core verification skipped (${(error as Error).name})`),
     );
@@ -358,7 +340,13 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
 
   let tracker = createTracker();
 
-  const storedOverview = () => buildStoredOverview(knownEnabled, overviewStore, otherAttention);
+  const storedOverview = () =>
+    buildStoredOverview(
+      knownEnabled,
+      overviewStore,
+      otherAttention,
+      deps.appControl()?.sourceServerId,
+    );
 
   async function refreshLiveOverview(store: ZbotStore, gen: number) {
     assertCurrent(gen);
@@ -464,8 +452,41 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     );
   });
 
+  async function startCore(input: ZbotStartInput, textOnly = false) {
+    const gen = generation;
+    const store = await activeStore(gen);
+    return startCoreTurn(input, textOnly, {
+      store,
+      deps,
+      client,
+      now,
+      ensure: () => ensureCore(store, gen, true),
+      current: () => assertCurrent(gen),
+      changed: () => changed.fire(),
+    });
+  }
+
+  async function discussionPorts(fresh: boolean) {
+    const gen = generation;
+    const store = await activeStore(gen, fresh);
+    const host = deps.appControl()?.sourceServerId;
+    if (!host) throw new Error("zbot.discuss.unavailable");
+    return {
+      host,
+      store,
+      client,
+      now,
+      enabled: () => enabled(true),
+      startCore: (input: ZbotStartInput) => startCore(input, true),
+      signal: lifetime.signal,
+      current: () => assertCurrent(gen),
+      readCommandReply: deps.readCommandReply,
+      changed: (source: ZbotDiscussionSource) => discussionChanged.fire(source),
+    };
+  }
   const api: ZbotServiceInstance = {
     onDidChange: changed.event,
+    ...createDiscussionPort(discussionPorts, discussionChanged.event),
 
     async resume() {
       if (lifetime.signal.aborted) return;
@@ -561,52 +582,13 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       return ensureCore(store, gen, true);
     },
 
-    async startCore(input: ZbotStartInput): Promise<ZbotStartResult> {
-      const gen = generation;
-      const store = await activeStore(gen);
-      assertCurrent(gen);
-      const core = await ensureCore(store, gen, true);
-      if (core.session) return { creation: "existing", session: core.session };
-      const { handle, context } = await client(true);
-      // 自定义对话模型直接用于创建，第一轮就按所选模型与档位执行；继承时由 AppControl 取桌面默认模型。
-      const view = await deps.models.getView();
-      assertCurrent(gen);
-      const chat = effectiveChatModel(store.getAssistant("core")!.models, view);
-      const custom = chat && !sameSelection(chat, view.preferredSelection) ? chat : undefined;
-      const result = await handle.service.control.createSession(context, {
-        project: { kind: "app", projectId: core.projectId, sourceServerId: handle.sourceServerId },
-        prompt: input.prompt,
-        requestId: input.requestId,
-        mode: "build",
-        ...(custom
-          ? {
-              model: `${custom.providerId}/${custom.modelId}`,
-              ...(custom.options?.reasoningLevel
-                ? { reasoningLevel: custom.options.reasoningLevel }
-                : {}),
-            }
-          : {}),
-      });
-      assertCurrent(gen);
-      if (result.creation !== "created" || !result.session)
-        return {
-          creation: result.creation === "rejected" ? "rejected" : "unknown",
-          ...(result.reason ? { reason: result.reason } : {}),
-        };
-      const session = toRef(result.session, handle.sourceServerId);
-      const adopted = store.adoptSession("core", session, now());
-      if (chat && adopted.session?.sessionId === session.sessionId)
-        store.setChatApplied("core", session.sessionId, chat);
-      deps.logger.info(undefined, `zbot core session created session=${session.sessionId}`);
-      changed.fire();
-      return { creation: "created", session: adopted.session ?? session };
-    },
+    startCore: (input) => startCore(input),
 
     async getSoul(assistantId: string): Promise<ZbotSoul> {
       const gen = generation;
       const store = await activeStore(gen);
       assertCurrent(gen);
-      if (assistantId === "core") await ensureCore(store, gen);
+      if (assistantId === "core") await prepareCore(store, gen, false);
       return readSoul(store, assistantId);
     },
 
@@ -614,7 +596,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       const gen = generation;
       const store = await activeStore(gen);
       assertCurrent(gen);
-      if (input.assistantId === "core") await ensureCore(store, gen);
+      if (input.assistantId === "core") await prepareCore(store, gen, false);
       const save = async (): Promise<ZbotSoulSaveResult> => {
         assertCurrent(gen);
         const current = await readSoul(store, input.assistantId);
@@ -646,7 +628,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       const gen = generation;
       const store = await activeStore(gen);
       assertCurrent(gen);
-      if (assistantId === "core") await ensureCore(store, gen);
+      if (assistantId === "core") await prepareCore(store, gen, false);
       const assistant = store.getAssistant(assistantId);
       if (!assistant) throw new SessionControlError("invalid_input", "Assistant not found");
       return assistant.models;
@@ -662,7 +644,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
         throw new SessionControlError("invalid_input", "Model settings are invalid");
       const store = await activeStore(gen);
       assertCurrent(gen);
-      if (input.assistantId === "core") await ensureCore(store, gen);
+      if (input.assistantId === "core") await prepareCore(store, gen, false);
       assertCurrent(gen);
       if (!store.saveModelSettings(input.assistantId, parsed.data, now()))
         throw new SessionControlError("invalid_input", "Assistant not found");
@@ -785,6 +767,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       modelSubscription.dispose();
       scheduleChanges?.dispose();
       tracker.dispose();
+      discussionChanged.dispose();
       changed.dispose();
     },
   };

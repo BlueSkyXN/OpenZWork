@@ -9,6 +9,7 @@ export function buildStoredOverview(
   knownEnabled: boolean | undefined,
   overviewStore: ZbotStore | undefined,
   otherAttention: ZbotOverview["attention"],
+  sourceServerId?: string,
 ): ZbotOverview {
   if (!knownEnabled || !overviewStore)
     return { enabled: knownEnabled === true, core: null, delegations: [], attention: [] };
@@ -23,9 +24,17 @@ export function buildStoredOverview(
   const open = overviewStore.openDelegations().reverse();
   const attention = delegatedAttention(open);
   const delegated = new Set(attention.map((item) => attentionKey(item.session)));
+  const companions = overviewStore
+    .listAssistants()
+    .flatMap((a) =>
+      a.kind === "companion" && a.session && a.session.sourceServerId === sourceServerId
+        ? [{ name: a.profile.name || a.name, session: a.session }]
+        : [],
+    );
   return {
     enabled: true,
     core,
+    ...(companions.length ? { companions } : {}),
     delegations: [...open, ...overviewStore.recentSettled(OVERVIEW_SETTLED)],
     attention: [
       ...attention,
