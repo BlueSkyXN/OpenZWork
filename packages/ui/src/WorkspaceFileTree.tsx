@@ -158,9 +158,11 @@ export function FileManagerPane({
           panelRef={directoryPanelRef}
           collapsible
           collapsedSize="0px"
-          defaultSize="192px"
-          minSize="160px"
-          maxSize={navigationOnly ? "100%" : "60%"}
+          // OW-P082：侧栏从零宽打开时，分栏库会在取得宽度后重算初始布局。
+          // 仅在挂载时调用 collapse 会被覆盖，目录收起时也要约束实际列宽。
+          defaultSize={showNavigation ? "192px" : "0px"}
+          minSize={showNavigation ? "160px" : "0px"}
+          maxSize={!showNavigation ? "0px" : navigationOnly ? "100%" : "60%"}
           className="h-full min-w-0"
           onResize={(size) => logger.debug("[FileManager] 目录面板尺寸", size)}
         >

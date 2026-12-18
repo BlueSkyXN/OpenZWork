@@ -110,6 +110,38 @@ async function clickInPanel(testId: string): Promise<void> {
   await element.click();
 }
 
+// OW-P082：目录按钮可能已是收起状态，实际分栏仍然留着目录列，必须测量可见区域。
+async function assertPreviewLayout(artifacts: string, phase: string, expanded = false) {
+  const measure = () =>
+    browser.execute((tid) => {
+      const pane = document
+        .querySelector('[data-testid="' + tid + '"]')
+        ?.closest("[data-file-manager-pane]");
+      if (!pane) return null;
+      return {
+        expanded: pane.querySelector("button[aria-expanded]")?.getAttribute("aria-expanded"),
+        pane: pane.getBoundingClientRect().width,
+        directory: pane.querySelector("#directory")?.getBoundingClientRect().width ?? 0,
+        preview: pane.querySelector("#preview")?.getBoundingClientRect().width ?? 0,
+      };
+    }, TID_PREVIEW_PANE);
+  await browser
+    .waitUntil(
+      async () => {
+        const size = await measure();
+        if (!size || size.expanded !== String(expanded) || size.pane < 240) return false;
+        return expanded
+          ? size.directory >= 159 && size.preview >= 159
+          : size.directory < 1 && size.preview >= size.pane - 2;
+      },
+      { timeout: 5000, timeoutMsg: "文件目录实际宽度与按钮状态不相符 " + phase },
+    )
+    .catch(async (error) => {
+      await browser.saveScreenshot(join(artifacts, "zb37-" + phase + "-layout-failure.png"));
+      throw new Error(String(error) + " " + JSON.stringify(await measure()));
+    });
+}
+
 async function zbotPluginEnabled(): Promise<boolean> {
   return (await getPluginList()).plugins.some(
     (plugin) => plugin.id === ZBOT_PLUGIN_ID && plugin.enabled,
@@ -473,20 +505,31 @@ describe("Zbot 助理模型 E2E", () => {
       },
     );
     const navigation = $("[data-file-manager-pane] button[aria-expanded]");
-    expect(await navigation.getAttribute("aria-expanded")).toBe("false");
+    await assertPreviewLayout(artifacts, "markdown");
     await browser.saveScreenshot(join(artifacts, "zb37-preview.png"));
     await navigation.click();
-    await expect(navigation).toHaveAttribute("aria-expanded", "true");
+    await assertPreviewLayout(artifacts, "expand", true);
     await navigation.click();
-    await expect(navigation).toHaveAttribute("aria-expanded", "false");
+    await assertPreviewLayout(artifacts, "collapse");
     // OW-P081：普通桌面仍自动收起右栏，重新展开后保留原标签和正文。
     const paneToggle = $(css(TID_SIDE_PANE_TOGGLE));
     await expect(paneToggle).toHaveAttribute("aria-expanded", "true");
     await setPluginPresentation({ width: 910, height: 820, theme: "zai-light", locale: "zh-CN" });
     await expect(paneToggle).toHaveAttribute("aria-expanded", "false");
+    await browser.waitUntil(
+      () =>
+        browser.execute(
+          () => (document.querySelector("#browser")?.getBoundingClientRect().width ?? 0) < 1,
+        ),
+      { timeout: 10000, timeoutMsg: "桌面缩窗后右栏没有完成收起" },
+    );
     await setPluginPresentation({ width: 1280, height: 820, theme: "zai-light", locale: "zh-CN" });
     await paneToggle.click();
-    await expect($(css(TID_PREVIEW_PANE))).toHaveText(expect.stringContaining(DELIVERY_TEXT));
+    await assertPreviewLayout(artifacts, "restored");
+    await browser.waitUntil(
+      async () => (await $(css(TID_PREVIEW_PANE)).getText()).includes(DELIVERY_TEXT),
+      { timeout: 10000, timeoutMsg: "桌面缩窗后没有重新显示原文件正文" },
+    );
     // 文件预览由工具面板页签持有。
     await $("[data-side-pane-tab-id][data-active] button").click();
     await $(css(TID_PREVIEW_PANE)).waitForExist({ reverse: true, timeout: 10000 });
@@ -552,6 +595,7 @@ describe("Zbot 助理模型 E2E", () => {
           await browser.saveScreenshot(join(artifacts, "zb37-" + ext + "-failure.png"));
           throw error;
         });
+      await assertPreviewLayout(artifacts, ext);
       await browser.saveScreenshot(join(artifacts, "zb37-" + ext + ".png"));
       await $("[data-side-pane-tab-id][data-active] button").click();
       await $(css(TID_PREVIEW_PANE)).waitForExist({ reverse: true, timeout: 10000 });
@@ -685,6 +729,35 @@ describe("Zbot 助理模型 E2E", () => {
     });
     await seedMobileFixtureLogin(context);
     const page = await context.newPage();
+    // OW-P082：可见文本在抽屉滑入途中就能命中。等实际正文铺满面板，再核对边界并留图。
+    const waitForMobilePreview = () =>
+      page.waitForFunction(
+        () => {
+          const overlay = document.querySelector(
+            '[data-mobile-side-pane-overlay][aria-hidden="false"]',
+          );
+          const pane = overlay?.querySelector("[data-file-manager-pane]");
+          const preview = pane?.querySelector("#preview")?.getBoundingClientRect();
+          if (!overlay || !pane || !preview || getComputedStyle(overlay).opacity !== "1")
+            return false;
+          const bounds = pane.getBoundingClientRect();
+          return (
+            bounds.right <= window.innerWidth + 1 &&
+            bounds.left >= 0 &&
+            preview.width >= bounds.width - 2 &&
+            preview.width >= 240 &&
+            !overlay
+              .getAnimations({ subtree: true })
+              .some(
+                (a) =>
+                  a.playState === "running" &&
+                  a.effect?.getComputedTiming().iterations !== Infinity,
+              )
+          );
+        },
+        undefined,
+        { timeout: 10000 },
+      );
     await openMobilePairingPage(page, pairingUrl, {
       artifactDir: artifacts,
       caseMarker: "ZB08",
@@ -707,6 +780,7 @@ describe("Zbot 助理模型 E2E", () => {
         await page.screenshot({ path: join(artifacts, "zb38-home-failure.png") });
         throw error;
       });
+    await waitForMobilePreview();
     await page.screenshot({ path: join(artifacts, "zb38-home-preview.png") });
     await page
       .locator("[data-side-pane-tab-id][data-active] button")
@@ -809,6 +883,7 @@ describe("Zbot 助理模型 E2E", () => {
       .getByText(DELIVERY_TEXT, { exact: false })
       .first()
       .waitFor({ timeout: 15000 });
+    await waitForMobilePreview();
     await page.screenshot({ path: join(artifacts, "zb38-preview.png") });
     // OW-P081：等分栏完成自动收起再查正文，避免只读到旋转前正在卸载的预览。
     for (const size of [
@@ -844,8 +919,11 @@ describe("Zbot 助理模型 E2E", () => {
           await page.screenshot({ path: join(artifacts, "zb38-rotate-failure.png") });
           throw error;
         });
-      if (size.width === 844)
+      if (size.width === 844) {
         await page.screenshot({ path: join(artifacts, "zb38-landscape.png") });
+      } else {
+        await waitForMobilePreview();
+      }
     }
     await page
       .locator("[data-side-pane-tab-id][data-active] button")

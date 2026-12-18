@@ -1696,3 +1696,22 @@ patches:
     refs:
       - docs/specs/zbot-openzwork.md
     retire: 上游能区分配对设备布局切换和普通桌面缩窗，实测横竖屏切换后预览及草稿均可继续使用。
+
+  - id: OW-P082
+    title: 文件目录按钮已收起但目录仍挤占正文
+    kind: product
+    status: fixed
+    priority: P2
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 右侧文件面板从零宽打开，首次布局时目录偏好是收起。
+    impact: 按钮与实际阅读区不一致，窄栏里的文档和幻灯片难以阅读。
+    cause: 在侧栏还没有可用宽度时仅通过引用收起目录，分栏取得宽度后会重新应用默认 192px 或历史布局。
+    evidence: 隔离桌面打开 Markdown 和 Word 时按钮的 aria-expanded 都为 false，实测面板宽约 450px，目录占 192px，正文只有 258px。
+    files:
+      - packages/ui/src/WorkspaceFileTree.tsx
+    fix: 文件分栏直接以目录显隐状态约束可用宽度。隐藏时不给目录留空间，用户展开后恢复原有可调宽度。
+    regression:
+      - packages/desktop/test/e2e/conversation-session/zbot/conversation-session-zbot-assistant-models.test.ts
+    refs:
+      - docs/specs/zbot-openzwork.md
+    retire: 上游在右栏初始零宽、缩窗和重新展开的场景中均按目录开关分配可见空间。
