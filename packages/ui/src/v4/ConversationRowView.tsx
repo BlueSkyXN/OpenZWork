@@ -1,3 +1,4 @@
+import { readIncoming, ZbotIncoming } from "@/zbot-openzwork/index.js"; // OpenZWork(OZ-F015)
 import { GenUiMessageResponse } from "@/gen-ui/index.js";
 import { ConversationUserInputBubble } from "@/v4/ConversationUserInputBubble.js";
 import { expandTopicInputMessages } from "@/v4/topicInputMessages.js";
@@ -30,7 +31,7 @@ import {
   TrendingUpDownIcon,
   XIcon,
 } from "lucide-react";
-import { parseAutomationRunId } from "@zcode/shared";
+import { parseAutomationRunId, ZBOT_PLUGIN_ID } from "@zcode/shared";
 import {
   TID_V4_EDIT,
   TID_V4_EDIT_ATTACHMENT_REMOVE,
@@ -1569,7 +1570,7 @@ const SingleUserInputRowView = memo(function SingleUserInputRowView({
           {intl.formatMessage({ id: "genUi.from" }, { name: row.source.title || "Gen UI" })}
         </div>
       )}
-      {row.source?.kind === "pluginUi" || row.source?.kind === "extension" ? (
+      {row.source?.kind === "pluginUi" || (row.source?.kind === "extension" && row.source.pluginId !== ZBOT_PLUGIN_ID) ? (
         // 插件 UI 或扩展（docs/plugins/extension-host.md §17.8）代发：来源标记来自 CLI 持久化的 intent.source，
         // 不由 renderer 推断。两者同一句文案；名字取插件 id 的名字部分，手机没有扩展静态表，桌面与手机一致。
         <div
@@ -1637,6 +1638,11 @@ const UserInputRowView = memo(function UserInputRowView(
   props: ComponentProps<typeof SingleUserInputRowView>,
 ) {
   const rows = useMemo(() => expandTopicInputMessages(props.row), [props.row]);
+  // OpenZWork(OZ-F015)：仅解包 Host 标记的请教，普通输入仍按原文显示。
+  const incoming = readIncoming(props.row.source, props.row.text);
+  if (incoming) return <ZbotIncoming message={incoming} commandId={props.row.sourceCommandId}
+    sessionId={props.context.sessionId} workspacePath={props.context.workspacePath}
+    workspaceIdentity={props.context.workspaceIdentity} />;
   if (rows.length === 1) return <SingleUserInputRowView {...props} row={rows[0]!} />;
   return (
     <div className="flex min-w-0 flex-col gap-3" data-v4-topic-messages="true">

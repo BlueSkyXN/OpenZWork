@@ -5,7 +5,7 @@
 // 旧键清理仍归 chatComposerDraftStorage 的 janitor。
 // 语义：scope = sessionId（draft 态 = "__draft__"）；保存 text + editorStateJson，外部预填在
 // Lexical 尚未挂载时额外保存 mention（保证重挂载不降级为纯文本）。
-// 仅有非空白正文才持久化；mode/modelSelection 随正文保存，删空后删除整个 scope。
+// 正文或已选请教对象、引文随草稿保存，全部清空后删除整个 scope。
 // 附件不入草稿（objectUrl/File 不可序列化，localPath 附件重启后归属难校验——
 // 与「v4 composer 不做附件草稿持久化」的裁决一致）。
 import { logger } from "@/logger.js";
@@ -21,6 +21,8 @@ import { isComposerEditScopeId } from "@/composer-edit-mode/contract.js";
 
 export interface V4ComposerDraft {
   text: string;
+  /** OpenZWork(OZ-F015)：请教与正文同一草稿事务，只存对象身份和引用索引。 */
+  zbotIntent?: string;
   /** 未提交草稿的组织意图；真实任务归属始终由 Host 管理。 */
   projectId?: string | null;
   taskGroupId?: string | null;
@@ -255,7 +257,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function readDraft(value: unknown): V4ComposerDraft | null {
-  if (!isRecord(value) || typeof value.text !== "string" || !value.text.trim()) return null;
+  if (!isRecord(value) || typeof value.text !== "string" || (!value.text.trim() && value.zbotIntent === undefined)) return null;
   const mode = submissionModeSchema.safeParse(value.mode);
   const selection = modelSelectionSchema.safeParse(value.modelSelection);
   // 坏 options 不应连带丢掉可确定的模型身份；不读取旧 provider/model/thought 别名。
@@ -281,6 +283,7 @@ function readDraft(value: unknown): V4ComposerDraft | null {
     );
   return {
     text: value.text,
+    ...(value.zbotIntent !== undefined ? { zbotIntent: typeof value.zbotIntent === "string" ? value.zbotIntent : "invalid" } : {}),
     ...(value.taskGroupId === null || typeof value.taskGroupId === "string"
       ? { taskGroupId: value.taskGroupId as string | null }
       : {}),
@@ -388,7 +391,7 @@ export function persistV4ComposerDraft(
     delete next.taskGroupId;
   }
   // 空白页配置只留在 Composer 内存；不存在记录时也不执行无意义写盘。
-  if (!next.text.trim()) {
+  if (!next.text.trim() && next.zbotIntent === undefined) {
     delete file.scopes[scopeId];
   } else {
     file.scopes[scopeId] = { ...next, updatedAt: Date.now() };
