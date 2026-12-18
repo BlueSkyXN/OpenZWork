@@ -1,11 +1,29 @@
 // @vitest-environment jsdom
 // OZ-F015：原生 Zbot 入口与面板（docs/specs/zbot-openzwork.md「界面」）。
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { createElement } from "react";
+import { createElement, Fragment, type ComponentProps } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { IZbotService, ZbotOverview } from "@zcode/services";
 import { usePluginManagementStore } from "@/store/pluginManagementStore.js";
-import { ZbotNavEntry } from "@/zbot-openzwork/index.js";
+import {
+  ZbotNavEntry as Entry,
+  useZbotWorkspace,
+  ZbotWorkspaceBoundary,
+  ZbotStage,
+} from "@/zbot-openzwork/index.js";
+
+function ZbotNavEntry(props: ComponentProps<typeof Entry>) {
+  const value = useZbotWorkspace(props);
+  return createElement(ZbotWorkspaceBoundary, {
+    value,
+    children: createElement(
+      Fragment,
+      null,
+      createElement(Entry, props),
+      createElement(ZbotStage, { children: null }),
+    ),
+  });
+}
 
 const host = vi.hoisted(() => ({
   service: undefined as Partial<IZbotService> | undefined,
@@ -69,6 +87,74 @@ function zbotService(
   return host.service;
 }
 
+it("点击主助理或小 bot 直达独立会话，折叠只隐藏下属", async () => {
+  zbotService({
+    enabled: true,
+    core: { workspacePath: coreSession.workspacePath, projectId: "p", session: coreSession },
+    companions: [
+      {
+        name: "论文助理",
+        session: {
+          ...coreSession,
+          workspacePath: "/paper",
+          workspaceIdentity: "paper-identity",
+          sessionId: "worker",
+        },
+      },
+    ],
+    delegations: [],
+    attention: [],
+  });
+  render(createElement(ZbotNavEntry, { navigateToTask: host.activeTask }));
+  fireEvent.click(await screen.findByTestId("zbot-sidebar-open"));
+  expect(host.activeTask).toHaveBeenCalledWith("/zbot/core", "core-1", undefined);
+  expect(screen.queryByTestId("zbot-dialog")).toBeNull();
+  fireEvent.click(screen.getByTestId("zbot-sidebar-companion"));
+  expect(host.activeTask).toHaveBeenCalledWith("/paper", "worker", "paper-identity");
+  fireEvent.click(screen.getByRole("button", { name: "zbot.tabs.companions" }));
+  expect(screen.queryByTestId("zbot-sidebar-companion")).toBeNull();
+  expect(screen.getByTestId("zbot-sidebar-open")).toBeTruthy();
+});
+
+it("关闭首发页后收到创建回执，保留用户当前所在的会话", async () => {
+  const result = Promise.withResolvers<Awaited<ReturnType<IZbotService["startCore"]>>>();
+  const startCore = vi.fn(() => result.promise);
+  zbotService({ enabled: true, core: null, delegations: [], attention: [] }, { startCore });
+  render(createElement(ZbotNavEntry, { navigateToTask: host.activeTask }));
+  fireEvent.click(await screen.findByTestId("zbot-sidebar-open"));
+  fireEvent.change(screen.getByTestId("zbot-start-input"), { target: { value: "准备周报" } });
+  fireEvent.click(screen.getByTestId("zbot-start-send"));
+  expect(startCore).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: "zbot.work.close" }));
+  await act(async () => result.resolve({ creation: "created", session: coreSession }));
+  expect(host.activeTask).not.toHaveBeenCalled();
+  expect(screen.queryByTestId("zbot-welcome")).toBeNull();
+});
+
+it("其他窗口率先创建时保留未发送文字，由用户复制并打开已有对话", async () => {
+  const startCore = vi.fn(async () => ({ creation: "existing" as const, session: coreSession }));
+  zbotService({ enabled: true, core: null, delegations: [], attention: [] }, { startCore });
+  render(createElement(ZbotNavEntry, { navigateToTask: host.activeTask }));
+  fireEvent.click(await screen.findByTestId("zbot-sidebar-open"));
+  fireEvent.change(screen.getByTestId("zbot-start-input"), { target: { value: "准备周报" } });
+  fireEvent.click(screen.getByTestId("zbot-start-send"));
+  await act(async () => {});
+  expect(host.activeTask).not.toHaveBeenCalled();
+  expect((screen.getByTestId("zbot-start-input") as HTMLTextAreaElement).value).toBe("准备周报");
+  const writeText = vi.fn(async () => {});
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  try {
+    fireEvent.click(screen.getByTestId("zbot-start-copy"));
+    await waitFor(() =>
+      expect(host.activeTask).toHaveBeenCalledWith("/zbot/core", "core-1", undefined),
+    );
+    expect(writeText).toHaveBeenCalledWith("准备周报");
+    expect(startCore).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("未启用或服务不可用时不显示入口", async () => {
   render(createElement(ZbotNavEntry, { navigateToTask: host.activeTask }));
   expect(screen.queryByTestId("zbot-sidebar-open")).toBeNull();
@@ -100,7 +186,8 @@ it("自动运行的上限从 Host 读取，用本次改动保存，额度必须�
     },
   );
   render(createElement(ZbotNavEntry, { navigateToTask: host.activeTask }));
-  fireEvent.click(await screen.findByTestId("zbot-sidebar-open"));
+  fireEvent.click(await screen.findByTestId("zbot-sidebar-manage"));
+  fireEvent.click(await screen.findByTestId("zbot-preferences"));
   fireEvent.mouseDown(await screen.findByTestId("zbot-tab-automatic"), { button: 0 });
   const input = (await screen.findByTestId("zbot-automatic-limit")) as HTMLInputElement;
   expect(input.value).toBe("50");
@@ -144,6 +231,7 @@ it("没有核心会话时用第一条消息创建并打开它", async () => {
   const entry = await screen.findByTestId("zbot-sidebar-open");
   expect(entry.textContent).toContain("1");
   fireEvent.click(entry);
+  expect(screen.queryByTestId("zbot-dialog")).toBeNull();
   fireEvent.change(await screen.findByTestId("zbot-start-input"), {
     target: { value: "看看今天的进展" },
   });
@@ -182,7 +270,7 @@ it("已有核心会话时打开对话，委托列表按状态展示", async () =
     attention: [],
   });
   render(createElement(ZbotNavEntry, { navigateToTask: host.activeTask }));
-  fireEvent.click(await screen.findByTestId("zbot-sidebar-open"));
+  fireEvent.click(await screen.findByTestId("zbot-sidebar-manage"));
   const list = await screen.findByTestId("zbot-delegation-list");
   expect(list.textContent).toContain("修复 CI");
   expect(list.textContent).toContain("zbot.status.completed");
@@ -190,7 +278,7 @@ it("已有核心会话时打开对话，委托列表按状态展示", async () =
   expect(host.activeTask).toHaveBeenCalledWith("/zbot/core", "core-1", undefined);
 });
 
-it("打开面板后才读到待处理时切到「需要你」分页", async () => {
+it("工作台打开后重读待处理，概览直接显示待审批任务", async () => {
   const empty: ZbotOverview = {
     enabled: true,
     core: { workspacePath: "/zbot/core", projectId: "p", session: coreSession },
@@ -200,7 +288,7 @@ it("打开面板后才读到待处理时切到「需要你」分页", async () =
   let current = empty;
   zbotService(empty, { getOverview: vi.fn(async () => current) });
   render(createElement(ZbotNavEntry, { navigateToTask: host.activeTask }));
-  const entry = await screen.findByTestId("zbot-sidebar-open");
+  const entry = await screen.findByTestId("zbot-sidebar-manage");
   // 入口挂载时还没有待处理；本人点开前，另一条会话停在了审批。
   current = {
     ...empty,
@@ -227,7 +315,7 @@ it("待处理事项可以在这里处理：打开面板时重读列表，处理�
     ],
   });
   render(createElement(ZbotNavEntry, { navigateToTask: host.activeTask }));
-  const entry = await screen.findByTestId("zbot-sidebar-open");
+  const entry = await screen.findByTestId("zbot-sidebar-manage");
   await waitFor(() => expect(service.getOverview).toHaveBeenCalled());
   // 其他会话的待处理变化不发变化事件：打开面板时重读一次。
   const beforeOpen = vi.mocked(service.getOverview!).mock.calls.length;
@@ -277,7 +365,7 @@ it("侧栏未能打开工作区时保留面板", async () => {
   });
   const navigateToTask = vi.fn(async () => ({ status: "unavailable" as const }));
   render(createElement(ZbotNavEntry, { navigateToTask }));
-  fireEvent.click(await screen.findByTestId("zbot-sidebar-open"));
+  fireEvent.click(await screen.findByTestId("zbot-sidebar-manage"));
   fireEvent.click(await screen.findByTestId("zbot-open-chat"));
   await waitFor(() => expect(navigateToTask).toHaveBeenCalledTimes(1));
   expect(screen.getByTestId("zbot-dialog")).toBeTruthy();

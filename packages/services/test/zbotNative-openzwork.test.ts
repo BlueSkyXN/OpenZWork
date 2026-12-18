@@ -397,6 +397,17 @@ it.each(["插件", "存储"] as const)("ZB-01 关闭 Host 立即取消等待%s�
   }
 });
 
+it("ZB-31 设置模型和角色不会产生空项目，读取设置不抹掉已有绑定", async () => {
+  const { service, projects } = harness();
+  await service.getModelSettings("core");
+  await service.getSoul("core");
+  expect(projects.ensure).not.toHaveBeenCalled();
+  expect((await service.getOverview()).core).toBeNull();
+  await service.startCore({ prompt: "第一条消息", requestId: "first" });
+  await service.getSoul("core");
+  expect((await service.getOverview()).core?.projectId).toBe("project-zbot");
+});
+
 it("ZB-01 默认开启但没用过时，读总览不建立专属项目；第一条消息才建立", async () => {
   const { service, projects } = harness();
   expect(await service.getOverview()).toMatchObject({ enabled: true, core: null });
@@ -508,6 +519,37 @@ it("打开 Zbot 建立专属工作区，只写一次岗位模板；第一条消�
   });
   expect(control.createSession).toHaveBeenCalledOnce();
   expect(await readFile(join(root, "core", "AGENTS.md"), "utf8")).toBe("用户改过的岗位");
+});
+
+it("ZB-31 两个 Host 同时首发只创建一条核心会话，后到者收到原绑定", async () => {
+  const other = await ZbotStore.open(join(root, "zbot.sqlite"), join(root, "backup"));
+  const a = harness();
+  const b = harness({ openStore: async () => other });
+  try {
+    await a.service.openCore();
+    // 模拟会话创建的异步往返，让两条并发请求都有机会读取绑定。
+    const create = a.control.createSession.getMockImplementation()!;
+    const slowCreate: typeof create = async (...args) => {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      return create(...args);
+    };
+    a.control.createSession.mockImplementation(slowCreate);
+    b.control.createSession.mockImplementation(slowCreate);
+    const replies = await Promise.all([
+      a.service.startCore({ prompt: "窗口 A", requestId: "first-a" }),
+      b.service.startCore({ prompt: "窗口 B", requestId: "first-b" }),
+    ]);
+    expect(
+      a.control.createSession.mock.calls.length + b.control.createSession.mock.calls.length,
+    ).toBe(1);
+    expect(replies.map((r) => r.creation).sort()).toEqual(["created", "existing"]);
+    expect(replies[0].session).toEqual(replies[1].session);
+    expect(other.getAssistant("core")?.session).toEqual(replies[0].session);
+  } finally {
+    a.service.dispose();
+    b.service.dispose();
+    other.close();
+  }
 });
 
 it("只记录名册会话已接纳的命令，同一命令只记一次", async () => {
@@ -967,6 +1009,157 @@ function addWorker(path: string): AppSessionRef {
   );
   return worker;
 }
+
+function discussionHarness() {
+  const h = harness();
+  const source = { sessionId: "project", workspacePath: "/work/project" };
+  const worker = addWorker(join(root, "worker"));
+  const target = ref("other");
+  const view = (r: AppSessionRef) => ({
+    session: r,
+    title: "同名任务",
+    status: "idle" as const,
+    availableActions: [],
+  });
+  h.control.readSession.mockImplementation(async (...args: unknown[]) => {
+    const r = (args[1] as { session: AppSessionRef }).session;
+    return {
+      view: "summary",
+      summary: { ...view(r), archived: r.sessionId === "archived" },
+    } as never;
+  });
+  h.control.waitSessions.mockImplementation(async (_ctx, query) => {
+    const op = (query as unknown as { operations: OperationSnapshot<AppSessionRef>["operation"][] })
+      .operations[0]!;
+    return {
+      status: "completed",
+      operations: [
+        {
+          ...snapshot(op.session.sessionId, op.commandId, "completed"),
+          operation: { ...op, sessionId: op.session.sessionId },
+        },
+      ],
+    };
+  });
+  return {
+    ...h,
+    source,
+    worker,
+    input: {
+      source,
+      requestId: "discussion-one",
+      question: "窄屏怎么改？",
+      targets: [
+        { kind: "core" as const, name: "Zbot" },
+        {
+          kind: "companion" as const,
+          name: "伪造姓名",
+          session: { ...worker, sourceServerId: HOST },
+        },
+        {
+          kind: "session" as const,
+          name: "伪造标题",
+          session: { ...target, sourceServerId: HOST },
+        },
+      ],
+    },
+  };
+}
+
+it("ZB-29 受邀者按命令回答，Zbot 收齐后仅文字汇总，重复提交不二次执行", async () => {
+  const { service, control, input, source } = discussionHarness();
+  const choices = await service.listDiscussionTargets(source, "");
+  expect(choices.map((t) => t.kind)).toEqual(["core", "companion", "session"]);
+  expect(control.createSession).not.toHaveBeenCalled();
+  await Promise.all([service.startDiscussion(input), service.startDiscussion(input)]);
+  await vi.waitFor(async () => {
+    const [d] = (await service.getDiscussions(source))!;
+    expect(d?.replies.map((r) => r.status)).toEqual(["completed", "completed", "completed"]);
+    expect(d?.replies[1]?.name).toBe("同名任务");
+    expect(d?.replies[0]?.name).not.toBe("伪造姓名");
+  });
+  const [discussion] = (await service.getDiscussions(source))!;
+  const reply = discussion!.replies[0]!;
+  expect(
+    (await service.getDiscussionOrigin(reply.session!, reply.commandId!))?.session.sessionId,
+  ).toBe(source.sessionId);
+  expect(await service.getDiscussionOrigin(source, reply.commandId!)).toBeNull();
+  expect(control.sendToSession).toHaveBeenCalledTimes(2);
+  for (const [, args] of control.sendToSession.mock.calls)
+    expect(args).toMatchObject({ textOnly: true, prompt: expect.stringContaining("窄屏怎么改") });
+  expect(control.createSession).toHaveBeenCalledTimes(1);
+  expect(control.createSession.mock.calls[0]![1]).toMatchObject({
+    textOnly: true,
+    prompt: expect.stringContaining("交付：已修复"),
+  });
+  expect(store.openDelegations()).toEqual([]);
+  expect(await service.getDiscussions({ ...source, workspaceIdentity: "other-workspace" })).toEqual(
+    [],
+  );
+  await expect(service.startDiscussion({ ...input, question: "换一个问题" })).rejects.toThrow(
+    "conflict",
+  );
+});
+
+it("ZB-30 停用时请教入口不可用，拒绝新请求，重新启用后可读记录", async () => {
+  const { service, control, input, source } = discussionHarness();
+  await service.setEnabled(false);
+  await expect(service.getDiscussions(source)).resolves.toBeNull();
+  await expect(service.startDiscussion(input)).rejects.toMatchObject({ code: "unavailable" });
+  expect(control.sendToSession).not.toHaveBeenCalled();
+  await service.setEnabled(true);
+  await expect(service.getDiscussions(source)).resolves.toEqual([]);
+});
+
+it("ZB-30 停用后重开不再把上一代未确认的请教当作正在发送", async () => {
+  const { service, control, input, source } = discussionHarness();
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const send = control.sendToSession.getMockImplementation()!;
+  control.sendToSession.mockImplementationOnce(async (...args) => {
+    entered.resolve();
+    await release.promise;
+    return send(...args);
+  });
+  try {
+    await service.startDiscussion({ ...input, targets: [input.targets[2]!] });
+    await entered.promise;
+    expect((await service.getDiscussions(source))?.[0]?.replies[0]?.status).toBe("pending");
+    await service.setEnabled(false);
+    await service.setEnabled(true);
+    expect((await service.getDiscussions(source))?.[0]?.replies[0]?.status).toBe("unknown");
+    expect(control.sendToSession).toHaveBeenCalledOnce();
+  } finally {
+    release.resolve();
+  }
+});
+
+it("ZB-30 拒绝自身、跨来源、归档及重复目标，收件不全不触发汇总", async () => {
+  const { service, control, input, source, worker } = discussionHarness();
+  const target = input.targets[2]!;
+  for (const session of [
+    { ...source, sourceServerId: HOST },
+    { ...target.session!, sourceServerId: "remote" },
+    { ...target.session!, sessionId: "archived" },
+  ]) {
+    await expect(
+      service.startDiscussion({ ...input, targets: [input.targets[1]!, { ...target, session }] }),
+    ).rejects.toThrow();
+  }
+  await expect(service.startDiscussion({ ...input, targets: [target, target] })).rejects.toThrow();
+  await expect(service.startDiscussion({ ...input, source: worker })).rejects.toThrow();
+  expect(control.sendToSession).not.toHaveBeenCalled();
+  control.waitSessions.mockResolvedValueOnce({
+    status: "completed",
+    operations: [snapshot("other", "different", "completed")],
+  });
+  await service.startDiscussion({ ...input, targets: [target, input.targets[0]!] });
+  await vi.waitFor(async () =>
+    expect((await service.getDiscussions(source))?.[0]?.replies[1]?.status).toBe("skipped"),
+  );
+  expect(control.createSession).not.toHaveBeenCalled();
+  expect(control.sendToSession).toHaveBeenCalledTimes(1);
+});
 
 it("ZB-27 核心向小 bot 发送时归核心跟进，其他工作区的同 ID 会话不记录", async () => {
   const { service } = harness();

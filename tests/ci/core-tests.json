@@ -290,6 +290,7 @@
         "packages/services/test/zbotGrants-openzwork.test.ts",
         "packages/services/test/zbotCompanions-openzwork.test.ts",
         "packages/ui/test/zbotNavEntry-openzwork.test.ts",
+        "packages/ui/test/zbotDiscussion-openzwork.test.ts",
         "packages/ui/test/zbotSettingsSection-openzwork.test.ts",
         "packages/ui/test/zbotSoulForm-openzwork.test.ts",
         "packages/ui/test/zbotCompanions-openzwork.test.ts",

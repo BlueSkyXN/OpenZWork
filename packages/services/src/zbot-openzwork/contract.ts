@@ -1,17 +1,14 @@
 import type { Event } from "@zcode/rpc";
+import type { ZbotDiscussionPort } from "./discussion-contract.js";
+import type { ZbotSessionRef } from "./session-contract.js";
 import type { ModelSelection } from "@zcode/shared";
 import { createServiceDescriptor } from "#src/descriptors.js";
 
 /** 随包 Zbot 插件：只作启用开关与岗位模板的载体。全仓只在这里写这个 ID。 */
-export const ZBOT_PLUGIN_ID = "zbot@zcode-plugins-official";
+export { ZBOT_PLUGIN_ID } from "@zcode/shared";
 
-/** 本机 Host 上的一条会话。身份键沿用 `workspaceIdentity?.trim() || workspacePath`。 */
-export interface ZbotSessionRef {
-  sourceServerId: string;
-  workspacePath: string;
-  workspaceIdentity?: string;
-  sessionId: string;
-}
+export * from "./discussion-contract.js";
+export type { ZbotSessionRef } from "./session-contract.js";
 
 /**
  * 委托的状态只来自目标命令的执行事实：
@@ -69,6 +66,8 @@ export interface ZbotCore {
 
 export interface ZbotOverview {
   enabled: boolean;
+  /** 已就绪并绑定会话的侧栏入口，不包含目录授权和工作区配置。 */
+  companions?: Array<{ name: string; session: ZbotSessionRef }>;
   /** 未启用时为 null。 */
   core: ZbotCore | null;
   /** 未结束的委托在前，其后是最近结束的委托。 */
@@ -165,7 +164,7 @@ export interface ZbotAutomaticUsage extends ZbotAutomaticSettings {
   skipped: Array<{ at: number; label: string; reason: "limit" | "interval" | "disabled" }>;
 }
 
-export interface IZbotService {
+export interface IZbotService extends ZbotDiscussionPort {
   getOverview(): Promise<ZbotOverview>;
   /** 设置 → Zbot 的启用开关：写入随包插件的用户级启用状态，返回写入后的总览。 */
   setEnabled(enabled: boolean): Promise<ZbotOverview>;

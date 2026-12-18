@@ -1,49 +1,24 @@
-import { useState } from "react";
-import type {
-  IModelSelectionService,
-  IZbotService,
-  IZbotGrantService,
-  IZbotCompanionService,
-  ZbotAttentionItem,
-  ZbotOverview,
-  ZbotSessionRef,
-  ZbotTaskNavigation,
-} from "@/zbot-openzwork/contract.js";
-import { createUuid } from "@zcode/shared";
-import { Button } from "@/components/ui/button.js";
+import { useEffect, useState } from "react";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog.js";
+  ArrowLeft,
+  CheckCircle2,
+  CircleDashed,
+  Clock3,
+  Inbox,
+  RefreshCw,
+  Settings2,
+  X,
+} from "lucide-react";
+import { resolveWorkspaceKey, type ZCodeAutomation } from "@zcode/shared";
+import { Button } from "@/components/ui/button.js";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs.js";
-import { Textarea } from "@/components/ui/textarea.js";
-import { toast } from "@/components/ui/toast.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
-import { logger } from "@/logger.js";
-import { ZbotDelegations } from "@/zbot-openzwork/ZbotDelegations.js";
-import { ZbotAutomaticForm } from "@/zbot-openzwork/ZbotAutomaticForm.js";
-import { ZbotGrantForm } from "@/zbot-openzwork/ZbotGrantForm.js";
-import { ZbotCompanions } from "@/zbot-openzwork/ZbotCompanions.js";
-import { ZbotModelForm } from "@/zbot-openzwork/ZbotModelForm.js";
-import { ZbotSoulForm } from "@/zbot-openzwork/ZbotSoulForm.js";
-import { ZbotInteraction } from "@/zbot-openzwork/ZbotInteraction.js";
-import { setPendingSettingsSection } from "@/lib/settingsNavigation.js";
-import { useTabStoreApi } from "@/store/TabStoreProvider.js";
-
-export interface ZbotDialogProps {
-  navigateToTask: ZbotTaskNavigation;
-  service: IZbotService;
-  modelSelectionService?: IModelSelectionService;
-  grantService?: IZbotGrantService;
-  companionService?: IZbotCompanionService;
-  overview: ZbotOverview;
-  onOpenChange(open: boolean): void;
-  onRefresh(): Promise<void>;
-  isWebRemoteControl?: boolean;
-}
+import { ZbotInteraction } from "./ZbotInteraction.js";
+import { ZbotCompanions } from "./ZbotCompanions.js";
+import { ZbotDelegations } from "./ZbotDelegations.js";
+import { ZbotPreferences } from "./ZbotPreferences.js";
+import type { ZbotAttentionItem } from "./contract.js";
+import type { ZbotWorkspaceState } from "./useZbotWorkspace.js";
 
 function attentionLabel(item: ZbotAttentionItem) {
   if (item.attention?.kind === "approval") return "zbot.attention.approval";
@@ -51,226 +26,338 @@ function attentionLabel(item: ZbotAttentionItem) {
   return "zbot.attention.other";
 }
 
-/** 还没有核心会话时，用本人的第一条消息创建它；之后在标准会话界面继续对话。 */
-function ZbotStart(props: { service: IZbotService; onStarted(session: ZbotSessionRef): void }) {
-  const { intl } = useZCodeIntl();
-  const [text, setText] = useState("");
-  const [requestId, setRequestId] = useState(() => createUuid());
-  const [sending, setSending] = useState(false);
-  const send = async () => {
-    if (!text.trim() || sending) return;
-    setSending(true);
-    try {
-      const result = await props.service.startCore({ prompt: text, requestId });
-      if (result.session) {
-        setText("");
-        setRequestId(createUuid());
-        props.onStarted(result.session);
-      } else {
-        toast(intl.formatMessage({ id: "zbot.start.failed" }), { variant: "warning" });
-      }
-    } catch (error) {
-      logger.warn("[zbot] start failed", error);
-      toast(intl.formatMessage({ id: "zbot.start.failed" }), { variant: "warning" });
-    } finally {
-      setSending(false);
-    }
-  };
+function Plans({ state }: { state: ZbotWorkspaceState }) {
+  const { intl, locale } = useZCodeIntl();
+  const { agentService, overview } = state;
+  const [plans, setPlans] = useState<ZCodeAutomation[] | null>(null);
+  const [failed, fail] = useState(false);
+  useEffect(() => {
+    let current = true;
+    if (!agentService || !overview) return;
+    const assistants = [
+      overview.core?.session,
+      ...(overview.companions ?? []).map((a) => a.session),
+    ];
+    void agentService.listAllAutomations().then(
+      (items) => {
+        if (!current) return;
+        setPlans(
+          items
+            .filter(
+              (item) =>
+                item.enabled &&
+                item.targetTaskId &&
+                assistants.some(
+                  (r) =>
+                    r &&
+                    r.sessionId === item.targetTaskId &&
+                    resolveWorkspaceKey(r) === resolveWorkspaceKey(item),
+                ),
+            )
+            .sort((a, b) => (a.nextRunAt ?? Infinity) - (b.nextRunAt ?? Infinity)),
+        );
+        fail(false);
+      },
+      () => {
+        if (current) {
+          setPlans(null);
+          fail(true);
+        }
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [agentService, overview]);
+  if (!agentService) return null;
   return (
-    <div className="flex flex-col gap-2">
-      <Textarea
-        value={text}
-        rows={3}
-        placeholder={intl.formatMessage({ id: "zbot.start.placeholder" })}
-        data-testid="zbot-start-input"
-        onChange={(event) => setText(event.target.value)}
-      />
-      <div className="flex justify-end">
-        <Button
-          disabled={!text.trim() || sending}
-          data-testid="zbot-start-send"
-          onClick={() => void send()}
-        >
-          {intl.formatMessage({ id: "zbot.start.send" })}
-        </Button>
+    <section className="min-w-0 space-y-2">
+      <div className="flex items-center gap-2 text-ui-base font-medium">
+        <Clock3 className="size-4" />
+        {intl.formatMessage({ id: "automations.list.title" })}
+        {state.openAutomations && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="ml-auto text-ui-sm"
+            onClick={() => {
+              state.dismiss();
+              state.openAutomations?.();
+            }}
+          >
+            {intl.formatMessage({ id: "workspace.openScheduledSettings" })}
+          </Button>
+        )}
       </div>
-    </div>
+      {plans?.length ? (
+        plans.map((p) => (
+          <div key={p.automationId} className="flex min-w-0 items-center gap-2 pl-6 text-ui-sm">
+            <span className="flex-1 truncate" title={p.title}>
+              {p.title}
+            </span>
+            {p.nextRunAt && (
+              <time className="text-foreground-subtle">
+                {new Date(p.nextRunAt).toLocaleString(locale, {
+                  month: "short",
+                  day: "numeric",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}
+              </time>
+            )}
+          </div>
+        ))
+      ) : (
+        <p className="pl-6 text-ui-sm text-foreground-subtle">
+          {intl.formatMessage({
+            id: failed ? "zbot.error.unavailable" : plans ? "zbot.work.noPlans" : "common.loading",
+          })}
+        </p>
+      )}
+    </section>
   );
 }
 
-export function ZbotDialog({
-  navigateToTask,
-  service,
-  modelSelectionService,
-  grantService,
-  companionService,
-  overview,
-  onOpenChange,
-  onRefresh,
-  isWebRemoteControl,
-}: ZbotDialogProps) {
+export function ZbotDialog({ state }: { state: ZbotWorkspaceState }) {
   const { intl } = useZCodeIntl();
-  const tabs = useTabStoreApi();
-  // 同一时间只就地展开一项待处理，避免同时挂多条会话数据面。
+  const t = (id: string) => intl.formatMessage({ id: "zbot." + id });
+  const [settings, showSettings] = useState(false);
   const [handling, setHandling] = useState<string | null>(null);
-  // 修复原因：打开面板时手上的总览可能是旧的，随后才重读；只用 defaultValue 会停在旧数据选的
-  // 分页，有待处理也显示「委托」。本人点过分页前，分页跟随当前总览。
-  const [chosenTab, setChosenTab] = useState<string | null>(null);
-  const tab = chosenTab ?? (overview.attention.length ? "attention" : "delegations");
-  const open = async (session: ZbotSessionRef) => {
-    // 直接写 activeTaskId 会绕开工作台分屏和手机工作区切换。由侧栏按实际导航回执决定是否关闭。
-    const result = await navigateToTask(
-      session.workspacePath,
-      session.sessionId,
-      session.workspaceIdentity,
-    );
-    if (result.status === "opened") onOpenChange(false);
-  };
-  const core = overview.core;
+  const {
+    service,
+    overview,
+    companionService,
+    modelSelectionService,
+    grantService,
+    open,
+    refresh: onRefresh,
+    isWebRemoteControl,
+  } = state;
+  if (!service || !overview) return null;
+  const running = overview.delegations.filter(
+    (d) => !d.settledAt && ["pending", "running"].includes(d.status),
+  );
+  const results = overview.delegations.filter(
+    (d) => !["pending", "running", "needs_attention"].includes(d.status),
+  );
+  const close = () => state.request(false);
+  const action = "h-8 w-8 shrink-0 compact-web:size-10";
   return (
-    <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent
-        className="flex max-h-[calc(100vh-6rem)] max-w-2xl flex-col gap-4 overflow-hidden rounded-2xl"
-        data-testid="zbot-dialog"
-      >
-        <DialogHeader>
-          <DialogTitle className="text-ui-lg font-medium text-foreground">
-            {intl.formatMessage({ id: "zbot.dialog.title" })}
-          </DialogTitle>
-          <DialogDescription className="text-ui-sm text-muted-foreground">
-            {intl.formatMessage({ id: "zbot.dialog.description" })}
-          </DialogDescription>
-        </DialogHeader>
-        {core?.session ? (
-          <div className="flex justify-end">
-            <Button data-testid="zbot-open-chat" onClick={() => open(core.session!)}>
-              {intl.formatMessage({ id: "zbot.dialog.openChat" })}
-            </Button>
-          </div>
-        ) : (
-          <ZbotStart service={service} onStarted={open} />
+    <div
+      className="flex h-full min-h-0 min-w-0 flex-col bg-background text-foreground compact-web:[&_button]:min-h-10 compact-web:[&_input:not([type=checkbox])]:min-h-10"
+      data-testid="zbot-dialog"
+    >
+      <div className="flex min-h-12 shrink-0 items-center gap-1 border-b border-border px-3">
+        {settings && (
+          <Button
+            size="icon-md"
+            className={action}
+            variant="ghost"
+            data-testid="zbot-preferences-back"
+            title={t("work.title")}
+            aria-label={t("work.title")}
+            onClick={() => showSettings(false)}
+          >
+            <ArrowLeft />
+          </Button>
         )}
-        <Tabs value={tab} onValueChange={setChosenTab} className="min-h-0 flex-1">
-          <TabsList className="h-auto max-w-full flex-wrap">
-            {companionService && (
-              <TabsTrigger value="companions" data-testid="zbot-tab-companions">
-                {intl.formatMessage({ id: "zbot.tabs.companions" })}
-              </TabsTrigger>
-            )}
-            <TabsTrigger value="attention" data-testid="zbot-tab-attention">
-              {intl.formatMessage({ id: "zbot.tabs.attention" })}
-            </TabsTrigger>
-            <TabsTrigger value="delegations">
-              {intl.formatMessage({ id: "zbot.tabs.delegations" })}
-            </TabsTrigger>
-            <TabsTrigger value="profile" data-testid="zbot-tab-soul">
-              {intl.formatMessage({ id: "zbot.tabs.soul" })}
-            </TabsTrigger>
-            <TabsTrigger value="models" data-testid="zbot-tab-models">
-              {intl.formatMessage({ id: "zbot.tabs.models" })}
-            </TabsTrigger>
-            <TabsTrigger value="automatic" data-testid="zbot-tab-automatic">
-              {intl.formatMessage({ id: "zbot.tabs.automatic" })}
-            </TabsTrigger>
-            {grantService && (
-              <TabsTrigger value="grants" data-testid="zbot-tab-grants">
-                {intl.formatMessage({ id: "zbot.tabs.grants" })}
-              </TabsTrigger>
-            )}
-          </TabsList>
-          <TabsContent value="attention" className="min-h-0 overflow-y-auto">
-            {overview.attention.length ? (
-              <ul className="flex flex-col gap-1" data-testid="zbot-attention-list">
-                {overview.attention.map((item) => {
-                  const key = JSON.stringify([item.session.sourceServerId, item.session.sessionId]);
-                  return (
-                    <li key={key} className="flex flex-col gap-1 rounded-lg px-2 py-1.5">
-                      <div className="flex items-center gap-2">
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-ui-base text-foreground">{item.title}</div>
-                          <div className="truncate text-ui-sm text-muted-foreground">
-                            {item.attention?.message ??
-                              intl.formatMessage({ id: attentionLabel(item) })}
-                          </div>
-                        </div>
-                        <Button
-                          variant={handling === key ? "secondary" : "outline"}
-                          size="sm"
-                          data-testid="zbot-attention-handle"
-                          aria-expanded={handling === key}
-                          onClick={() => setHandling((current) => (current === key ? null : key))}
-                        >
-                          {intl.formatMessage({ id: "zbot.interaction.handle" })}
-                        </Button>
-                        <Button variant="outline" size="sm" onClick={() => open(item.session)}>
-                          {intl.formatMessage({ id: "zbot.session.open" })}
-                        </Button>
-                      </div>
-                      {handling === key ? (
-                        <ZbotInteraction
-                          session={item.session}
-                          {...(isWebRemoteControl ? { isWebRemoteControl: true } : {})}
-                          onSettled={onRefresh}
-                        />
-                      ) : null}
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : (
-              <p className="px-2 py-4 text-ui-sm text-muted-foreground">
-                {intl.formatMessage({ id: "zbot.attention.empty" })}
-              </p>
-            )}
-          </TabsContent>
-          {companionService && (
-            <TabsContent value="companions" className="min-h-0 overflow-y-auto">
-              <ZbotCompanions
-                companions={companionService}
-                service={service}
-                modelSelectionService={modelSelectionService}
-                open={open}
-                close={() => onOpenChange(false)}
-              />
-            </TabsContent>
-          )}
-          <TabsContent value="delegations" className="min-h-0 overflow-y-auto">
-            <ZbotDelegations
-              service={service}
-              delegations={overview.delegations}
-              onOpenSession={open}
-              onChanged={onRefresh}
-            />
-          </TabsContent>
-          <TabsContent value="profile" className="min-h-0 overflow-y-auto">
-            <ZbotSoulForm service={service} />
-            <div className="flex justify-end px-2 pb-2">
-              <Button
-                variant="outline"
-                data-testid="zbot-open-memory"
-                onClick={() => {
-                  onOpenChange(false);
-                  setPendingSettingsSection("memory");
-                  tabs.getState().openSettingsTab();
-                }}
+        <h2 className="min-w-0 flex-1 truncate pl-1 text-ui-base font-medium">
+          {t(settings ? "work.settings" : "work.title")}
+        </h2>
+        {!settings && (
+          <>
+            <Button
+              variant="ghost"
+              size="icon-md"
+              className={action}
+              title={t("discuss.refresh")}
+              aria-label={t("discuss.refresh")}
+              onClick={() => void onRefresh()}
+            >
+              <RefreshCw />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-md"
+              className={action}
+              data-testid="zbot-preferences"
+              title={t("work.settings")}
+              aria-label={t("work.settings")}
+              onClick={() => showSettings(true)}
+            >
+              <Settings2 />
+            </Button>
+          </>
+        )}
+        <Button
+          variant="ghost"
+          size="icon-md"
+          className={action}
+          data-testid="zbot-workbench-close"
+          aria-label={t("work.close")}
+          title={t("work.close")}
+          onClick={close}
+        >
+          <X />
+        </Button>
+      </div>
+      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-3 [overflow-wrap:anywhere]">
+        {settings ? (
+          <ZbotPreferences
+            service={service}
+            modelSelectionService={modelSelectionService}
+            grantService={grantService}
+            close={close}
+          />
+        ) : (
+          <>
+            <Tabs defaultValue="overview" className="min-w-0 gap-4">
+              <TabsList
+                className={
+                  "grid h-auto w-full bg-secondary group-data-horizontal/tabs:h-auto " +
+                  (companionService ? "grid-cols-2" : "grid-cols-1")
+                }
               >
-                {intl.formatMessage({ id: "zbot.companion.memory" })}
-              </Button>
-            </div>
-          </TabsContent>
-          <TabsContent value="models" className="min-h-0 overflow-y-auto">
-            <ZbotModelForm service={service} modelSelectionService={modelSelectionService} />
-          </TabsContent>
-          <TabsContent value="automatic" className="min-h-0 overflow-y-auto">
-            <ZbotAutomaticForm service={service} />
-          </TabsContent>
-          {grantService && (
-            <TabsContent value="grants" className="min-h-0 overflow-y-auto">
-              <ZbotGrantForm service={grantService} />
-            </TabsContent>
-          )}
-        </Tabs>
-      </DialogContent>
-    </Dialog>
+                <TabsTrigger
+                  value="overview"
+                  data-testid="zbot-tab-attention"
+                  className="h-auto min-h-8 whitespace-normal compact-web:min-h-10"
+                >
+                  {t("work.overview")}
+                </TabsTrigger>
+                {companionService && (
+                  <TabsTrigger
+                    value="companions"
+                    data-testid="zbot-tab-companions"
+                    className="h-auto min-h-8 whitespace-normal compact-web:min-h-10"
+                  >
+                    {t("tabs.companions")}
+                  </TabsTrigger>
+                )}
+              </TabsList>
+              <TabsContent value="overview" className="min-w-0 space-y-5 px-1">
+                {!state.primary && overview.core?.session && (
+                  <Button
+                    className="w-full"
+                    variant="outline"
+                    data-testid="zbot-open-chat"
+                    onClick={() => void open(overview.core!.session!)}
+                  >
+                    {t("dialog.openChat")}
+                  </Button>
+                )}
+                <section className="space-y-2">
+                  <h3 className="flex items-center gap-2 text-ui-base font-medium">
+                    <Inbox className="size-4" />
+                    {t("tabs.attention")}
+                    <span className="text-ui-sm text-foreground-subtle">
+                      {overview.attention.length || ""}
+                    </span>
+                  </h3>
+                  {overview.attention.length ? (
+                    <ul className="flex flex-col gap-1" data-testid="zbot-attention-list">
+                      {overview.attention.map((item) => {
+                        const key = JSON.stringify([
+                          item.session.sourceServerId,
+                          item.session.sessionId,
+                        ]);
+                        return (
+                          <li key={key} className="flex flex-col gap-1 rounded-lg px-2 py-1.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <div className="min-w-0 basis-full">
+                                <div className="truncate text-ui-base text-foreground">
+                                  {item.title}
+                                </div>
+                                <div className="truncate text-ui-sm text-muted-foreground">
+                                  {item.attention?.message ??
+                                    intl.formatMessage({ id: attentionLabel(item) })}
+                                </div>
+                              </div>
+                              <Button
+                                variant={handling === key ? "secondary" : "outline"}
+                                size="sm"
+                                data-testid="zbot-attention-handle"
+                                aria-expanded={handling === key}
+                                onClick={() =>
+                                  setHandling((current) => (current === key ? null : key))
+                                }
+                              >
+                                {intl.formatMessage({ id: "zbot.interaction.handle" })}
+                              </Button>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => open(item.session)}
+                              >
+                                {intl.formatMessage({ id: "zbot.session.open" })}
+                              </Button>
+                            </div>
+                            {handling === key ? (
+                              <ZbotInteraction
+                                session={item.session}
+                                {...(isWebRemoteControl ? { isWebRemoteControl: true } : {})}
+                                onSettled={onRefresh}
+                              />
+                            ) : null}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : (
+                    <p className="pl-6 text-ui-sm text-foreground-subtle">
+                      {intl.formatMessage({ id: "zbot.attention.empty" })}
+                    </p>
+                  )}
+                </section>
+                <section className="space-y-2">
+                  <h3 className="flex items-center gap-2 text-ui-base font-medium">
+                    <CircleDashed className="size-4" />
+                    {t("status.running")}
+                  </h3>
+                  {running.length ? (
+                    <ZbotDelegations
+                      service={service}
+                      delegations={running}
+                      onOpenSession={open}
+                      onChanged={onRefresh}
+                    />
+                  ) : (
+                    <p className="pl-6 text-ui-sm text-foreground-subtle">{t("work.noRunning")}</p>
+                  )}
+                </section>
+                <Plans state={state} />
+                <section className="space-y-2">
+                  <h3 className="flex items-center gap-2 text-ui-base font-medium">
+                    <CheckCircle2 className="size-4" />
+                    {t("work.results")}
+                  </h3>
+                  {results.length ? (
+                    <ZbotDelegations
+                      service={service}
+                      delegations={results}
+                      onOpenSession={open}
+                      onChanged={onRefresh}
+                    />
+                  ) : (
+                    <p className="pl-6 text-ui-sm text-foreground-subtle">{t("work.noResults")}</p>
+                  )}
+                </section>
+              </TabsContent>
+              {companionService && (
+                <TabsContent className="min-w-0" value="companions">
+                  <ZbotCompanions
+                    companions={companionService}
+                    service={service}
+                    modelSelectionService={modelSelectionService}
+                    open={open}
+                    close={close}
+                  />
+                </TabsContent>
+              )}
+            </Tabs>
+          </>
+        )}
+      </div>
+    </div>
   );
 }

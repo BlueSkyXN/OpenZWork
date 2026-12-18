@@ -60,6 +60,7 @@ import { ProjectEditor } from "@/project-sidebar/ProjectEditor.js";
 import { RemoteProjectPicker } from "@/project-sidebar/RemoteProjectPicker.js";
 import { ProjectSections } from "@/project-sidebar/ProjectSections.js";
 import { ProjectSidebarListHeader } from "@/project-sidebar/ProjectSidebarListHeader.js";
+import { useZbotSurface } from "@/zbot-openzwork/index.js"; // OpenZWork(OZ-F015)
 import { ProjectSidebarNavigation } from "@/project-sidebar/ProjectSidebarNavigation.js";
 import { HomeOnlyWorkspaceRows } from "@/project-sidebar/HomeOnlyWorkspaceRows.js";
 import { WorkspaceSidebarFooter } from "@/WorkspaceSidebarFooter.js";
@@ -99,16 +100,42 @@ export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebar
   const { tree: unfilteredTree, pin } = useProjectPinIntent(authoritativeTree);
   const filters = preferences.filters;
   const filtering = hasSidebarTaskFilters(filters);
-  const tree = useMemo(() => filterSidebarTree(unfilteredTree, filters), [unfilteredTree, filters]);
+  const zbot = useZbotSurface();
+  const assistants = zbot?.overview;
+  // OpenZWork(OZ-F015)：只去掉名册已绑定的普通行，不过滤 Host 目录或飞书的工作区选择。
+  const tree = useMemo(() => {
+    const visible = filterSidebarTree(unfilteredTree, filters);
+    if (!assistants?.enabled) return visible;
+    const members = [assistants.core?.session, ...(assistants.companions ?? []).map(a => a.session)];
+    const assistantKeys = new Set(members.flatMap(ref => ref
+      ? [JSON.stringify([ref.workspaceIdentity?.trim() || ref.workspacePath, ref.sessionId])] : []));
+    if (!assistantKeys.size) return visible;
+    const isBound = (task: (typeof unfilteredTree.tasks)[number]) =>
+      assistantKeys.has(JSON.stringify([task.workspaceIdentity?.trim() || task.workspacePath, task.taskId]));
+    const dedicated = new Set<string>();
+    const mixed = new Set<string>();
+    // 依据完整目录判断项目归属，避免搜索、未读筛选临时隐藏其他任务时误判。
+    for (const task of unfilteredTree.tasks) {
+      if (!task.projectId || task.archived) continue;
+      const key = projectKey({ id: task.projectId, hostId: task.hostId });
+      (isBound(task) ? dedicated : mixed).add(key);
+    }
+    const tasks = visible.tasks.filter(task => !isBound(task));
+    const projects = visible.projects.filter(p => !dedicated.has(projectKey(p)) || mixed.has(projectKey(p)));
+    return { ...visible, tasks, projects };
+  }, [unfilteredTree, filters, assistants]);
   const remoteSync = useProjectRemoteSync(directory);
   const diagnostics = useProjectConnectionDiagnostics(directory, props, hostReadErrors);
-  const navigateToTask = useProjectTaskNavigation(props, tree, remoteService);
-  useAppControlNavigation(props, tree, navigateToTask);
+  const navigateToTask = useProjectTaskNavigation(props, unfilteredTree, remoteService);
+  useAppControlNavigation(props, unfilteredTree, navigateToTask);
+  const dismissWelcome = zbot?.empty ? zbot.dismiss : undefined;
   const onSelectTask = useCallback<ProjectSidebarProps["onSelectTask"]>(
     (...args) => {
-      void navigateToTask(...args);
+      void navigateToTask(...args).then(result => {
+        if (result.status === "opened") dismissWelcome?.();
+      });
     },
-    [navigateToTask],
+    [navigateToTask, dismissWelcome],
   );
   const { intl, localePreference, setLocalePreference } = useZCodeIntl();
   const tabStore = useTabStoreApi();
@@ -347,7 +374,7 @@ export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebar
             >
               {/* 原因：顶层新建显式传 null 会抹掉当前项目；省略归属，让 Root 与快捷键共用继承路径。 */}
               {/* OpenZWork(OZ-F015)：助理和任务行共用分屏、主视图与手机切换流程。 */}
-              <ProjectSidebarNavigation props={props} onCreate={props.onCreateTask} navigateToTask={navigateToTask} />
+              <ProjectSidebarNavigation props={props} onCreate={zbot?.empty ? () => { zbot.dismiss(); props.onCreateTask(); } : props.onCreateTask} navigateToTask={navigateToTask} />
               <div
                 data-testid="sidebar-task-list-region"
                 className="flex min-h-0 flex-1 flex-col border-t border-border/50 pt-3 [anchor-name:--sidebar-task-list-divider]"

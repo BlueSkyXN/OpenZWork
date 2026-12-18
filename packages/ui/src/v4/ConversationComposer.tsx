@@ -109,6 +109,8 @@ import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { advanceComposerDraftRevision } from "@/v4/composer/composerDraftRevision.js";
 import type { AppSlashCommand } from "@/slashCommandHelpers.js";
 import { useOptionalServices } from "@/hooks/useServices.js";
+// OpenZWork(OZ-F015)：请教使用本会话的输入区和草稿事务，目标执行由 Host 接纳。
+import { DiscussionContext, ZbotDiscussionStrip, ZbotInvite, useCurrentDiscussion } from "@/zbot-openzwork/index.js";
 import { logger } from "@/logger.js";
 import { useZCodeSessionStore } from "@/store/zcodeSessionStore.js";
 import type { ComposerMentionPrefill } from "@/store/zcodeSessionStoreTypes.js";
@@ -920,6 +922,12 @@ function ConversationComposerImpl({
     liveSourceRows: draftScopeIdProp ? null : snapshot?.rows,
   });
   const hasConversationSelectionReferences = conversationSelectionReferences.length > 0;
+  // OpenZWork(OZ-F015)：用户选的引文优先，预选答复只交给下一条普通消息。
+  const discussion = useCurrentDiscussion(Boolean(draftScopeIdProp), hasConversationSelectionReferences);
+  const lockedDiscussion = !draftScopeIdProp && composerDraft.zbotIntent !== undefined && (!discussion || discussion.blocked);
+  const sendDiscussion = discussion?.targets.length ? discussion.submit : undefined;
+  const nextReply = discussion?.continuation;
+  const clearNextReply = discussion?.manual ? undefined : discussion?.clearNext;
 
   // ── 草稿 per-session 持久化（切会话/刷新不丢；mention pill 经 editorStateJson 保真）──
   const draftScopeRef = useRef(draftScopeId);
@@ -1398,7 +1406,7 @@ function ConversationComposerImpl({
     setConnectionPending(pending);
   }, []);
   const canReload = recoveryAllowed && reloadText && remoteAvailable;
-  const canSend =
+  const canSend = !lockedDiscussion &&
     !connectionPending &&
     !disabled &&
     !pending &&
@@ -1434,11 +1442,12 @@ function ConversationComposerImpl({
       const hasPendingPluginUiContexts = currentPluginUiContexts.length > 0;
       const currentPptxElementReferences = pptxElementReferences;
       const hasPendingPptxElementReferences = currentPptxElementReferences.length > 0;
+      if (lockedDiscussion) return;
       const currentConversationSelections = conversationSelectionReferences;
       const hasPendingConversationSelections = currentConversationSelections.length > 0;
       // 净化保留：上游 submittedShareContext（云端分享上下文随发送提交）属 share 净化域，不并入。
       // /reload 是本地操作，在模型配置、队列和消息历史处理之前截获；参数和附件不发给模型。
-      if (/^\/reload(?:\s|$)/.test(trimmed)) {
+      if (!sendDiscussion && /^\/reload(?:\s|$)/.test(trimmed)) {
         if (
           trimmed !== "/reload" ||
           !recoveryCommand ||
@@ -1553,6 +1562,7 @@ function ConversationComposerImpl({
       const settleSubmittedContent = async () => {
         const result = submissionDraftTransaction.finalize();
         if (!result) return;
+        if (!sendDiscussion && result.applied && result.current) clearNextReply?.();
         activeSubmissionDraftTransactionRef.current = null;
         if (
           result.applied &&
@@ -1628,6 +1638,17 @@ function ConversationComposerImpl({
         setPromptHistory(currentPromptHistory);
       };
       try {
+        // OpenZWork(OZ-F015)：明确选了收件人时只提交这一轮请教，不同时驱动当前 Agent。
+        if (sendDiscussion) {
+          claimSubmittedDraft();
+          if (!activeSubmissionDraftTransactionRef.current) return;
+          const accepted = await sendDiscussion(trimmed, nextReply ? [...currentConversationSelections, nextReply] : currentConversationSelections,
+            hasPendingAttachments || hasPendingCodeCommentContexts || hasPendingWebElementContexts ||
+            hasPendingPptxElementReferences || hasPendingPluginUiContexts);
+          if (accepted) await settleSubmittedContent();
+          else restoreSubmittedDraft();
+          return;
+        }
         // 二次门禁：只消费预传完成的 ref，不在点击发送时回落上传。
         const readyAttachmentRefs = await attachmentsApi.prepareForSend();
         if (readyAttachmentRefs === null) {
@@ -1675,9 +1696,9 @@ function ConversationComposerImpl({
         const sendResult = await onSendText(promptText, {
           submittedDraftText: submittedDraft.text,
           submission,
-          ...(currentConversationSelections.length
+          ...(nextReply || currentConversationSelections.length
             ? {
-                conversationQuotes: currentConversationSelections.map(
+                conversationQuotes: [...currentConversationSelections.map(
                   ({ text, path, senderName, senderId, messageId, sentAt, comment, agent }) => ({
                     text,
                     path,
@@ -1688,7 +1709,7 @@ function ConversationComposerImpl({
                     comment,
                     agent,
                   }),
-                ),
+                ), ...(nextReply ? [nextReply] : [])],
               }
             : {}),
           onCommandCreated: subscribeToCommandResolution,
@@ -1737,6 +1758,10 @@ function ConversationComposerImpl({
     [
       recoveryCommand,
       recoveryAllowed,
+      sendDiscussion,
+      lockedDiscussion,
+      nextReply,
+      clearNextReply,
       attachmentsApi,
       captureComposerSubmissionDraftTransaction,
       conversationSelectionReferences,
@@ -1756,13 +1781,11 @@ function ConversationComposerImpl({
       removePluginUiContext,
       pluginUiContexts,
       sessionId,
-
+      draftScopeIdProp,
       snapshotDraftOfEditor,
       updateText,
-      updateComposerContent,
       webElementContexts,
       pptxElementReferences,
-      workspaceIdentity,
       workspaceKey,
       workspacePath,
       onSubmissionSettled,
@@ -1940,7 +1963,7 @@ function ConversationComposerImpl({
     followupMode: snapshot?.config.followupMode,
     isApplePlatform: appleKeyboardPlatform,
   });
-  const resolvedSendTooltipTitle = modifierTooltip
+  const resolvedSendTooltipTitle = sendDiscussion ? intl.formatMessage({ id: "zbot.discuss.ask" }) : modifierTooltip
     ? intl.formatMessage({ id: modifierTooltip.titleId })
     : sendTooltipTitle;
   const resolvedSendTooltipShortcut = modifierTooltip?.shortcut ?? sendShortcut;
@@ -2542,7 +2565,7 @@ function ConversationComposerImpl({
           >
             <Button
               type="submit"
-              size="icon-md"
+              size={sendDiscussion ? "sm" : "icon-md"}
               disabled={!canSend}
               onClick={handleSendButtonClick}
               data-testid={TID_V4_COMPOSER_SEND}
@@ -2550,7 +2573,7 @@ function ConversationComposerImpl({
               className="cursor-pointer gap-1 rounded-full bg-brand text-ui-base text-foreground-inverse hover:bg-brand/80"
             >
               {pending ? <Spinner className="size-4" /> : <ArrowUpIcon className="size-4" />}
-              <span className="sr-only">{resolvedSendTooltipTitle}</span>
+              <span className={sendDiscussion ? "text-ui-sm" : "sr-only"}>{resolvedSendTooltipTitle}</span>
             </Button>
           </ControlHintTooltip>
         )}
@@ -2571,7 +2594,8 @@ function ConversationComposerImpl({
       handleSendButtonClick,
       handleConfigPickerOpenChange,
       isWebRemoteControl,
-      mode,
+      isMobileTextInputViewport,
+      intl,
       handleSelectModelTrace,
       modelSelectionReload,
       modelSelectionRefresh,
@@ -2586,10 +2610,9 @@ function ConversationComposerImpl({
       modifierTooltip,
       resolvedSendTooltipShortcut,
       resolvedSendTooltipTitle,
+      sendDiscussion,
       sendTooltipOpen,
       remoteAvailable,
-      sendShortcut,
-      sendTooltipTitle,
       sessionId,
       pluginUiSessionId,
       showStopControl,
@@ -2607,6 +2630,8 @@ function ConversationComposerImpl({
   const leadingActionsNode = useMemo(
     () => (
       <>
+        {/* OpenZWork(OZ-F015)：与输入 @ 共用同一组选中对象。 */}
+        <ZbotInvite disabled={disabled || runtimeBlocked || pending} focusEditor={requestComposerFocus} />
         <V4ComposerModeSwitch
           workspacePath={workspacePath}
           workspaceIdentity={workspaceIdentity}
@@ -2648,6 +2673,8 @@ function ConversationComposerImpl({
       activeConfigPicker,
       disabled,
       runtimeBlocked,
+      pending,
+      requestComposerFocus,
       draftConfig,
       handleConfigPickerOpenChange,
       onSwitchMode,
@@ -2779,13 +2806,16 @@ function ConversationComposerImpl({
             })}
           </div>
         ) : null}
+        <DiscussionContext.Provider value={discussion}>
+        <ZbotDiscussionStrip key={configPickerScopeKey} disabled={disabled || pending}
+          onUnavailable={lockedDiscussion && !discussion ? () => replaceComposerDraft({ ...composerDraft, ...snapshotDraftOfEditor(), zbotIntent: undefined }) : undefined} />
         <ChatPromptEditor
           extraPlugins={elementMentionPlugin}
           workspacePath={workspacePath}
           workspaceIdentity={workspaceIdentity}
           taskId={sessionId}
           skillCatalogSessionId={skillCatalogSessionId}
-          placeholder={
+          placeholder={sendDiscussion ? intl.formatMessage({ id: "zbot.discuss.placeholder" }) :
             remoteAvailable
               ? normalPlaceholder
               : intl.formatMessage({ id: "remote.conversation.sendUnavailable" })
@@ -2810,7 +2840,7 @@ function ConversationComposerImpl({
           }
           enterSubmits={enterSubmits}
           onModifiedSubmit={modifiedEnterSubmits ? handleModifiedEditorSubmit : undefined}
-          submitLabel={sendTooltipTitle}
+          submitLabel={sendDiscussion ? resolvedSendTooltipTitle : sendTooltipTitle}
           showSlashButton
           // @ 是 Plugin / 文件 / 对话 / 画板主入口；# 会话与 $ / ¥ / ￥ Skills
           // 仍由 MentionPlugin 保留兼容触发，但不在 + 菜单重复展示。
@@ -2856,6 +2886,7 @@ function ConversationComposerImpl({
           onWhiteboardMentionSelected={attachmentsApi.handleWhiteboardMentionSelected}
           onPaste={attachmentsApi.handlePaste}
         />
+        </DiscussionContext.Provider>
         {attachmentsApi.attachmentError ? (
           <p className="flex items-start gap-2 p-3 text-ui-base text-warning">
             <InfoIcon className="mt-0.5 size-4 shrink-0" />

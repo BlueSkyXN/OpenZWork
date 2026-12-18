@@ -59,6 +59,7 @@ import {
 } from "./activePromptInputToken.js";
 import { getCurrentTextNodeSelection } from "./mentionHelpers.js";
 import { useZCodeSessionStore } from "@/store/zcodeSessionStore.js";
+import { useDiscussionMentions } from "@/zbot-openzwork/index.js"; // OpenZWork(OZ-F015)：请教分组与普通引用分开。
 
 interface MentionPluginProps {
   container?: HTMLElement | null;
@@ -174,6 +175,7 @@ export function MentionPlugin({
       activeTrigger?.trigger === "$" ||
       activeTrigger?.trigger === "#");
   const isContextTrigger = activeTrigger?.trigger === "@";
+  const { groups: discussionGroups, getAction: inviteAction } = useDiscussionMentions(isOpen && isContextTrigger, deferredActiveQuery);
   const isSessionTrigger = activeTrigger?.trigger === "#";
   const isSkillTrigger = activeTrigger?.trigger === "$";
 
@@ -303,10 +305,14 @@ export function MentionPlugin({
     // @ 的类别顺序与 $ 单分组保持原契约；# 的项目分组来自当前 Host 查询结果。
     // 插件分组只在 @ 面板，排在内置分组之后。
     return buildVisibleMentionGroups([
+      // OpenZWork(OZ-F015)：输入助理名前缀时，回车优先选择匹配的助理而非模糊匹配的插件。
+      ...(discussionGroups[0]?.prefer ? discussionGroups : []),
       ...getMentionPanelGroupOrder(activeTrigger?.trigger).map((groupId) => groupsById[groupId]),
+      ...(discussionGroups[0]?.prefer ? [] : discussionGroups),
       ...(activeTrigger?.trigger === "@" ? extensionGroups : []),
     ]);
   }, [
+    discussionGroups,
     extensionGroups,
     fileResult.emptyText,
     fileResult.error,
@@ -498,7 +504,9 @@ export function MentionPlugin({
 
   const insertMentionItem = useCallback(
     (item: MentionItem) => {
-      if (item.category === "whiteboards" && onWhiteboardMentionSelected) {
+      // OpenZWork(OZ-F015)：只有本次受邀候选能消费触发词，选中后在输入区显示独立收件人。
+      const invite = inviteAction(item);
+      if (invite || (item.category === "whiteboards" && onWhiteboardMentionSelected)) {
         editor.update(() => {
           const selectionState = getCurrentTextNodeSelection();
           if (!selectionState) {
@@ -537,13 +545,14 @@ export function MentionPlugin({
             tokenEnd,
           );
           selectionState.selection.insertText("");
+          invite?.();
         });
 
         dismissedSignatureRef.current = null;
         activeTokenRef.current = null;
         setActiveTrigger(null);
         setSelectedIndex(0);
-        void onWhiteboardMentionSelected(item.value);
+        if (!invite) void onWhiteboardMentionSelected?.(item.value);
         requestAnimationFrame(() => {
           editor.focus();
         });
@@ -613,7 +622,7 @@ export function MentionPlugin({
         editor.focus();
       });
     },
-    [editor, onWhiteboardMentionSelected],
+    [editor, inviteAction, onWhiteboardMentionSelected],
   );
 
   const selectOption = useCallback(

@@ -24,6 +24,7 @@ interface OpenWebRemoteControlTaskOptions {
     targetWorkspaceIdentity?: string,
   ) => void;
   onNavigateToChat?: () => void;
+  onWorkspaceOpened?: () => void; // OpenZWork(OZ-F015)：跨工作区由目标 Root 接管，不能再用旧标签页校验。
   onTaskOpen?: (options: { crossWorkspace: boolean }) => void;
   onSwitchingChange?: (switching: boolean) => void;
   onNavigateHome?: () => void;
@@ -45,6 +46,7 @@ export async function openWebRemoteControlTask({
   onSelectTask,
   onSwitchingChange,
   onTaskOpen,
+  onWorkspaceOpened,
   setError,
   setSwitchingTaskKey,
   switcher,
@@ -110,6 +112,7 @@ export async function openWebRemoteControlTask({
         ? { markTaskReadExpectedUnreadAt: task.unreadAt }
         : {}),
     });
+    onWorkspaceOpened?.();
   } catch (err) {
     // bridge requester 拒绝的是保留 reason 的普通对象；直接 String 会丢掉错误文本。
     const message =

@@ -75,6 +75,7 @@ export function useZbot(target: ZbotEntryProps) {
   return {
     service,
     companionService: accessor.zbotCompanionService,
+    agentService: accessor.zcodeAgentService,
     overview,
     refresh,
     setEnabled,

@@ -145,6 +145,7 @@ import { PendingCommandRecoveryBanner } from "@/v4/PendingCommandRecoveryBanner.
 import { AgentRuntimeExitBanner, useAgentRuntimeExitNotice } from "@/v4/AgentRuntimeExitBanner.js";
 import { ComposerStatusRow, ConversationStatusPanel } from "@/v4/ConversationStatusPanel.js";
 import { SessionSubscriptionErrorPanel } from "@/v4/SessionSubscriptionErrorPanel.js";
+import { ZbotDiscussionProvider } from "@/zbot-openzwork/index.js"; // OpenZWork(OZ-F015)
 import { ConversationTimeline } from "@/v4/ConversationTimeline.js";
 import type { ConversationLatestTurnSummary } from "@/v4/conversationTimelineLiveTail.js";
 import { ConversationBottomDockTransition } from "@/v4/ConversationBottomDockTransition.js";
@@ -1012,6 +1013,7 @@ export function SessionPane({
     captureAcceptedModelSelection,
     replaceComposerDraft,
     stageComposerContent,
+    setZbotIntent,
     captureComposerContentLifecycleCommit,
     captureComposerSubmissionDraftTransaction,
     updateComposerContent,
@@ -4833,6 +4835,11 @@ export function SessionPane({
                     {forkToWorktree:null}，"在新 worktree 中分叉"入口永远不渲染（WT-05/WT-30
                     E2E 定位）。按上游原位恢复。 */}
                 <ForkDestinationContext.Provider value={forkDestinationValue}>
+                <ZbotDiscussionProvider sessionId={readOnly || composerEditScopeId ? null : sessionId}
+                  workspacePath={workspacePath} workspaceIdentity={workspaceIdentity}
+                  remoteSessionId={remoteSessionId ?? undefined} isWebRemoteControl={compactForRemoteControl}
+                  draftScopeKey={composerScopeKey(newTaskComposerScope)}
+                  intent={composerDraft.zbotIntent} onIntent={setZbotIntent} focusLatest={focusTimelineToLatest}>
                 <ConversationTimeline
                   compactForRemoteControl={compactForRemoteControl}
                   scrollToBottomActionRef={timelineScrollToBottomRef}
@@ -4920,6 +4927,7 @@ export function SessionPane({
                       : undefined
                   }
                 />
+                </ZbotDiscussionProvider>
                 </ForkDestinationContext.Provider>
               </BotGroupDeliveryProvider>
             </SessionPluginReferenceIconBoundary>

@@ -77,7 +77,7 @@ export const appCreateSessionInputSchema = withRequestIdentity(
     requestId: requestIdSchema,
   },
   // mode 只给客户端（扩展，docs/plugins/extension-host.md §17.12）：只进端口，不进工具面；会话类带它由 App owner 拒绝。
-  { mode: appClientSessionModeSchema.optional(), reasoningLevel: z.string().min(1).optional() }, // OpenZWork(OZ-F015)：客户端可同时指定 model 的思考档位。
+  { mode: appClientSessionModeSchema.optional(), reasoningLevel: z.string().min(1).optional(), textOnly: z.literal(true).optional() }, // OpenZWork(OZ-F015)：首次请 Zbot 汇总也只生成文字。
 );
 export const appForkSessionInputSchema = withSessionTarget(appSessionRefSchema, {
   atMessage: atMessageSchema,

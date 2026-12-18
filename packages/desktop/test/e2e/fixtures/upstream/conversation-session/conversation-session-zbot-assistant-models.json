@@ -133,6 +133,199 @@
       }
     },
     {
+      "id": "zbot-discussion-source",
+      "description": "ZB-29 项目会话请教与引用",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "ZB-29 区分项目首发、受邀助理答复和引用后继续执行，检查请求归属。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ZBOT_SOURCE"],
+        "bodyExcludes": ["Generate a concise title"]
+      },
+      "response": {
+        "statusCode": 200,
+        "statusMessage": "OK",
+        "text": {
+          "id": "zbot-discussion-source",
+          "inputTokens": 128,
+          "outputTokens": 12,
+          "text": "Zbot project ready"
+        }
+      }
+    },
+    {
+      "id": "zbot-discussion-ask",
+      "description": "ZB-29 项目会话请教与引用",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "ZB-29 区分项目首发、受邀助理答复和引用后继续执行，检查请求归属。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ZBOT_ASK"],
+        "bodyExcludes": ["Generate a concise title"]
+      },
+      "response": {
+        "statusCode": 200,
+        "statusMessage": "OK",
+        "text": {
+          "id": "zbot-discussion-ask",
+          "inputTokens": 128,
+          "outputTokens": 12,
+          "text": "E2E_NOTES_REPLY"
+        }
+      }
+    },
+    {
+      "id": "zbot-discussion-apply",
+      "description": "ZB-29 项目会话请教与引用",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "ZB-29 区分项目首发、受邀助理答复和引用后继续执行，检查请求归属。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ZBOT_APPLY"],
+        "bodyExcludes": ["Generate a concise title"]
+      },
+      "response": {
+        "statusCode": 200,
+        "statusMessage": "OK",
+        "text": {
+          "id": "zbot-discussion-apply",
+          "inputTokens": 128,
+          "outputTokens": 12,
+          "text": "E2E_APPLIED_LOCALLY"
+        }
+      }
+    },
+    {
+      "id": "zbot-group-agent",
+      "description": "ZB-29 多人讨论与汇总",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "ZB-29 同一问题按目标历史区分回放，确保仅在两方答复后才向核心助理汇总。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ZBOT_GROUP"],
+        "bodyIncludes": ["Summarize documents."],
+        "bodyExcludes": ["Generate a concise title"]
+      },
+      "response": {
+        "statusCode": 200,
+        "statusMessage": "OK",
+        "text": {
+          "id": "zbot-group-agent",
+          "inputTokens": 128,
+          "outputTokens": 24,
+          "text": "重点检查旋转屏幕后，输入框里的草稿是否保留。"
+        }
+      }
+    },
+    {
+      "id": "zbot-group-session",
+      "description": "ZB-29 多人讨论与汇总",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "ZB-29 同一问题按目标历史区分回放，确保仅在两方答复后才向核心助理汇总。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ZBOT_GROUP"],
+        "bodyIncludes": ["E2E_ZBOT_INLINE"],
+        "bodyExcludes": ["Generate a concise title"]
+      },
+      "response": {
+        "statusCode": 200,
+        "statusMessage": "OK",
+        "text": {
+          "id": "zbot-group-session",
+          "inputTokens": 128,
+          "outputTokens": 24,
+          "text": "之前在 480 px 窄窗里把工作台收进了侧边抽屉。"
+        }
+      }
+    },
+    {
+      "id": "zbot-group-summary",
+      "description": "ZB-29 多人讨论与汇总",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "ZB-29 同一问题按目标历史区分回放，确保仅在两方答复后才向核心助理汇总。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ZBOT_GROUP"],
+        "bodyIncludes": ["E2E_ZBOT_MODEL_FIRST"],
+        "bodyExcludes": ["Generate a concise title"]
+      },
+      "response": {
+        "statusCode": 200,
+        "statusMessage": "OK",
+        "text": {
+          "id": "zbot-group-summary",
+          "inputTokens": 128,
+          "outputTokens": 24,
+          "text": "沿用抽屉布局，补测旋转屏幕时的草稿保留。"
+        }
+      }
+    },
+    {
+      "id": "zbot-group-continue",
+      "description": "ZB-29 采用汇总继续项目会话",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "ZB-29 用户继续时只附带主助理汇总，目标仍为发起请教的项目会话。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ZBOT_CONTINUE"],
+        "bodyIncludes": ["E2E_ZBOT_SOURCE"],
+        "bodyExcludes": ["Generate a concise title"]
+      },
+      "response": {
+        "statusCode": 200,
+        "statusMessage": "OK",
+        "text": {
+          "id": "zbot-group-continue",
+          "inputTokens": 128,
+          "outputTokens": 14,
+          "text": "E2E_CONTINUED_IN_PROJECT"
+        }
+      }
+    },
+    {
       "id": "zbot-inline-write-call",
       "description": "ZB-05：Write tool_use，默认模式下触发审批，交给 Zbot 面板就地处理。",
       "metadata": {

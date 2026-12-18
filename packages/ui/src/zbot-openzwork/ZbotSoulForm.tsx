@@ -3,7 +3,7 @@ import type { IZbotService, ZbotSoul } from "@/zbot-openzwork/contract.js";
 import { Button } from "@/components/ui/button.js";
 import { Input } from "@/components/ui/input.js";
 import { Label } from "@/components/ui/label.js";
-import { Textarea } from "@/components/ui/textarea.js";
+import { SettingsFormTextarea } from "@/settings/SettingsFormTextarea.js";
 import { toast } from "@/components/ui/toast.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { logger } from "@/logger.js";
@@ -90,7 +90,7 @@ export function ZbotSoulForm({
       ) : null}
       <div className="flex flex-col gap-1.5">
         <Label htmlFor="zbot-soul-content">SOUL.md</Label>
-        <Textarea
+        <SettingsFormTextarea
           id="zbot-soul-content"
           data-testid="zbot-soul-content"
           rows={8}

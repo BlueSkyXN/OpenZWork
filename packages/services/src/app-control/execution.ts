@@ -402,10 +402,14 @@ export function createAppExecutionPorts(
       // 客户端类（扩展）的首条输入带它的来源（§17.8）；会话类沿用原行为。
       const source =
         context.caller === "client" ? await clientInputSource(context, directories) : undefined;
+      // OpenZWork(OZ-F015)：首次受邀汇总可能需要建立核心会话，沿用续办时的单轮工具限制。
+      if (input.textOnly && source?.kind !== "extension")
+        throw new SessionControlError("invalid_input", "Text-only input requires an extension caller");
+      const firstSource = source?.kind === "extension" && input.textOnly ? { ...source, textOnly: true as const } : source;
       const request = envelope(context, input.requestId, null, "createSession", {
         workspaceId: directories.workspaceIdentity?.trim() || directories.workspacePath,
         config: submission,
-        firstInput: { text: input.prompt, ...submission, ...(source ? { source } : {}) },
+        firstInput: { text: input.prompt, ...submission, ...(firstSource ? { source: firstSource } : {}) },
       } satisfies CommandPayloadMap["createSession"]);
       const sessionRef = (sessionId: string): AppSessionRef => ({
         kind: "app",

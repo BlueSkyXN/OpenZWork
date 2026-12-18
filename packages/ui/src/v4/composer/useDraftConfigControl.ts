@@ -120,6 +120,7 @@ export interface DraftConfigControl {
   composerDraftScopeToken: symbol;
   /** 输入热路径只暂存正文，不触发父级 render 或 localStorage。 */
   stageComposerContent: (content: ComposerDraftContent) => void;
+  setZbotIntent: (intent?: string) => void; // OpenZWork(OZ-F015)
   /** 为 effect setup 捕获一次性生命周期收口；切换后仍只写回该 scope incarnation。 */
   captureComposerContentLifecycleCommit: () => (content: ComposerDraftContent) => void;
   /** 发送事务绑定提交时的 scope；失败恢复和成功结算都不能写入后来切换的 scope。 */
@@ -176,6 +177,7 @@ interface ComposerState {
 function hasSameComposerDraftContent(left: V4ComposerDraft, right: V4ComposerDraft): boolean {
   return (
     left.text === right.text &&
+    left.zbotIntent === right.zbotIntent &&
     left.editorStateJson === right.editorStateJson &&
     left.mention === right.mention
   );
@@ -543,7 +545,7 @@ export function useDraftConfigControl(params: {
       pending.baseDraft = currentState.draft;
       pending.persist = draftPersistenceRef.current;
     }
-  }, [currentState.draft, scopeKey, scopePersistenceTarget]);
+  }, [bumpScopeContentRevision, currentState.draft, scopeKey, scopePersistenceTarget]);
   useEffect(
     () => () => {
       const pending = stagedContentRef.current;
@@ -601,7 +603,7 @@ export function useDraftConfigControl(params: {
       persistDraft(next);
       lastPersistedDraftRef.current = next;
     },
-    [isCurrentScope, mergeStagedContent, persistDraft, scopePersistenceTarget],
+    [bumpScopeContentRevision, isCurrentScope, mergeStagedContent, persistDraft, scopeKey, scopePersistenceTarget],
   );
   const updateDraftConfig = useCallback(
     (update: (current: Partial<SessionConfigState>) => Partial<SessionConfigState>) => {
@@ -703,7 +705,7 @@ export function useDraftConfigControl(params: {
         setStoredState(nextState);
       }
     },
-    [incarnation, isCurrentScope, scopeKey, scopePersistenceTarget],
+    [bumpScopeContentRevision, incarnation, isCurrentScope, scopeKey, scopePersistenceTarget],
   );
   const captureComposerContentLifecycleCommit = useCallback(() => {
     const target = scopePersistenceTarget;
@@ -728,6 +730,7 @@ export function useDraftConfigControl(params: {
     (content: ComposerDraftContent): ComposerSubmissionDraftTransaction => {
       const target = scopePersistenceTarget;
       const submittedContent = {
+        zbotIntent: target.baseDraft.zbotIntent,
         text: content.text,
         editorStateJson: content.editorStateJson,
         mention: content.mention,
@@ -739,7 +742,8 @@ export function useDraftConfigControl(params: {
       const isCurrent = () =>
         mountedRef.current &&
         stateRef.current.incarnation === target.incarnation &&
-        stateRef.current.draft.text === target.baseDraft.text;
+        stateRef.current.draft.text === target.baseDraft.text &&
+        stateRef.current.draft.zbotIntent === target.baseDraft.zbotIntent;
       const clearPending = () => {
         const pending = stagedContentRef.current;
         if (pending?.scopeKey === target.scopeKey && pending.incarnation === target.incarnation) {
@@ -759,6 +763,7 @@ export function useDraftConfigControl(params: {
           const claimedDraft = {
             ...target.baseDraft,
             text: "",
+            zbotIntent: undefined,
             editorStateJson: undefined,
             mention: undefined,
           };
@@ -830,6 +835,7 @@ export function useDraftConfigControl(params: {
             const finalizedDraft = {
               ...target.baseDraft,
               text: "",
+              zbotIntent: undefined,
               editorStateJson: undefined,
               mention: undefined,
             };
@@ -850,6 +856,10 @@ export function useDraftConfigControl(params: {
     },
     [bumpScopeContentRevision, scopePersistenceTarget],
   );
+  // OpenZWork(OZ-F015)：收件人与引文也会改变提交意图，旧发送结算不能清掉新选择。
+  const setZbotIntent = useCallback((zbotIntent?: string) => {
+    updateComposerDraft((current) => ({ ...current, zbotIntent }));
+  }, [updateComposerDraft]);
   const persistComposerContent = useCallback(
     (content: ComposerDraftContent) => {
       if (!isCurrentScope()) return;
@@ -1125,6 +1135,7 @@ export function useDraftConfigControl(params: {
     composerDraft: draft,
     composerDraftScopeToken: incarnation,
     stageComposerContent,
+    setZbotIntent,
     captureComposerContentLifecycleCommit,
     captureComposerSubmissionDraftTransaction,
     persistComposerContent,

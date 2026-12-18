@@ -40,6 +40,7 @@ import {
   type PluginUiRowPinResolver,
 } from "@/plugin-ui/index.js";
 import { ConversationPendingGuideList } from "@/v4/ConversationPendingGuideList.js";
+import { useZbotTimeline, ZbotTimeline } from "@/zbot-openzwork/index.js"; // OpenZWork(OZ-F015)
 import type { AssistantFeedbackHandler, UserInputEditHandler } from "@/v4/ConversationRowView.js";
 import { ConversationTurnNavigator } from "@/v4/ConversationTurnNavigator.js";
 import type { ConversationRowRenderContext } from "@/v4/conversationRowContext.js";
@@ -481,6 +482,7 @@ function ConversationTimelineImpl({
     () => splitConversationTimelineLiveTail(renderUnits),
     [renderUnits],
   );
+  const discussionsByTurn = useZbotTimeline(virtualizedUnits, liveUnit);
   const historyHasRunningUnit = useMemo(
     () => renderUnits.history.some((unit) => unit.isRunning),
     [renderUnits.history],
@@ -1833,6 +1835,7 @@ function ConversationTimelineImpl({
     commitFollowing,
     headerSlotHeight,
     measuredLayoutRevision,
+    discussionsByTurn,
     pendingGuideKey,
     rowCount,
     rows,
@@ -2046,6 +2049,7 @@ function ConversationTimelineImpl({
                         onFeedbackChange={onFeedbackChange}
                         onEdit={onEdit}
                       />
+                      <ZbotTimeline records={discussionsByTurn.get(unit.key)} />
                     </div>
                   );
                 })}
@@ -2072,6 +2076,7 @@ function ConversationTimelineImpl({
                     onFeedbackChange={onFeedbackChange}
                     onEdit={onEdit}
                   />
+                  <ZbotTimeline records={discussionsByTurn.get(liveUnit.key)} />
                 </div>
               ) : null}
               {pendingGuides.length > 0 ? (
