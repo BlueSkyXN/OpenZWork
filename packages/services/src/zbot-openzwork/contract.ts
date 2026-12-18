@@ -75,6 +75,22 @@ export interface ZbotOverview {
   attention: ZbotAttentionItem[];
 }
 
+/** 工作台仅携带可预览文件的元数据。文件仍由既有工作区文件服务读取。 */
+export interface ZbotDeliveryFile {
+  source: "assistant" | "delegation";
+  title: string;
+  session: ZbotSessionRef;
+  path: string;
+  relativePath: string;
+  size: number;
+  modifiedAt: number;
+}
+
+export interface ZbotDeliveryFiles {
+  files: ZbotDeliveryFile[];
+  partial: boolean;
+}
+
 export interface ZbotRevisionInput {
   delegationId: string;
   text: string;
@@ -166,6 +182,8 @@ export interface ZbotAutomaticUsage extends ZbotAutomaticSettings {
 
 export interface IZbotService extends ZbotDiscussionPort {
   getOverview(): Promise<ZbotOverview>;
+  /** 从已绑定的专属目录和近期完成的委托读取，不接收调用方指定的目录。 */
+  listDeliveryFiles(): Promise<ZbotDeliveryFiles>;
   /** 设置 → Zbot 的启用开关：写入随包插件的用户级启用状态，返回写入后的总览。 */
   setEnabled(enabled: boolean): Promise<ZbotOverview>;
   /** 启用时确保核心助理的专属工作区与项目存在；已有核心会话时一并返回，供标准会话界面打开。 */

@@ -1,9 +1,13 @@
 // OZ-F015：Zbot 默认开启与设置开关（ZB-01），在 Zbot 里就地处理另一条会话的审批（ZB-05），助理的对话模型（docs/specs/zbot-openzwork.md
 // 「助理的模型」ZB-11、ZB-12、ZB-16），以及网页远控打开同一个 Zbot（ZB-08）、面板在不同宽度、
 // 主题与语言下的布局（ZB-09）。
-import { join } from "node:path";
+import { copyFile, mkdir, utimes, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { chromium, type Browser } from "playwright-core";
 import {
+  TID_PREVIEW_PANE,
+  TID_SIDE_PANE_TOGGLE,
   TID_CHAT_MODEL_SELECT_GROUP,
   TID_CHAT_MODEL_SELECT_ITEM,
   TID_SETTINGS_BACK_BUTTON,
@@ -62,6 +66,37 @@ const INLINE_MARKER = "E2E_ZBOT_INLINE";
 const INLINE_TOOL_CALL = "toolu_zbot_inline_write";
 const INLINE_TITLE = "Zbot inline approval";
 
+const DELIVERY_TEXT = "本轮共核对 18 个里程碑，优先处理交付时间变更。";
+const DELIVERY_NAME = "项目周报.md";
+
+// ZB-37：只在 WDIO 的隔离工作目录旁准备文件，实际预览仍经过 Host 和工作区文件服务。
+async function prepareDeliveries() {
+  const root = join(dirname(DEFAULT_WORKSPACE), ".openzwork", "zbot", "assistants", "core", "交付");
+  const samples = fileURLToPath(
+    new URL(
+      "../../fixtures/fs/conversation-session/conversation-session-attachment-side-pane-preview/",
+      import.meta.url,
+    ),
+  );
+  await mkdir(root, { recursive: true });
+  const now = Date.now() / 1000;
+  for (const [idx, format, title] of [
+    [1, "docx", "需求评审纪要"],
+    [2, "xlsx", "里程碑清单"],
+    [3, "pptx", "项目复盘"],
+  ] as const) {
+    const target = join(root, title + "." + format);
+    await copyFile(join(samples, "sample." + format), target);
+    await utimes(target, now - idx * 60, now - idx * 60);
+  }
+  const archive = join(dirname(root), "归档");
+  await mkdir(archive, { recursive: true });
+  const archivedReport = join(archive, DELIVERY_NAME);
+  await writeFile(archivedReport, "# 上期周报\n");
+  await utimes(archivedReport, now - 86400, now - 86400);
+  await writeFile(join(root, DELIVERY_NAME), "# 项目周报\n\n" + DELIVERY_TEXT + "\n");
+}
+
 const css = (value: string) => `[data-testid="${value}"]`;
 
 /** 面板内容区可滚动；WebDriver 的 scrollIntoView 在 Electron 里不可用，先用页面脚本滚到可视区再点。 */
@@ -73,6 +108,38 @@ async function clickInPanel(testId: string): Promise<void> {
     await element,
   );
   await element.click();
+}
+
+// OW-P082：目录按钮可能已是收起状态，实际分栏仍然留着目录列，必须测量可见区域。
+async function assertPreviewLayout(artifacts: string, phase: string, expanded = false) {
+  const measure = () =>
+    browser.execute((tid) => {
+      const pane = document
+        .querySelector('[data-testid="' + tid + '"]')
+        ?.closest("[data-file-manager-pane]");
+      if (!pane) return null;
+      return {
+        expanded: pane.querySelector("button[aria-expanded]")?.getAttribute("aria-expanded"),
+        pane: pane.getBoundingClientRect().width,
+        directory: pane.querySelector("#directory")?.getBoundingClientRect().width ?? 0,
+        preview: pane.querySelector("#preview")?.getBoundingClientRect().width ?? 0,
+      };
+    }, TID_PREVIEW_PANE);
+  await browser
+    .waitUntil(
+      async () => {
+        const size = await measure();
+        if (!size || size.expanded !== String(expanded) || size.pane < 240) return false;
+        return expanded
+          ? size.directory >= 159 && size.preview >= 159
+          : size.directory < 1 && size.preview >= size.pane - 2;
+      },
+      { timeout: 5000, timeoutMsg: "文件目录实际宽度与按钮状态不相符 " + phase },
+    )
+    .catch(async (error) => {
+      await browser.saveScreenshot(join(artifacts, "zb37-" + phase + "-layout-failure.png"));
+      throw new Error(String(error) + " " + JSON.stringify(await measure()));
+    });
 }
 
 async function zbotPluginEnabled(): Promise<boolean> {
@@ -122,33 +189,38 @@ async function toggleZbotInSettings(): Promise<void> {
   await prepareV4ConversationE2E({ skipProvider: true });
 }
 
+// 窄窗会自动收起项目栏，放宽窗口后仍保持收起。等动画结束再点开关或项目行，
+// 否则会把正在淡出的入口判定为可点击，或一直等一个仍被隐藏的项目。
+function readSidebarState() {
+  return browser.execute(() => {
+    const panel = document.querySelector('[data-workspace-sidebar-panel="true"]');
+    const sidebar = panel?.querySelector(":scope > aside");
+    if (!panel || !sidebar || panel.getAnimations().length) return null;
+    return sidebar.getAttribute("aria-hidden") === "true" ? "collapsed" : "expanded";
+  });
+}
+
+async function expandSidebarIfNeeded(): Promise<boolean> {
+  const state = await readSidebarState();
+  if (state === "collapsed") {
+    const toggle = $('button[aria-label="Toggle sidebar"], button[aria-label="切换侧边栏"]');
+    if (await toggle.isClickable()) await toggle.click().catch(() => undefined);
+  }
+  return state === "expanded";
+}
+
 async function openZbotDialog(): Promise<void> {
   const entry = $(css("zbot-sidebar-manage"));
-  const sidebar = $('[data-workspace-sidebar-panel="true"] > aside');
-  const toggle = $('button[aria-label="Toggle sidebar"], button[aria-label="切换侧边栏"]');
-  // 窄窗口下侧栏默认收起，像用户一样先展开侧栏。修复原因：窗口刚缩小时侧栏还在 200ms 的宽度与
-  // 淡出过渡中，入口一时判定为可点，点下去却落在主区时间线上（element click intercepted），或者
-  // 淡出结束后再也点不到。改为轮询：侧栏过渡结束后再判断；入口可点就点，被拦截时下一轮重试
-  // （拦截时 WebDriver 不会点到别的元素）；侧栏已收起（aside 的 aria-hidden 随收起立即设置）就点展开。
   await browser.waitUntil(
     async () => {
-      const animating = await browser.execute(
-        () =>
-          (document.querySelector('[data-workspace-sidebar-panel="true"]')?.getAnimations()
-            .length ?? 0) > 0,
-      );
-      if (animating) return false;
-      if (await entry.isClickable()) {
-        try {
-          await entry.click();
-          return true;
-        } catch {
-          return false;
-        }
+      if (!(await expandSidebarIfNeeded()) || !(await entry.isClickable())) return false;
+      // 测量后窗口仍可能开始变化，点击被拦截时重新确认侧栏状态。
+      try {
+        await entry.click();
+        return true;
+      } catch {
+        return false;
       }
-      if ((await sidebar.getAttribute("aria-hidden")) === "true" && (await toggle.isClickable()))
-        await toggle.click().catch(() => undefined);
-      return false;
     },
     { timeout: 30_000, interval: 500, timeoutMsg: "侧栏没有出现 Zbot 入口" },
   );
@@ -414,8 +486,88 @@ describe("Zbot 助理模型 E2E", () => {
       await $(css("plugin-store-sidebar-open") + " svg").getSize(),
     );
     await browser.saveScreenshot(join(artifacts, "zb31-workbench.png"));
-    // ZB-12：已打开的助理会话切换模型。
+    await setPluginPresentation({ width: 1280, height: 820, theme: "zai-light", locale: "zh-CN" });
+    await prepareDeliveries();
+    await $(css("zbot-workbench-refresh")).click();
+    await $(css("zbot-delivery-file")).waitForDisplayed({ timeout: 15000 });
+    const deliveries = $(css("zbot-deliveries"));
+    expect((await $$(css("zbot-delivery-file"))).length).toBe(3);
+    expect(await deliveries.getText()).toContain(DELIVERY_NAME);
+    expect(await deliveries.getText()).not.toContain("SOUL.md");
+    await clickInPanel("zbot-delivery-more");
+    expect((await $$(css("zbot-delivery-file"))).length).toBe(5);
+    expect(await deliveries.getText()).toContain("归档");
+    expect(await deliveries.getText()).toContain("交付");
+    expect(await $(css("zbot-activity-summary")).isDisplayed()).toBe(true);
+    expect(await deliveries.getText()).toContain("项目复盘.pptx");
+    await browser.saveScreenshot(join(artifacts, "zb37-files.png"));
+    await clickInPanel("zbot-delivery-file");
+    await browser.waitUntil(
+      async () => (await $(css(TID_PREVIEW_PANE)).getText()).includes(DELIVERY_TEXT),
+      {
+        timeout: 15000,
+        timeoutMsg: "工作台未能在实际预览器打开主助理交付的 Markdown 文件",
+      },
+    );
+    const navigation = $("[data-file-manager-pane] button[aria-expanded]");
+    await assertPreviewLayout(artifacts, "markdown");
+    await browser.saveScreenshot(join(artifacts, "zb37-preview.png"));
+    await navigation.click();
+    await assertPreviewLayout(artifacts, "expand", true);
+    await navigation.click();
+    await assertPreviewLayout(artifacts, "collapse");
+    // OW-P081：普通桌面仍自动收起右栏，重新展开后保留原标签和正文。
+    const paneToggle = $(css(TID_SIDE_PANE_TOGGLE));
+    await expect(paneToggle).toHaveAttribute("aria-expanded", "true");
+    await setPluginPresentation({ width: 910, height: 820, theme: "zai-light", locale: "zh-CN" });
+    await expect(paneToggle).toHaveAttribute("aria-expanded", "false");
+    await browser.waitUntil(
+      () =>
+        browser.execute(
+          () => (document.querySelector("#browser")?.getBoundingClientRect().width ?? 0) < 1,
+        ),
+      { timeout: 10000, timeoutMsg: "桌面缩窗后右栏没有完成收起" },
+    );
+    await setPluginPresentation({ width: 1280, height: 820, theme: "zai-light", locale: "zh-CN" });
+    await paneToggle.click();
+    await assertPreviewLayout(artifacts, "restored");
+    await browser.waitUntil(
+      async () => (await $(css(TID_PREVIEW_PANE)).getText()).includes(DELIVERY_TEXT),
+      { timeout: 10000, timeoutMsg: "桌面缩窗后没有重新显示原文件正文" },
+    );
+    // 文件预览由工具面板页签持有。
+    await $("[data-side-pane-tab-id][data-active] button").click();
+    await $(css(TID_PREVIEW_PANE)).waitForExist({ reverse: true, timeout: 10000 });
+    await setPluginPresentation({ width: 1280, height: 820, theme: "zai-light", locale: "en-US" });
+    // ZB-39：刚关预览时分栏还在变化；切换为抽屉后，已打开的设置和输入不能丢失。
     await openZbotModels();
+    await $(css("zbot-tab-soul")).click();
+    const roleDraft = "在回复开头先写结论（未保存）";
+    const role = $(css("zbot-soul-content"));
+    await role.waitForDisplayed();
+    await role.setValue(roleDraft);
+    for (const width of [480, 1280]) {
+      await setPluginPresentation({ width, height: 820, theme: "zai-light", locale: "en-US" });
+      const slot = width === 480 ? '[role="dialog"]' : css("zbot-workbench");
+      const draft = $(slot + " " + css("zbot-soul-content"));
+      await draft.waitForDisplayed({
+        timeout: 5000,
+        timeoutMsg: "跨宽度切换后工作台离开了角色设置",
+      });
+      if (width === 480) {
+        // 等窄窗真正收起项目栏，避免快速回放在尺寸调整结束前就恢复宽窗，漏测下一次项目导航。
+        await browser.waitUntil(async () => (await readSidebarState()) === "collapsed", {
+          timeout: 10000,
+          timeoutMsg: "窄窗未完成项目侧栏自动收起",
+        });
+      }
+      expect(await draft.getValue()).toBe(roleDraft);
+      await assertDialogFits("role-" + width);
+      await browser.saveScreenshot(join(artifacts, "zb39-role-" + width + ".png"));
+    }
+    await $(css("zbot-tab-models")).click();
+    await $(css("zbot-model-chat")).waitForDisplayed();
+    // ZB-12：已打开的助理会话切换模型。
     await chooseChatModel(UPSTREAM_MODEL);
     await closeZbotDialog();
     let config = await getV4ModelConfig();
@@ -441,6 +593,54 @@ describe("Zbot 助理模型 E2E", () => {
 
   it("ZB-05：在 Zbot 里就地允许另一条会话的写文件审批，原会话随之继续", async function () {
     this.timeout(240_000);
+    // ZB-39 放宽桌面后，先像用户一样展开项目栏，再从原项目建立审批会话。
+    await browser.waitUntil(expandSidebarIfNeeded, {
+      timeout: 15000,
+      timeoutMsg: "未能重新展开项目侧栏",
+    });
+    await startDraftFromProject(DEFAULT_WORKSPACE);
+    await prepareV4ConversationE2E({ skipProvider: true });
+    // ZB-37：在普通项目内打开主助理的文件，预览应使用助理目录，不能在当前项目下找同名文件。
+    await setPluginPresentation({ width: 1280, height: 820, theme: "zai-light", locale: "zh-CN" });
+    for (const [ext, renderer] of [
+      ["docx", '[data-office-preview-kind="docx"]:not([data-office-preview-pending])'],
+      ["xlsx", '[data-office-preview-kind="excel"] canvas'],
+      ["pptx", "[data-zcode-pptx-render-surface]"],
+    ] as const) {
+      await openZbotDialog();
+      await $(css("zbot-delivery-more")).waitForDisplayed({ timeout: 15000 });
+      if (ext === "pptx") await clickInPanel("zbot-delivery-more");
+      const file = $(css("zbot-delivery-file") + '[title$=".' + ext + '"]');
+      await file.waitForClickable({ timeout: 15000 });
+      await file.click();
+      await browser
+        .waitUntil(
+          async () =>
+            browser.execute(
+              (id, selector) => {
+                const pane = document.querySelector('[data-testid="' + id + '"]');
+                return (
+                  Boolean(pane?.querySelector(selector)) && !pane?.querySelector('[role="alert"]')
+                );
+              },
+              TID_PREVIEW_PANE,
+              renderer,
+            ),
+          { timeout: 25000, timeoutMsg: "没有在工作区预览器打开交付文件 " + ext },
+        )
+        .catch(async (error) => {
+          await browser.saveScreenshot(join(artifacts, "zb37-" + ext + "-failure.png"));
+          throw error;
+        });
+      await assertPreviewLayout(artifacts, ext);
+      await browser.saveScreenshot(join(artifacts, "zb37-" + ext + ".png"));
+      await $("[data-side-pane-tab-id][data-active] button").click();
+      await $(css(TID_PREVIEW_PANE)).waitForExist({ reverse: true, timeout: 10000 });
+    }
+    await openZbotDialog();
+    await clickInPanel("zbot-delivery-source");
+    await $(css("zbot-sidebar-open") + '[aria-current="page"]').waitForExist({ timeout: 15000 });
+    await waitForV4UserMessageContaining(FIRST_MARKER);
     await startDraftFromProject(DEFAULT_WORKSPACE);
     await prepareV4ConversationE2E({ skipProvider: true });
     await sendV4Prompt(`${INLINE_MARKER} 写文件`);
@@ -566,6 +766,35 @@ describe("Zbot 助理模型 E2E", () => {
     });
     await seedMobileFixtureLogin(context);
     const page = await context.newPage();
+    // OW-P082：可见文本在抽屉滑入途中就能命中。等实际正文铺满面板，再核对边界并留图。
+    const waitForMobilePreview = () =>
+      page.waitForFunction(
+        () => {
+          const overlay = document.querySelector(
+            '[data-mobile-side-pane-overlay][aria-hidden="false"]',
+          );
+          const pane = overlay?.querySelector("[data-file-manager-pane]");
+          const preview = pane?.querySelector("#preview")?.getBoundingClientRect();
+          if (!overlay || !pane || !preview || getComputedStyle(overlay).opacity !== "1")
+            return false;
+          const bounds = pane.getBoundingClientRect();
+          return (
+            bounds.right <= window.innerWidth + 1 &&
+            bounds.left >= 0 &&
+            preview.width >= bounds.width - 2 &&
+            preview.width >= 240 &&
+            !overlay
+              .getAnimations({ subtree: true })
+              .some(
+                (a) =>
+                  a.playState === "running" &&
+                  a.effect?.getComputedTiming().iterations !== Infinity,
+              )
+          );
+        },
+        undefined,
+        { timeout: 10000 },
+      );
     await openMobilePairingPage(page, pairingUrl, {
       artifactDir: artifacts,
       caseMarker: "ZB08",
@@ -578,6 +807,26 @@ describe("Zbot 助理模型 E2E", () => {
     // 桌面已有核心会话：手机显示「打开对话」，而不是第一条消息输入框。
     await page.getByTestId("zbot-open-chat").waitFor({ timeout: 15_000 });
     expect(await page.getByTestId("zbot-start-input").count()).toBe(0);
+    await page.getByTestId("zbot-delivery-file").first().click({ timeout: 15000 });
+    await page
+      .getByTestId(TID_PREVIEW_PANE)
+      .getByText(DELIVERY_TEXT, { exact: false })
+      .first()
+      .waitFor({ timeout: 15000 })
+      .catch(async (error) => {
+        await page.screenshot({ path: join(artifacts, "zb38-home-failure.png") });
+        throw error;
+      });
+    await waitForMobilePreview();
+    await page.screenshot({ path: join(artifacts, "zb38-home-preview.png") });
+    await page
+      .locator("[data-side-pane-tab-id][data-active] button")
+      .first()
+      .click({ timeout: 10000 });
+    await page.getByTestId(TID_PREVIEW_PANE).waitFor({ state: "hidden", timeout: 10000 });
+    await showMobileTaskHome(page);
+    await page.getByTestId("zbot-sidebar-manage").click({ timeout: 15000 });
+    await page.getByTestId("zbot-dialog").waitFor({ timeout: 15000 });
     await page.getByTestId("zbot-preferences").click();
     await page.getByTestId("zbot-tab-models").click();
     const reasoning = page.getByTestId("zbot-model-chat-reasoning");
@@ -643,6 +892,94 @@ describe("Zbot 助理模型 E2E", () => {
     await page.getByText(FIRST_MARKER, { exact: false }).first().waitFor({ timeout: 30_000 });
     expect(await page.getByText(unavailable).count()).toBe(0);
     await page.screenshot({ path: join(artifacts, "zb34-core.png") });
+    // ZB-38：配对手机必须看到同一来源并能从预览返回，不能只验证列表。
+    const mobileDraft = "根据这份周报整理一份跟进清单";
+    const mobileEditor = page.getByTestId(TID_V4_COMPOSER_INPUT);
+    await mobileEditor.fill(mobileDraft, { timeout: 15000 });
+    await mobileEditor.getByText(mobileDraft, { exact: false }).first().waitFor({ timeout: 10000 });
+    await page.getByTestId("zbot-workbench-show").click({ timeout: 15000 });
+    const mobileFiles = page.getByTestId("zbot-deliveries");
+    await mobileFiles.getByText(DELIVERY_NAME, { exact: true }).waitFor({ timeout: 15000 });
+    expect(
+      await mobileFiles.evaluate((node) => node.scrollWidth - node.clientWidth),
+    ).toBeLessThanOrEqual(1);
+    await page.waitForFunction(() => {
+      const dialog = document
+        .querySelector('[data-testid="zbot-dialog"]')
+        ?.closest('[role="dialog"]');
+      return (
+        !!dialog &&
+        getComputedStyle(dialog).opacity === "1" &&
+        !dialog.getAnimations().some((a) => a.playState === "running")
+      );
+    });
+    await page.screenshot({ path: join(artifacts, "zb38-files.png") });
+    await mobileFiles.getByTestId("zbot-delivery-file").first().click();
+    await page
+      .getByTestId(TID_PREVIEW_PANE)
+      .getByText(DELIVERY_TEXT, { exact: false })
+      .first()
+      .waitFor({ timeout: 15000 });
+    await waitForMobilePreview();
+    await page.screenshot({ path: join(artifacts, "zb38-preview.png") });
+    // OW-P081：等分栏完成自动收起再查正文，避免只读到旋转前正在卸载的预览。
+    for (const size of [
+      { width: 844, height: 390 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize(size);
+      await page
+        .locator('[data-mobile-page="chat"]')
+        .waitFor({ state: size.width === 390 ? "visible" : "hidden", timeout: 10000 });
+      if (size.width === 844) {
+        await page.waitForFunction(
+          () => {
+            const sidebar = document.querySelector('[data-workspace-sidebar-panel="true"]');
+            const chat = document.querySelector("#conversation");
+            return (
+              sidebar &&
+              sidebar.getBoundingClientRect().width < 1 &&
+              chat &&
+              chat.getBoundingClientRect().width >= 360
+            );
+          },
+          undefined,
+          { timeout: 10000 },
+        );
+      }
+      await page
+        .getByTestId(TID_PREVIEW_PANE)
+        .getByText(DELIVERY_TEXT, { exact: false })
+        .first()
+        .waitFor({ timeout: 15000 })
+        .catch(async (error) => {
+          await page.screenshot({ path: join(artifacts, "zb38-rotate-failure.png") });
+          throw error;
+        });
+      if (size.width === 844) {
+        await page.screenshot({ path: join(artifacts, "zb38-landscape.png") });
+      } else {
+        await waitForMobilePreview();
+      }
+    }
+    await page
+      .locator("[data-side-pane-tab-id][data-active] button")
+      .first()
+      .click({ timeout: 10000 });
+    await page.getByTestId(TID_PREVIEW_PANE).waitFor({ state: "hidden", timeout: 10000 });
+    await mobileEditor.getByText(mobileDraft, { exact: false }).first().waitFor({ timeout: 10000 });
+    await page.waitForFunction(
+      () =>
+        !document
+          .querySelector("[data-mobile-side-pane-overlay]")
+          ?.getAnimations({ subtree: true })
+          .some(
+            (a) =>
+              a.playState === "running" && a.effect?.getComputedTiming().iterations !== Infinity,
+          ),
+    );
+    await page.screenshot({ path: join(artifacts, "zb38-draft.png") });
+    await mobileEditor.fill("");
     await showMobileTaskHome(page);
     await page.getByTestId("zbot-sidebar-companion").click();
     await page.getByText(workerMarker, { exact: false }).first().waitFor({ timeout: 30_000 });

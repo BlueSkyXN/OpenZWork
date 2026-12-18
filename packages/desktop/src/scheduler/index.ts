@@ -73,7 +73,17 @@ async function tick(): Promise<void> {
         const now = Date.now();
         const claimed = await repo.claimDue(now, inFlight.keys()); // OW-P073：含休眠恢复后的首次轮询。
         for (const automation of claimed) {
-          await handleClaimed(automation, now);
+          // OW-P080：一项历史写入失败不能把同批尚未派发的任务一起留在锁里。
+          try {
+            await handleClaimed(automation, now);
+          } catch (error) {
+            const runId = automation.scheduledRunId;
+            log("error", `prepare scheduled run failed runId=${runId}: ${error instanceof Error ? error.message : String(error)}`);
+            if (!inFlight.has(runId))
+              await repo.releaseClaim(automation.automationId, runId).catch((releaseError) =>
+                log("error", `release scheduled claim failed runId=${runId}: ${String(releaseError)}`),
+              );
+          }
         }
         const manualRuns = await repo.claimManualRuns(now, inFlight.keys());
         for (const manualRun of manualRuns) {

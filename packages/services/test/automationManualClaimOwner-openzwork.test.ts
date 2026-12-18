@@ -1063,3 +1063,225 @@ it.each(["改期", "截止", "原位恢复", "手动"] as const)(
     }
   },
 );
+
+// OW-P080：原库可留有已执行但派发回执未写入的运行。用独立连接模拟旧版退出后的持久状态。
+function legacyOutcome(file: string, runId: string, outcome: string) {
+  const db = new DatabaseSync(file);
+  try {
+    db.prepare("UPDATE automation_runs SET outcome=? WHERE run_id=?").run(outcome, runId);
+  } finally {
+    db.close();
+  }
+}
+
+it.each(["succeeded", "stopped"] as const)(
+  "OW-P080 手动 %s 但丢失回执，重启后不重派、不消耗定时次数",
+  async (outcome) => {
+    const file = join(root, "manual-restart.sqlite");
+    const host = new AutomationRepo(file);
+    const start = Date.now();
+    const a = await plan(host, start + 3600000);
+    const runId = (await host.runNow(a.automationId, { now: start }))!.run.runId;
+    host.close();
+    legacyOutcome(file, runId, outcome);
+    const scheduler = new AutomationRepo(file);
+    const second = new AutomationRepo(file);
+    try {
+      const wake = start + CLAIM_STALE_MS + 1;
+      expect(await scheduler.claimManualRuns(wake)).toEqual([]);
+      expect(await second.claimManualRuns(wake + CLAIM_STALE_MS)).toEqual([]);
+      expect(await scheduler.getRun(runId)).toMatchObject({
+        outcome,
+        dispatchStatus: "dispatched",
+        attempts: 1,
+      });
+      expect(await scheduler.get(a.automationId)).toMatchObject({
+        runCount: 1,
+        nextRunAt: a.nextRunAt,
+      });
+      expect(await scheduler.getScheduledRunCount(a.automationId)).toBe(0);
+      await second.markManualRunDispatched({ runId, dispatchedAt: wake, sessionId: "late" });
+      await second.markRunDispatch({
+        runId,
+        dispatchStatus: "failed_to_dispatch",
+        error: "迟到的失败",
+      });
+      expect(await scheduler.get(a.automationId)).toMatchObject({ runCount: 1 });
+      expect(await scheduler.getRun(runId)).toMatchObject({
+        outcome,
+        dispatchStatus: "dispatched",
+      });
+    } finally {
+      scheduler.close();
+      second.close();
+    }
+  },
+);
+
+it.each(["重试", "错过时间窗", "助理跳过"] as const)(
+  "OW-P080 定时已执行但丢失回执，%s 不覆盖结果且只推进一次",
+  async (action) => {
+    const file = join(root, "scheduled-restart.sqlite");
+    const scheduler = new AutomationRepo(file);
+    const host = new AutomationRepo(file);
+    const start = Date.now();
+    const a = await plan(scheduler, start);
+    const runId = await recordDue(scheduler, start);
+    legacyOutcome(file, runId, "succeeded");
+    const wake = start + CLAIM_STALE_MS + 1;
+    try {
+      const input = {
+        automationId: a.automationId,
+        workspaceKey: a.workspaceKey,
+        runId,
+        scheduledAt: start,
+      };
+      if (action === "重试")
+        expect(await host.upsertRunClaimed({ ...input, trigger: "schedule" })).toBe(false);
+      else if (action === "错过时间窗")
+        await host.skipAndReschedule({
+          ...input,
+          nextRunAt: wake,
+          reason: "computer_asleep_or_app_not_running",
+        });
+      else await host.skipClaimedZbotRun(runId, "zbot.schedule.unbound", wake);
+      expect(await scheduler.getRun(runId)).toMatchObject({
+        outcome: "succeeded",
+        dispatchStatus: "dispatched",
+      });
+      const counted = await scheduler.get(a.automationId);
+      expect(counted).toMatchObject({ runCount: 1, dispatchStatus: "dispatched" });
+      expect(claimRow(file, a.automationId).running).toBe(0);
+      expect(await scheduler.getScheduledRunCount(a.automationId)).toBe(1);
+      expect(counted!.nextRunAt).toBeGreaterThan(start);
+      const owner = (await host.runNow(a.automationId, { now: wake }))!.run.runId;
+      await scheduler.settleScheduledRun(runId, { ok: true, sessionId: "late", at: wake });
+      await scheduler.settleScheduledRun(runId, {
+        ok: false,
+        kind: "transient",
+        error: "late",
+        at: wake + 1,
+      });
+      expect(await scheduler.get(a.automationId)).toMatchObject({
+        runCount: 1,
+        nextRunAt: counted!.nextRunAt,
+      });
+      expect(claimRow(file, a.automationId).manual_claim_run_id).toBe(owner);
+    } finally {
+      host.close();
+      scheduler.close();
+    }
+  },
+);
+
+it.each(["running", "failed"] as const)(
+  "OW-P080 仅有 %s 且没有会话执行证据的旧行不能推断已接纳",
+  async (outcome) => {
+    const file = join(root, "uncertain.sqlite");
+    const repo = new AutomationRepo(file);
+    try {
+      const now = Date.now();
+      const a = await plan(repo, now + 3600000);
+      const runId = (await repo.runNow(a.automationId, { now }))!.run.runId;
+      await repo.markRunOutcome(runId, outcome);
+      const updatedAt = (await repo.getRun(runId))!.updatedAt;
+      expect(await repo.claimManualRuns(updatedAt + CLAIM_STALE_MS + 1)).toMatchObject([
+        { run: { runId } },
+      ]);
+      expect((await repo.get(a.automationId))?.runCount).toBe(0);
+    } finally {
+      repo.close();
+    }
+  },
+);
+
+it.each(["manual", "schedule"] as const)(
+  "OW-P080 %s 真实终态落库后计数写入异常，再次启动只补结算",
+  async (trigger) => {
+    const file = join(root, "count-failure.sqlite");
+    const before = new AutomationRepo(file);
+    const now = Date.now();
+    const a = await plan(before, trigger === "manual" ? now + 3600000 : now);
+    const runId =
+      trigger === "manual"
+        ? (await before.runNow(a.automationId, { now }))!.run.runId
+        : await recordDue(before, now);
+    const connection = new DatabaseSync(file);
+    try {
+      connection.exec(
+        "CREATE TRIGGER reject_count BEFORE UPDATE OF run_count ON automations BEGIN SELECT RAISE(ABORT, 'count unavailable'); END",
+      );
+      await expect(
+        before.markRunOutcome(runId, "failed", "实际执行失败", "worker"),
+      ).rejects.toThrow("count unavailable");
+      expect(await before.getRun(runId)).toMatchObject({
+        dispatchStatus: "claimed",
+        outcome: "failed",
+        error: "实际执行失败",
+        sessionId: "worker",
+      });
+      expect((await before.get(a.automationId))?.runCount).toBe(0);
+      connection.exec("DROP TRIGGER reject_count");
+    } finally {
+      connection.close();
+      before.close();
+    }
+    const after = new AutomationRepo(file);
+    try {
+      const wake = (await after.getRun(runId))!.updatedAt + CLAIM_STALE_MS + 1;
+      if (trigger === "manual") {
+        expect(await after.claimManualRuns(wake)).toEqual([]);
+      } else {
+        expect((await after.claimDue(wake))[0]?.scheduledRunId).toBe(runId);
+        await after.skipAndReschedule({
+          runId,
+          automationId: a.automationId,
+          workspaceKey: a.workspaceKey,
+          scheduledAt: now,
+          nextRunAt: null,
+          reason: "timeout",
+        });
+      }
+      expect(await after.getRun(runId)).toMatchObject({
+        dispatchStatus: "dispatched",
+        outcome: "failed",
+        sessionId: "worker",
+        error: "实际执行失败",
+      });
+      expect((await after.get(a.automationId))?.runCount).toBe(1);
+      expect(await after.getScheduledRunCount(a.automationId)).toBe(trigger === "manual" ? 0 : 1);
+    } finally {
+      after.close();
+    }
+  },
+);
+
+it("OW-P080 另一连接的执行终态和成功回执交错，两种顺序均保留执行失败原因和唯一计数", async () => {
+  const file = join(root, "terminal-and-ack.sqlite");
+  const host = new AutomationRepo(file),
+    scheduler = new AutomationRepo(file);
+  try {
+    for (const first of ["terminal", "receipt"]) {
+      const now = Date.now();
+      const a = await plan(host, now);
+      const runId = await recordDue(scheduler, now);
+      const accept = () =>
+        scheduler.settleScheduledRun(runId, { ok: true, at: now, sessionId: "worker" });
+      const finish = () => host.markRunOutcome(runId, "failed", "工具执行失败", "worker");
+      await Promise.all(first === "terminal" ? [finish(), accept()] : [accept(), finish()]);
+      await scheduler.skipClaimedZbotRun(runId, "late", now + 1);
+      await host.markRunOutcome(runId, "running");
+      expect(await scheduler.getRun(runId)).toMatchObject({
+        outcome: "failed",
+        dispatchStatus: "dispatched",
+        error: "工具执行失败",
+      });
+      expect((await host.get(a.automationId))?.runCount).toBe(1);
+      expect(await host.getScheduledRunCount(a.automationId)).toBe(1);
+      await host.delete(a.automationId);
+    }
+  } finally {
+    scheduler.close();
+    host.close();
+  }
+});

@@ -1654,3 +1654,64 @@ patches:
       - packages/ui/test/browser/manual-review/pending/floating-layer-hit-regions.test.mjs
       - https://github.com/radix-ui/primitives/pull/3897
     retire: 上游依赖的 ESM 和 CommonJS 入口均已包含等效修复，移除补丁后两种卸载顺序和浏览器点击回归仍通过。
+
+  - id: OW-P080
+    title: 派发回执丢失时已执行任务被重派或改记跳过
+    kind: product
+    status: fixed
+    priority: P1
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 会话已写回执行结果，派发状态未写入，或同批计划中的一项写运行历史失败。
+    impact: 手动运行被重复提交，定时历史同时显示成功和跳过，或同批其他任务错过执行。
+    cause: 恢复只判断派发状态，没有核对已执行的证据。同批认领后按顺序在同一段异常处理内提交。
+    evidence: 修复前两个 SQLite 连接复现已执行的手动运行被重领，过期窗口覆盖成功历史。模拟同批第一条历史写入失败时，第二条未派发。修复后另用触发器拒绝计数写入，重开任务库能补结算且不重发。
+    files:
+      - packages/services/src/session/automationRepo.ts
+      - packages/desktop/src/host/cronRunLifecycle.ts
+      - packages/desktop/src/scheduler/index.ts
+      - packages/desktop/test/e2e/automations/schedule/automations-run-now-host-mismatch.test.ts
+    fix: Host 通过已匹配输入的终态交付会话身份。按运行 ID 恢复已有执行证据时复用正常的计数事务。提交前单项异常只交还它自己的锁，同批其他计划继续。
+    regression:
+      - packages/services/test/automationManualClaimOwner-openzwork.test.ts
+      - packages/desktop/test/cronRunLifecycle-openzwork.test.ts
+    refs:
+      - docs/specs/zbot-openzwork.md
+    retire: 上游按已执行的运行身份完成幂等结算，并隔离同批历史写入故障。
+
+  - id: OW-P081
+    title: 配对手机横屏后正在阅读的文件被自动关闭
+    kind: product
+    status: fixed
+    priority: P2
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 手机远控预览文件时从竖屏切到跨过 767px 断点的横屏。
+    impact: 用户丢失正在查看的预览，切回竖屏后仍要重新打开。
+    cause: 远控从覆盖式布局进入分栏，首次测得的窄对话列触发了桌面缩窗的右侧面板收起规则。
+    evidence: 配对网页从 390 × 844 切换为 844 × 390 后对话仅宽 114px，窗口尺寸变化结束时命中 480px 阈值，预览宽度从 456px 降到零。
+    files:
+      - packages/ui/src/app-shell/WorkspaceShellLayout.tsx
+    fix: 区分远控覆盖式布局与普通分栏。离开覆盖式布局时保留当前预览，对话过窄则收起左栏并恢复正常的分栏比例。
+    regression:
+      - packages/desktop/test/e2e/conversation-session/zbot/conversation-session-zbot-assistant-models.test.ts
+    refs:
+      - docs/specs/zbot-openzwork.md
+    retire: 上游能区分配对设备布局切换和普通桌面缩窗，实测横竖屏切换后预览及草稿均可继续使用。
+
+  - id: OW-P082
+    title: 文件目录按钮已收起但目录仍挤占正文
+    kind: product
+    status: fixed
+    priority: P2
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 右侧文件面板从零宽打开，首次布局时目录偏好是收起。
+    impact: 按钮与实际阅读区不一致，窄栏里的文档和幻灯片难以阅读。
+    cause: 在侧栏还没有可用宽度时仅通过引用收起目录，分栏取得宽度后会重新应用默认 192px 或历史布局。
+    evidence: 隔离桌面打开 Markdown 和 Word 时按钮的 aria-expanded 都为 false，实测面板宽约 450px，目录占 192px，正文只有 258px。
+    files:
+      - packages/ui/src/WorkspaceFileTree.tsx
+    fix: 文件分栏直接以目录显隐状态约束可用宽度。隐藏时不给目录留空间，用户展开后恢复原有可调宽度。
+    regression:
+      - packages/desktop/test/e2e/conversation-session/zbot/conversation-session-zbot-assistant-models.test.ts
+    refs:
+      - docs/specs/zbot-openzwork.md
+    retire: 上游在右栏初始零宽、缩窗和重新展开的场景中均按目录开关分配可见空间。

@@ -46,6 +46,7 @@ import {
 import { bindZbotReportSender, ZbotReportDelivery } from "#src/zbot-openzwork/report-delivery.js";
 import { createZbotDelegationTracker } from "#src/zbot-openzwork/tracking.js";
 import { createDiscussionPort } from "./discussion.js";
+import { collectDeliveryFiles } from "./delivery-files.js";
 import { startCoreTurn, type ZbotWorkspacePort, type ZbotProjectPort } from "./core-session.js";
 
 export type { ZbotWorkspacePort, ZbotProjectPort } from "./core-session.js";
@@ -141,6 +142,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
   const discussionChanged = new Emitter<ZbotDiscussionSource>();
   const scheduleChanges = deps.scheduleUsageChanged?.(() => changed.fire());
   const lifetime = new AbortController();
+  const assistantRoot = dirname(deps.coreWorkspacePath);
   let generation = 0;
 
   let knownEnabled: boolean | undefined;
@@ -457,7 +459,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     const store = await activeStore(gen);
     // 名册的条件更新只能拦住第二次绑定，拦不住另一窗口先建出孤立会话。
     // 存储初始化可能迁移工作区，先等它完成，再在跨 Host 锁内重新核对开关和绑定。
-    return lockAssistant(dirname(deps.coreWorkspacePath), "core", async () => {
+    return lockAssistant(assistantRoot, "core", async () => {
       assertCurrent(gen);
       if (!(await enabled(true)))
         throw new SessionControlError("unavailable", "Zbot is not enabled");
@@ -502,6 +504,16 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       if (lifetime.signal.aborted) return;
       if (store.openDelegations().length) tracker.ensure();
       if (store.automatic.nextDue() !== undefined) reports.wake();
+    },
+
+    async listDeliveryFiles() {
+      const gen = generation;
+      const store = await activeStore(gen);
+      const host = deps.appControl()?.sourceServerId;
+      if (!host) throw new SessionControlError("unavailable", "Session control is unavailable");
+      const files = await collectDeliveryFiles(store, assistantRoot, host, lifetime.signal);
+      assertCurrent(gen);
+      return files;
     },
 
     async getAutomaticUsage() {
@@ -629,7 +641,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
         return { status: "saved", soul: await readSoul(store, input.assistantId) };
       };
       // 修订检查与替换在同一个跨窗口锁中执行，核心和小 bot 共用这条写路径。
-      return lockAssistant(dirname(deps.coreWorkspacePath), input.assistantId, save);
+      return lockAssistant(assistantRoot, input.assistantId, save);
     },
 
     async getModelSettings(assistantId: string): Promise<ZbotModelSettings> {

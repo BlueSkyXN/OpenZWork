@@ -1,4 +1,14 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefCallback,
+} from "react";
+import { createPortal } from "react-dom";
 import { ArrowUp, PanelRight, Sparkles, X } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import { Textarea } from "@/components/ui/textarea.js";
@@ -117,6 +127,23 @@ function Welcome({ state }: { state: ZbotWorkspaceState }) {
   );
 }
 
+/** 手机首页不挂载工具面板。只借用当前首页的进入会话动作，不改变选中的工作区或任务。 */
+export function ZbotMobileHome({ navigateToChat }: { navigateToChat: () => void }) {
+  const enter = useZbotSurface()?.enterMobileChat;
+  useLayoutEffect(() => {
+    if (!enter) return;
+    enter.current = navigateToChat;
+    return () => {
+      if (enter.current === navigateToChat) enter.current = null;
+    };
+  }, [enter, navigateToChat]);
+  return null;
+}
+
+// ZB-39：关闭文件预览或调整宽度时，右栏与抽屉会互换。两处只提供挂载位置，
+// 工作台使用同一个容器，防止 React 重建表单、丢失草稿或重发正在处理的请求。
+const WorkbenchSlot = createContext<RefCallback<HTMLElement> | null>(null);
+
 export function ZbotWorkspaceBoundary({
   value,
   children,
@@ -125,9 +152,26 @@ export function ZbotWorkspaceBoundary({
   children: ReactNode;
 }) {
   const { intl } = useZCodeIntl();
+  const [mount] = useState(() => {
+    if (typeof document === "undefined") return null;
+    const node = document.createElement("div");
+    node.className = "flex h-full min-h-0 min-w-0 flex-1 flex-col";
+    return node;
+  });
+  const attach = useCallback(
+    (slot: HTMLElement | null) => {
+      if (!slot || !mount) return;
+      slot.appendChild(mount);
+      return () => {
+        if (mount.parentElement === slot) mount.remove();
+      };
+    },
+    [mount],
+  );
   return (
     <Workspace.Provider value={value}>
-      {children}
+      <WorkbenchSlot.Provider value={attach}>{children}</WorkbenchSlot.Provider>
+      {value.visible && mount && createPortal(<ZbotDialog state={value} />, mount)}
       {value.mobile && value.empty && !value.visible && (
         <Dialog
           open
@@ -155,12 +199,17 @@ export function ZbotWorkspaceBoundary({
           <DialogContent
             showCloseButton={false}
             aria-describedby={undefined}
+            onInteractOutside={(event) => {
+              // 工作台位于抽屉内部，但由上面的稳定 Portal 渲染。仅豁免其内部交互。
+              if (event.target instanceof Node && mount?.contains(event.target))
+                event.preventDefault();
+            }}
             className="inset-y-0 right-0 left-auto flex h-dvh w-full max-w-md translate-x-0 translate-y-0 flex-col gap-0 rounded-none border-y-0 border-r-0 p-0"
           >
             <DialogTitle className="sr-only">
               {intl.formatMessage({ id: "zbot.work.title" })}
             </DialogTitle>
-            <ZbotDialog state={value} />
+            <div ref={attach} className="flex min-h-0 min-w-0 flex-1" />
           </DialogContent>
         </Dialog>
       )}
@@ -171,6 +220,7 @@ export function ZbotWorkspaceBoundary({
 /** 与普通会话共用内容区。依据实际可用宽度收起工作台，避免同时打开工具面板时挤压对话。 */
 export function ZbotStage({ children }: { children: ReactNode }) {
   const state = useZbotSurface();
+  const attach = useContext(WorkbenchSlot);
   const box = useRef<HTMLDivElement>(null);
   const setWide = state?.setWide;
   const { intl } = useZCodeIntl();
@@ -212,9 +262,8 @@ export function ZbotStage({ children }: { children: ReactNode }) {
         <aside
           className="flex w-80 shrink-0 flex-col border-l border-border bg-background"
           data-testid="zbot-workbench"
-        >
-          <ZbotDialog state={state} />
-        </aside>
+          ref={attach}
+        />
       )}
     </div>
   );

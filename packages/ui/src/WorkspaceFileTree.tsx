@@ -69,8 +69,9 @@ export function FileManagerPane({
   );
   const setNavigationPreferenceOpen = useZCodeStore((state) => state.setFileManagerNavigationOpen);
   // 空白文件标签需要先显示目录供用户选择；仅覆盖当前标签，不改写工作区的历史偏好。
-  const [initialNavigationOpenOverride, setInitialNavigationOpenOverride] = useState<true | null>(
-    source ? null : true,
+  // OpenZWork(OZ-F015)：工作台交付文件在窄栏先展示正文。临时覆盖只属于该页签，手动开关仍走原偏好。
+  const [initialNavigationOpenOverride, setInitialNavigationOpenOverride] = useState<boolean | null>(
+    !source ? true : source.type === "file" && source.preferPreview ? false : null,
   );
   const [compactNavigationOpenOverride, setCompactNavigationOpenOverride] = useState<
     boolean | null
@@ -157,9 +158,11 @@ export function FileManagerPane({
           panelRef={directoryPanelRef}
           collapsible
           collapsedSize="0px"
-          defaultSize="192px"
-          minSize="160px"
-          maxSize={navigationOnly ? "100%" : "60%"}
+          // OW-P082：侧栏从零宽打开时，分栏库会在取得宽度后重算初始布局。
+          // 仅在挂载时调用 collapse 会被覆盖，目录收起时也要约束实际列宽。
+          defaultSize={showNavigation ? "192px" : "0px"}
+          minSize={showNavigation ? "160px" : "0px"}
+          maxSize={!showNavigation ? "0px" : navigationOnly ? "100%" : "60%"}
           className="h-full min-w-0"
           onResize={(size) => logger.debug("[FileManager] 目录面板尺寸", size)}
         >

@@ -28,6 +28,7 @@ export { buildUnifiedDiff } from "@/lib/toolDiffPreview.js";
 export const FILE_VIEWER_MAX_TEXT_BYTES = 512 * 1024;
 export interface FileCodeViewerSource extends CodeViewerWorkspaceScope {
   type: "file";
+  preferPreview?: true; // OpenZWork(OZ-F015)：只控制新打开页签的初始目录显隐。
   title: string;
   path: string;
   /**

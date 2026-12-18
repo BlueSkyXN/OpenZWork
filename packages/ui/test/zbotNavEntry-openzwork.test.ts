@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 // OZ-F015：原生 Zbot 入口与面板（docs/specs/zbot-openzwork.md「界面」）。
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { createElement, Fragment, type ComponentProps } from "react";
+import { createElement, Fragment, useLayoutEffect, type ComponentProps } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { IZbotService, ZbotOverview } from "@zcode/services";
+import type { IZbotService, ZbotOverview, ZbotDeliveryFiles } from "@zcode/services";
+import { addWorkspacePathOpenRequestListener } from "@/lib/workspacePathNavigation.js";
+import { toast } from "@/components/ui/toast.js";
 import { usePluginManagementStore } from "@/store/pluginManagementStore.js";
 import {
   ZbotNavEntry as Entry,
@@ -12,8 +14,13 @@ import {
   ZbotStage,
 } from "@/zbot-openzwork/index.js";
 
-function ZbotNavEntry(props: ComponentProps<typeof Entry>) {
+function ZbotNavEntry({
+  wide = false,
+  ...props
+}: ComponentProps<typeof Entry> & { wide?: boolean; activeTaskId?: string }) {
   const value = useZbotWorkspace(props);
+  const setWide = value.setWide;
+  useLayoutEffect(() => setWide(wide), [setWide, wide]);
   return createElement(ZbotWorkspaceBoundary, {
     value,
     children: createElement(
@@ -28,6 +35,11 @@ function ZbotNavEntry(props: ComponentProps<typeof Entry>) {
 const host = vi.hoisted(() => ({
   service: undefined as Partial<IZbotService> | undefined,
   remote: undefined as Partial<IZbotService> | undefined,
+  terminal: undefined as
+    | undefined
+    | {
+        onDynamicTaskTerminalOutcome: (id: string) => (listener: () => void) => { dispose(): void };
+      },
   activeTask: vi.fn(async () => ({ status: "opened" as const })),
   addTab: vi.fn(),
   activateTabByPath: vi.fn(() => true),
@@ -35,7 +47,7 @@ const host = vi.hoisted(() => ({
 
 vi.mock("@/hooks/useServices.js", () => ({ useServices: () => ({}) }));
 vi.mock("@/hooks/useWorkspaceServices.js", () => ({
-  useBaseWorkspaceServices: () => ({ zbotService: host.service }),
+  useBaseWorkspaceServices: () => ({ zbotService: host.service, zcodeTaskService: host.terminal }),
   useWorkspaceServices: () => ({ zbotService: host.remote }),
 }));
 vi.mock("@/store/TabStoreProvider.js", () => ({
@@ -70,6 +82,7 @@ afterEach(() => {
   vi.clearAllMocks();
   host.service = undefined;
   host.remote = undefined;
+  host.terminal = undefined;
 });
 
 const coreSession = { sourceServerId: "local", workspacePath: "/zbot/core", sessionId: "core-1" };
@@ -369,4 +382,235 @@ it("侧栏未能打开工作区时保留面板", async () => {
   fireEvent.click(await screen.findByTestId("zbot-open-chat"));
   await waitFor(() => expect(navigateToTask).toHaveBeenCalledTimes(1));
   expect(screen.getByTestId("zbot-dialog")).toBeTruthy();
+});
+
+function workspaceFiles() {
+  const base: ZbotDeliveryFiles = {
+    files: [
+      {
+        path: "/zbot/core/report.md",
+        relativePath: "report.md",
+        title: "Zbot",
+        source: "assistant",
+        size: 82,
+        modifiedAt: 100,
+        session: coreSession,
+      },
+      {
+        path: "/other/report.md",
+        relativePath: "report.md",
+        title: "进度跟踪",
+        source: "delegation",
+        size: 80,
+        modifiedAt: 90,
+        session: {
+          sourceServerId: "local",
+          sessionId: "other",
+          workspacePath: "/other",
+          workspaceIdentity: "project-id",
+        },
+      },
+    ],
+    partial: false,
+  };
+  const list = vi.fn(async () => base);
+  zbotService(
+    {
+      enabled: true,
+      core: { workspacePath: coreSession.workspacePath, projectId: "p", session: coreSession },
+      delegations: [],
+      attention: [],
+    },
+    { listDeliveryFiles: list },
+  );
+  render(createElement(ZbotNavEntry, { navigateToTask: host.activeTask }));
+  return { base, list };
+}
+
+it("ZB-37 打开同名交付文件使用来源身份，来源按钮只跳转对应会话", async () => {
+  const opened = vi.fn();
+  const cleanupOpen = addWorkspacePathOpenRequestListener(opened);
+  try {
+    const { base } = workspaceFiles();
+    fireEvent.click(await screen.findByTestId("zbot-sidebar-manage"));
+    fireEvent.click((await screen.findAllByTestId("zbot-delivery-file"))[1]!);
+    await waitFor(() =>
+      expect(opened).toHaveBeenCalledWith(
+        expect.objectContaining({
+          path: base.files[1]!.path,
+          workspacePath: "/other",
+          workspaceIdentity: "project-id",
+          serviceScope: "base-local",
+        }),
+      ),
+    );
+    expect(host.activeTask).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("zbot-sidebar-manage"));
+    fireEvent.click((await screen.findAllByTestId("zbot-delivery-source"))[1]!);
+    await waitFor(() =>
+      expect(host.activeTask).toHaveBeenCalledWith("/other", "other", "project-id"),
+    );
+    expect(opened).toHaveBeenCalledOnce();
+  } finally {
+    cleanupOpen();
+  }
+});
+
+it("ZB-37 重新核对后文件已移走，刷新列表并拒绝打开原路径", async () => {
+  const opened = vi.fn();
+  const cleanupOpen = addWorkspacePathOpenRequestListener(opened);
+  try {
+    const { base, list } = workspaceFiles();
+    fireEvent.click(await screen.findByTestId("zbot-sidebar-manage"));
+    const files = await screen.findAllByTestId("zbot-delivery-file");
+    list.mockResolvedValue({ files: [base.files[0]!], partial: false });
+    fireEvent.click(files[1]!);
+    await waitFor(() => expect(screen.getAllByTestId("zbot-delivery-file")).toHaveLength(1));
+    expect(toast).toHaveBeenCalledWith("zbot.files.missing", { variant: "warning" });
+    expect(opened).not.toHaveBeenCalled();
+  } finally {
+    cleanupOpen();
+  }
+});
+
+it("ZB-37 助理完成时刷新文件，关闭工作台后不处理迟到预览", async () => {
+  let completed: (() => void) | undefined;
+  const dispose = vi.fn();
+  host.terminal = {
+    onDynamicTaskTerminalOutcome: (id) => (callback) => {
+      expect(id).toBe("core-1");
+      completed = callback;
+      return { dispose };
+    },
+  };
+  const { base, list } = workspaceFiles();
+  const opened = vi.fn();
+  const cleanupOpen = addWorkspacePathOpenRequestListener(opened);
+  try {
+    fireEvent.click(await screen.findByTestId("zbot-sidebar-manage"));
+    await screen.findAllByTestId("zbot-delivery-file");
+    list.mockResolvedValue({ files: [base.files[1]!], partial: false });
+    await act(async () => {
+      completed!();
+    });
+    expect(screen.getAllByTestId("zbot-delivery-file")).toHaveLength(1);
+    const pending = Promise.withResolvers<ZbotDeliveryFiles>();
+    list.mockImplementationOnce(() => pending.promise);
+    fireEvent.click(screen.getByTestId("zbot-delivery-file"));
+    fireEvent.click(screen.getByTestId("zbot-workbench-close"));
+    await act(async () => pending.resolve(base));
+    expect(dispose).toHaveBeenCalled();
+    expect(opened).not.toHaveBeenCalled();
+  } finally {
+    cleanupOpen();
+  }
+});
+
+it("ZB-37 最近文件用可访问名称标明来源和同名目录", async () => {
+  const { base } = workspaceFiles();
+  base.files.push({
+    ...base.files[0]!,
+    path: "/zbot/core/资料/report.md",
+    relativePath: "资料/report.md",
+  });
+  fireEvent.click(await screen.findByTestId("zbot-sidebar-manage"));
+  const entries = await screen.findAllByTestId("zbot-delivery-file");
+  expect(entries[2]?.textContent).toContain("资料");
+  const labels = entries.map((e) => e.getAttribute("aria-label"));
+  expect(new Set(labels).size).toBe(3);
+  expect(labels[1]).toContain("进度跟踪");
+  expect(labels[2]).toContain("资料/report.md");
+  expect(screen.getByTestId("zbot-activity-summary").textContent).toContain("0");
+});
+
+it("ZB-37 点击预览与助理结束刷新重叠时，按最近一次点击和最新列表只打开一次", async () => {
+  let refresh: (() => void) | undefined;
+  host.terminal = {
+    onDynamicTaskTerminalOutcome: () => (cb) => {
+      refresh = cb;
+      return { dispose() {} };
+    },
+  };
+  const { base, list } = workspaceFiles();
+  const opened = vi.fn();
+  const cleanupOpen = addWorkspacePathOpenRequestListener(opened);
+  try {
+    fireEvent.click(await screen.findByTestId("zbot-sidebar-manage"));
+    const files = await screen.findAllByTestId("zbot-delivery-file");
+    const first = Promise.withResolvers<ZbotDeliveryFiles>();
+    const second = Promise.withResolvers<ZbotDeliveryFiles>();
+    list.mockImplementationOnce(() => first.promise).mockImplementationOnce(() => second.promise);
+    fireEvent.click(files[0]!);
+    fireEvent.click(files[1]!);
+    await act(async () => refresh!());
+    await act(async () => second.resolve(base));
+    await act(async () => first.resolve(base));
+    expect(opened).toHaveBeenCalledOnce();
+    expect(opened).toHaveBeenCalledWith(expect.objectContaining({ path: base.files[1]!.path }));
+  } finally {
+    cleanupOpen();
+  }
+});
+
+it("ZB-39 右栏与抽屉切换不重建角色表单，不提交未保存文字", async () => {
+  const saveSoul = vi.fn();
+  const service = zbotService({ enabled: true, delegations: [], attention: [] }, { saveSoul });
+  const view = (wide: boolean) =>
+    createElement(ZbotNavEntry, { wide, navigateToTask: host.activeTask });
+  const screenView = render(view(true));
+  fireEvent.click(await screen.findByTestId("zbot-sidebar-manage"));
+  fireEvent.click(await screen.findByTestId("zbot-preferences"));
+  const field = (await screen.findByTestId("zbot-soul-content")) as HTMLTextAreaElement;
+  fireEvent.change(field, { target: { value: "尚未保存的角色要求" } });
+  for (const wide of [false, true]) {
+    screenView.rerender(view(wide));
+    expect(!!screen.queryByTestId("zbot-workbench")).toBe(wide);
+    expect(screen.queryByTestId("zbot-soul-content")).toBe(field);
+    expect(field.value).toBe("尚未保存的角色要求");
+  }
+  expect(service.getSoul).toHaveBeenCalledOnce();
+  expect(saveSoul).not.toHaveBeenCalled();
+});
+
+it("ZB-39 主会话的默认工作台缩窄时只保留已开始的返工编辑", async () => {
+  zbotService({
+    enabled: true,
+    core: { workspacePath: coreSession.workspacePath, projectId: "p", session: coreSession },
+    delegations: [
+      {
+        id: "a",
+        assistantId: "core",
+        target: { ...coreSession, sessionId: "worker" },
+        title: "校对周报",
+        commandId: "c1",
+        kind: "send",
+        status: "completed",
+        createdAt: 1,
+        settledAt: 2,
+        preview: "初稿已完成",
+      },
+    ],
+    attention: [],
+  });
+  const view = (wide: boolean) =>
+    createElement(ZbotNavEntry, {
+      wide,
+      navigateToTask: host.activeTask,
+      workspacePath: coreSession.workspacePath,
+      activeTaskId: coreSession.sessionId,
+    });
+  const current = render(view(true));
+  await screen.findByTestId("zbot-workbench");
+  current.rerender(view(false));
+  expect(screen.queryByTestId("zbot-dialog")).toBeNull();
+  current.rerender(view(true));
+  fireEvent.click(await screen.findByText("校对周报"));
+  const field = (await screen.findByPlaceholderText(
+    "zbot.delegation.revisionPlaceholder",
+  )) as HTMLTextAreaElement;
+  fireEvent.change(field, { target: { value: "补上负责人" } });
+  current.rerender(view(false));
+  expect(screen.queryByDisplayValue("补上负责人")).toBe(field);
+  fireEvent.click(screen.getByTestId("zbot-workbench-close"));
+  expect(screen.queryByTestId("zbot-dialog")).toBeNull();
 });

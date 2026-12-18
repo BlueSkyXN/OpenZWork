@@ -15,6 +15,8 @@ export type {
   ZbotAutomaticUsage,
   ZbotAuxiliaryModelSetting,
   ZbotDelegation,
+  ZbotDeliveryFile,
+  ZbotDeliveryFiles,
   ZbotModelSettings,
   ZbotOverview,
   ZbotSoul,

@@ -11,4 +11,4 @@ export {
 export { ZbotDiscussionProvider, ZbotTimeline, useZbotTimeline } from "./ZbotTimeline.js";
 export { useZbotWorkspace, useZbotSurface } from "./useZbotWorkspace.js";
 export { ZbotIncoming, readIncoming } from "./ZbotIncoming.js";
-export { ZbotStage, ZbotWorkspaceBoundary } from "./ZbotWorkspace.js";
+export { ZbotStage, ZbotWorkspaceBoundary, ZbotMobileHome } from "./ZbotWorkspace.js";

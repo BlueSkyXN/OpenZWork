@@ -3,7 +3,7 @@ import { attentionKey, delegatedAttention } from "#src/zbot-openzwork/tracking.j
 import type { ZbotStore } from "#src/zbot-openzwork/store.js";
 
 /** 面板一次展示的已结束委托条数，存储另有上限。 */
-const OVERVIEW_SETTLED = 50;
+export const OVERVIEW_SETTLED = 50;
 
 export function buildStoredOverview(
   knownEnabled: boolean | undefined,
