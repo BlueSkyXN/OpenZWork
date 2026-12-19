@@ -79,6 +79,23 @@ const stdout = (io: CliIO, value: unknown): void =>
 const stderr = (io: CliIO, value: unknown): void =>
   io.stderr?.write(`${value instanceof Error ? value.message : String(value)}\n`);
 
+// OpenZWork(OZ-C001)：原始错误还用于协议和重试判断。只在人工输出处改本服务的固定前缀，
+// 保留后面的版本、文件路径和其他进程返回的诊断。未知错误按原文显示。
+function serverErrorForDisplay(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  const known =
+    /^(?:A|Another) ZCode Server (?:update|instance) is already running$/u.test(message) ||
+    message === "ZCode Server release source is not configured and no offline pending release is available" ||
+    message.startsWith("Downgrading ZCode Server from ") ||
+    message.startsWith("Timed out starting ZCode Server daemon from ") ||
+    message.startsWith("Unsupported ZCode Server target: ") ||
+    message.startsWith("ZCode Server has been uninstalled: ") ||
+    message.startsWith("ZCode Server daemon exited before ready (") ||
+    message.startsWith("ZCode Server daemon launcher exited code=") ||
+    /^ZCode Server ownership (?:marker is (?:missing or )?invalid|root cannot be resolved|root mismatch): /u.test(message);
+  return known ? message.replace("ZCode Server", "OpenZWork Server") : message;
+}
+
 async function acquireLifecycleCommandLock(
   layout: ReturnType<typeof resolveServerLayout>,
   conflictMessage: string,
@@ -268,7 +285,7 @@ export async function runServerCli(
           : {}),
         error: error instanceof Error ? error.message : String(error),
       });
-    } else stderr(io, error);
+    } else stderr(io, serverErrorForDisplay(error));
     return 1;
   }
 }
