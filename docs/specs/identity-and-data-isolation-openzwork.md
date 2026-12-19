@@ -111,10 +111,38 @@ OpenZWork 不读取、写入或复用官方用户目录 `~/.zcode`，不隐式�
    是本产品自身的数据位置，不豁免——必须随数据根一并迁移（2026-09-27 已修
    README/NOTICE/shadow-replay/prompt-trajectory 六处过时引用；2026-11-07 补修 dev-docs
    vite 流量日志目录与 prompt-trajectory 沙箱存储的 join 形态残留）。
-4. **restore-legacy-sessions 插件**：产品提供的用户显式历史会话恢复工具，按功能定义
-   读取旧根 `.zcode` 的会话库与 tasks-index；只读旧根、不写入，默认路径仅作为参数
-   默认值。2026-11-07 登记。
+4. **restore-legacy-sessions 插件**：默认关闭。用户可显式选择原版快照作为只读输入，
+   扫描状态、备份和恢复均以 OpenZWork 目标库为准。
 5. 其余如需豁免，必须在本节登记并由用户批准，不得以"注释/文案"为由绕过。
+
+## 旧会话恢复与随包插件
+
+默认扫描 OpenZWork 数据根下的 `v2/sessions`。从 ZCode 恢复时，由用户选择快照来源，
+扫描用 `--legacy-dir`，恢复用 `--snapshot`。选择来源不改变目标。随包脚本依次采用
+`ZCODE_STORAGE_DIR`、`ZCODE_DATA_BASE_DIR` 下的 `.openzwork`、用户主目录下的 `.openzwork`。
+扫描和恢复使用同一对默认库 `v2/tasks-index.sqlite` 和 `cli/db/db.sqlite`。
+保留 `--task-index` 和 `--cli-db` 以支持显式指定的离线副本。
+
+```text
+用户选择快照 → 扫描器只读查询目标 → 恢复脚本解析两库并检查归属
+                                    ├─ 预演 → 显示实际目标，退出
+                                    └─ 执行 → 重新检查 → 在目标旁备份 → 写入目标
+```
+
+预演和执行都先核对两个库存在、类型正确、目标互异。指向原版用户根的参数、环境变量、
+目录链接和文件别名须在备份前拒绝。缺库时提示先初始化 OpenZWork，不能回退到原版。
+保持原有备份、数据库结构和历史消息语义。仓库隔离检查覆盖两个脚本，不整文件豁免。
+
+独立包、桌面包及插件缓存共用一套适配。首次升级刷新同版本的旧缓存，准备失败时不加载
+未隔离的恢复插件。会话启动和打开会话中的技能刷新共用同一检查，只影响这个插件。
+Android、iOS 和历史恢复插件的随包 README 用 `openzwork` 调用本产品。
+保留原版来源、插件 ID、项目配置与内部启动文件。Server CLI 仅在人工提示中映射本服务的
+已知错误，保留 JSON、原始诊断、自动确认串、动态路径和退出码。
+
+回归覆盖双根、单根、重定向、显式原版输入、缺库、路径别名、预演和真实 SQLite 写入。
+另检查发行副本、缓存刷新和 Server 人工及机器输出。见
+`scripts/test/restore-legacy-sessions-openzwork.test.mjs`、`scripts/test/openzwork-cli-distribution.test.mjs`、
+`bundled-plugins-resilience.test.ts` 和 `serverIdentity-openzwork.test.ts`。
 
 ## 用户级路径第二轮清零（2026-11-07）
 

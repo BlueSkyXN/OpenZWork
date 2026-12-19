@@ -13,7 +13,8 @@ import {
   createOfficialPluginCacheRetryBudget,
   collectOfficialPluginSourceFiles,
   getOfficialPluginCacheRetryAttempts,
-  projectPluginCreatorAsset,
+  projectOpenZWorkPluginAsset,
+  applyPluginAssetRevisions,
   isTransientOfficialPluginCacheFsError,
   type OfficialPluginCacheRetryBudget,
   removeOfficialPluginCacheDirectory,
@@ -363,7 +364,7 @@ async function prepareBundledOfficialPlugins(
               await mkdir(dirname(outputPath), { recursive: true });
               signal?.throwIfAborted();
               // OpenZWork(OZ-C001)：SEA 摘要先校验上游原件，缓存与随包脚本共用同一套入口规则。
-              const output = projectPluginCreatorAsset(plugin.definition.name, file.path, bytes);
+              const output = projectOpenZWorkPluginAsset(plugin.definition.name, file.path, bytes);
               await writeFile(outputPath, output, { signal });
               signal?.throwIfAborted();
               await chmod(outputPath, modeForSeedFile(file.path, file.mode));
@@ -466,7 +467,8 @@ export async function resolveOfficialPluginRoots(input: {
   const fallbackRoots: string[] = [];
   for (const definition of failedSeeds) {
     // Android 0.1.0 可从工作区执行假工具；安全更新失败时不能重新激活旧缓存。
-    if (definition.name === "android-emulator") continue;
+    // OpenZWork(OZ-C001)：恢复旧缓存会把本产品的会话写入原版数据库。
+    if (definition.name === "android-emulator" || definition.name === "restore-legacy-sessions") continue;
     const fallbackRoot = await findUsableOfficialPluginFallback(input.storageRoot, definition);
     if (fallbackRoot) fallbackRoots.push(fallbackRoot);
   }
@@ -479,9 +481,8 @@ async function resolveSeedSource(
   const seaSource = resolveSeaSeedSource();
   try {
     const source = seaSource ?? await resolveFilesystemSeedSource(signal);
-    // OpenZWork(OZ-C001)：刷新旧版会误调 zcode 或在 Windows 短路径下空跑的验证脚本，初读和复核共用同一标识。
-    const creator = source?.plugins.find((plugin) => plugin.definition.name === "plugin-creator");
-    if (creator) creator.buildIdentity = (creator.buildIdentity ?? "") + ":openzwork-cli-2";
+    // OpenZWork(OZ-C001)：适配变更不改变上游版本。初读和复核使用同一标识，避免命中旧脚本。
+    if (source) applyPluginAssetRevisions(source.plugins);
     return source;
   } catch (error) {
     if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? ""))

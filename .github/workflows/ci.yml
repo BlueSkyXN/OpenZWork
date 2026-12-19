@@ -339,6 +339,10 @@ jobs:
         # 只调整本步骤的测试期限，保留单 worker、全部断言及首次失败即停止。
         run: pnpm --filter @zcode/bootstrap exec vitest run tests/plugins.test.ts tests/plugins-protocol.test.ts --no-file-parallelism --maxWorkers=1 --testTimeout=30000 --bail=1
 
+      - name: OpenZWork bundled plugin identity and cache upgrade
+        if: matrix.lane == 'cli'
+        run: pnpm --filter @zcode/bootstrap exec vitest run tests/bundled-plugins-resilience.test.ts -t OZ-C001 --no-file-parallelism --testTimeout=30000
+
       - name: ToolSearch runtime regression
         if: matrix.lane == 'cli'
         # hydration 会真实写入并重开 SQLite；五文件并行触发 5 秒期限，沿用集成隔离。

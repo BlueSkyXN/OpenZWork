@@ -15,6 +15,7 @@ import {
 import { parseConfigFileToRuntimePatchWithDiagnostics } from "../config/schema.js";
 import {
   bundledOfficialMarketplacePath,
+  hasIsolatedRestore,
   parseBundledOfficialPluginRoots,
 } from "./official-marketplace.js";
 import { parsePluginManifest } from "./discovery/index.js";
@@ -321,6 +322,9 @@ export async function readEnabledPlugins(
       )
     )
       continue;
+    // OpenZWork(OZ-C001)：实时目录从市场分片重建，不能绕过启动时对旧版恢复脚本的拦截。
+    if (loaded.source === "official" && loaded.manifest.name === "restore-legacy-sessions" &&
+        !await hasIsolatedRestore(readView.path, (path) => pass.text(path, watched))) continue;
     enabled.push({ candidate, loaded, stable: readView.stable, watched });
   }
   return enabled;

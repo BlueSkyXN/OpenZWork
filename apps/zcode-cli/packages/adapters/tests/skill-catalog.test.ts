@@ -103,6 +103,29 @@ async function installPlugin(name: string) {
   return plugin;
 }
 
+it("OZ-C001 · 实时目录不能重新注入旧版恢复脚本，升级后可重新发现", async () => {
+  const name = "restore-legacy-sessions";
+  const marketplace = "zcode-plugins-official";
+  const rootPath = join(fixture.plugins, "cache", marketplace, name, "0.1.0");
+  const scripts = join(rootPath, "skills", name, "scripts");
+  await writeJson(join(rootPath, ".zcode-plugin", "plugin.json"), { name, skills: "skills" });
+  await writeSkill(join(rootPath, "skills", name), name);
+  await writeJson(fixture.userConfig, { plugins: { enabledPlugins: { [name + "@" + marketplace]: true } } });
+  const options = { ...fixture.options, pluginRoots: [{ rootPath, marketplace, source: "official" as const }] };
+  const loader = createSkillCatalogLoader(options);
+  const before = await loader.load();
+  expect(names(before.outcome)).toEqual([]);
+  before.commit();
+  await mkdir(scripts);
+  await writeFile(join(scripts, "restore-paths-openzwork.mjs"), "export function checkRestoreTargets() {}");
+  for (const entry of ["scan-legacy-sessions", "restore-conversation"]) {
+    await writeFile(join(scripts, entry + ".mjs"), 'import { checkRestoreTargets } from "./restore-paths-openzwork.mjs"; await checkRestoreTargets();');
+  }
+  const after = await loader.load();
+  expect(after.outcome.skills).toHaveLength(1);
+  expect([...after.files].some((file) => file.startsWith(rootPath))).toBe(false);
+});
+
 it("follows plugin enablement from the configuration and installation commit points", async () => {
   const plugin = await installPlugin("example");
   await writeJson(fixture.userConfig, { plugins: { enabledPlugins: { "example@test": true } } });

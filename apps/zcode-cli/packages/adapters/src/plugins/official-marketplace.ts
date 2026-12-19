@@ -1,8 +1,9 @@
 import { readFile, rm } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { writePluginTextIfChanged } from "./helpers.js";
+import { writePluginTextIfChanged, rethrowPluginMaterialInterrupt, type PluginMaterialReader } from "./helpers.js";
 import { withFileLock } from "@zcode/shared/node";
-import { ZCODE_OFFICIAL_PLUGIN_MARKETPLACE } from "@zcode/contracts";
+import type { PluginCandidate } from "./types.js";
+import { ZCODE_OFFICIAL_PLUGIN_MARKETPLACE, type PluginDiagnostic } from "@zcode/contracts";
 
 const BUNDLED_PARTITION_FILE = "bundled-marketplace.json";
 const CDN_PARTITION_FILE = "cdn-marketplace.json";
@@ -51,6 +52,43 @@ async function publishPartition(
     await write();
     return rebuildOfficialMarketplace(storageRoot);
   });
+}
+
+// OpenZWork(OZ-C001)：刷新失败时，市场仍可能指向同版本旧缓存。阻止未隔离的脚本进入新会话。
+export async function hasIsolatedRestore(
+  root: string,
+  read: (path: string) => Promise<string | undefined>,
+): Promise<boolean> {
+  const scripts = join(root, "skills", "restore-legacy-sessions", "scripts");
+  const adapter = "restore-paths-openzwork.mjs";
+  try {
+    if (!(await read(join(scripts, adapter)))) return false;
+    for (const file of ["restore-conversation.mjs", "scan-legacy-sessions.mjs"]) {
+      const source = await read(join(scripts, file));
+      if (!source?.includes('from "./' + adapter + '"') || !source.includes("await checkRestoreTargets(")) return false;
+    }
+    return true;
+  } catch (error) {
+    rethrowPluginMaterialInterrupt(error);
+    return false;
+  }
+}
+
+export async function canLoadBundledPlugin(
+  candidate: PluginCandidate,
+  name: string,
+  materials: PluginMaterialReader,
+  diagnostics: PluginDiagnostic[],
+): Promise<boolean> {
+  if (candidate.source !== "official" || name !== "restore-legacy-sessions") return true;
+  if (await hasIsolatedRestore(candidate.rootPath, (path) => materials.text(path))) return true;
+  diagnostics.push({
+    code: "plugin_load_failed",
+    message: "Restart OpenZWork to refresh the legacy session restore plugin before using it.",
+    path: candidate.rootPath,
+    severity: "warning",
+  });
+  return false;
 }
 
 export async function loadBundledOfficialPluginRoots(

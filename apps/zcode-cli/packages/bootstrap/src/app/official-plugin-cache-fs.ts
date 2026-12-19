@@ -254,9 +254,54 @@ const creatorAssets = [
   "skills/plugin-creator/scripts/validate-plugin.mjs",
 ];
 
-export function projectPluginCreatorAsset(plugin: string, path: string, bytes: Buffer): Buffer {
-  if (plugin !== "plugin-creator" || !creatorAssets.includes(path)) return bytes;
+const restoreDir = "skills/restore-legacy-sessions/scripts/";
+const restoreEntries = [restoreDir + "scan-legacy-sessions.mjs", restoreDir + "restore-conversation.mjs"];
+const pluginAssets = new Map([
+  ["plugin-creator", creatorAssets],
+  ["android-emulator", ["README.md"]],
+  ["ios-simulator", ["README.md"]],
+  ["restore-legacy-sessions", ["README.md", ...restoreEntries]],
+]);
+
+export function applyPluginAssetRevisions(
+  plugins: readonly { definition: { name: string }; buildIdentity?: string }[],
+): void {
+  for (const plugin of plugins) {
+    const name = plugin.definition.name;
+    if (!pluginAssets.has(name)) continue;
+    const revision = name === "plugin-creator" ? ":openzwork-cli-2" : ":openzwork-isolation-1";
+    plugin.buildIdentity = (plugin.buildIdentity ?? "") + revision;
+  }
+}
+
+// 用户目录名以外的差异只写入分发与缓存副本。重复投影不再插入入口，遇到上游改写则停止组包。
+function projectRestoreEntry(path: string, source: string) {
+  const scan = path.endsWith("/scan-legacy-sessions.mjs");
+  const hook = 'import { storageRoot, checkRestoreTargets } from "./restore-paths-openzwork.mjs";';
+  const checked = "const args = await checkRestoreTargets(parseArgs(process.argv.slice(2)), " + scan + ");";
+  const projected = source
+    .replace('import { homedir } from "node:os";', hook)
+    .replaceAll('join(homedir(), ".openzwork", ', "join(storageRoot, ")
+    .replace("\nfunction main() {", "\nasync function main() {")
+    .replace("const args = parseArgs(process.argv.slice(2));", checked)
+    .replace("\n  main();", "\n  await main();");
+  if (!projected.includes(hook) || !projected.includes(checked) ||
+      !projected.includes("await main();") || !projected.includes("async function main() {") ||
+      !projected.includes('defaultTaskIndexPath = join(storageRoot, "v2", "tasks-index.sqlite")') ||
+      !projected.includes('defaultCliDbPath = join(storageRoot, "cli", "db", "db.sqlite")') ||
+      (scan && !projected.includes('defaultLegacyDir = join(storageRoot, "v2", "sessions")')))
+    throw new Error("Review the OpenZWork restore entrypoint: " + path);
+  return Buffer.from(projected);
+}
+
+export function projectOpenZWorkPluginAsset(plugin: string, path: string, bytes: Buffer): Buffer {
+  if (!pluginAssets.get(plugin)?.includes(path)) return bytes;
   const text = bytes.toString("utf8");
+  if (path === "README.md") {
+    const command = plugin === "restore-legacy-sessions" ? "plugins enable restore-legacy-sessions" : "--plugin-dir ";
+    return Buffer.from(text.replace("\nzcode " + command, "\nopenzwork " + command));
+  }
+  if (plugin === "restore-legacy-sessions") return projectRestoreEntry(path, text);
   if (!path.endsWith("/validate-plugin.mjs"))
     return Buffer.from(text.replaceAll("zcode plugins validate", "openzwork plugins validate"));
 
@@ -286,9 +331,10 @@ export function projectPluginCreatorAsset(plugin: string, path: string, bytes: B
   return Buffer.from(projected);
 }
 
-export async function stagePluginCreatorCommands(root: string): Promise<void> {
-  for (const name of creatorAssets) {
+export async function stageOpenZWorkPluginAssets(plugin: string, root: string): Promise<void> {
+  if (plugin === "restore-legacy-sessions") await access(join(root, restoreDir, "restore-paths-openzwork.mjs"));
+  for (const name of pluginAssets.get(plugin) ?? []) {
     const file = join(root, name);
-    await writeFile(file, projectPluginCreatorAsset("plugin-creator", name, await readFile(file)));
+    await writeFile(file, projectOpenZWorkPluginAsset(plugin, name, await readFile(file)));
   }
 }

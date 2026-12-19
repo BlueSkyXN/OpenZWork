@@ -13,7 +13,7 @@ import {
   bundledSkillPackSkillsDirectory,
 } from "../../apps/zcode-cli/packages/cli/scripts/sea-bundled-skill-assets.mjs";
 import { officialSeaPlugins } from "../../apps/zcode-cli/packages/cli/scripts/sea-official-plugin-assets.mjs";
-import { stagePluginCreatorCommands } from "../../apps/zcode-cli/packages/bootstrap/src/app/official-plugin-cache-fs.ts";
+import { stageOpenZWorkPluginAssets } from "../../apps/zcode-cli/packages/bootstrap/src/app/official-plugin-cache-fs.ts";
 import { stageCredentialKeyring } from "../stage-credential-keyring.mjs";
 import { stagePlatformPty } from "./platform-archive-openzwork.mjs";
 import { promisify } from "node:util";
@@ -221,7 +221,7 @@ export async function stageOfficialPlugins(
         filter: (source) => shouldCopyOfficialPluginAsset(sourceRoot, source),
       });
     }
-    if (plugin.name === "plugin-creator") await stagePluginCreatorCommands(targetRoot);
+    await stageOpenZWorkPluginAssets(plugin.name, targetRoot);
     for (const relPath of requiredFiles) {
       const stagedAsset = resolve(targetRoot, ...relPath.split("/"));
       if (!(await stat(stagedAsset).catch(() => undefined))?.isFile()) {
