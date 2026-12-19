@@ -92,8 +92,61 @@ async function fixture(t) {
   const restore = (...args) => invoke("restore-conversation", ["--snapshot", snapshot, ...args]);
   const scan = async (...args) =>
     JSON.parse((await invoke("scan-legacy-sessions", ["conversations", "--json", ...args])).stdout);
-  return { home, dest, origin, env, restore, scan, snapshot };
+  return { home, dest, origin, env, restore, scan, snapshot, invoke, plugin };
 }
+
+test("OZ-C001 · 扫描帮助和随包说明标出当前产品，保留旧快照来源", async (t) => {
+  const { plugin, invoke } = await fixture(t);
+  const help = await invoke("scan-legacy-sessions", ["summary", "--help"]);
+  assert.match(help.stdout, /--cli-db <path> +OpenZWork CLI session database/);
+  const readme = await readFile(join(plugin, "README.md"), "utf8");
+  assert.match(readme, /ACP-era ZCode session snapshots/);
+  assert.match(readme, /inside an OpenZWork session/);
+  assert.match(readme, /OpenZWork Agent history/);
+});
+
+test("OZ-C001 · 原版子目录反向指向目标库时，扫描、预演和写入都拒绝", async (t) => {
+  const { home, origin, dest, restore, scan, env } = await fixture(t);
+  const target = await stores(dest);
+  const base = join(home, "alternate");
+  env.ZCODE_DATA_BASE_DIR = base;
+  env.ZCODE_STORAGE_DIR = dest;
+  for (const root of [origin, join(base, ".zcode")]) {
+    await mkdir(root, { recursive: true });
+    const alias = join(root, "cli");
+    await symlink(join(dest, "cli"), alias, process.platform === "win32" ? "junction" : "dir");
+    await assert.rejects(scan(), /OpenZWork/);
+    await assert.rejects(restore("--dry-run"), /OpenZWork/);
+    await assert.rejects(restore(), /OpenZWork/);
+    assert.equal(count(target.cli, "session"), 0);
+    assert.equal(count(target.task, "tasks"), 0);
+    assert.equal(
+      (await readdir(dest, { recursive: true })).some((x) => x.includes(".bak-")),
+      false,
+    );
+    await rm(alias);
+  }
+  await restore();
+  assert.equal(count(target.task, "tasks"), 1);
+  assert.equal(count(target.cli, "session"), 1);
+});
+
+test("OZ-C001 · 原版任务库反向链接到离线副本时不得写入", async (t) => {
+  const { home, origin, restore } = await fixture(t);
+  const offline = await stores(join(home, "offline"));
+  const alias = join(origin, "v2", "tasks-index.sqlite");
+  // Windows 文件符号链接需要开发者权限，使用硬链接覆盖共享文件，目录联接另有跨平台回归。
+  if (process.platform === "win32") await link(offline.task, alias);
+  else await symlink(offline.task, alias, "file");
+  const args = ["--task-index", offline.task, "--cli-db", offline.cli];
+  await assert.rejects(restore(...args, "--dry-run"), /OpenZWork/);
+  await assert.rejects(restore(...args), /OpenZWork/);
+  assert.equal(count(alias, "tasks"), 0);
+  assert.equal(
+    (await readdir(home, { recursive: true })).some((x) => x.includes(".bak-")),
+    false,
+  );
+});
 
 test("OZ-C001 · 显式选取原版快照，扫描、预演和恢复均以 OpenZWork 两库为目标", async (t) => {
   const { origin, dest, scan, restore, snapshot } = await fixture(t);

@@ -121,9 +121,27 @@ it("OZ-C001 · 实时目录不能重新注入旧版恢复脚本，升级后可�
   for (const entry of ["scan-legacy-sessions", "restore-conversation"]) {
     await writeFile(join(scripts, entry + ".mjs"), 'import { checkRestoreTargets } from "./restore-paths-openzwork.mjs"; await checkRestoreTargets();');
   }
+  const marker = join(rootPath, ".zcode-plugin-seed.json");
+  await writeJson(marker, { buildIdentity: ":openzwork-isolation-1" });
+  expect(names((await loader.load()).outcome)).toEqual([]);
+  await writeJson(marker, { buildIdentity: ":openzwork-isolation-2" });
   const after = await loader.load();
   expect(after.outcome.skills).toHaveLength(1);
   expect([...after.files].some((file) => file.startsWith(rootPath))).toBe(false);
+});
+
+it("OZ-C001 · 官方安装记录不能绕过恢复插件隔离，其他市场的同名插件不受影响", async () => {
+  const name = "restore-legacy-sessions";
+  const installPath = await installPlugin(name);
+  for (const marketplace of ["zcode-plugins-official", "test"]) {
+    const id = name + "@" + marketplace;
+    await writeJson(join(fixture.plugins, "installed_plugins.json"), {
+      version: 1, plugins: [{ id, name, marketplace, version: "1.0.0", installPath, scope: "user",
+        installedAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z" }],
+    });
+    await writeJson(fixture.userConfig, { plugins: { enabledPlugins: { [id]: true } } });
+    expect(names((await load(fixture.options)).outcome)).toEqual(marketplace === "test" ? [name + ":demo"] : []);
+  }
 });
 
 it("follows plugin enablement from the configuration and installation commit points", async () => {

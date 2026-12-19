@@ -319,6 +319,13 @@ describe("bundled official plugin cache resilience", () => {
     const restore = join(scripts, "restore-conversation.mjs");
     const marker = join(root, ".zcode-plugin-seed.json");
     await resolveOfficialPluginRoots({ storageRoot });
+    // OpenZWork(OZ-C001)：第一版仅校验了正向链接，旧脚本完整也不得继续使用。
+    const legacy = JSON.parse(await readFile(marker, "utf8"));
+    legacy.buildIdentity = ":openzwork-isolation-1";
+    await writeFile(marker, JSON.stringify(legacy));
+    await resolveOfficialPluginRoots({ storageRoot });
+    expect(JSON.parse(await readFile(marker, "utf8")).buildIdentity).toMatch(/:openzwork-isolation-2$/);
+    expect(await readFile(join(scripts, "scan-legacy-sessions.mjs"), "utf8")).toContain("OpenZWork CLI session database");
     for (const name of [suffix, ANDROID_CACHE_SUFFIX, join(OFFICIAL_CACHE_ROOT, "ios-simulator", "0.1.0")]) {
       const dir = join(storageRoot, name);
       const seed = join(dir, ".zcode-plugin-seed.json");

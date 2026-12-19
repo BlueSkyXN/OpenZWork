@@ -269,7 +269,9 @@ export function applyPluginAssetRevisions(
   for (const plugin of plugins) {
     const name = plugin.definition.name;
     if (!pluginAssets.has(name)) continue;
-    const revision = name === "plugin-creator" ? ":openzwork-cli-2" : ":openzwork-isolation-1";
+    // OpenZWork(OZ-C001)：只有恢复脚本需要升级到双向检查，模拟器沿用原缓存。
+    const revision = name === "plugin-creator" ? ":openzwork-cli-2"
+      : name === "restore-legacy-sessions" ? ":openzwork-isolation-2" : ":openzwork-isolation-1";
     plugin.buildIdentity = (plugin.buildIdentity ?? "") + revision;
   }
 }
@@ -281,6 +283,7 @@ function projectRestoreEntry(path: string, source: string) {
   const checked = "const args = await checkRestoreTargets(parseArgs(process.argv.slice(2)), " + scan + ");";
   const projected = source
     .replace('import { homedir } from "node:os";', hook)
+    .replace("New ZCode session sqlite path.", "OpenZWork CLI session database.")
     .replaceAll('join(homedir(), ".openzwork", ', "join(storageRoot, ")
     .replace("\nfunction main() {", "\nasync function main() {")
     .replace("const args = parseArgs(process.argv.slice(2));", checked)
@@ -298,8 +301,13 @@ export function projectOpenZWorkPluginAsset(plugin: string, path: string, bytes:
   if (!pluginAssets.get(plugin)?.includes(path)) return bytes;
   const text = bytes.toString("utf8");
   if (path === "README.md") {
-    const command = plugin === "restore-legacy-sessions" ? "plugins enable restore-legacy-sessions" : "--plugin-dir ";
-    return Buffer.from(text.replace("\nzcode " + command, "\nopenzwork " + command));
+    if (plugin === "restore-legacy-sessions") {
+      return Buffer.from(text
+        .replace("\nzcode plugins enable restore-legacy-sessions", "\nopenzwork plugins enable restore-legacy-sessions")
+        .replace("inside a ZCode session", "inside an OpenZWork session")
+        .replace("`glm` ZCode Agent history", "`glm` OpenZWork Agent history"));
+    }
+    return Buffer.from(text.replace("\nzcode --plugin-dir ", "\nopenzwork --plugin-dir "));
   }
   if (plugin === "restore-legacy-sessions") return projectRestoreEntry(path, text);
   if (!path.endsWith("/validate-plugin.mjs"))

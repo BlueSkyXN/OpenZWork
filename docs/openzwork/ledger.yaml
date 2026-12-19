@@ -688,7 +688,7 @@ entries:
     kind: change
     status: active
     title: 产品身份与用户级数据根
-    summary: 用户级数据根为 .openzwork，独立 CLI 只提供 openzwork。旧会话恢复只读原版快照，检查两库归属后才备份和写入。保留上游来源、共享扩展名和内部技术标识。
+    summary: 用户级数据根为 .openzwork，独立 CLI 只提供 openzwork。旧会话恢复只读原版快照，双向检查数据库别名后才备份和写入。保留上游来源、共享扩展名和内部技术标识。
     modules: [legacy-session-restore]
     spec:
       - docs/specs/identity-and-data-isolation-openzwork.md

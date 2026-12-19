@@ -66,8 +66,15 @@ export async function checkRestoreTargets(args, scan) {
   const originals = new Set([resolve(userHome, ".zcode"), resolve(base, ".zcode")]);
   const roots = new Set(originals);
   for (const path of originals) {
-    const actual = await optional(realpath(path));
-    if (actual) roots.add(actual);
+    // 原版的子目录或库文件也可能反向链接到目标。只解析根目录会漏掉两端共用的库。
+    for (const entry of [
+      path,
+      resolve(path, "v2/tasks-index.sqlite"),
+      resolve(path, "cli/db/db.sqlite"),
+    ]) {
+      const actual = await optional(realpath(entry));
+      if (actual) roots.add(actual);
+    }
   }
   const protectedRoots = [...roots];
   const task = await checkTarget(args.taskIndexPath, protectedRoots, scan);
