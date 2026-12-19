@@ -1715,3 +1715,19 @@ patches:
     refs:
       - docs/specs/zbot-openzwork.md
     retire: 上游在右栏初始零宽、缩窗和重新展开的场景中均按目录开关分配可见空间。
+
+  - id: OW-P083
+    title: Windows 上工作流活动历史测试初始化基线库时偶发超时
+    kind: test
+    status: fixed
+    upstream: { since: 4.0.0, checked: 4.2.0 }
+    trigger: 在磁盘临时库中加载完整基线，再验证父会话活动历史的查询计划。
+    impact: Windows CLI 回归中的 baseline 用例偶尔超过 5 秒，导致整组检查失败。
+    cause: 升级路径已批量提交，基线路径却在显式事务外执行建表、索引和触发器语句，逐条提交放大了磁盘写入开销。
+    evidence: CI 50329371176 的 baseline 用例两次超时，分别耗时 5484 和 5268 毫秒。本地用 SQLite 授权回调跟踪，显式事务外的对象创建从 178 次降至 0 次，重新打开后 178 个对象定义一致。
+    fix: 先读取基线 SQL，再让新库和升级库共用一次建库事务。提交后才写入工作流数据，保留磁盘库、数据量、查询计划断言和原超时限制。
+    files:
+      - apps/zcode-cli/packages/adapters/tests/dwf-journal-store.test.ts
+    regression:
+      - apps/zcode-cli/packages/adapters/tests/dwf-journal-store.test.ts
+    retire: 上游对基线建库使用单次事务或等效的批量初始化，并保留新库与升级库的索引和数据校验。
