@@ -2046,25 +2046,25 @@ it("reads complete lightweight workflow activity history beyond preview limits",
 it.each(["baseline", "upgrade"] as const)(
   "%s 活动历史查询只检索本会话，升级不改数据且重复打开幂等",
   async (mode) => {
+    const baselineSql =
+      mode === "baseline"
+        ? await readFile(new URL("../src/storage/session-store/schema.baseline.sql", import.meta.url), "utf8")
+        : undefined;
     const directory = await mkdtemp(join(tmpdir(), "dwf-parent-index-"));
     const dbPath = join(directory, "session.sqlite");
     const db = new DatabaseSync(dbPath);
     const migrationId = "0026_dwf_run_parent_session_index";
     try {
-      if (mode === "baseline") {
-        db.exec(
-          await readFile(
-            new URL("../src/storage/session-store/schema.baseline.sql", import.meta.url),
-            "utf8",
-          ),
-        );
+      // OW-P083：基线与升级共用一次建库事务，避免 Windows 逐条提交建表、索引和触发器时超时。
+      db.exec("BEGIN IMMEDIATE");
+      if (baselineSql !== undefined) {
+        db.exec(baselineSql);
       } else {
-        db.exec("BEGIN IMMEDIATE");
         ensureSqliteSchemaMigrationTable(db);
         for (const migration of SQLITE_MIGRATIONS.filter((item) => item.id < migrationId))
           applySqliteSchemaMigration(db, migration);
-        db.exec("COMMIT");
       }
+      db.exec("COMMIT");
       const journal = createDwfJournalStore(db);
       const history = journal as JournalStorePort & {
         getActivityHistory(
