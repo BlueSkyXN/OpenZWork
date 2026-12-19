@@ -206,6 +206,22 @@ test("OZ-C001 · 外部导入拒绝将 HOME 或其别名当项目，用户和普
     assert.ok(!roots.some((root) => root.scope === "project"));
   }
   const file = (base: string, dir: string) => join(base, dir, "commands", "sync-only.md");
+  const redirected = join(home, "redirected");
+  const config = join(redirected, ".zcode");
+  const kind = process.platform === "win32" ? "junction" : "dir";
+  await mkdir(redirected);
+  await symlink(join(home, ".zcode"), config, kind);
+  await assert.rejects(
+    sync.importSelected({ workspacePath: redirected, selections: [project] }),
+    /原版|主目录/,
+  );
+  await rm(config);
+  await mkdir(config);
+  await symlink(join(home, ".zcode", "commands"), join(config, "commands"), kind);
+  await assert.rejects(
+    sync.importSelected({ workspacePath: redirected, selections: [project] }),
+    /原版|主目录/,
+  );
   await assert.rejects(readFile(file(home, ".zcode")), { code: "ENOENT" });
   await assert.rejects(readFile(file(home, ".openzwork")), { code: "ENOENT" });
   const workspacePath = join(home, "sync-project");

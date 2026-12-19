@@ -23,7 +23,7 @@ import type {
 } from "@zcode/shared";
 import { copyFile, cp, link, lstat, mkdir, readFile, readdir, rm, symlink } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { parse as parseToml } from "smol-toml";
 import { CommandFileParser } from "../commands/commandFileParser.js";
@@ -32,7 +32,7 @@ import type { ISettingService } from "../setting/setting.js";
 import { createServiceLogger } from "../logger/serviceLogger.js";
 import { walkSkillMarkdownPaths } from "../skills/skillDiscoveryWalk.js";
 import { OPENZWORK_DATA_DIR_NAME } from "@zcode/shared";
-import { isUserHomeDirectory } from "@zcode/shared/node";
+import { isUserHomeDirectory, resolvePhysicalDataPath } from "@zcode/shared/node";
 import type { ISettingsSyncService } from "./settingsSync.js";
 
 const log = createServiceLogger("settings-sync");
@@ -418,6 +418,19 @@ function resolveUserHomeDir(): string {
 async function resolveImportWorkspace(path?: string): Promise<string | undefined> {
   if (!path || await isUserHomeDirectory(path, resolveUserHomeDir())) return undefined;
   return path;
+}
+
+// OpenZWork(OZ-C001)：普通项目下的资源目录也能单独链接到原版。判重和写入共用目标检查。
+async function checkImportTarget(path: string): Promise<void> {
+  const home = resolveUserHomeDir();
+  const [original, target] = await Promise.all([
+    resolvePhysicalDataPath(resolve(home, ".zcode")),
+    resolvePhysicalDataPath(path),
+  ]);
+  const diff = relative(original, target);
+  if (!isAbsolute(diff) && diff !== ".." && !diff.startsWith(".." + sep)) {
+    throw new Error("导入目标指向原版 ZCode 用户目录，请检查项目目录链接或选择其他导入位置。");
+  }
 }
 
 function getWorkspaceZcodeSkillRoot(workspacePath: string): string {
@@ -1094,6 +1107,7 @@ async function collectExistingMcpServerNameKeys(
   const nameKeys = new Set<string>();
   const targetConfigPath = resolveMcpConfigPathForScope(targetScope, workspacePath);
   if (targetConfigPath) {
+    await checkImportTarget(targetConfigPath);
     for (const name of Object.keys(
       readZcodeMcpServers(await readJsonFileOrEmpty(targetConfigPath)),
     )) {
@@ -1177,6 +1191,7 @@ async function getSkillImportCandidateSkipReason(
   candidate: SkillImportCandidate,
   existingNameKeysByTargetRoot: Map<string, Set<string>>,
 ): Promise<SettingsSyncSkillSkipReason | undefined> {
+  await checkImportTarget(candidate.targetPath);
   if (await exists(candidate.targetPath)) {
     return "targetExists";
   }
@@ -1192,6 +1207,7 @@ async function getCommandImportCandidateSkipReason(
   candidate: CommandImportCandidate,
   existingNameKeysByTargetRoot: Map<string, Set<string>>,
 ): Promise<SettingsSyncCommandSkipReason | undefined> {
+  await checkImportTarget(candidate.targetPath);
   if (await pathExists(candidate.targetPath)) {
     return "targetExists";
   }
@@ -1219,6 +1235,7 @@ async function getPluginImportCandidateSkipReason(
   workspacePath: string | undefined,
   targetScope: SettingsSyncSourceScope = candidate.sourceRootScope,
 ): Promise<SettingsSyncPluginSkipReason | undefined> {
+  await checkImportTarget(candidate.targetPath);
   if (await pathExists(candidate.targetPath)) {
     return "targetExists";
   }
@@ -1228,6 +1245,7 @@ async function getPluginImportCandidateSkipReason(
   }
   let existingPluginIds = existingPluginIdsByConfigPath.get(configPath);
   if (!existingPluginIds) {
+    await checkImportTarget(configPath);
     existingPluginIds = await collectConfiguredPluginIds(configPath);
     existingPluginIdsByConfigPath.set(configPath, existingPluginIds);
   }

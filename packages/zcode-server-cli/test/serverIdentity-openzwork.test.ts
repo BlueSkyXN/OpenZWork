@@ -76,6 +76,19 @@ it("OZ-C001 · 主目录和配置基目录的原版 Server 根不能由别名、
       expect(await readFile(join(peer, "install.json"), "utf8")).toBe(record);
       expect(await readdir(join(peer, "run"))).toEqual([]);
       await rm(join(self, "run"));
+      if (process.platform !== "win32") {
+        const peerSocket = join(peer, "run/control.sock");
+        const ownSocket = join(self, "run/control.sock");
+        await mkdir(join(self, "run"));
+        await writeFile(peerSocket, "peer");
+        await symlink(peerSocket, ownSocket);
+        await expect(resolveCanonicalServerLayout(self)).rejects.toThrow(/OpenZWork/);
+        await rm(ownSocket);
+        await rm(peerSocket);
+        await writeFile(ownSocket, "own");
+        await symlink(ownSocket, peerSocket);
+        await expect(resolveCanonicalServerLayout(self)).rejects.toThrow(/OpenZWork/);
+      }
       await rm(peer, { recursive: true });
       await symlink(self, peer, kind);
       await expect(resolveCanonicalServerLayout(self)).rejects.toThrow(/OpenZWork/);
