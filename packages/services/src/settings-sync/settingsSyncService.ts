@@ -32,6 +32,7 @@ import type { ISettingService } from "../setting/setting.js";
 import { createServiceLogger } from "../logger/serviceLogger.js";
 import { walkSkillMarkdownPaths } from "../skills/skillDiscoveryWalk.js";
 import { OPENZWORK_DATA_DIR_NAME } from "@zcode/shared";
+import { isUserHomeDirectory } from "@zcode/shared/node";
 import type { ISettingsSyncService } from "./settingsSync.js";
 
 const log = createServiceLogger("settings-sync");
@@ -411,6 +412,12 @@ const INLINE_PLUGIN_MARKETPLACE = "inline";
 function resolveUserHomeDir(): string {
   const envHome = process.env.HOME?.trim() || process.env.USERPROFILE?.trim();
   return envHome && envHome.length > 0 ? envHome : homedir();
+}
+
+// OpenZWork(OZ-C001)：主目录及其别名中的 .zcode 属于原版，不能作为项目配置读写。
+async function resolveImportWorkspace(path?: string): Promise<string | undefined> {
+  if (!path || await isUserHomeDirectory(path, resolveUserHomeDir())) return undefined;
+  return path;
 }
 
 function getWorkspaceZcodeSkillRoot(workspacePath: string): string {
@@ -2303,17 +2310,18 @@ export function createSettingsSyncService(
     },
 
     async detect(request): Promise<SettingsSyncDiscoveryResult> {
+      const workspace = await resolveImportWorkspace(request.workspacePath);
       if (shouldScanSkills(request)) {
-        return buildSkillsDiscovery(request.workspacePath);
+        return buildSkillsDiscovery(workspace);
       }
       if (shouldScanCommands(request)) {
-        return buildCommandsDiscovery(request.workspacePath);
+        return buildCommandsDiscovery(workspace);
       }
       if (shouldScanPlugins(request)) {
-        return buildPluginsDiscovery(request.workspacePath);
+        return buildPluginsDiscovery(workspace);
       }
       if (shouldScanMcpServers(request)) {
-        return buildMcpDiscovery(request.workspacePath);
+        return buildMcpDiscovery(workspace);
       }
       return buildEmptyDiscoveryResult();
     },
@@ -2323,12 +2331,18 @@ export function createSettingsSyncService(
       workspaceIdentity?: string;
       selections: SettingsSyncSelection[];
     }): Promise<SettingsSyncImportResult> {
+      const workspace = await resolveImportWorkspace(request.workspacePath);
+      if (request.workspacePath && !workspace && request.selections.some(
+        (item) => item.sourceScope === "project" || item.targetScope === "project",
+      )) {
+        throw new Error("主目录不能作为导入项目。请选择其他项目文件夹，或使用用户级导入。");
+      }
       const taskResults: SettingsSyncTaskImportResult[] = [];
       for (const selection of request.selections) {
         if (selection.category === "skills") {
           taskResults.push(
             await importSkillsForAgent(
-              request.workspacePath,
+              workspace,
               selection.agent,
               selection.sourceScope,
               selection.targetScope,
@@ -2341,7 +2355,7 @@ export function createSettingsSyncService(
         if (selection.category === "commands") {
           taskResults.push(
             await importCommandsForAgent(
-              request.workspacePath,
+              workspace,
               selection.agent,
               selection.sourceScope,
               selection.targetScope,
@@ -2354,7 +2368,7 @@ export function createSettingsSyncService(
         if (selection.category === "plugins") {
           taskResults.push(
             await importPluginsForAgent(
-              request.workspacePath,
+              workspace,
               selection.agent,
               selection.sourceScope,
               selection.targetScope,
@@ -2367,7 +2381,7 @@ export function createSettingsSyncService(
         if (selection.category === "mcpServers") {
           taskResults.push(
             await importMcpServersForAgent(
-              request.workspacePath,
+              workspace,
               selection.agent,
               selection.sourceScope,
               selection.targetScope,

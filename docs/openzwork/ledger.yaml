@@ -736,6 +736,7 @@ entries:
       - packages/desktop/scripts/test-installer-preserve-files.mjs
       - packages/services/src/paths.ts
       - packages/zcode-server-cli/src/runtime/paths.ts
+      - packages/services/src/settings-sync/settingsSyncService.ts
       - scripts/zcode-distribution/installer.mjs
       - scripts/zcode-distribution.test.mjs
       - scripts/zcode-distribution/assets.mjs

@@ -12,6 +12,7 @@ process.env.USERPROFILE = home;
 
 const { createSkillsService } = await import("../src/skills/skillsService.js");
 const { createCommandsService } = await import("../src/commands/commandsService.js");
+const { createSettingsSyncService } = await import("../src/settings-sync/settingsSyncService.js");
 const { createNodeSkillAdapter } =
   await import("../../../apps/zcode-cli/packages/adapters/src/skills/index.js");
 const { createNodeCustomCommandAdapter } =
@@ -165,4 +166,59 @@ test("设置页拒绝向 HOME 的原生项目命令目录写入", async () => {
   await assert.rejects(readFile(join(home, ".zcode", "commands", "must-not-write.md")), {
     code: "ENOENT",
   });
+});
+
+test("OZ-C001 · 外部导入拒绝将 HOME 或其别名当项目，用户和普通项目仍能分别导入", async () => {
+  const sync = createSettingsSyncService({
+    settingService: {} as Parameters<typeof createSettingsSyncService>[0]["settingService"],
+  });
+  const alias = join(fixtureRoot, "sync-home-alias");
+  await symlink(home, alias, process.platform === "win32" ? "junction" : "dir");
+  await writeResource(home, ".claude", "sync-only");
+  const command = {
+    agent: "claudeCode",
+    category: "commands",
+    sourceScope: "global",
+    importMode: "copy",
+  } as const;
+  const user = { ...command, targetScope: "global" } as const;
+  const project = { ...command, targetScope: "project" } as const;
+  for (const workspacePath of [home, alias]) {
+    for (const category of ["commands", "skills", "plugins", "mcpServers"] as const) {
+      await assert.rejects(
+        sync.importSelected({ workspacePath, selections: [user, { ...project, category }] }),
+        /主目录|home/i,
+      );
+    }
+    await assert.rejects(
+      sync.importSelected({ workspacePath, selections: [{ ...user, sourceScope: "project" }] }),
+      /主目录|home/i,
+    );
+    const found = await sync.detect({
+      workspacePath,
+      intent: "manualImport",
+      categories: ["commands"],
+    });
+    const roots = found.agents.flatMap((agent) =>
+      agent.categories.flatMap((category) => category.sourceRoots ?? []),
+    );
+    assert.ok(roots.some((root) => root.scope === "global"));
+    assert.ok(!roots.some((root) => root.scope === "project"));
+  }
+  const file = (base: string, dir: string) => join(base, dir, "commands", "sync-only.md");
+  await assert.rejects(readFile(file(home, ".zcode")), { code: "ENOENT" });
+  await assert.rejects(readFile(file(home, ".openzwork")), { code: "ENOENT" });
+  const workspacePath = join(home, "sync-project");
+  await mkdir(workspacePath);
+  assert.equal(
+    (await sync.importSelected({ workspacePath, selections: [project] })).successCount,
+    1,
+  );
+  assert.equal(
+    (await sync.importSelected({ workspacePath: home, selections: [user] })).successCount,
+    1,
+  );
+  for (const path of [file(workspacePath, ".zcode"), file(home, ".openzwork")]) {
+    assert.equal(await readFile(path, "utf8"), await readFile(file(home, ".claude"), "utf8"));
+  }
 });
