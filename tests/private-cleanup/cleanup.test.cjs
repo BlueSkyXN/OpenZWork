@@ -1187,9 +1187,6 @@ test("[structural, not runtime] WP-03: user-level data root references stay unde
     "docs/specs/identity-and-data-isolation-openzwork.md",
     "docs/specs/memory-migration-openzwork.md",
     "scripts/zcode-distribution/installer.mjs",
-    // restore-legacy-sessions 插件按产品定义读取旧根做用户显式的历史会话恢复（豁免登记见 spec）。
-    "apps/zcode-cli/packages/restore-legacy-sessions-plugin/skills/restore-legacy-sessions/scripts/restore-conversation.mjs",
-    "apps/zcode-cli/packages/restore-legacy-sessions-plugin/skills/restore-legacy-sessions/scripts/scan-legacy-sessions.mjs",
     // 历史开发计划文档，记录当时的旧根事实，不随代码迁移。
     "docs/superpowers/plans/2026-06-10-bot-state-cache-v2-migration.md",
     "docs/superpowers/plans/2026-06-25-user-subagent-settings-management.md",

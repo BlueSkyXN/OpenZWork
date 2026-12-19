@@ -433,6 +433,12 @@ export const OFFICIAL_PLUGIN_DEFINITIONS: readonly OfficialPluginDefinition[] = 
       },
     },
     name: "restore-legacy-sessions",
+    // OpenZWork(OZ-C001)：只允许发布有目标库检查的完整恢复入口。
+    requiredSeedPaths: [
+      "skills/restore-legacy-sessions/scripts/scan-legacy-sessions.mjs",
+      "skills/restore-legacy-sessions/scripts/restore-conversation.mjs",
+      "skills/restore-legacy-sessions/scripts/restore-paths-openzwork.mjs",
+    ],
     rootCandidates: [
       "packages/restore-legacy-sessions-plugin",
       "../restore-legacy-sessions-plugin",

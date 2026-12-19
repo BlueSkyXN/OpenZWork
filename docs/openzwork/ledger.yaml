@@ -688,7 +688,8 @@ entries:
     kind: change
     status: active
     title: 产品身份与用户级数据根
-    summary: 用户级数据根为 .openzwork，独立 CLI 只提供 openzwork。保留上游来源、共享扩展名和内部技术标识。
+    summary: 用户级数据根为 .openzwork，独立 CLI 只提供 openzwork。恢复旧会话、导入资源和控制服务时核对实际路径，防止共用原版数据或端点。保留上游来源、共享扩展名和内部技术标识。
+    modules: [legacy-session-restore]
     spec:
       - docs/specs/identity-and-data-isolation-openzwork.md
       - docs/specs/chrome-bridge-security-openzwork.md
@@ -700,6 +701,7 @@ entries:
       - packages/shared/src/node/userHomeBoundary.ts
       - packages/ui/src/i18n/productBrand-openzwork.json
       - scripts/zcode-distribution/install-runtime-openzwork.mjs
+      - scripts/zcode-distribution-skills-smoke.mjs
       - apps/zcode-cli/packages/core/src/context/prompt-settings/contract.ts
     hooks:
       - apps/zcode-cli/packages/cli/src/main.ts
@@ -734,12 +736,20 @@ entries:
       - packages/desktop/scripts/test-installer-preserve-files.mjs
       - packages/services/src/paths.ts
       - packages/zcode-server-cli/src/runtime/paths.ts
+      - packages/zcode-server-cli/src/runtime/installationOwnership.ts
+      - packages/zcode-server-cli/src/runtime/stableLauncher.ts
+      - packages/zcode-server-cli/src/platform/serviceManager.ts
+      - packages/services/src/settings-sync/settingsSyncService.ts
       - scripts/zcode-distribution/installer.mjs
       - scripts/zcode-distribution.test.mjs
       - scripts/zcode-distribution/assets.mjs
       - packages/desktop/scripts/prepare-agent-node-bundle.mjs
       - apps/zcode-cli/packages/bootstrap/src/app/bundled-plugins.ts
       - apps/zcode-cli/packages/bootstrap/src/app/official-plugin-cache-fs.ts
+      - apps/zcode-cli/packages/bootstrap/src/app/official-plugin-definitions.ts
+      - apps/zcode-cli/packages/adapters/src/plugins/index.ts
+      - apps/zcode-cli/packages/adapters/src/plugins/official-marketplace.ts
+      - apps/zcode-cli/packages/adapters/src/plugins/live-inventory.ts
       - packages/desktop/scripts/desktop-product-identity.mjs
       - packages/desktop/scripts/devElectronAppBundle.mjs
       - packages/desktop/src/main/desktopFinderOpenFolderWorkflow.ts
@@ -798,6 +808,8 @@ entries:
     tests:
       - apps/zcode-cli/packages/adapters/tests/skill-catalog.test.ts
       - scripts/test/openzwork-cli-distribution.test.mjs
+      - scripts/test/restore-legacy-sessions-openzwork.test.mjs
+      - tests/private-cleanup/cleanup.test.cjs
       - scripts/test/worktree-purge-admission.test.ts
       - packages/desktop/test/windowsInstallerPreserveFiles.test.ts
       - packages/services/test/data-sync-user-root.test.ts

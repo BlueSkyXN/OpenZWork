@@ -82,6 +82,19 @@ try {
     await writeFile(manifest, JSON.stringify({ name: 123, version: 1 }));
     await assert.rejects(validate(), /Plugin manifest is invalid/);
     await rm(plugin, { recursive: true });
+    // OpenZWork(OZ-C001)：确认随包说明给出的命令能被本包实际解析并启用对应插件。
+    for (const name of ["restore-legacy-sessions", "android-emulator", "ios-simulator"]) {
+      const id = name + "@zcode-plugins-official";
+      const readme = await readFile(
+        join(packageRoot, "agent/packages", name + "-plugin", "README.md"),
+        "utf8",
+      );
+      const command = readme.split(/\r?\n/).find((line) => line.startsWith("openzwork "));
+      assert.equal(command, "openzwork plugins enable " + id);
+      await execute(process.execPath, [runner, "plugins", "enable", id], { cwd: workspace, env });
+      const config = JSON.parse(await readFile(join(home, ".openzwork/cli/config.json"), "utf8"));
+      assert.equal(config.plugins.enabledPlugins[id], true);
+    }
     return {
       source: inspected.skill.metadata.source,
       bytesRead: inspected.skill.bytesRead,

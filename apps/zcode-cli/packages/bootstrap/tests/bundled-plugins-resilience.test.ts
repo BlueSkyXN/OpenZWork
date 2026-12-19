@@ -310,6 +310,56 @@ describe("bundled official plugin cache resilience", () => {
     expect(await readFile(join(root, "skills/plugin-creator/SKILL.md"), "utf8")).toContain("openzwork plugins validate");
   });
 
+  it("OZ-C001 refreshes same-version restore and simulator assets and skips unsafe cache on failure", async () => {
+    const storageRoot = await createStorageRoot(cleanups);
+    const suffix = join(OFFICIAL_CACHE_ROOT, "restore-legacy-sessions", "0.1.0");
+    const root = join(storageRoot, suffix);
+    const scripts = join(root, "skills/restore-legacy-sessions/scripts");
+    const adapter = join(scripts, "restore-paths-openzwork.mjs");
+    const restore = join(scripts, "restore-conversation.mjs");
+    const marker = join(root, ".zcode-plugin-seed.json");
+    await resolveOfficialPluginRoots({ storageRoot });
+    // OpenZWork(OZ-C001)：旧脚本缺少扫描边界和库角色检查，文件完整也不得继续使用。
+    const legacy = JSON.parse(await readFile(marker, "utf8"));
+    legacy.buildIdentity = ":openzwork-isolation-2";
+    await writeFile(marker, JSON.stringify(legacy));
+    await resolveOfficialPluginRoots({ storageRoot });
+    expect(JSON.parse(await readFile(marker, "utf8")).buildIdentity).toMatch(/:openzwork-isolation-3$/);
+    expect(await readFile(join(scripts, "scan-legacy-sessions.mjs"), "utf8")).toContain("OpenZWork CLI session database");
+    for (const name of [suffix, ANDROID_CACHE_SUFFIX, join(OFFICIAL_CACHE_ROOT, "ios-simulator", "0.1.0")]) {
+      const dir = join(storageRoot, name);
+      const seed = join(dir, ".zcode-plugin-seed.json");
+      const old = JSON.parse(await readFile(seed, "utf8"));
+      delete old.buildIdentity;
+      await writeFile(seed, JSON.stringify(old));
+      await writeFile(join(dir, "README.md"), "zcode --old-command");
+    }
+    await writeFile(restore, "// old restore");
+    await rm(adapter, { force: true });
+    const lock = `${root}.seed-lock`;
+    await mkdir(lock);
+    await writeFile(join(lock, "owner.json"), JSON.stringify({ createdAt: new Date().toISOString(), pid: process.pid }));
+    faults.seedLockHeldTargetSuffixes = [suffix];
+    const outcome = await resolveZCodePlugins({
+      pluginStorageRoot: storageRoot, skipUserConfig: true, workingDirectory: dirname(storageRoot),
+    });
+    expect(outcome.plugins.some((item) => item.name === "restore-legacy-sessions")).toBe(false);
+    expect(outcome.diagnostics.some((item) => item.message.includes("refresh the legacy session restore plugin"))).toBe(true);
+    await rm(lock, { recursive: true });
+    faults.seedLockHeldTargetSuffixes = [];
+    await resolveOfficialPluginRoots({ storageRoot });
+    expect(await readFile(restore, "utf8")).toContain("restore-paths-openzwork.mjs");
+    expect(existsSync(adapter)).toBe(true);
+    for (const name of [suffix, ANDROID_CACHE_SUFFIX, join(OFFICIAL_CACHE_ROOT, "ios-simulator", "0.1.0")]) {
+      expect(await readFile(join(storageRoot, name, "README.md"), "utf8")).toMatch(/^openzwork /m);
+    }
+    const catalog = JSON.parse(await readFile(join(storageRoot, "marketplaces", "zcode-plugins-official", "marketplace.json"), "utf8"));
+    expect(catalog.plugins.find((plugin: { name: string }) => plugin.name === "restore-legacy-sessions")?.description).toContain("OpenZWork");
+    const state = await readFile(marker, "utf8");
+    await resolveOfficialPluginRoots({ storageRoot });
+    expect(await readFile(marker, "utf8")).toBe(state);
+  });
+
   it("shares a startup deadline and keeps timeout degradation until a new owner", async () => {
     vi.useFakeTimers();
     const preparation = createOfficialPluginPreparation({ startupTimeoutMs: 3_000 });

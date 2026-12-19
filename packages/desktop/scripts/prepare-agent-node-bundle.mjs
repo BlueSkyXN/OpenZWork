@@ -17,7 +17,7 @@ import { basename, dirname, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { runCommand } from "../../../scripts/spawn-command.mjs";
-import { stagePluginCreatorCommands } from "../../../apps/zcode-cli/packages/bootstrap/src/app/official-plugin-cache-fs.ts";
+import { stageOpenZWorkPluginAssets } from "../../../apps/zcode-cli/packages/bootstrap/src/app/official-plugin-cache-fs.ts";
 import { stageAgentBundle } from "./stage-agent-bundle.mjs";
 import {
   isSharpRequiredByComputerUse,
@@ -442,7 +442,7 @@ async function stageOfficialPlugins() {
         filter: shouldCopyOfficialPluginAsset,
       });
     }
-    if (plugin.packageName === "@zcode/plugin-creator-plugin") await stagePluginCreatorCommands(targetRoot);
+    await stageOpenZWorkPluginAssets(basename(plugin.stagedPath).replace(/-plugin$/, ""), targetRoot);
     for (const relativePath of plugin.requiredSeedPaths ?? []) {
       const stagedAssetPath = resolve(targetRoot, ...relativePath.split("/"));
       if (!existsSync(stagedAssetPath)) {

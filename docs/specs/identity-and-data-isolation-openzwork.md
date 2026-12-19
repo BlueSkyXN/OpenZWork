@@ -89,6 +89,11 @@ OpenZWork 不读取、写入或复用官方用户目录 `~/.zcode`，不隐式�
     `zcodeAgentBundleWrapper.ts` 的兜底值必须与 `REMOTE_BASE` 同源；
   - 远端 agent 复用该根下的 node 与 `zcode-server.cjs`，并经 `ZCODE_SERVER_RUNTIME_ROOT`
     解析 runtime tools。
+- Server 在连接控制端点、创建或校验安装标记前，解析用户主目录及配置基目录下的
+  原版目录与服务根。显式路径、默认路径或目录链接落在原版目录内，或双方通过链接
+  共用服务根或运行目录时，拒绝操作。POSIX 还需检查实际控制套接字，单独链接该文件
+  也不能连接原版服务。Windows 保留按物理根派生的命名管道。独立自定义根和指向它的正常别名仍然可用。
+  保留安装标记、服务注册名与控制协议。启动器的错误提示和 Linux 服务说明使用 OpenZWork Server。
 - 发行安装脚本（`scripts/zcode-distribution/installer.mjs`）：`INSTALL_DIR` 默认
   `$HOME/.openzwork/runtime`，`OPENZWORK_DIST_HOME` 可显式覆盖，旧选项 `ZCODE_DIST_HOME` 仍可用。
 - 全局 saved workflows：`{home}/.openzwork/workflows`（contracts 的
@@ -101,7 +106,11 @@ OpenZWork 不读取、写入或复用官方用户目录 `~/.zcode`，不隐式�
    （D-03）。技能与命令的自动项目扫描必须排除用户主目录本身（含 realpath 等价路径）；
    即使 HOME 是 Git worktree 根，也不能把其中的官方用户目录当作项目配置。HOME 下的
    普通项目仍保留 `.zcode` 与 `.agents` 兼容扫描，用户级 `.agents` 仍可用。CLI 与设置页
-   使用同一个 Node-only HOME 判定工具；设置页不得向 HOME 的原生项目命令目录写入。
+   使用同一个 Node-only HOME 判定工具。设置同步发现技能、命令、插件和 MCP 时，HOME
+   及其别名只能提供用户级来源。若导入请求指定了这样的项目来源或目标，在第一项写入前
+   拒绝整批请求，不改投用户目录。普通子项目仍可导入，显式用户级导入仍使用 OpenZWork 用户根。
+   比对重复项和写入前还要解析目标的实际路径，不能跟随项目目录、资源目录或配置文件链接进入原版用户根。
+   原版根内的技能、命令、插件目录或配置文件反向指向目标时也必须拒绝导入，独立项目不受影响。
 2. **旧记忆隔离验收**：测试可以在隔离目录播种旧 ZCode 数据，验证启动不导入且源文件不变。
    WP-E1a 自动迁移豁免于 2026-11-06 取消；生产启动链不再读取旧记忆树，见
    [旧 ZCode 记忆隔离](memory-migration-openzwork.md)。已有 OpenZWork 记忆与历史迁移标记保留原样。
@@ -111,10 +120,48 @@ OpenZWork 不读取、写入或复用官方用户目录 `~/.zcode`，不隐式�
    是本产品自身的数据位置，不豁免——必须随数据根一并迁移（2026-09-27 已修
    README/NOTICE/shadow-replay/prompt-trajectory 六处过时引用；2026-11-07 补修 dev-docs
    vite 流量日志目录与 prompt-trajectory 沙箱存储的 join 形态残留）。
-4. **restore-legacy-sessions 插件**：产品提供的用户显式历史会话恢复工具，按功能定义
-   读取旧根 `.zcode` 的会话库与 tasks-index；只读旧根、不写入，默认路径仅作为参数
-   默认值。2026-11-07 登记。
+4. **restore-legacy-sessions 插件**：默认关闭。用户可显式选择原版快照作为只读输入，
+   扫描状态、备份和恢复均以 OpenZWork 目标库为准。
 5. 其余如需豁免，必须在本节登记并由用户批准，不得以"注释/文案"为由绕过。
+
+## 旧会话恢复与随包插件
+
+默认扫描 OpenZWork 数据根下的 `v2/sessions`。默认目录不能通过链接跳出业务根或进入
+原版快照目录。扫描前解析所选目录，工作区子目录和快照文件不得越出该目录，文件不能
+与外部快照共用硬链接。要读取其他目录，用 `--legacy-dir` 明确选择，单份恢复用
+`--snapshot`。选择来源不改变目标。源码、独立包、桌面包和缓存共用脚本入口，依次采用
+`ZCODE_STORAGE_DIR`、`ZCODE_DATA_BASE_DIR` 下的 `.openzwork`、用户主目录下的 `.openzwork`。
+扫描和恢复使用同一对默认库 `v2/tasks-index.sqlite` 和 `cli/db/db.sqlite`。
+保留 `--task-index` 和 `--cli-db` 以支持显式指定的离线副本。
+
+```text
+用户选择快照 → 扫描器只读查询目标 → 恢复脚本解析两库并检查归属
+                                    ├─ 预演 → 显示实际目标，退出
+                                    └─ 执行 → 重新检查 → 在目标旁备份 → 写入目标
+```
+
+预演和执行都先核对两个库存在、类型正确、目标互异。指向原版用户根的参数、环境变量、
+目录链接和文件别名须在备份前拒绝。同时解析主目录与配置基目录下原版的两个默认库。
+即使是原版的子目录或数据库文件反向链接到所选目标，也须拒绝扫描该库、预演和写入。
+独立的离线副本仍可使用。缺库时提示先初始化 OpenZWork，不能回退到原版。预演和写入
+都以只读方式核对任务索引与 CLI 库的必要表，角色互换或缺表时在备份前停止。预演不创建
+SQLite 日志或共享内存文件，不执行恢复事务。仅在未合入主库的日志中存在必要表时，
+先关闭正在使用该库的应用并确认数据已写回主库。
+保持原有备份、数据库结构和历史消息语义。仓库隔离检查覆盖两个脚本，不整文件豁免。
+
+独立包、桌面包及插件缓存共用一套适配。首次升级刷新同版本的旧缓存，准备失败时不加载
+未隔离的恢复插件。会话启动和打开会话中的技能刷新共用同一检查，官方市场安装记录
+不能绕过检查。随包帮助和操作说明将写入目标标为 OpenZWork，旧快照和插件来源保留 ZCode。
+Android、iOS 和历史恢复插件的随包 README 使用实际支持的
+`openzwork plugins enable <名称>@zcode-plugins-official`，验证具体命令会启用该插件。
+三个插件的市场及已安装说明指向 OpenZWork，保留原始作者和协议标识。
+保留原版来源、插件 ID、项目配置与内部启动文件。Server CLI 仅在人工提示中映射本服务的
+已知错误，保留 JSON、原始诊断、自动确认串、动态路径和退出码。
+
+回归覆盖双根、单根、重定向、显式原版输入、缺库、路径别名、预演和真实 SQLite 写入。
+另检查发行副本、缓存刷新和 Server 人工及机器输出。见
+`scripts/test/restore-legacy-sessions-openzwork.test.mjs`、`scripts/test/openzwork-cli-distribution.test.mjs`、
+`bundled-plugins-resilience.test.ts` 和 `serverIdentity-openzwork.test.ts`。
 
 ## 用户级路径第二轮清零（2026-11-07）
 

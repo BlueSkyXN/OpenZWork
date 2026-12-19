@@ -209,6 +209,17 @@ test("stageOfficialPlugins stages all retained official plugins and node-repl-ho
     await write(pluginRoot, ".zcode-plugin/plugin.json", JSON.stringify({ name: plugin.name }));
     await write(pluginRoot, "package.json", JSON.stringify({ name: plugin.packageName }));
     await write(pluginRoot, "node_modules/ignored/index.js", "ignored");
+    if (["restore-legacy-sessions", "ios-simulator", "android-emulator"].includes(plugin.name)) {
+      const original = new URL("../../apps/zcode-cli/" + plugin.rootPath + "/", import.meta.url);
+      await cp(new URL("README.md", original), join(pluginRoot, "README.md"));
+      await cp(
+        new URL(".zcode-plugin/plugin.json", original),
+        join(pluginRoot, ".zcode-plugin/plugin.json"),
+      );
+      if (plugin.name === "restore-legacy-sessions") {
+        await cp(new URL("skills", original), join(pluginRoot, "skills"), { recursive: true });
+      }
+    }
     if (plugin.name === "plugin-creator") {
       await cp(
         new URL("../../apps/zcode-cli/packages/plugin-creator-plugin/skills", import.meta.url),
@@ -231,6 +242,28 @@ test("stageOfficialPlugins stages all retained official plugins and node-repl-ho
   assert.equal(stagedPackages.length, 15);
   assert.ok(stagedPackages.includes("zbot-plugin"));
   await verifyCreatorCommand(root, packageRoot);
+  for (const name of ["restore-legacy-sessions", "ios-simulator", "android-emulator"]) {
+    const readme = await readFile(
+      join(packageRoot, "agent/packages", name + "-plugin", "README.md"),
+      "utf8",
+    );
+    assert.doesNotMatch(readme, /^zcode /m);
+    assert.equal(
+      readme.split(/\r?\n/).find((line) => line.startsWith("openzwork ")),
+      "openzwork plugins enable " + name + "@zcode-plugins-official",
+    );
+    assert.doesNotMatch(readme, /--plugin-dir/);
+    const manifest = JSON.parse(
+      await readFile(
+        join(packageRoot, "agent/packages", name + "-plugin", ".zcode-plugin/plugin.json"),
+        "utf8",
+      ),
+    );
+    assert.equal(manifest.name, name);
+    assert.match(manifest.description, /OpenZWork/);
+    if (name === "restore-legacy-sessions")
+      assert.match(manifest.description, /ACP-era ZCode sessions/);
+  }
   for (const file of ["workspace-hook.js"]) {
     assert.equal(
       await readFile(join(packageRoot, "agent/packages/zbot-plugin/dist", file), "utf8"),

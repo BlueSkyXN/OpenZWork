@@ -254,9 +254,67 @@ const creatorAssets = [
   "skills/plugin-creator/scripts/validate-plugin.mjs",
 ];
 
-export function projectPluginCreatorAsset(plugin: string, path: string, bytes: Buffer): Buffer {
-  if (plugin !== "plugin-creator" || !creatorAssets.includes(path)) return bytes;
+const restoreDir = "skills/restore-legacy-sessions/scripts/";
+const metadata = [".zcode-plugin/plugin.json", "README.md"];
+const pluginAssets = new Map([
+  ["plugin-creator", creatorAssets],
+  ["android-emulator", metadata],
+  ["ios-simulator", metadata],
+  ["restore-legacy-sessions", metadata],
+]);
+
+export function applyPluginAssetRevisions(
+  plugins: readonly { definition: { name: string }; buildIdentity?: string }[],
+): void {
+  for (const plugin of plugins) {
+    const name = plugin.definition.name;
+    if (!pluginAssets.has(name)) continue;
+    // OpenZWork(OZ-C001)：同版本也要更新旧恢复入口和模拟器的错误命令。
+    const revision = name === "restore-legacy-sessions" ? ":openzwork-isolation-3" : ":openzwork-cli-2";
+    plugin.buildIdentity = (plugin.buildIdentity ?? "") + revision;
+  }
+}
+
+// OpenZWork(OZ-C001)：保留原版快照来源与插件归属，只适配已核对的目标产品说明。
+const descriptions = new Map([
+  ["restore-legacy-sessions", ["Select and restore legacy ACP-era ZCode sessions into the new ZCode task and session store.",
+    "Select and restore legacy ACP-era ZCode sessions into the OpenZWork task and session store."]],
+  ["android-emulator", ["Provides Android development workflows and emulator automation for ZCode.",
+    "Provides Android development workflows and emulator automation for OpenZWork."]],
+  ["ios-simulator", ["Provides iOS development workflows and simulator automation for ZCode.",
+    "Provides iOS development workflows and simulator automation for OpenZWork."]],
+]);
+
+export function projectOpenZWorkPluginAsset(plugin: string, path: string, bytes: Buffer): Buffer {
+  if (!pluginAssets.get(plugin)?.includes(path)) return bytes;
   const text = bytes.toString("utf8");
+  if (path === ".zcode-plugin/plugin.json") {
+    const manifest = JSON.parse(text);
+    const pair = descriptions.get(plugin);
+    if (!pair || manifest.name !== plugin || manifest.description !== pair[0]) return bytes;
+    return Buffer.from(JSON.stringify({ ...manifest, description: pair[1] }, null, 2) + "\n");
+  }
+  if (path === "README.md") {
+    const command = "openzwork plugins enable " + plugin + "@zcode-plugins-official";
+    if (plugin === "restore-legacy-sessions") {
+      return Buffer.from(text
+        .replace("\nzcode plugins enable restore-legacy-sessions", "\n" + command)
+        .replace("inside a ZCode session", "inside an OpenZWork session")
+        .replace("`glm` ZCode Agent history", "`glm` OpenZWork Agent history"));
+    }
+    // 当前 CLI 没有 --plugin-dir，随包插件按完整市场 ID 启用。
+    return Buffer.from(text
+      .replace("ZCode plugin for model-driven", "OpenZWork plugin for model-driven")
+      .replace("The package root is the plugin root:", "Enable the bundled plugin in OpenZWork:")
+      .replace("\nzcode --plugin-dir /absolute/path/to/" + plugin + "-plugin", "\n" + command)
+      .replace("When enabled, ZCode loads:", "When enabled, OpenZWork loads:")
+      .replace("## ZCode CLI Usage", "## OpenZWork CLI Usage")
+      .replace("ZCode bundles this package", "OpenZWork bundles this package")
+      .replace("At startup ZCode copies", "At startup OpenZWork copies")
+      .replace("through ZCode's", "through OpenZWork's")
+      .replace("ZCode normalizes that name", "OpenZWork normalizes that name")
+      .replace("ZCode maps", "OpenZWork maps"));
+  }
   if (!path.endsWith("/validate-plugin.mjs"))
     return Buffer.from(text.replaceAll("zcode plugins validate", "openzwork plugins validate"));
 
@@ -286,9 +344,10 @@ export function projectPluginCreatorAsset(plugin: string, path: string, bytes: B
   return Buffer.from(projected);
 }
 
-export async function stagePluginCreatorCommands(root: string): Promise<void> {
-  for (const name of creatorAssets) {
+export async function stageOpenZWorkPluginAssets(plugin: string, root: string): Promise<void> {
+  if (plugin === "restore-legacy-sessions") await access(join(root, restoreDir, "restore-paths-openzwork.mjs"));
+  for (const name of pluginAssets.get(plugin) ?? []) {
     const file = join(root, name);
-    await writeFile(file, projectPluginCreatorAsset("plugin-creator", name, await readFile(file)));
+    await writeFile(file, projectOpenZWorkPluginAsset(plugin, name, await readFile(file)));
   }
 }

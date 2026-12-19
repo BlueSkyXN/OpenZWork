@@ -38,7 +38,7 @@
 
 | 编号    | 名称                                    | 说明                                                                             | 依据                                                         |
 | ------- | --------------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| OZ-C001 | 产品身份与用户级数据根                  | 独立命令为 `openzwork`，保留上游来源、共享扩展名及内部技术标识。                 | [spec](../specs/identity-and-data-isolation-openzwork.md)    |
+| OZ-C001 | 产品身份与用户级数据根                  | 独立命令用 `openzwork`，原版快照只读，保留上游来源、共享扩展名和技术标识。       | [spec](../specs/identity-and-data-isolation-openzwork.md)    |
 | OZ-C002 | 旧 ZCode 记忆隔离                       | 不再隐式复制旧 ZCode 记忆，保留已导入数据。                                      | [spec](../specs/memory-migration-openzwork.md)               |
 | OZ-C003 | 标准 Provider 模板                      | 内置 Provider 入口只保留三种标准协议模板。                                       | [spec](../specs/standard-provider-templates-openzwork.md)    |
 | OZ-C004 | 模型能力与渠道匹配                      | 恢复模型与站点的能力规则和推理映射。                                             | [spec](../specs/model-capability-matching-openzwork.md)      |
