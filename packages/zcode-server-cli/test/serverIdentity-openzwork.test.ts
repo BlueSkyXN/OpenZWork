@@ -1,10 +1,116 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { DataRootLock } from "../src/runtime/lock.js";
-import { resolveCanonicalServerLayout } from "../src/runtime/paths.js";
+import { resolveCanonicalServerLayout, resolveServerLayout } from "../src/runtime/paths.js";
+import {
+  ensureServerInstallOwnership,
+  validateServerInstallOwnership,
+} from "../src/runtime/installationOwnership.js";
+import { writeStableLauncher } from "../src/runtime/stableLauncher.js";
+import { createDaemonServiceDescriptor } from "../src/platform/serviceManager.js";
 import { runServerCli } from "../src/cli.js";
+
+it("OZ-C001 · 主目录和配置基目录的原版 Server 根不能由别名、共享标记或控制目录接管", async () => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "oz-server-root-")));
+  const home = join(dir, "user");
+  const base = join(dir, "relocated");
+  const kind = process.platform === "win32" ? "junction" : "dir";
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("USERPROFILE", home);
+  vi.stubEnv("ZCODE_DATA_BASE_DIR", base);
+  try {
+    for (const root of [home, base]) {
+      const original = join(root, ".zcode");
+      const peer = join(original, "server");
+      const self = join(root, ".openzwork", "server");
+      await mkdir(join(peer, "run"), { recursive: true });
+      await mkdir(join(root, ".openzwork"));
+      const record = JSON.stringify({
+        product: "zcode-server",
+        schemaVersion: 1,
+        canonicalServerRoot: await realpath(peer),
+        installationId: "4d1b4148-c6bd-4619-a010-497d02fa9315",
+        installedAt: 0,
+      });
+      await writeFile(join(peer, "install.json"), record);
+      await symlink(peer, self, kind);
+      await expect(resolveCanonicalServerLayout(self)).rejects.toThrow(/OpenZWork/);
+      await expect(resolveCanonicalServerLayout(peer)).rejects.toThrow(/OpenZWork/);
+      await expect(validateServerInstallOwnership(resolveServerLayout(self))).rejects.toThrow(
+        /OpenZWork/,
+      );
+      await expect(ensureServerInstallOwnership(resolveServerLayout(self))).rejects.toThrow(
+        /OpenZWork/,
+      );
+      const prompts: string[] = [];
+      let stderr = "";
+      const code = await runServerCli(["uninstall", "--server-root", self], {
+        stderr: {
+          write: (text) => {
+            stderr += text;
+          },
+        },
+        confirm: async (prompt) => {
+          prompts.push(prompt);
+          return "cancel";
+        },
+      });
+      expect(code).toBe(1);
+      expect(stderr).toMatch(/OpenZWork/);
+      expect(prompts).toEqual([]);
+      await rm(self);
+      await mkdir(self);
+      await symlink(join(peer, "run"), join(self, "run"), kind);
+      await expect(resolveCanonicalServerLayout(self)).rejects.toThrow(/OpenZWork/);
+      expect(await readFile(join(peer, "install.json"), "utf8")).toBe(record);
+      expect(await readdir(join(peer, "run"))).toEqual([]);
+      await rm(join(self, "run"));
+      await rm(peer, { recursive: true });
+      await symlink(self, peer, kind);
+      await expect(resolveCanonicalServerLayout(self)).rejects.toThrow(/OpenZWork/);
+    }
+    const custom = join(dir, "separate");
+    const alias = join(dir, "alias");
+    const own = await resolveCanonicalServerLayout(custom);
+    await ensureServerInstallOwnership(own);
+    await symlink(custom, alias, kind);
+    expect((await resolveCanonicalServerLayout(alias)).controlEndpoint).toBe(own.controlEndpoint);
+    expect((await validateServerInstallOwnership(own)).product).toBe("zcode-server");
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it("OZ-C001 · 启动器和服务说明显示本产品，服务 ID 和入口文件名不变", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "oz-launcher-"));
+  try {
+    const layout = await resolveCanonicalServerLayout(dir);
+    for (const platform of ["linux", "win32"] as const) {
+      const file = await writeStableLauncher(layout, platform);
+      expect(file).toBe(join(layout.stableBinDir, platform === "win32" ? "zcode.cmd" : "zcode"));
+      const source = await readFile(file, "utf8");
+      expect(source).toContain("No current OpenZWork Server release");
+      expect(source).toContain("Invalid current OpenZWork Server release");
+    }
+    const service = createDaemonServiceDescriptor({ layout, platform: "linux" });
+    expect(service.name).toMatch(/^com\.zhipu\.zcode\.server\./);
+    expect(service.content).toContain("Description=OpenZWork Server");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 it.each([false, true])(
   "OZ-C001 · 卸载首问区分交互与自动化，第二次确认可取消（JSON=%s）",

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { link, lstat, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import type { ServerLayout } from "./paths.js";
+import { resolveCanonicalServerRoot, type ServerLayout } from "./paths.js";
 
 const SERVER_INSTALL_OWNERSHIP_PRODUCT = "zcode-server";
 const SERVER_INSTALL_OWNERSHIP_SCHEMA_VERSION = 1;
@@ -30,6 +30,8 @@ async function readOwnership(layout: ServerLayout): Promise<ServerInstallOwnersh
 }
 
 export async function ensureServerInstallOwnership(layout: ServerLayout): Promise<ServerInstallOwnership> {
+  // OpenZWork(OZ-C001)：未经过 CLI 的调用也须先检查归属，避免在原版目录创建标记。
+  await resolveCanonicalServerRoot(layout.serverRoot);
   await mkdir(layout.serverRoot, { recursive: true, mode: 0o700 });
   const canonicalServerRoot = await realpath(layout.serverRoot);
   const ownership: ServerInstallOwnership = {
@@ -62,6 +64,7 @@ export async function ensureServerInstallOwnership(layout: ServerLayout): Promis
 }
 
 export async function validateServerInstallOwnership(layout: ServerLayout): Promise<ServerInstallOwnership> {
+  await resolveCanonicalServerRoot(layout.serverRoot);
   const [ownership, canonicalServerRoot] = await Promise.all([
     readOwnership(layout),
     realpath(layout.serverRoot).catch((error: unknown) => {

@@ -64,10 +64,11 @@ export function createServiceDescriptor(options: {
     };
   }
   if (options.platform === "linux") {
+    // OpenZWork(OZ-C001)：只改 systemd 显示说明，保留已有注册名和启动参数。
     return {
       kind: "systemd",
       name,
-      content: `[Unit]\nDescription=ZCode Server\n[Service]\nExecStart=${shellQuote(options.command)} ${args.map(shellQuote).join(" ")}\nRestart=on-failure\n[Install]\nWantedBy=default.target\n`,
+      content: `[Unit]\nDescription=OpenZWork Server\n[Service]\nExecStart=${shellQuote(options.command)} ${args.map(shellQuote).join(" ")}\nRestart=on-failure\n[Install]\nWantedBy=default.target\n`,
     };
   }
   return {

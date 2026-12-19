@@ -70,9 +70,28 @@ export function resolveServerLayout(serverRoot = getDefaultServerDataRoot()): Se
 export async function resolveCanonicalServerRoot(
   serverRoot = getDefaultServerDataRoot(),
 ): Promise<string> {
+  // OpenZWork(OZ-C001)：两款产品沿用相同的安装标记和端点协议。必须先排除
+  // 原版服务根与控制目录的双向链接，再创建锁、读取标记或发控制命令。
+  const requested = assertServerDataRoot(serverRoot);
+  const root = await canonicalPath(requested);
+  const run = await canonicalPath(join(root, "run"));
+  const bases = new Set([homedir(), process.env.ZCODE_DATA_BASE_DIR?.trim() || homedir()]);
+  for (const base of bases) {
+    const original = resolve(base, ".zcode");
+    const server = join(original, "server");
+    const protectedPaths = await Promise.all([original, server, join(server, "run")].map(canonicalPath));
+    if (isPathWithin(original, requested) ||
+        protectedPaths.some((path) => isPathWithin(path, root) || isPathWithin(path, run))) {
+      throw new Error("Choose a separate OpenZWork Server directory outside the ZCode data directory.");
+    }
+  }
+  return root;
+}
+
+async function canonicalPath(path: string): Promise<string> {
   // 安装前 server root 可能尚不存在；向上找到最近的存在祖先做 realpath，再拼回缺失段，
   // 这样既能收敛已有符号链接，也不会因为 ENOENT 让首次安装失效。
-  let candidate = assertServerDataRoot(serverRoot);
+  let candidate = path;
   const missingSegments: string[] = [];
   while (true) {
     try {
@@ -118,7 +137,7 @@ export function isPathWithin(rootPath: string, candidatePath: string): boolean {
   const root = normalize(resolve(rootPath));
   const candidate = normalize(resolve(candidatePath));
   const diff = relative(root, candidate);
-  return diff === "" || (!diff.startsWith("..") && !diff.split(sep).includes(".."));
+  return diff === "" || (!isAbsolute(diff) && !diff.startsWith("..") && !diff.split(sep).includes(".."));
 }
 
 export interface UninstallTargetValidation {

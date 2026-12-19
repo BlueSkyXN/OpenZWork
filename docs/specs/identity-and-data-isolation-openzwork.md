@@ -89,6 +89,10 @@ OpenZWork 不读取、写入或复用官方用户目录 `~/.zcode`，不隐式�
     `zcodeAgentBundleWrapper.ts` 的兜底值必须与 `REMOTE_BASE` 同源；
   - 远端 agent 复用该根下的 node 与 `zcode-server.cjs`，并经 `ZCODE_SERVER_RUNTIME_ROOT`
     解析 runtime tools。
+- Server 在连接控制端点、创建或校验安装标记前，解析用户主目录及配置基目录下的
+  原版目录与服务根。显式路径、默认路径或目录链接落在原版目录内，或双方通过链接
+  共用服务根或运行目录时，拒绝操作。独立自定义根和指向它的正常别名仍然可用。
+  保留安装标记、服务注册名与控制协议。启动器的错误提示和 Linux 服务说明使用 OpenZWork Server。
 - 发行安装脚本（`scripts/zcode-distribution/installer.mjs`）：`INSTALL_DIR` 默认
   `$HOME/.openzwork/runtime`，`OPENZWORK_DIST_HOME` 可显式覆盖，旧选项 `ZCODE_DIST_HOME` 仍可用。
 - 全局 saved workflows：`{home}/.openzwork/workflows`（contracts 的
