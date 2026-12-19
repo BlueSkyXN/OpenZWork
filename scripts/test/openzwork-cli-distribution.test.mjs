@@ -212,6 +212,10 @@ test("stageOfficialPlugins stages all retained official plugins and node-repl-ho
     if (["restore-legacy-sessions", "ios-simulator", "android-emulator"].includes(plugin.name)) {
       const original = new URL("../../apps/zcode-cli/" + plugin.rootPath + "/", import.meta.url);
       await cp(new URL("README.md", original), join(pluginRoot, "README.md"));
+      await cp(
+        new URL(".zcode-plugin/plugin.json", original),
+        join(pluginRoot, ".zcode-plugin/plugin.json"),
+      );
       if (plugin.name === "restore-legacy-sessions") {
         await cp(new URL("skills", original), join(pluginRoot, "skills"), { recursive: true });
       }
@@ -244,7 +248,21 @@ test("stageOfficialPlugins stages all retained official plugins and node-repl-ho
       "utf8",
     );
     assert.doesNotMatch(readme, /^zcode /m);
-    assert.match(readme, /^openzwork (plugins enable restore-legacy-sessions|--plugin-dir )/m);
+    assert.equal(
+      readme.split(/\r?\n/).find((line) => line.startsWith("openzwork ")),
+      "openzwork plugins enable " + name + "@zcode-plugins-official",
+    );
+    assert.doesNotMatch(readme, /--plugin-dir/);
+    const manifest = JSON.parse(
+      await readFile(
+        join(packageRoot, "agent/packages", name + "-plugin", ".zcode-plugin/plugin.json"),
+        "utf8",
+      ),
+    );
+    assert.equal(manifest.name, name);
+    assert.match(manifest.description, /OpenZWork/);
+    if (name === "restore-legacy-sessions")
+      assert.match(manifest.description, /ACP-era ZCode sessions/);
   }
   for (const file of ["workspace-hook.js"]) {
     assert.equal(

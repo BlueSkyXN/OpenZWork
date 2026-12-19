@@ -255,12 +255,12 @@ const creatorAssets = [
 ];
 
 const restoreDir = "skills/restore-legacy-sessions/scripts/";
-const restoreEntries = [restoreDir + "scan-legacy-sessions.mjs", restoreDir + "restore-conversation.mjs"];
+const metadata = [".zcode-plugin/plugin.json", "README.md"];
 const pluginAssets = new Map([
   ["plugin-creator", creatorAssets],
-  ["android-emulator", ["README.md"]],
-  ["ios-simulator", ["README.md"]],
-  ["restore-legacy-sessions", ["README.md", ...restoreEntries]],
+  ["android-emulator", metadata],
+  ["ios-simulator", metadata],
+  ["restore-legacy-sessions", metadata],
 ]);
 
 export function applyPluginAssetRevisions(
@@ -269,47 +269,52 @@ export function applyPluginAssetRevisions(
   for (const plugin of plugins) {
     const name = plugin.definition.name;
     if (!pluginAssets.has(name)) continue;
-    // OpenZWork(OZ-C001)：只有恢复脚本需要升级到双向检查，模拟器沿用原缓存。
-    const revision = name === "plugin-creator" ? ":openzwork-cli-2"
-      : name === "restore-legacy-sessions" ? ":openzwork-isolation-2" : ":openzwork-isolation-1";
+    // OpenZWork(OZ-C001)：同版本也要更新旧恢复入口和模拟器的错误命令。
+    const revision = name === "restore-legacy-sessions" ? ":openzwork-isolation-3" : ":openzwork-cli-2";
     plugin.buildIdentity = (plugin.buildIdentity ?? "") + revision;
   }
 }
 
-// 用户目录名以外的差异只写入分发与缓存副本。重复投影不再插入入口，遇到上游改写则停止组包。
-function projectRestoreEntry(path: string, source: string) {
-  const scan = path.endsWith("/scan-legacy-sessions.mjs");
-  const hook = 'import { storageRoot, checkRestoreTargets } from "./restore-paths-openzwork.mjs";';
-  const checked = "const args = await checkRestoreTargets(parseArgs(process.argv.slice(2)), " + scan + ");";
-  const projected = source
-    .replace('import { homedir } from "node:os";', hook)
-    .replace("New ZCode session sqlite path.", "OpenZWork CLI session database.")
-    .replaceAll('join(homedir(), ".openzwork", ', "join(storageRoot, ")
-    .replace("\nfunction main() {", "\nasync function main() {")
-    .replace("const args = parseArgs(process.argv.slice(2));", checked)
-    .replace("\n  main();", "\n  await main();");
-  if (!projected.includes(hook) || !projected.includes(checked) ||
-      !projected.includes("await main();") || !projected.includes("async function main() {") ||
-      !projected.includes('defaultTaskIndexPath = join(storageRoot, "v2", "tasks-index.sqlite")') ||
-      !projected.includes('defaultCliDbPath = join(storageRoot, "cli", "db", "db.sqlite")') ||
-      (scan && !projected.includes('defaultLegacyDir = join(storageRoot, "v2", "sessions")')))
-    throw new Error("Review the OpenZWork restore entrypoint: " + path);
-  return Buffer.from(projected);
-}
+// OpenZWork(OZ-C001)：保留原版快照来源与插件归属，只适配已核对的目标产品说明。
+const descriptions = new Map([
+  ["restore-legacy-sessions", ["Select and restore legacy ACP-era ZCode sessions into the new ZCode task and session store.",
+    "Select and restore legacy ACP-era ZCode sessions into the OpenZWork task and session store."]],
+  ["android-emulator", ["Provides Android development workflows and emulator automation for ZCode.",
+    "Provides Android development workflows and emulator automation for OpenZWork."]],
+  ["ios-simulator", ["Provides iOS development workflows and simulator automation for ZCode.",
+    "Provides iOS development workflows and simulator automation for OpenZWork."]],
+]);
 
 export function projectOpenZWorkPluginAsset(plugin: string, path: string, bytes: Buffer): Buffer {
   if (!pluginAssets.get(plugin)?.includes(path)) return bytes;
   const text = bytes.toString("utf8");
+  if (path === ".zcode-plugin/plugin.json") {
+    const manifest = JSON.parse(text);
+    const pair = descriptions.get(plugin);
+    if (!pair || manifest.name !== plugin || manifest.description !== pair[0]) return bytes;
+    return Buffer.from(JSON.stringify({ ...manifest, description: pair[1] }, null, 2) + "\n");
+  }
   if (path === "README.md") {
+    const command = "openzwork plugins enable " + plugin + "@zcode-plugins-official";
     if (plugin === "restore-legacy-sessions") {
       return Buffer.from(text
-        .replace("\nzcode plugins enable restore-legacy-sessions", "\nopenzwork plugins enable restore-legacy-sessions")
+        .replace("\nzcode plugins enable restore-legacy-sessions", "\n" + command)
         .replace("inside a ZCode session", "inside an OpenZWork session")
         .replace("`glm` ZCode Agent history", "`glm` OpenZWork Agent history"));
     }
-    return Buffer.from(text.replace("\nzcode --plugin-dir ", "\nopenzwork --plugin-dir "));
+    // 当前 CLI 没有 --plugin-dir，随包插件按完整市场 ID 启用。
+    return Buffer.from(text
+      .replace("ZCode plugin for model-driven", "OpenZWork plugin for model-driven")
+      .replace("The package root is the plugin root:", "Enable the bundled plugin in OpenZWork:")
+      .replace("\nzcode --plugin-dir /absolute/path/to/" + plugin + "-plugin", "\n" + command)
+      .replace("When enabled, ZCode loads:", "When enabled, OpenZWork loads:")
+      .replace("## ZCode CLI Usage", "## OpenZWork CLI Usage")
+      .replace("ZCode bundles this package", "OpenZWork bundles this package")
+      .replace("At startup ZCode copies", "At startup OpenZWork copies")
+      .replace("through ZCode's", "through OpenZWork's")
+      .replace("ZCode normalizes that name", "OpenZWork normalizes that name")
+      .replace("ZCode maps", "OpenZWork maps"));
   }
-  if (plugin === "restore-legacy-sessions") return projectRestoreEntry(path, text);
   if (!path.endsWith("/validate-plugin.mjs"))
     return Buffer.from(text.replaceAll("zcode plugins validate", "openzwork plugins validate"));
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Restore a single legacy ACP-era conversation snapshot into the new ZCode stores.
+ * Restore a legacy ACP-era ZCode conversation into OpenZWork.
  *
  * Usage:
  *   restore-conversation.mjs --snapshot <path> [--task-index <path>] [--cli-db <path>]
@@ -8,12 +8,12 @@
  * Options:
  *   --snapshot <path>   Path to the legacy snapshot JSON file (required)
  *   --task-index <path> Task index sqlite path. Default: ~/.openzwork/v2/tasks-index.sqlite
- *   --cli-db <path>     New ZCode session sqlite path. Default: ~/.openzwork/cli/db/db.sqlite
+ *   --cli-db <path>     OpenZWork CLI session database. Default: ~/.openzwork/cli/db/db.sqlite
  *   --dry-run           Print what would be done without writing
  */
 
 import { copyFileSync, existsSync, readFileSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { storageRoot, checkRestoreTargets } from "./restore-paths-openzwork.mjs";
 import { basename, dirname, join } from "node:path";
 
 const originalEmitWarning = process.emitWarning;
@@ -25,8 +25,8 @@ const { DatabaseSync } = await import("node:sqlite");
 process.emitWarning = originalEmitWarning;
 
 const ZCODE_PROVIDER = "glm";
-const defaultTaskIndexPath = join(homedir(), ".openzwork", "v2", "tasks-index.sqlite");
-const defaultCliDbPath = join(homedir(), ".openzwork", "cli", "db", "db.sqlite");
+const defaultTaskIndexPath = join(storageRoot, "v2", "tasks-index.sqlite");
+const defaultCliDbPath = join(storageRoot, "cli", "db", "db.sqlite");
 
 function parseArgs(argv) {
   const args = {
@@ -581,8 +581,9 @@ function writeMessages(cliDb, plan) {
   return { messageCount: plan.messages.length, partCount };
 }
 
-function main() {
-  const args = parseArgs(process.argv.slice(2));
+async function main() {
+  // OpenZWork(OZ-C001)：源码也能作为目录插件运行，两库校验不能依赖打包阶段。
+  const args = await checkRestoreTargets(parseArgs(process.argv.slice(2)), false);
   const plan = buildRestorePlan(args.snapshot);
   printPlan(plan, args.dryRun);
 
@@ -646,7 +647,7 @@ function main() {
 }
 
 try {
-  main();
+  await main();
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));
   process.exitCode = 1;

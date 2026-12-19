@@ -319,12 +319,12 @@ describe("bundled official plugin cache resilience", () => {
     const restore = join(scripts, "restore-conversation.mjs");
     const marker = join(root, ".zcode-plugin-seed.json");
     await resolveOfficialPluginRoots({ storageRoot });
-    // OpenZWork(OZ-C001)：第一版仅校验了正向链接，旧脚本完整也不得继续使用。
+    // OpenZWork(OZ-C001)：旧脚本缺少扫描边界和库角色检查，文件完整也不得继续使用。
     const legacy = JSON.parse(await readFile(marker, "utf8"));
-    legacy.buildIdentity = ":openzwork-isolation-1";
+    legacy.buildIdentity = ":openzwork-isolation-2";
     await writeFile(marker, JSON.stringify(legacy));
     await resolveOfficialPluginRoots({ storageRoot });
-    expect(JSON.parse(await readFile(marker, "utf8")).buildIdentity).toMatch(/:openzwork-isolation-2$/);
+    expect(JSON.parse(await readFile(marker, "utf8")).buildIdentity).toMatch(/:openzwork-isolation-3$/);
     expect(await readFile(join(scripts, "scan-legacy-sessions.mjs"), "utf8")).toContain("OpenZWork CLI session database");
     for (const name of [suffix, ANDROID_CACHE_SUFFIX, join(OFFICIAL_CACHE_ROOT, "ios-simulator", "0.1.0")]) {
       const dir = join(storageRoot, name);
@@ -353,6 +353,8 @@ describe("bundled official plugin cache resilience", () => {
     for (const name of [suffix, ANDROID_CACHE_SUFFIX, join(OFFICIAL_CACHE_ROOT, "ios-simulator", "0.1.0")]) {
       expect(await readFile(join(storageRoot, name, "README.md"), "utf8")).toMatch(/^openzwork /m);
     }
+    const catalog = JSON.parse(await readFile(join(storageRoot, "marketplaces", "zcode-plugins-official", "marketplace.json"), "utf8"));
+    expect(catalog.plugins.find((plugin: { name: string }) => plugin.name === "restore-legacy-sessions")?.description).toContain("OpenZWork");
     const state = await readFile(marker, "utf8");
     await resolveOfficialPluginRoots({ storageRoot });
     expect(await readFile(marker, "utf8")).toBe(state);

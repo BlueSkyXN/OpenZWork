@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
-import { homedir } from "node:os";
+import { storageRoot, checkRestoreTargets, collectSnapshots } from "./restore-paths-openzwork.mjs";
 
 const originalEmitWarning = process.emitWarning;
 process.emitWarning = function filterSqliteExperimentalWarning(warning, ...args) {
@@ -12,9 +12,9 @@ process.emitWarning = function filterSqliteExperimentalWarning(warning, ...args)
 const { DatabaseSync } = await import("node:sqlite");
 process.emitWarning = originalEmitWarning;
 
-const defaultLegacyDir = join(homedir(), ".openzwork", "v2", "sessions");
-const defaultTaskIndexPath = join(homedir(), ".openzwork", "v2", "tasks-index.sqlite");
-const defaultCliDbPath = join(homedir(), ".openzwork", "cli", "db", "db.sqlite");
+const defaultLegacyDir = join(storageRoot, "v2", "sessions");
+const defaultTaskIndexPath = join(storageRoot, "v2", "tasks-index.sqlite");
+const defaultCliDbPath = join(storageRoot, "cli", "db", "db.sqlite");
 
 function printUsage() {
   console.log(`Usage:
@@ -26,7 +26,7 @@ function printUsage() {
 Options:
   --legacy-dir <path>   Legacy snapshot root. Default: ${defaultLegacyDir}
   --task-index <path>   Task index sqlite path. Default: ${defaultTaskIndexPath}
-  --cli-db <path>       New ZCode session sqlite path. Default: ${defaultCliDbPath}
+  --cli-db <path>       OpenZWork CLI session database. Default: ${defaultCliDbPath}
   --agent <provider>    Filter by provider, such as glm, claude, codex, opencode.
   --workspace <path>    Filter by exact workspace path.
   --query <text>        Filter conversations by title, ids, or visible message text.
@@ -39,7 +39,7 @@ Options:
 function parseArgs(argv) {
   const args = {
     command: argv[0] ?? "summary",
-    legacyDir: defaultLegacyDir,
+    legacyDir: undefined,
     taskIndexPath: defaultTaskIndexPath,
     cliDbPath: defaultCliDbPath,
     json: false,
@@ -72,20 +72,6 @@ function parseArgs(argv) {
   }
   if (!Number.isFinite(args.limit) || args.limit <= 0) args.limit = 30;
   return args;
-}
-
-function collectJsonFiles(root) {
-  if (!existsSync(root)) return [];
-  const files = [];
-  for (const workspaceDir of readdirSync(root)) {
-    const dirPath = join(root, workspaceDir);
-    if (!statSync(dirPath).isDirectory()) continue;
-    for (const fileName of readdirSync(dirPath)) {
-      if (!fileName.endsWith(".json") || fileName.endsWith(".deleted.json")) continue;
-      files.push(join(dirPath, fileName));
-    }
-  }
-  return files;
 }
 
 function readSnapshot(filePath) {
@@ -391,14 +377,16 @@ function printJson(value) {
   console.log(JSON.stringify(value, null, 2));
 }
 
-function main() {
-  const args = parseArgs(process.argv.slice(2));
-  if (args.help) {
+async function main() {
+  const input = parseArgs(process.argv.slice(2));
+  if (input.help) {
     printUsage();
     return;
   }
 
-  const raw = collectJsonFiles(args.legacyDir).map(readSnapshot);
+  // OpenZWork(OZ-C001)：默认扫描只读本产品目录，跨产品读取必须由用户选定来源。
+  const args = await checkRestoreTargets(input, true);
+  const raw = (await collectSnapshots(args.legacyDir, defaultLegacyDir)).map(readSnapshot);
   const invalid = raw.filter((candidate) => candidate.error);
   const valid = raw.filter((candidate) => !candidate.error);
   attachStoreStatus(valid, args.taskIndexPath, args.cliDbPath);
@@ -414,7 +402,7 @@ function main() {
 }
 
 try {
-  main();
+  await main();
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));
   printUsage();

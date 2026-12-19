@@ -62,10 +62,10 @@ export async function hasIsolatedRestore(
   const scripts = join(root, "skills", "restore-legacy-sessions", "scripts");
   const adapter = "restore-paths-openzwork.mjs";
   try {
-    // 第一版缓存也有适配文件，但原版库反向链接到当前目标时仍会写入共享库。
+    // 旧缓存也有同名适配文件，仍可能跟随链接越界扫描或写入共享库。
     const seed: unknown = JSON.parse(await read(join(root, ".zcode-plugin-seed.json")) ?? "null");
     if (!isRecord(seed) || typeof seed.buildIdentity !== "string" ||
-        !seed.buildIdentity.endsWith(":openzwork-isolation-2")) return false;
+        !seed.buildIdentity.endsWith(":openzwork-isolation-3")) return false;
     if (!(await read(join(scripts, adapter)))) return false;
     for (const file of ["restore-conversation.mjs", "scan-legacy-sessions.mjs"]) {
       const source = await read(join(scripts, file));

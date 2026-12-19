@@ -63,12 +63,12 @@ function count(file, table) {
   }
 }
 
-async function fixture(t) {
+async function fixture(t, stage = true) {
   const home = await realpath(await mkdtemp(join(tmpdir(), "oz-restore-")));
   t.after(() => rm(home, { recursive: true, force: true }));
   const plugin = join(home, "plugin");
   await cp(source, plugin, { recursive: true });
-  await assets.stageOpenZWorkPluginAssets("restore-legacy-sessions", plugin);
+  if (stage) await assets.stageOpenZWorkPluginAssets("restore-legacy-sessions", plugin);
   const dir = join(plugin, "skills", "restore-legacy-sessions", "scripts");
   const env = {
     HOME: home,
@@ -94,6 +94,74 @@ async function fixture(t) {
     JSON.parse((await invoke("scan-legacy-sessions", ["conversations", "--json", ...args])).stdout);
   return { home, dest, origin, env, restore, scan, snapshot, invoke, plugin };
 }
+
+test("OZ-C001 · 仓库源码和发行副本执行相同检查，不能把原版库作为输出", async (t) => {
+  const { dest, origin, restore, plugin } = await fixture(t, false);
+  const original = await stores(origin);
+  await stores(dest);
+  const args = ["--task-index", original.task, "--cli-db", original.cli];
+  await assert.rejects(restore(...args, "--dry-run"), /OpenZWork/);
+  await assert.rejects(restore(...args), /OpenZWork/);
+  assert.equal(count(original.task, "tasks"), 0);
+  assert.equal(count(original.cli, "session"), 0);
+  const scripts = join(plugin, "skills/restore-legacy-sessions/scripts");
+  const files = (await readdir(scripts)).map((name) => join(scripts, name));
+  const before = await Promise.all(files.map((file) => readFile(file)));
+  await assets.stageOpenZWorkPluginAssets("restore-legacy-sessions", plugin);
+  assert.deepEqual(await Promise.all(files.map((file) => readFile(file))), before);
+});
+
+test("OZ-C001 · 默认扫描不能通过目录、工作区或文件链接读取原版快照", async (t) => {
+  const { dest, origin, scan, snapshot } = await fixture(t);
+  const root = join(dest, "v2/sessions");
+  const original = join(origin, "v2/sessions");
+  const directory = process.platform === "win32" ? "junction" : "dir";
+  await mkdir(dirname(root), { recursive: true });
+  await symlink(original, root, directory);
+  await assert.rejects(scan(), /--legacy-dir/);
+  assert.equal((await scan("--legacy-dir", original)).length, 1);
+  await rm(root);
+  await mkdir(root);
+  const workspace = join(root, "alias");
+  await symlink(dirname(snapshot), workspace, directory);
+  await assert.rejects(scan(), /--legacy-dir/);
+  await rm(workspace);
+  await mkdir(workspace);
+  const entry = join(workspace, "a.json");
+  if (process.platform !== "win32") {
+    await symlink(snapshot, entry, "file");
+    await assert.rejects(scan(), /--legacy-dir/);
+    await rm(entry);
+  }
+  await link(snapshot, entry);
+  await assert.rejects(scan(), /--snapshot/);
+  await rm(entry);
+  await cp(snapshot, entry);
+  assert.equal((await scan()).length, 1);
+});
+
+test("OZ-C001 · 预演验证库角色，拒绝互换和缺表，不创建备份或 WAL 文件", async (t) => {
+  const { home, restore } = await fixture(t);
+  const root = join(home, "copy #1 % 中文");
+  const target = await stores(root);
+  const bad = join(root, "wrong.sqlite");
+  for (const file of [target.task, target.cli, bad]) {
+    const db = new DatabaseSync(file);
+    db.exec("PRAGMA journal_mode=WAL; CREATE TABLE unrelated(id TEXT)");
+    db.close();
+  }
+  const before = (await readdir(root, { recursive: true })).sort();
+  for (const [task, cli] of [
+    [target.cli, target.task],
+    [target.task, bad],
+  ]) {
+    const args = ["--task-index", task, "--cli-db", cli];
+    await assert.rejects(restore(...args, "--dry-run"), /OpenZWork.*SQLite/);
+    await assert.rejects(restore(...args), /OpenZWork.*SQLite/);
+  }
+  await restore("--task-index", target.task, "--cli-db", target.cli, "--dry-run");
+  assert.deepEqual((await readdir(root, { recursive: true })).sort(), before);
+});
 
 test("OZ-C001 · 扫描帮助和随包说明标出当前产品，保留旧快照来源", async (t) => {
   const { plugin, invoke } = await fixture(t);

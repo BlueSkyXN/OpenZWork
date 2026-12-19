@@ -122,9 +122,9 @@ it("OZ-C001 · 实时目录不能重新注入旧版恢复脚本，升级后可�
     await writeFile(join(scripts, entry + ".mjs"), 'import { checkRestoreTargets } from "./restore-paths-openzwork.mjs"; await checkRestoreTargets();');
   }
   const marker = join(rootPath, ".zcode-plugin-seed.json");
-  await writeJson(marker, { buildIdentity: ":openzwork-isolation-1" });
-  expect(names((await loader.load()).outcome)).toEqual([]);
   await writeJson(marker, { buildIdentity: ":openzwork-isolation-2" });
+  expect(names((await loader.load()).outcome)).toEqual([]);
+  await writeJson(marker, { buildIdentity: ":openzwork-isolation-3" });
   const after = await loader.load();
   expect(after.outcome.skills).toHaveLength(1);
   expect([...after.files].some((file) => file.startsWith(rootPath))).toBe(false);

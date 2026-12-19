@@ -659,9 +659,9 @@ async function readSeedPluginDescription(
   const manifestFile = plugin.files.find((file) => file.path === ".zcode-plugin/plugin.json");
   if (!manifestFile) return undefined;
   try {
-    const parsed = JSON.parse(
-      (await readSeedFileBytes(source, plugin, manifestFile)).toString("utf8"),
-    ) as {
+    // OpenZWork(OZ-C001)：未安装时的商店条目也必须与安装后的缓存说明一致。
+    const bytes = await readSeedFileBytes(source, plugin, manifestFile);
+    const parsed = JSON.parse(projectOpenZWorkPluginAsset(plugin.definition.name, manifestFile.path, bytes).toString("utf8")) as {
       description?: unknown;
     };
     return typeof parsed.description === "string" && parsed.description.trim().length > 0
