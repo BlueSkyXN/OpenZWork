@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterAll as after, test } from "vitest";
+import { afterAll as after, test, vi } from "vitest";
 
 const fixtureRoot = await mkdtemp(join(tmpdir(), "ozw-home-resources-"));
 const home = join(fixtureRoot, "home");
@@ -236,5 +236,48 @@ test("OZ-C001 · 外部导入拒绝将 HOME 或其别名当项目，用户和普
   );
   for (const path of [file(workspacePath, ".zcode"), file(home, ".openzwork")]) {
     assert.equal(await readFile(path, "utf8"), await readFile(file(home, ".claude"), "utf8"));
+  }
+});
+
+test("OZ-C001 · 原版单独链接到项目资源目录时也拒绝导入", async () => {
+  const isolated = join(fixtureRoot, "reverse-import");
+  const workspacePath = join(isolated, "sub");
+  const original = join(isolated, ".zcode");
+  const project = join(workspacePath, ".zcode");
+  const sync = createSettingsSyncService({
+    settingService: {} as Parameters<typeof createSettingsSyncService>[0]["settingService"],
+  });
+  vi.stubEnv("HOME", isolated);
+  vi.stubEnv("USERPROFILE", isolated);
+  try {
+    await writeResource(isolated, ".claude", "sample");
+    await mkdir(original, { recursive: true });
+    for (const category of ["commands", "skills"] as const) {
+      const target = join(project, category);
+      await mkdir(target, { recursive: true });
+      const alias = join(original, category);
+      await symlink(target, alias, process.platform === "win32" ? "junction" : "dir");
+      const request = {
+        workspacePath,
+        selections: [
+          {
+            agent: "claudeCode" as const,
+            category,
+            sourceScope: "global" as const,
+            targetScope: "project" as const,
+            importMode: "copy" as const,
+          },
+        ],
+      };
+      await assert.rejects(sync.importSelected(request), /原版/);
+      await assert.rejects(
+        readFile(join(alias, category === "skills" ? "sample/SKILL.md" : "sample.md")),
+        { code: "ENOENT" },
+      );
+      await rm(alias);
+      assert.equal((await sync.importSelected(request)).successCount, 1);
+    }
+  } finally {
+    vi.unstubAllEnvs();
   }
 });
