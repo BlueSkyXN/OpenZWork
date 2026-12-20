@@ -227,3 +227,54 @@ it("单项缓存损坏只影响它和依赖者，同一版本可并发修复", a
   await expect(readFile(join(directory, "stale.txt"))).rejects.toMatchObject({ code: "ENOENT" });
   await rm(current);
 });
+
+it("退出先于凭据保存进入发布锁时，迟到的保存不得留下已撤回的 Key", async () => {
+  const { withFileLock } = await import("@zcode/shared/node");
+  const { createProviderRuntime } = await import("../src/model-provider/providerRuntime.js");
+  const { fileURLToPath } = await import("node:url");
+  const updateMany = vi.fn(async () => true);
+  await publish({
+    providers: {
+      items: [
+        {
+          id: "race",
+          name: "Race",
+          api: { type: "openai-responses", baseUrl: "https://test.invalid/v1" },
+          models: [{ id: "x", name: "X" }],
+        },
+      ],
+    },
+  });
+  const runtime = createProviderRuntime({
+    zcodeBuiltinFilePath: fileURLToPath(
+      new URL("../../../config/provider/zcode-builtin.json", import.meta.url),
+    ),
+    personalFilePath: join(root, "race.json"),
+    watch: false,
+    personalPollingIntervalMs: false,
+    enterpriseCredentials: { loadMany: async () => ({}), updateMany },
+  });
+  try {
+    const settings = runtime.providerSettings;
+    const view = await settings.getView();
+    const save = () =>
+      settings.setEnterpriseProviderCredential(
+        view.providers[0]!.providerId,
+        "fixture-key",
+        view.revision,
+      );
+    updateMany.mockRejectedValueOnce(new Error("backend revealed fixture-key"));
+    await expect(save()).rejects.toThrow("企业模型凭据保存失败");
+    updateMany.mockClear();
+    let pending: ReturnType<typeof save>;
+    await withFileLock(current, async () => {
+      pending = save();
+      void pending.catch(() => {});
+      await rm(current);
+    });
+    await expect(pending!).rejects.toThrow("刷新");
+    expect(updateMany).not.toHaveBeenCalled();
+  } finally {
+    runtime.dispose();
+  }
+});

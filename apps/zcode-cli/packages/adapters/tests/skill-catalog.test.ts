@@ -475,3 +475,31 @@ it("keeps the system watch handle count independent of the number of skills", as
     syncBuiltinESMExports();
   }
 });
+
+// OpenZWork(OZ-F017): 在会话打开后首次接入、换版和退出，使用真正的目录订阅。
+it("keeps enterprise skills in the live catalog only while their published version is active", async () => {
+  const { enterpriseCurrentPath, enterpriseSkillDirectory } = await import("@zcode/shared/enterprise-node");
+  const config = join(fixture.home, OPENZWORK_DATA_DIR_NAME, "v2");
+  const current = enterpriseCurrentPath(config);
+  const port = createCatalogSkillPort(await createSkillCatalogSource(fixture.options));
+  const loadCurrent = () => port.loadSkill({ workingDirectory: fixture.workspace, name: "enterprise-team/demo" });
+  try {
+    expect(names(port.currentCatalog())).toEqual([]);
+    for (const version of ["1", "2"]) {
+      const skill = { id: "team", name: "Demo", version, downloadUrl: "demo.zip", sha256: version.repeat(64) };
+      await writeSkill(enterpriseSkillDirectory(config, skill), "demo", version);
+      await writeJson(current + ".tmp", {
+        id: "org", name: "Org", revision: version, generation: version, url: "https://example.invalid/",
+        connectionId: "test", resources: { skills: { items: [skill] } }, installedSkills: ["team"],
+      });
+      await rename(current + ".tmp", current);
+      await vi.waitFor(() => expect(port.currentCatalog().skills[0]?.description).toBe(version), { timeout: 3000 });
+      expect((await loadCurrent()).metadata.qualifiedName).toBe("enterprise-team/demo");
+    }
+    await rm(current);
+    await vi.waitFor(() => expect(names(port.currentCatalog())).toEqual([]), { timeout: 3000 });
+    await expect(loadCurrent()).rejects.toBeInstanceOf(SkillNotFoundError);
+  } finally {
+    port.close();
+  }
+}, 12_000);

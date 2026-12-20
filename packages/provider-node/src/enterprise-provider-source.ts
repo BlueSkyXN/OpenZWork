@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { withFileLock } from "@zcode/shared/node";
 import { watch, type FSWatcher } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
@@ -80,31 +81,37 @@ export class EnterpriseProviderSource {
         },
         resolve: async ({ modelId, abortSignal }) => {
           abortSignal?.throwIfAborted();
-          const value =
-            credentialMode === "none" ? undefined : (await this.credentials.loadMany([key]))[key];
-          const live = await this.#match(current, item);
+          // 先拒绝已撤回的旧句柄。解密桥返回时复核，以免等待期间切换连接后仍向旧地址发送。
+          const active = async () =>
+            (await this.#match(current, item))?.models.some((model) => model.id === modelId);
+          if (!(await active())) return undefined;
           abortSignal?.throwIfAborted();
-          if (!live?.models.some((model) => model.id === modelId)) return undefined;
           if (credentialMode === "none") return { anonymous: true };
-          return value?.trim() ? { apiKey: value } : undefined;
+          const value = await this.credentials.loadMany([key]).then(
+            (record) => record[key],
+            () => undefined,
+          );
+          abortSignal?.throwIfAborted();
+          if (!value?.trim() || !(await active())) return undefined;
+          abortSignal?.throwIfAborted();
+          return { apiKey: value };
         },
         ...(credentialMode === "user-provided" && this.credentials.updateMany
           ? {
               setCredential: async (value: string | null, assertCurrent: () => void) => {
-                if (
-                  value !== null &&
-                  (typeof value !== "string" || !value.trim() || /[\r\n]/.test(value))
-                )
+                if (value !== null && (typeof value !== "string" || !/^[!-~]+$/.test(value.trim())))
                   throw new Error("请填写有效的 API Key");
-                if (!(await this.#match(current, item)))
-                  throw new Error("企业模型设置已变化，请刷新后重试");
-                if (
-                  !(await this.credentials.updateMany!(
+                // 同步服务退出时先撤回发布点再清理凭据。同一把锁阻止迟到写入留下已退出连接的 Key。
+                await withFileLock(enterpriseCurrentPath(this.root), async () => {
+                  assertCurrent();
+                  if (!(await this.#match(current, item)))
+                    throw new Error("企业模型设置已变化，请刷新后重试");
+                  const saved = await this.credentials.updateMany!(
                     { [key]: value?.trim() ?? null },
                     { assertCurrent },
-                  ))
-                )
-                  throw new Error("企业模型凭据保存失败");
+                  ).catch(() => false);
+                  if (!saved) throw new Error("企业模型凭据保存失败");
+                });
               },
             }
           : {}),

@@ -5,7 +5,9 @@ import { fileURLToPath } from "node:url";
 import { AiSdkModelAdapter } from "@zcode/adapters/model";
 import { NodeProviderRegistryRuntime } from "@zcode/provider-node";
 import { resolveInitialModelSelection } from "@zcode/provider";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { enterpriseProviderCredentialKey } from "@zcode/shared/enterprise-node";
+import { startProcessProviderRegistryRuntime } from "../src/app/process-provider-registry-runtime.js";
 import { ApiProviderModelRuntime } from "../src/app/provider-registry-model-runtime.js";
 
 it.each(["none", "user-provided"])(
@@ -165,3 +167,59 @@ it.each(["anthropic-messages", "openai-responses", "google-interactions", "googl
     }
   },
 );
+
+it("先启动的受管 Worker 经命令前刷新发现企业模型，启动时不要求 Host 解密", async () => {
+  const root = await mkdtemp(join(tmpdir(), "enterprise-early-worker-"));
+  const current = join(root, "enterprise", "current.json");
+  const store = join(root, "credentials.json");
+  const provider = {
+    id: "test",
+    name: "Test",
+    api: { type: "openai-chat-completions" as const, baseUrl: "https://provider.invalid/v1" },
+    models: [{ id: "demo", name: "Demo" }],
+  };
+  const snapshot = {
+    generation: "one",
+    connectionId: "connected",
+    revision: "1",
+    name: "Org",
+    id: "org",
+    url: "https://fixture.invalid",
+    resources: { providers: { items: [provider] } },
+  };
+  const key = enterpriseProviderCredentialKey(snapshot, provider);
+  const load = vi.fn(async (keys: readonly string[]) =>
+    Object.fromEntries(keys.map((item) => [item, "example"])),
+  );
+  const worker = await startProcessProviderRegistryRuntime(
+    {
+      ZCODE_PERSONAL_PROVIDER_CONFIG_FILE: join(root, "provider_config.json"),
+      ZCODE_BUILTIN_PROVIDER_CONFIG_FILE: fileURLToPath(
+        new URL("../../../../../config/provider/zcode-builtin.json", import.meta.url),
+      ),
+      ZCODE_CREDENTIALS_FILE: store,
+    },
+    { loadEnterpriseCredentials: load },
+  );
+  try {
+    const registry = worker.runtime.registryService;
+    expect(registry.listProviders()).toEqual([]);
+    await mkdir(join(root, "enterprise"));
+    await writeFile(current, JSON.stringify(snapshot));
+    await writeFile(store, JSON.stringify({ [key]: "opaque-fixture" }));
+    await registry.refresh("v4_command");
+    const registered = registry.listProviders()[0]?.enterprise;
+    expect(registered?.metadata.credentialConfigured).toBe(true);
+    expect(load).not.toHaveBeenCalled();
+    expect(await registered?.resolve({ modelId: "demo" })).toEqual({ apiKey: "example" });
+    expect(load).toHaveBeenCalledTimes(1);
+    await rm(current);
+    await registry.refresh("v4_command");
+    expect(registry.listProviders()).toEqual([]);
+    expect(await registered?.resolve({ modelId: "demo" })).toBeUndefined();
+    expect(load).toHaveBeenCalledTimes(1);
+  } finally {
+    worker.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
