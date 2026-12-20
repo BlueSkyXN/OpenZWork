@@ -1708,10 +1708,11 @@ patches:
     trigger: 右侧文件面板从零宽打开，首次布局时目录偏好是收起。
     impact: 按钮与实际阅读区不一致，窄栏里的文档和幻灯片难以阅读。
     cause: 在侧栏还没有可用宽度时仅通过引用收起目录，分栏取得宽度后会重新应用默认 192px 或历史布局。
-    evidence: 隔离桌面打开 Markdown 和 Word 时按钮的 aria-expanded 都为 false，实测面板宽约 450px，目录占 192px，正文只有 258px。
+    evidence: 隔离桌面打开 Markdown 和 Word 时按钮的 aria-expanded 都为 false，实测面板宽约 450px，目录占 192px，正文只有 258px。另在 Electron 中预设 40/60，首次打开交付文件后读到 0/100。
     files:
       - packages/ui/src/WorkspaceFileTree.tsx
-    fix: 文件分栏直接以目录显隐状态约束可用宽度。隐藏时不给目录留空间，用户展开后恢复原有可调宽度。
+      - packages/ui/src/components/ui/resizable.tsx
+    fix: 文件分栏直接以目录显隐状态约束可用宽度。隐藏时不给目录留空间，用户展开后恢复原有可调宽度。禁用拖动时不持久化自动产生的单栏比例，保留原有显隐偏好与存储键。
     regression:
       - packages/desktop/test/e2e/conversation-session/zbot/conversation-session-zbot-assistant-models.test.ts
     refs:

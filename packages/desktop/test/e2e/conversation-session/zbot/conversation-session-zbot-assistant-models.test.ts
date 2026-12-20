@@ -505,6 +505,19 @@ describe("Zbot 助理模型 E2E", () => {
     expect(await $(css("zbot-activity-summary")).isDisplayed()).toBe(true);
     expect(await deliveries.getText()).toContain("项目复盘.pptx");
     await browser.saveScreenshot(join(artifacts, "zb37-files.png"));
+    // OW-P082：模拟已有分栏偏好，初次只看交付正文时不应把它改成 0/100。
+    const layoutKey = "react-resizable-panels:file-manager-layout:directory:preview";
+    const originalSplit = JSON.stringify({ directory: 40, preview: 60 });
+    await browser.execute(
+      (key, layout) => localStorage.setItem(key, layout),
+      layoutKey,
+      originalSplit,
+    );
+    const savedSplit = async () => {
+      // 分栏库延迟 100ms 落盘，观察完整写入窗口，避免读到切换前的值。
+      await browser.pause(200);
+      return browser.execute((key) => localStorage.getItem(key), layoutKey);
+    };
     await clickInPanel("zbot-delivery-file");
     await browser.waitUntil(
       async () => (await $(css(TID_PREVIEW_PANE)).getText()).includes(DELIVERY_TEXT),
@@ -516,10 +529,16 @@ describe("Zbot 助理模型 E2E", () => {
     const navigation = $("[data-file-manager-pane] button[aria-expanded]");
     await assertPreviewLayout(artifacts, "markdown");
     await browser.saveScreenshot(join(artifacts, "zb37-preview.png"));
+    expect(await savedSplit()).toBe(originalSplit);
     await navigation.click();
     await assertPreviewLayout(artifacts, "expand", true);
+    const expandedSplit = await savedSplit();
+    const saved = JSON.parse(expandedSplit ?? "{}");
+    expect(saved.directory).toBeGreaterThan(0);
+    expect(saved.preview).toBeGreaterThan(0);
     await navigation.click();
     await assertPreviewLayout(artifacts, "collapse");
+    expect(await savedSplit()).toBe(expandedSplit);
     // OW-P081：普通桌面仍自动收起右栏，重新展开后保留原标签和正文。
     const paneToggle = $(css(TID_SIDE_PANE_TOGGLE));
     await expect(paneToggle).toHaveAttribute("aria-expanded", "true");
@@ -706,6 +725,21 @@ describe("Zbot 助理模型 E2E", () => {
       await browser.saveScreenshot(join(artifacts, `zb09-before-${label}.png`));
       await openZbotModels();
       await assertDialogFits(label);
+      // OZ-F015：抽屉内的菜单和选择器经 Portal 展示。Esc 只关闭内层并归还焦点。
+      if (view.width === 480 && view.locale === "zh-CN") {
+        for (const [id, role] of [
+          ["zbot-model-chat-model", "menu"],
+          ["zbot-model-chat-reasoning", "listbox"],
+        ] as const) {
+          await clickInPanel(id);
+          const layer = $('[role="' + role + '"][data-state="open"]');
+          await layer.waitForDisplayed();
+          await browser.keys("Escape");
+          await layer.waitForDisplayed({ reverse: true });
+          await $(css("zbot-dialog")).waitForDisplayed();
+          await expect($(css(id))).toBeFocused();
+        }
+      }
       await browser.saveScreenshot(join(artifacts, `zb09-models-${label}.png`));
       await closeZbotDialog();
     }
@@ -1058,6 +1092,9 @@ describe("Zbot 助理模型 E2E", () => {
     expect(JSON.stringify(applied.requestJson)).toContain("E2E_ZBOT_SOURCE");
     expect(JSON.stringify(applied.requestJson)).not.toContain("Summarize documents.");
     await setPluginPresentation({ width: 1080, height: 825, theme: "zai-light", locale: "zh-CN" });
+    // 改宽度后先等输入区停止移动且按钮确实可点击，避免在过渡遮罩上投递事件。
+    await $(css("zbot-discuss-open")).waitForStable();
+    await $(css("zbot-discuss-open")).waitForClickable();
     await $(css("zbot-discuss-open")).click();
     await $(css("zbot-invite-companion")).waitForClickable();
     const search = $(css("zbot-invite-search"));
