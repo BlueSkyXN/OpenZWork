@@ -5110,6 +5110,8 @@ const pluginUiToolResultEmitter = new Emitter<
         zcodeProtocolMethods.pluginsInstall,
         {
           workspace: buildWorkspaceRef(params),
+          // OpenZWork(OZ-F017): 用户确认的版本约束必须传到实际执行安装的 CLI。
+          ...(params.expectedVersion !== undefined ? { expectedVersion: params.expectedVersion } : {}),
           pluginName: params.pluginName,
           marketplace: params.marketplace,
           ...(params.scope ? { scope: params.scope } : {}),

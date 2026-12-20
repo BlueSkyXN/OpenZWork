@@ -827,6 +827,8 @@ export async function resolveInstalledPluginRootAsync(
 }
 
 export async function installMarketplacePlugin(input: {
+  // OpenZWork(OZ-F017): 指定版本时仅接受目标包自身的版本声明。
+  expectedVersion?: string;
   marketplace: string;
   name: string;
   signal?: AbortSignal;
@@ -861,6 +863,7 @@ export async function installMarketplacePlugin(input: {
       const entry = manifest.plugins.find((plugin) => plugin.name === name);
       if (!entry) throw new Error(`Plugin not found: ${pluginId}`);
       const cached = await cacheMarketplacePlugin({
+        expectedVersion: marketplace === input.marketplace && name === input.name ? input.expectedVersion : undefined,
         entry,
         marketplace,
         signal: input.signal,
@@ -1360,7 +1363,17 @@ function resolveDependencyClosure(input: {
   return closure;
 }
 
+// OpenZWork(OZ-F017): 目录条目可能过期，合成清单和默认版本也不能证明目标包的真实版本。
+async function assertPinnedPlugin(root: string, name: string, version: string): Promise<void> {
+  const manifestPath = findPluginManifestPath(root);
+  const manifest: unknown = manifestPath && JSON.parse(await readFile(manifestPath, "utf8"));
+  if (!isRecord(manifest) || manifest.name !== name || manifest.version !== version) {
+    throw new Error(`插件 ${name} 未提供指定版本 ${version}，请检查市场来源或刷新目录`);
+  }
+}
+
 async function cacheMarketplacePlugin(input: {
+  expectedVersion?: string;
   entry: PluginMarketplaceEntry;
   marketplace: string;
   signal?: AbortSignal;
@@ -1390,7 +1403,10 @@ async function cacheMarketplacePlugin(input: {
     // "0.0.0"，导致 Root path 落到 .../<name>/0.0.0；而 UI 展示读的是插件自带 plugin.json 里的
     // 真实版本，两者割裂。因此在 clone/拷贝后的源根目录上按加载器同样的规则解析真实
     // 版本（详见 resolveInstalledPluginVersion），让缓存路径段与安装记录、UI 展示版本一致。
-    version = resolveInstalledPluginVersion(sourceRoot.path, input.entry);
+    if (input.expectedVersion !== undefined) {
+      await assertPinnedPlugin(sourceRoot.path, input.entry.name, input.expectedVersion);
+    }
+    version = input.expectedVersion ?? resolveInstalledPluginVersion(sourceRoot.path, input.entry);
     target = getPluginCacheDir(input.storageRoot, input.marketplace, input.entry.name, version);
     // 内置 filesystem/sea 插件的 cachePath 即缓存目录本身，源根目录可能与 target 相同；
     // 此时无需（也不能）先 rm 再自我拷贝，否则会把源删掉。
@@ -1399,6 +1415,9 @@ async function cacheMarketplacePlugin(input: {
       activation = await activateDirectoryAtomically({
         authorityPath: join(input.storageRoot, INSTALLED_PLUGINS_FILE),
         prepare: async (stagedPath) => {
+          if (input.expectedVersion !== undefined) {
+            await assertPinnedPlugin(stagedPath, input.entry.name, input.expectedVersion);
+          }
           await ensureMarketplaceEntryManifest({ entry: input.entry, target: stagedPath });
         },
         signal: input.signal,

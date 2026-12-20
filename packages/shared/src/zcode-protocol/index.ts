@@ -3777,6 +3777,8 @@ export type ZCodePluginsMarketplaceMutationResult = z.infer<
 
 export const zcodePluginsInstallParamsSchema = z
   .object({
+    // OpenZWork(OZ-F017): 可选精确版本，旧调用方保持普通安装。
+    expectedVersion: nonEmptyString.optional(),
     workspace: zcodeWorkspaceRefSchema,
     pluginName: nonEmptyString,
     marketplace: nonEmptyString,

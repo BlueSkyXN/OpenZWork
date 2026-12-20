@@ -33,3 +33,15 @@ OZ-F017。企业同步服务拥有本机应用配置目录下的 `enterprise/cur
 | 关闭、同名共存、凭据补齐与清除、推荐模型、地址变更和退出 | `packages/services/test/enterprise-resources.test.ts` 通过真实文件与设置、选择服务验证                         |
 | ZIP 校验、依赖、安装、升级、回滚和解除                   | 同文件通过真实安装器、设置列表和 Agent 发现与加载验证                                                          |
 | 企业模型真实请求、移除后旧句柄不可发送                   | `apps/zcode-cli/packages/bootstrap/tests/enterprise-provider.test.ts` 连接注册表、工厂与 SDK，替换测试网络传输 |
+
+## 企业推荐的市场和插件
+
+成员确认后，按声明的市场来源调用现有市场登记入口，安装时只使用回执中的 `marketplace.id`。同名市场沿用来源绑定规则，保留已有个人市场与安装。市场和插件由已有插件管理器持有，企业同步不自动卸载用户已安装的插件。项目级信任和启用选择保持不变。
+
+```text
+确认来源 → 注册市场 → 取得本机市场 ID → plugins/install
+               → 解析依赖 → 物化插件源 → 核对包内名称与指定版本 → 原子激活
+                                                           失败 → 回滚本次激活
+```
+
+指定 `expectedVersion` 后，只接受目标插件随包的 plugin.json 明确声明完全匹配的版本。目录版本、推断值或合成清单不能代替包内声明。指定版本并不触发检索全部历史包，当前来源没有该版本时保留原安装并返回错误诊断。旧 CLI 通过严格入参校验拒绝无法识别的版本字段。未指定版本时保持普通安装行为。通过 `apps/zcode-cli/packages/bootstrap/tests/plugins-protocol.test.ts` 创建隔离本地目录，验证同名市场区分、版本不匹配拒绝、成功安装和失败后上版仍可用。

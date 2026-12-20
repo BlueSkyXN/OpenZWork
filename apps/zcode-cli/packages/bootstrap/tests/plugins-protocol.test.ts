@@ -341,6 +341,46 @@ describe("plugins protocol contracts", () => {
     }
   });
 
+  // OpenZWork(OZ-F017): 同名市场用真实回执定位，版本取自包内清单。
+  it("installs an enterprise plugin only from the selected source at its exact declared version", async () => {
+    const root = await mkdtemp(join(tmpdir(), "enterprise-market-"));
+    const storage = join(root, "storage");
+    const env = { ...process.env, ZCODE_STORAGE_DIR: storage };
+    const context = { deps: { env } } as ZCodeProtocolAgentServerContext;
+    const workspace = { workspacePath: root, workspaceKey: root };
+    const userConfigPath = join(FAKE_HOME, ".openzwork", "cli", "config.json");
+    const add = async (label: string, version: string) => {
+      const source = join(root, label);
+      await writeTestFile(join(source, "marketplace.json"), JSON.stringify({
+        name: "team", plugins: [{ name: "hello", source: "./hello", version: "9.9.9" }],
+      }));
+      await writeTestFile(join(source, "hello", ".claude-plugin", "plugin.json"),
+        JSON.stringify({ name: "hello", version }));
+      await writeTestFile(join(source, "hello", "skills", "demo", "SKILL.md"), "# " + label);
+      return (await addPluginMarketplace(context, { workspace, source })).marketplace!.id;
+    };
+    try {
+      const personal = await add("personal", "1.0.0");
+      const assigned = await add("assigned", "2.0.0");
+      expect(assigned).not.toBe(personal);
+      const install = (marketplace: string, expectedVersion?: string) =>
+        installPlugin(context, { workspace, marketplace, pluginName: "hello", expectedVersion, scope: "user" });
+      expect((await install(personal)).installedPlugins[0]?.version).toBe("1.0.0");
+      const wrong = await install(assigned, "9.9.9");
+      expect(wrong.installedPlugins).toHaveLength(0);
+      expect(wrong.diagnostics[0]?.severity).toBe("error");
+      const added = await install(assigned, "2.0.0");
+      expect(added.installedPlugins[0]).toMatchObject({ id: `hello@${assigned}`, version: "2.0.0" });
+      expect((await install(assigned, "1.0.0")).installedPlugins).toHaveLength(0);
+      const plugins = (await getPluginsOverview(context, { workspace })).installedPlugins;
+      expect(plugins.find(item => item.marketplace === assigned)?.version).toBe("2.0.0");
+      expect(plugins.find(item => item.marketplace === personal)?.version).toBe("1.0.0");
+    } finally {
+      await rm(userConfigPath, { force: true });
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+
   it("registers plugin management methods", () => {
     expect(zcodeProtocolMethods.pluginsList).toBe("plugins/list");
     expect(zcodeProtocolMethods.pluginsSetEnabled).toBe("plugins/setEnabled");
