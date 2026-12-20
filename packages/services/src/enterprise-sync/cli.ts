@@ -123,9 +123,12 @@ export async function runEnterpriseCli(
           case "sync":
             state = await service.sync();
             break;
-          case "install":
-            state = await service.install("skills", target!);
+          case "install": {
+            const current = (await service.getState()).current;
+            if (!current) throw new EnterpriseError("disconnected");
+            state = await service.install("skills", target!, current.generation);
             break;
+          }
           case "disconnect":
             if (!(await service.getState()).enabled) throw new EnterpriseError("disconnected");
             state = await service.disconnect();

@@ -2,10 +2,12 @@ import { randomUUID } from "node:crypto";
 import { readFile, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod";
+import { watchSnapshot } from "./watch.js";
 import { ZCODE_VERSION } from "@zcode/shared";
 import { atomicWritePrivateTextFile, withFileLock } from "@zcode/shared/node";
 import {
   enterpriseCurrentPath,
+  isEnterpriseSkillInstalled,
   enterpriseProviderCredentialKey,
 } from "@zcode/shared/enterprise-node";
 import {
@@ -135,13 +137,10 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
     return createTransport(fetch, snapshot.url, token, signal);
   }
 
-  async function schedule() {
-    if (options.automatic === false) return;
+  function schedule(state?: Snapshot) {
     const epoch = ++scheduleEpoch;
     clearTimeout(timer);
-    if (closed) return;
-    const state = await read();
-    if (!state || closed || epoch !== scheduleEpoch) return;
+    if (!state || closed) return;
     const due = Date.parse(state.lastAttemptAt) + state.syncInterval * 1000;
     timer = setTimeout(
       () => {
@@ -149,7 +148,7 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
         void rpc((signal) => refresh(signal, true)).catch(() => {
           if (closed || epoch !== scheduleEpoch) return;
           timer = setTimeout(() => {
-            void schedule().catch(() => {});
+            void reconcile("broadcast").catch(() => {});
           }, 60_000);
           timer.unref();
         });
@@ -159,22 +158,44 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
     timer.unref();
   }
 
-  async function published(changed: boolean) {
-    if (closed) return;
-    await schedule();
-    await broadcast?.send({ channel, payload: instanceId }).catch(() => {});
-    if (changed) await options.onApplied().catch(() => {});
+  let seenGeneration: string | undefined;
+  let seenStatus: string | undefined;
+  let queued = Promise.resolve();
+  function reconcile(source: "startup" | "local" | "file" | "broadcast") {
+    if (closed || options.automatic === false) return Promise.resolve();
+    const task = queued.then(async () => {
+      if (closed) return;
+      const state = await read();
+      if (closed) return;
+      schedule(state);
+      const status = JSON.stringify([state?.generation, state?.reportEnabled, state?.reportError]);
+      if (status === seenStatus) return;
+      const changed = seenGeneration !== state?.generation;
+      seenGeneration = state?.generation;
+      seenStatus = status;
+      if (source === "startup") return;
+      // 广播和目录监听可能先后送达。只按已读快照去重，忽略通知携带的业务数据。
+      if (source !== "broadcast")
+        await broadcast?.send({ channel, payload: instanceId }).catch(() => {});
+      if (changed) await options.onApplied().catch(() => {});
+    });
+    queued = task.catch(() => {});
+    return task;
   }
   const listener = broadcast?.onMessage((message) => {
-    if (message.channel !== channel || message.payload === instanceId || closed) return;
-    // 广播只负责唤醒其他窗口，调度和资源均重读本机已发布的文件。
-    void schedule().catch(() => {});
-    void options.onApplied().catch(() => {});
+    if (message.channel === channel && message.payload !== instanceId)
+      void reconcile("broadcast").catch(() => {});
   });
+  const unwatch =
+    broadcast && options.automatic !== false
+      ? watchSnapshot(path, () => {
+          void reconcile("file").catch(() => {});
+        })
+      : undefined;
 
   async function report(
     snapshot: Snapshot,
-    transport: Transport,
+    transport: Transport | undefined,
     signal: AbortSignal,
     previous?: Snapshot,
   ) {
@@ -195,7 +216,10 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
         at: new Date().toISOString(),
         results: reportResults(state, previous),
       });
-      await transport.post(endpoint, message);
+      const client = transport ?? (await transportFor(state, signal));
+      const latest = await read();
+      if (!latest?.reportEnabled || latest.generation !== state.generation) return;
+      await client.post(endpoint, message);
     } catch (reason) {
       error = safeError(reason).message;
     }
@@ -219,7 +243,7 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
       if (!latest.reportEnabled) next.reportError = undefined;
       await write(next);
     });
-    await published(!next.lastError || next.lastError === "enterprise.partial");
+    await reconcile("local");
     await retire(previous, next);
   }
 
@@ -235,7 +259,7 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
           (scheduled &&
             Date.now() < Date.parse(current.lastAttemptAt) + current.syncInterval * 1000)
         ) {
-          await schedule();
+          await reconcile("broadcast");
           return publicState(current);
         }
         let transport: Transport;
@@ -272,7 +296,13 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
   }
 
   const service: IEnterpriseSyncService = {
-    getState: () => rpc(async () => publicState(await read())),
+    getState: () =>
+      rpc(async () => {
+        const state = await read();
+        // 原生目录监听可能合并首次建目录和写快照的通知，用户重开设置时按磁盘代次补齐。
+        if (broadcast && state?.generation !== seenGeneration) await reconcile("file");
+        return publicState(state);
+      }),
     sync: () => rpc((signal) => refresh(signal)),
     connect: (input) =>
       rpc(async () => {
@@ -311,7 +341,7 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
           }
           return old;
         });
-        await published(true);
+        await reconcile("local");
         await retire(previous, next);
         await report(next, transport, signal);
         return publicState(await read());
@@ -326,7 +356,7 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
           await rm(path, { force: true });
           return state;
         });
-        await published(true);
+        await reconcile("local");
         await retire(old);
         return publicState(await read());
       }),
@@ -341,21 +371,24 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
           await write(current);
           return current;
         });
+        await reconcile("local");
         return publicState(state);
       }),
-    install: (kind, id) =>
+    install: (kind, id, expectedGeneration) =>
       rpc(async (signal) => {
         if (kind !== "skills" || typeof id !== "string") throw new EnterpriseError("unsupported");
         const current = await connected();
+        if (current.generation !== expectedGeneration) throw new EnterpriseError("stale");
         const catalog = current.resources.skills;
-        if (!catalog?.items.some((item) => item.id === id && item.enabled !== false))
-          throw new EnterpriseError("unsupported");
-        if (current.installedSkills.includes(id)) return publicState(current);
+        const item = catalog?.items.find((entry) => entry.id === id && entry.enabled !== false);
+        if (!catalog || !item) throw new EnterpriseError("unsupported");
+        const active = current.installedSkills.includes(id);
+        if (active && (await isEnterpriseSkillInstalled(root, item))) return publicState(current);
         const transport = await transportFor(current, signal);
         const next = {
           ...current,
           generation: randomUUID(),
-          installedSkills: [...current.installedSkills, id],
+          installedSkills: active ? current.installedSkills : [...current.installedSkills, id],
         };
         await prepareSkills(root, transport, prepareSkill, catalog, next.installedSkills, current);
         await publish(current, next, signal);
@@ -388,6 +421,7 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
             : current.enabledMcpIds.filter((key) => key !== id),
         };
         await publish(current, next, signal);
+        await report(next, undefined, signal, current);
         return publicState(await read());
       }),
     setTextResourceEnabled: (kind, id, enabled, expected) =>
@@ -401,21 +435,20 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
         const field = kind === "agents" ? "enabledAgentIds" : "enabledCommandIds";
         const active = current[field];
         if (active.includes(id) === enabled) return publicState(current);
-        await publish(
-          current,
-          {
-            ...current,
-            generation: randomUUID(),
-            [field]: enabled ? [...active, id] : active.filter((key) => key !== id),
-          },
-          signal,
-        );
+        const next = {
+          ...current,
+          generation: randomUUID(),
+          [field]: enabled ? [...active, id] : active.filter((key) => key !== id),
+        };
+        await publish(current, next, signal);
+        await report(next, undefined, signal, current);
         return publicState(await read());
       }),
-    contribute: (input) =>
+    contribute: (input, expectedGeneration) =>
       rpc(async (signal) => {
         const body = parse(enterpriseContributionSchema, input);
         const state = await connected();
+        if (state.generation !== expectedGeneration) throw new EnterpriseError("stale");
         const endpoint = sameOriginEndpoint(state.contribute, state.url);
         if (!endpoint) throw new EnterpriseError("unsupported");
         const transport = await transportFor(state, signal);
@@ -426,11 +459,12 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
 
   return {
     service,
-    ready: schedule().catch(() => {}),
+    ready: reconcile("startup").catch(() => {}),
     dispose() {
       closed = true;
       clearTimeout(timer);
       listener?.dispose();
+      unwatch?.();
       controller.abort();
     },
   };

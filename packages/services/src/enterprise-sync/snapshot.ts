@@ -12,7 +12,10 @@ import {
   type EnterpriseSkill,
   type EnterpriseReport,
 } from "@zcode/shared/enterprise-protocol";
-import { assertEnterpriseSkillDependencies } from "@zcode/shared/enterprise-node";
+import {
+  assertEnterpriseSkillDependencies,
+  isEnterpriseSkillInstalled,
+} from "@zcode/shared/enterprise-node";
 import {
   address,
   EnterpriseError,
@@ -131,6 +134,7 @@ export function publicState(snapshot?: Snapshot): EnterpriseSyncState {
     reportError,
     categoryErrors,
     current: {
+      generation: snapshot.generation,
       id,
       name,
       revision,
@@ -166,7 +170,8 @@ export async function prepareSkills(
       prior.resources.skills?.items.some(
         (old) =>
           old.id === skill.id && old.sha256 === skill.sha256 && old.version === skill.version,
-      )
+      ) &&
+      (await isEnterpriseSkillInstalled(root, skill))
     )
       continue;
     const bytes = await transport.download(address(skill.downloadUrl, catalog.url));
@@ -223,7 +228,18 @@ export async function loadSnapshot(input: {
       const documentUrl = address(ref.url, url);
       if (old && old.revision === ref.revision && old.url === documentUrl) {
         Object.assign(resources, { [kind]: old });
-        if (kind === "skills") installedSkills = previous!.installedSkills;
+        if (kind === "skills" && previous?.resources.skills) {
+          // 版本标识只描述目录，已激活的本地缓存可能在两次同步之间被移除。
+          installedSkills = previous.installedSkills;
+          await prepareSkills(
+            root,
+            transport,
+            input.prepare,
+            previous.resources.skills,
+            installedSkills,
+            previous,
+          );
+        }
         return;
       }
       const document = enterpriseResourceSchemas[kind].safeParse(await transport.json(documentUrl));
@@ -317,7 +333,7 @@ export function reportResults(snapshot: Snapshot, previous?: Snapshot) {
     for (const item of snapshot.resources[category]?.items ?? []) {
       present.add(item.id);
       const status =
-        "enabled" in item && !item.enabled
+        category !== "features" && "enabled" in item && item.enabled === false
           ? "removed"
           : category === "skills"
             ? snapshot.installedSkills.includes(item.id)

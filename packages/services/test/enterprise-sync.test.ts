@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +12,7 @@ import { enterpriseResourceKinds } from "@zcode/shared/enterprise-protocol";
 import { IProviderSettingsService } from "../src/model-provider/providerFacadeServices.js";
 import { IEnterpriseSyncService } from "../src/enterprise-sync/index.js";
 import { createEnterpriseSyncService } from "../src/enterprise-sync/node.js";
+import { createBroadcastService } from "../src/broadcast/broadcastService.js";
 import { createCredentialService } from "../src/credential/credentialService.js";
 
 const url = "https://org.example/api/manifest.json";
@@ -209,8 +212,153 @@ describe("企业同步服务", () => {
       name: "Publish",
       content: "explicit",
     } as const;
-    expect(await service.contribute(body)).toEqual({ accepted: true, id: "receipt" });
+    expect(await service.contribute(body, (await service.getState()).current!.generation)).toEqual({
+      accepted: true,
+      id: "receipt",
+    });
     expect(posts[1]).toEqual({ url: "https://org.example/api/submit", body });
+  });
+
+  it("旧页面的投稿与安装不能提交到新企业，即使资源 ID 未变", async () => {
+    const requests: string[] = [];
+    const { service } = await fixture(async (input) => {
+      const href = String(input);
+      requests.push(href);
+      if (href.endsWith("manifest.json"))
+        return json({
+          ...manifest,
+          endpoints: { contribute: "submit" },
+          resources: { skills: { url: "skills", revision: "1" } },
+        });
+      return json({
+        schemaVersion: 1,
+        items: [
+          {
+            id: "demo",
+            name: "Demo",
+            version: "1",
+            sha256: "0".repeat(64),
+            downloadUrl: "skill.zip",
+          },
+        ],
+      });
+    });
+    const old = (await service.connect({ url })).current!.generation;
+    await service.connect({ url: "https://new.example/manifest.json" });
+    await expect(service.install("skills", "demo", old)).rejects.toThrow("enterprise.stale");
+    await expect(
+      service.contribute(
+        { schemaVersion: 1, category: "prompts", name: "Demo", content: "private" },
+        old,
+      ),
+    ).rejects.toThrow("enterprise.stale");
+    expect(requests).toHaveLength(4);
+  });
+
+  it("采用 MCP 和文本后回报，关闭的功能推荐仍在目录内", async () => {
+    const posts: { results: { id: string; status: string }[] }[] = [];
+    const { service } = await fixture(async (input, init) => {
+      const href = String(input);
+      if (href === url)
+        return json({
+          ...manifest,
+          endpoints: { report: "report" },
+          resources: {
+            mcp: { url: "mcp", revision: "1" },
+            commands: { url: "commands", revision: "1" },
+            features: { url: "features", revision: "1" },
+          },
+        });
+      if (init?.method === "POST") {
+        posts.push(JSON.parse(String(init.body)));
+        return json({ accepted: true, id: "ok" });
+      }
+      if (href.endsWith("/commands")) return json(prompts);
+      if (href.endsWith("/features"))
+        return json({ schemaVersion: 1, items: [{ id: "dynamicWorkflow", enabled: false }] });
+      return json({
+        schemaVersion: 1,
+        items: [{ id: "docs", name: "Docs", type: "http", url: "https://docs.example/mcp" }],
+      });
+    });
+    await service.connect({ url, reportEnabled: true });
+    await service.setMcpEnabled("docs", true, {
+      source: url,
+      type: "http",
+      url: "https://docs.example/mcp",
+    });
+    await service.setTextResourceEnabled("commands", "a", true, {
+      source: url,
+      name: "Example",
+      content: "hello",
+    });
+    expect(posts).toHaveLength(3);
+    expect(posts[0]?.results.find((item) => item.id === "dynamicWorkflow")?.status).toBe(
+      "available",
+    );
+    expect(posts[1]?.results.find((item) => item.id === "docs")?.status).toBe("applied");
+    expect(posts[2]?.results.find((item) => item.id === "a")?.status).toBe("applied");
+  });
+
+  it("本机窗口在没有企业目录时启动，也能观察独立写入和退出", async () => {
+    const home = await mkdtemp(join(tmpdir(), "oz-enterprise-cli-observer-"));
+    cleanup.push(() => rm(home, { recursive: true, force: true }));
+    const root = join(home, ".openzwork", "v2");
+    const server = createServer((_req, res) =>
+      res.end(JSON.stringify({ ...manifest, resources: {} })),
+    );
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    cleanup.push(() => {
+      server.close();
+      server.closeAllConnections();
+    });
+    const addr = server.address();
+    if (!addr || typeof addr === "string") throw new Error("loopback");
+    const cli = new URL("../src/enterprise-sync/cli.ts", import.meta.url).href;
+    const run = async (...args: string[]) =>
+      promisify(execFile)(
+        process.execPath,
+        [
+          "--import",
+          "tsx",
+          "--input-type=module",
+          "--eval",
+          `import {runEnterpriseCli} from ${JSON.stringify(cli)}; process.exitCode=await runEnterpriseCli(process.argv.slice(1));`,
+          "--",
+          ...args,
+        ],
+        {
+          env: {
+            ...process.env,
+            HOME: home,
+            USERPROFILE: home,
+            ZCODE_DATA_BASE_DIR: home,
+            ZCODE_DESKTOP_HOME_DIR: home,
+          },
+          timeout: 15000,
+        },
+      );
+    const applied = vi.fn(async () => {});
+    const observer = createEnterpriseSyncService({
+      root,
+      credentials: { loadMany: async () => ({}), updateMany: async () => true },
+      fetch: vi.fn(),
+      prepareSkill: async () => {},
+      onApplied: applied,
+      broadcast: createBroadcastService(null),
+    });
+    cleanup.push(observer.dispose);
+    await observer.ready;
+    expect(await readdir(home)).toEqual([]);
+    const first = await run("connect", `http://127.0.0.1:${addr.port}/manifest`);
+    await vi.waitFor(() => expect(applied).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    expect((await observer.service.getState()).current?.generation).toBe(
+      JSON.parse(first.stdout).current.generation,
+    );
+    await run("disconnect");
+    await vi.waitFor(() => expect(applied).toHaveBeenCalledTimes(2), { timeout: 3000 });
+    expect((await observer.service.getState()).enabled).toBe(false);
   });
 
   it("拒绝不可信入口和跨域写入，切换失败保留原来源", async () => {
@@ -316,7 +464,10 @@ describe("企业同步服务", () => {
       return new Response("fake zip");
     });
     expect((await service.connect({ url })).current?.installedSkills).toEqual([]);
-    expect((await service.install("skills", "skill")).current?.installedSkills).toEqual(["skill"]);
+    expect(
+      (await service.install("skills", "skill", (await service.getState()).current!.generation))
+        .current?.installedSkills,
+    ).toEqual(["skill"]);
     expect(downloads).toEqual(["https://org.example/api/assets/pkg.zip"]);
     version = "v2";
     prepareSkill.mockRejectedValueOnce(new Error("raw error"));

@@ -1532,7 +1532,7 @@ export function createLocalServices(options: {
       root: resolveAppConfigDir(), credentials: credentialService, fetch: hostApiNetworkTransport.fetch,
       prepareSkill: prepareEnterpriseSkill, broadcast: broadcastService,
       onApplied: async () => {
-        await Promise.all([providerRuntime.registryService.refresh("enterprise"), zcodeAgentService.syncDynamicWorkflowUserMode({})]);
+        await Promise.all([providerRuntime.providerSettings.refresh("enterprise"), zcodeAgentService.syncDynamicWorkflowUserMode({})]);
       },
     });
     services.register(IEnterpriseSyncService, enterprise.service);

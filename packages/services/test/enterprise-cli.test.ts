@@ -122,8 +122,23 @@ it("无桌面进程时通过管道接入，复用加密令牌手动同步、列�
     expect(list.out).not.toMatch(/demo\.zip|private-content/);
     expect((await command(["install", "missing"])).code).not.toBe(0);
     expect((await command(["install", "demo"])).code).toBe(0);
+    const [installed] = await readEnterpriseSkillRoots(root);
+    expect(installed).toBeDefined();
+    await rm(join(installed!.path, "SKILL.md"));
+    expect((await command(["sync"])).code).toBe(0);
     expect(await readEnterpriseSkillRoots(root)).toHaveLength(1);
-    expect(requests).toEqual(["/manifest", "/skills", "/manifest", "/demo.zip"]);
+    await rm(installed!.path, { recursive: true });
+    expect((await command(["install", "demo"])).code).toBe(0);
+    expect(await readEnterpriseSkillRoots(root)).toHaveLength(1);
+    expect(requests).toEqual([
+      "/manifest",
+      "/skills",
+      "/manifest",
+      "/demo.zip",
+      "/manifest",
+      "/demo.zip",
+      "/demo.zip",
+    ]);
     expect((await command(["disconnect"])).code).toBe(0);
     expect(await readEnterpriseSkillRoots(root)).toEqual([]);
     expect(await readFile(join(root, "credentials.json"), "utf8")).not.toContain(
