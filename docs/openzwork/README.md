@@ -75,7 +75,7 @@
 | OZ-F014 | 多机配置包               | 桌面手动迁移七类用户配置，预览后按项导入。                                           | [规格](../specs/config-package-openzwork.md)                   |
 | OZ-F015 | Zbot 个人工作助理        | Zbot 可以跟进委托、预览交付文件。在项目对话中可请教小 bot 或其他会话，由 Zbot 汇总。 | [使用与规格](../specs/zbot-openzwork.md)                       |
 | OZ-F016 | 后台记忆与压缩的模型     | 记忆提取、召回、整理与上下文压缩可继承会话模型或按设备指定模型与思考强度。           | [规格](../specs/auxiliary-models-openzwork.md)                 |
-| OZ-F017 | 可选企业服务 v1 | 通过企业清单同步模型、技能、MCP、插件、设置和更新，按需回报处理结果或投稿。 | [接入指南](enterprise/README.md) · [规格](../specs/enterprise-openzwork.md) |
+| OZ-F017 | 可选企业服务 v1          | 通过企业清单同步模型、技能、MCP、插件、设置和更新，按需回报处理结果或投稿。          | [接入指南](enterprise/README.md)                               |
 
 ### 上游已删除、OpenZWork 保留
 

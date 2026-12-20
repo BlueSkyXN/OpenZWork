@@ -30,11 +30,11 @@ sequenceDiagram
 
 ## 验收场景
 
-| 场景 | 设置、操作、预期 | 证据入口 |
-| --- | --- | --- |
-| 桌面接入 | 干净目录打开设置，连接回环清单，确认企业名和版本，刷新后退出 | packages/desktop/test/e2e/settings/enterprise/manual-review/pending/enterprise-source.test.ts |
-| 连接与退出 | 未连接、手动连接、确认与取消退出、重试失败均只修改当前来源 | packages/ui/test/enterpriseSettings-openzwork.test.ts |
-| 资源操作 | 仅操作确认过的来源和版本，技能安装、MCP、插件、投稿和密钥有单独的成功与失败反馈 | packages/ui/test/enterpriseSettings-openzwork.test.ts |
-| 来源与更新 | 相同基准修订 10 与 9、不同系统、错误渠道与无升级时选择准确 | packages/ui/test/enterpriseSettings-openzwork.test.ts |
-| 资源生命周期 | 企业独立模型凭据、技能版本、失败保旧与撤回、重放隔离 | packages/services/test/enterprise-resources.test.ts、packages/services/test/enterprise-sync.test.ts |
-| 兼容服务 | 同一实现分别连接最小静态目录、完整目录和企业全栈应用 | packages/shared/test/enterpriseProtocol.test.ts、开发环境联调 |
+| 场景         | 设置、操作、预期                                                                | 证据入口                                                                                            |
+| ------------ | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| 桌面接入     | 干净目录打开设置，连接回环清单，确认企业名和版本，刷新后退出                    | packages/desktop/test/e2e/settings/enterprise/manual-review/pending/enterprise-source.test.ts       |
+| 连接与退出   | 未连接、手动连接、确认与取消退出、重试失败均只修改当前来源                      | packages/ui/test/enterpriseSettings-openzwork.test.ts                                               |
+| 资源操作     | 仅操作确认过的来源和版本，技能安装、MCP、插件、投稿和密钥有单独的成功与失败反馈 | packages/ui/test/enterpriseSettings-openzwork.test.ts                                               |
+| 来源与更新   | 相同基准修订 10 与 9、不同系统、错误渠道与无升级时选择准确                      | packages/ui/test/enterpriseSettings-openzwork.test.ts                                               |
+| 资源生命周期 | 企业独立模型凭据、技能版本、失败保旧与撤回、重放隔离                            | packages/services/test/enterprise-resources.test.ts、packages/services/test/enterprise-sync.test.ts |
+| 兼容服务     | 同一实现分别连接最小静态目录、完整目录和企业全栈应用                            | packages/shared/test/enterpriseProtocol.test.ts、开发环境联调                                       |
