@@ -162,33 +162,51 @@ export const enterpriseManifestSchema = z.object({
     .optional(),
 });
 
-export const enterpriseReportSchema = z.strictObject({
-  schemaVersion,
-  reportId: id,
-  deviceId: id,
-  clientVersion: version,
-  revision: text,
-  at: z.iso.datetime({ offset: true }),
-  results: z.array(
-    z.strictObject({
-      category,
-      id,
-      status: z.enum(["available", "applied", "pending", "failed", "removed"]),
-      version: version.optional(),
-      reason: z
-        .string()
-        .regex(/^[A-Za-z0-9_.-]{1,64}$/)
-        .optional(),
-    }),
-  ),
-});
-export const enterpriseContributionSchema = z.strictObject({
-  schemaVersion,
-  category: z.enum(["skills", "agents", "commands", "prompts"]),
-  name: text,
-  description,
-  content,
-});
+export const ENTERPRISE_MAX_POST_BYTES = 900 * 1024;
+export const ENTERPRISE_MAX_REPORT_RESULTS = 2000;
+
+// 请求体按真实发送格式计量，计入元数据、JSON 转义和多字节字符。
+function fitsRequestBody(value: unknown) {
+  return new TextEncoder().encode(JSON.stringify(value)).byteLength <= ENTERPRISE_MAX_POST_BYTES;
+}
+
+export const enterpriseReportSchema = z
+  .strictObject({
+    schemaVersion,
+    reportId: id,
+    deviceId: id,
+    clientVersion: version,
+    revision: text,
+    at: z.iso.datetime({ offset: true }),
+    results: z
+      .array(
+        z.strictObject({
+          category,
+          id,
+          status: z.enum(["available", "applied", "pending", "failed", "removed"]),
+          version: version.optional(),
+          reason: z
+            .string()
+            .regex(/^[A-Za-z0-9_.-]{1,64}$/)
+            .optional(),
+        }),
+      )
+      .max(ENTERPRISE_MAX_REPORT_RESULTS),
+  })
+  .refine(fitsRequestBody)
+  .describe("每份回报按 JSON.stringify 序列化后的 UTF-8 请求体不得超过 900 KiB。");
+export const enterpriseContributionSchema = z
+  .strictObject({
+    schemaVersion,
+    category: z.enum(["skills", "agents", "commands", "prompts"]),
+    name: text,
+    description,
+    content,
+  })
+  .refine(fitsRequestBody)
+  .describe(
+    "正文最多 524288 个 UTF-16 代码单元。完整投稿按 JSON.stringify 序列化后的 UTF-8 请求体不得超过 900 KiB。",
+  );
 export const enterpriseReceiptSchema = z.strictObject({ accepted: z.literal(true), id: text });
 
 export type EnterpriseManifest = z.infer<typeof enterpriseManifestSchema>;

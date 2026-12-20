@@ -1139,6 +1139,7 @@
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
         },
         "results": {
+          "maxItems": 2000,
           "type": "array",
           "items": {
             "type": "object",
@@ -1191,7 +1192,8 @@
         "at",
         "results"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "每份回报按 JSON.stringify 序列化后的 UTF-8 请求体不得超过 900 KiB。"
     },
     "contribute": {
       "type": "object",
@@ -1220,7 +1222,8 @@
         }
       },
       "required": ["schemaVersion", "category", "name", "content"],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "正文最多 524288 个 UTF-16 代码单元。完整投稿按 JSON.stringify 序列化后的 UTF-8 请求体不得超过 900 KiB。"
     },
     "receipt": {
       "type": "object",

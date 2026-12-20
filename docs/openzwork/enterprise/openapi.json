@@ -30,7 +30,12 @@
           "default": {
             "$ref": "#/components/responses/Error"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Channel"
+          }
+        ]
       }
     },
     "/openapi/openzwork/v1/providers": {
@@ -50,6 +55,9 @@
           },
           "default": {
             "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "description": "分类已更新，请重新读取清单。"
           }
         },
         "parameters": [
@@ -60,7 +68,10 @@
               "type": "string",
               "minLength": 1
             },
-            "description": "可选的不可变类别版本。调用方使用清单给定的 URL。"
+            "description": "请求清单指定的类别修订，若当前修订已变更则返回 409。"
+          },
+          {
+            "$ref": "#/components/parameters/Channel"
           }
         ]
       }
@@ -82,6 +93,9 @@
           },
           "default": {
             "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "description": "分类已更新，请重新读取清单。"
           }
         },
         "parameters": [
@@ -92,7 +106,10 @@
               "type": "string",
               "minLength": 1
             },
-            "description": "可选的不可变类别版本。调用方使用清单给定的 URL。"
+            "description": "请求清单指定的类别修订，若当前修订已变更则返回 409。"
+          },
+          {
+            "$ref": "#/components/parameters/Channel"
           }
         ]
       }
@@ -114,6 +131,9 @@
           },
           "default": {
             "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "description": "分类已更新，请重新读取清单。"
           }
         },
         "parameters": [
@@ -124,7 +144,10 @@
               "type": "string",
               "minLength": 1
             },
-            "description": "可选的不可变类别版本。调用方使用清单给定的 URL。"
+            "description": "请求清单指定的类别修订，若当前修订已变更则返回 409。"
+          },
+          {
+            "$ref": "#/components/parameters/Channel"
           }
         ]
       }
@@ -146,6 +169,9 @@
           },
           "default": {
             "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "description": "分类已更新，请重新读取清单。"
           }
         },
         "parameters": [
@@ -156,7 +182,10 @@
               "type": "string",
               "minLength": 1
             },
-            "description": "可选的不可变类别版本。调用方使用清单给定的 URL。"
+            "description": "请求清单指定的类别修订，若当前修订已变更则返回 409。"
+          },
+          {
+            "$ref": "#/components/parameters/Channel"
           }
         ]
       }
@@ -178,6 +207,9 @@
           },
           "default": {
             "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "description": "分类已更新，请重新读取清单。"
           }
         },
         "parameters": [
@@ -188,7 +220,10 @@
               "type": "string",
               "minLength": 1
             },
-            "description": "可选的不可变类别版本。调用方使用清单给定的 URL。"
+            "description": "请求清单指定的类别修订，若当前修订已变更则返回 409。"
+          },
+          {
+            "$ref": "#/components/parameters/Channel"
           }
         ]
       }
@@ -210,6 +245,9 @@
           },
           "default": {
             "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "description": "分类已更新，请重新读取清单。"
           }
         },
         "parameters": [
@@ -220,7 +258,10 @@
               "type": "string",
               "minLength": 1
             },
-            "description": "可选的不可变类别版本。调用方使用清单给定的 URL。"
+            "description": "请求清单指定的类别修订，若当前修订已变更则返回 409。"
+          },
+          {
+            "$ref": "#/components/parameters/Channel"
           }
         ]
       }
@@ -242,6 +283,9 @@
           },
           "default": {
             "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "description": "分类已更新，请重新读取清单。"
           }
         },
         "parameters": [
@@ -252,7 +296,10 @@
               "type": "string",
               "minLength": 1
             },
-            "description": "可选的不可变类别版本。调用方使用清单给定的 URL。"
+            "description": "请求清单指定的类别修订，若当前修订已变更则返回 409。"
+          },
+          {
+            "$ref": "#/components/parameters/Channel"
           }
         ]
       }
@@ -274,6 +321,9 @@
           },
           "default": {
             "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "description": "分类已更新，请重新读取清单。"
           }
         },
         "parameters": [
@@ -284,7 +334,10 @@
               "type": "string",
               "minLength": 1
             },
-            "description": "可选的不可变类别版本。调用方使用清单给定的 URL。"
+            "description": "请求清单指定的类别修订，若当前修订已变更则返回 409。"
+          },
+          {
+            "$ref": "#/components/parameters/Channel"
           }
         ]
       }
@@ -306,6 +359,9 @@
           },
           "default": {
             "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "description": "分类已更新，请重新读取清单。"
           }
         },
         "parameters": [
@@ -316,7 +372,10 @@
               "type": "string",
               "minLength": 1
             },
-            "description": "可选的不可变类别版本。调用方使用清单给定的 URL。"
+            "description": "请求清单指定的类别修订，若当前修订已变更则返回 409。"
+          },
+          {
+            "$ref": "#/components/parameters/Channel"
           }
         ]
       }
@@ -338,6 +397,9 @@
           },
           "default": {
             "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "description": "分类已更新，请重新读取清单。"
           }
         },
         "parameters": [
@@ -348,7 +410,10 @@
               "type": "string",
               "minLength": 1
             },
-            "description": "可选的不可变类别版本。调用方使用清单给定的 URL。"
+            "description": "请求清单指定的类别修订，若当前修订已变更则返回 409。"
+          },
+          {
+            "$ref": "#/components/parameters/Channel"
           }
         ]
       }
@@ -370,6 +435,9 @@
           },
           "default": {
             "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "description": "分类已更新，请重新读取清单。"
           }
         },
         "parameters": [
@@ -380,7 +448,10 @@
               "type": "string",
               "minLength": 1
             },
-            "description": "可选的不可变类别版本。调用方使用清单给定的 URL。"
+            "description": "请求清单指定的类别修订，若当前修订已变更则返回 409。"
+          },
+          {
+            "$ref": "#/components/parameters/Channel"
           }
         ]
       }
@@ -396,8 +467,11 @@
             "required": true,
             "schema": {
               "type": "string",
-              "minLength": 1
+              "pattern": "^[a-f0-9]{64}$"
             }
+          },
+          {
+            "$ref": "#/components/parameters/Channel"
           }
         ],
         "responses": {
@@ -430,7 +504,8 @@
                 "$ref": "./v1.schema.json#/$defs/report"
               }
             }
-          }
+          },
+          "description": "完整 JSON 请求体的 UTF-8 编码不得超过 921600 字节。"
         },
         "responses": {
           "200": {
@@ -446,7 +521,12 @@
           "default": {
             "$ref": "#/components/responses/Error"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Channel"
+          }
+        ]
       }
     },
     "/openapi/openzwork/v1/contribute": {
@@ -466,7 +546,8 @@
                 "$ref": "./v1.schema.json#/$defs/contribute"
               }
             }
-          }
+          },
+          "description": "完整 JSON 请求体的 UTF-8 编码不得超过 921600 字节。"
         },
         "responses": {
           "200": {
@@ -583,10 +664,34 @@
                   },
                   "archive": {
                     "$ref": "#/components/schemas/Archive"
+                  },
+                  "channel": {
+                    "type": "string",
+                    "enum": ["stable", "pilot"],
+                    "default": "stable"
                   }
                 },
                 "required": ["category", "version", "item", "expectedVersion"],
-                "additionalProperties": false
+                "additionalProperties": false,
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "category": {
+                          "const": "skills"
+                        }
+                      }
+                    },
+                    "then": {
+                      "required": ["archive"]
+                    },
+                    "else": {
+                      "not": {
+                        "required": ["archive"]
+                      }
+                    }
+                  }
+                ]
               }
             }
           }
@@ -595,7 +700,7 @@
     },
     "/api/enterprise/activate": {
       "post": {
-        "summary": "切换当前版本，version 为 null 时撤回",
+        "summary": "切换或撤回指定渠道的版本，试用版可恢复跟随稳定版",
         "operationId": "activate",
         "security": [
           {
@@ -654,10 +759,42 @@
                   "expectedVersion": {
                     "type": ["string", "null"],
                     "minLength": 1
+                  },
+                  "channel": {
+                    "type": "string",
+                    "enum": ["stable", "pilot"],
+                    "default": "stable"
+                  },
+                  "followStable": {
+                    "type": "boolean",
+                    "description": "仅适用于试用版。为 true 且 version 为 null 时恢复跟随稳定版。"
                   }
                 },
                 "required": ["category", "id", "version", "expectedVersion"],
-                "additionalProperties": false
+                "additionalProperties": false,
+                "allOf": [
+                  {
+                    "if": {
+                      "required": ["followStable"],
+                      "properties": {
+                        "followStable": {
+                          "const": true
+                        }
+                      }
+                    },
+                    "then": {
+                      "required": ["channel"],
+                      "properties": {
+                        "channel": {
+                          "const": "pilot"
+                        },
+                        "version": {
+                          "type": "null"
+                        }
+                      }
+                    }
+                  }
+                ]
               }
             }
           }
@@ -791,6 +928,19 @@
     "responses": {
       "Error": {
         "description": "请求无效、身份验证失败、权限不足、目标不存在或版本冲突。"
+      }
+    },
+    "parameters": {
+      "Channel": {
+        "name": "channel",
+        "in": "query",
+        "required": false,
+        "description": "默认稳定版。试用版仅覆盖选定资源，共用网关路径权限。",
+        "schema": {
+          "type": "string",
+          "enum": ["stable", "pilot"],
+          "default": "stable"
+        }
       }
     }
   }

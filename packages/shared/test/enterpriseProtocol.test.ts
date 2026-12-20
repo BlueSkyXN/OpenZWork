@@ -142,6 +142,18 @@ describe("OpenZWork Enterprise v1", () => {
     };
     expect(enterpriseReportSchema.parse(report)).toEqual(report);
     expect(
+      enterpriseReportSchema.safeParse({ ...report, results: Array(2000).fill(result) }).success,
+    ).toBe(true);
+    expect(
+      enterpriseReportSchema.safeParse({ ...report, results: Array(2001).fill(result) }).success,
+    ).toBe(false);
+    expect(
+      enterpriseReportSchema.safeParse({
+        ...report,
+        results: Array(1500).fill({ ...result, version: "中".repeat(256) }),
+      }).success,
+    ).toBe(false);
+    expect(
       enterpriseReportSchema.safeParse({
         ...report,
         results: [{ ...result, reason: "file /path/to/user" }],
@@ -153,6 +165,54 @@ describe("OpenZWork Enterprise v1", () => {
       false,
     );
     expect(enterpriseReceiptSchema.parse({ accepted: true, id: "r1" }).accepted).toBe(true);
+  });
+
+  it("checks both the serialized UTF-8 request and the existing text limit", () => {
+    const input = {
+      schemaVersion: 1,
+      category: "prompts",
+      name: "示例",
+      description: "说明",
+      content: "",
+    };
+    const budget = 900 * 1024 - Buffer.byteLength(JSON.stringify(input));
+    const content = "中".repeat(Math.floor(budget / 3)) + "a".repeat(budget % 3);
+    const atLimit = { ...input, content };
+    expect(Buffer.byteLength(JSON.stringify(atLimit))).toBe(900 * 1024);
+    expect(enterpriseContributionSchema.safeParse(atLimit).success).toBe(true);
+    for (const change of [
+      { content: content + "x" },
+      { description: "说明!" },
+      { content: '"'.repeat(460800) },
+      { content: "a".repeat(512 * 1024 + 1) },
+    ]) {
+      expect(enterpriseContributionSchema.safeParse({ ...atLimit, ...change }).success).toBe(false);
+    }
+    expect(
+      enterpriseContributionSchema.safeParse({ ...input, content: "a".repeat(512 * 1024) }).success,
+    ).toBe(true);
+  });
+
+  it("documents pilot reads, reports and management while sharing contribution intake", async () => {
+    const { paths, components } = await json(new URL("openapi.json", root));
+    const prefix = "/openapi/openzwork/v1/";
+    const query = { $ref: "#/components/parameters/Channel" };
+    expect(components.parameters.Channel).toMatchObject({
+      name: "channel",
+      in: "query",
+      schema: { enum: ["stable", "pilot"], default: "stable" },
+    });
+    for (const kind of ["manifest", ...enterpriseResourceKinds, "download"]) {
+      expect(paths[prefix + kind].get.parameters).toContainEqual(query);
+    }
+    expect(paths[prefix + "report"].post.parameters).toContainEqual(query);
+    expect(paths[prefix + "contribute"].post.parameters).toBeUndefined();
+    for (const name of ["activate", "publish"]) {
+      const schema =
+        paths["/api/enterprise/" + name].post.requestBody.content["application/json"].schema;
+      expect(schema.properties.channel).toEqual(components.parameters.Channel.schema);
+      if (name === "activate") expect(schema.properties.followStable.type).toBe("boolean");
+    }
   });
 
   it("maps each read and write operation to the published wire format", async () => {
