@@ -28,6 +28,7 @@ export interface EnterpriseSyncState {
   reportError?: string;
   categoryErrors: Partial<Record<EnterpriseResourceKind, string>>;
   current?: {
+    readonly connectionId: string;
     generation: string;
     id: string;
     name: string;
@@ -50,8 +51,8 @@ export interface IEnterpriseSyncService {
   getState(): Promise<EnterpriseSyncState>;
   connect(input: EnterpriseConnectionInput): Promise<EnterpriseSyncState>;
   sync(): Promise<EnterpriseSyncState>;
-  disconnect(): Promise<EnterpriseSyncState>;
-  setReporting(enabled: boolean): Promise<EnterpriseSyncState>;
+  disconnect(expectedConnectionId: string): Promise<EnterpriseSyncState>;
+  setReporting(enabled: boolean, expectedConnectionId: string): Promise<EnterpriseSyncState>;
   install(kind: "skills", id: string, expectedGeneration: string): Promise<EnterpriseSyncState>;
   setMcpEnabled(
     id: string,

@@ -134,6 +134,7 @@ export function publicState(snapshot?: Snapshot): EnterpriseSyncState {
     reportError,
     categoryErrors,
     current: {
+      connectionId: snapshot.connectionId,
       generation: snapshot.generation,
       id,
       name,

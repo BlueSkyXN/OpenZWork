@@ -97,6 +97,26 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
     if (!state) throw new EnterpriseError("disconnected");
     return state;
   }
+  async function updateConnection(
+    expectedConnectionId: string,
+    signal: AbortSignal,
+    change: (state: Snapshot) => Promise<void>,
+  ) {
+    async function bound() {
+      const current = await connected();
+      check(signal);
+      if (current.connectionId !== expectedConnectionId) throw new EnterpriseError("stale");
+      return current;
+    }
+    // withFileLock 会创建父目录。先拒绝未连接请求，再在写入锁内防止另一窗口换源。
+    await bound();
+    return withFileLock(path, async () => {
+      const current = await bound();
+      await change(current);
+      return current;
+    });
+  }
+
   function replaceController() {
     controller.abort();
     controller = new AbortController();
@@ -346,30 +366,25 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
         await report(next, transport, signal);
         return publicState(await read());
       }),
-    disconnect: () =>
-      rpc(async () => {
-        const signal = replaceController();
-        const old = await withFileLock(path, async () => {
-          check(signal);
-          const state = await read();
+    disconnect: (expectedConnectionId) =>
+      rpc(async (signal) => {
+        const old = await updateConnection(expectedConnectionId, signal, async () => {
+          // 只有仍绑定当前连接的调用可以中止下载，过期窗口不得取消新连接的操作。
+          replaceController();
           await atomicWritePrivateTextFile(intent, randomUUID());
           await rm(path, { force: true });
-          return state;
         });
         await reconcile("local");
         await retire(old);
         return publicState(await read());
       }),
-    setReporting: (enabled) =>
+    setReporting: (enabled, expectedConnectionId) =>
       rpc(async (signal) => {
         if (typeof enabled !== "boolean") throw new EnterpriseError("invalid");
-        const state = await withFileLock(path, async () => {
-          const current = await connected();
-          check(signal);
+        const state = await updateConnection(expectedConnectionId, signal, async (current) => {
           current.reportEnabled = enabled;
           current.reportError = undefined;
           await write(current);
-          return current;
         });
         await reconcile("local");
         return publicState(state);

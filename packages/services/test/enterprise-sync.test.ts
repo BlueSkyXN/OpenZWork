@@ -118,7 +118,7 @@ describe("企业同步服务", () => {
     expect(await disk()).not.toContain("test-token");
     fail = false;
     expect((await service.sync()).current?.resources.prompts?.revision).toBe("2");
-    await service.disconnect();
+    await service.disconnect(initial.current!.connectionId);
     expect(secrets.size).toBe(0);
     await expect(disk()).rejects.toMatchObject({ code: "ENOENT" });
   });
@@ -196,14 +196,14 @@ describe("企业同步服务", () => {
       if (broken) return new Response("not public", { status: 503 });
       return json({ accepted: true, id: "receipt" });
     });
-    await service.connect({ url, token: "test-token" });
+    const connected = await service.connect({ url, token: "test-token" });
     expect(posts).toHaveLength(0);
-    await service.setReporting(true);
+    await service.setReporting(true, connected.current!.connectionId);
     expect((await service.sync()).reportError).toBe("enterprise.http");
     expect(posts[0]?.url).toBe("https://org.example/api/events");
     expect(JSON.stringify(posts)).not.toMatch(/hello|test-token|prompts.json/);
     broken = false;
-    await service.setReporting(false);
+    await service.setReporting(false, connected.current!.connectionId);
     await service.sync();
     expect(posts).toHaveLength(1);
     const body = {
@@ -217,6 +217,33 @@ describe("企业同步服务", () => {
       id: "receipt",
     });
     expect(posts[1]).toEqual({ url: "https://org.example/api/submit", body });
+  });
+
+  it("仅凭原连接标识调整回报和退出，旧窗口对同地址重连无权操作", async () => {
+    const { service, root, start, disk } = await fixture(async () =>
+      json({ ...manifest, resources: {} }),
+    );
+    await expect(service.disconnect("missing")).rejects.toThrow("enterprise.disconnected");
+    await expect(service.setReporting(true, "missing")).rejects.toThrow("enterprise.disconnected");
+    expect(await readdir(root)).toEqual([]);
+    const first = (await service.connect({ url })).current!;
+    const other = start();
+    await other.ready;
+    const updated = (await other.service.sync()).current!;
+    expect(updated.generation).not.toBe(first.generation);
+    expect(updated.connectionId).toBe(first.connectionId);
+    expect((await service.setReporting(true, first.connectionId)).reportEnabled).toBe(true);
+    await other.service.disconnect(first.connectionId);
+    const newConnection = (await other.service.connect({ url })).current!;
+    expect(newConnection.connectionId).not.toBe(first.connectionId);
+    const before = await disk();
+    await expect(service.setReporting(true, first.connectionId)).rejects.toThrow(
+      "enterprise.stale",
+    );
+    await expect(service.disconnect(first.connectionId)).rejects.toThrow("enterprise.stale");
+    expect(await disk()).toBe(before);
+    expect((await other.service.getState()).reportEnabled).toBe(false);
+    await other.service.disconnect(newConnection.connectionId);
   });
 
   it("旧页面的投稿与安装不能提交到新企业，即使资源 ID 未变", async () => {
@@ -420,7 +447,7 @@ describe("企业同步服务", () => {
     await expect(
       second.service.setTextResourceEnabled("commands", "item", true, expected),
     ).rejects.toThrow("enterprise.stale");
-    await second.service.disconnect();
+    await second.service.disconnect(switched.current!.connectionId);
     expect((await service.getState()).enabled).toBe(false);
     await expect(disk()).rejects.toMatchObject({ code: "ENOENT" });
   });
@@ -474,7 +501,7 @@ describe("企业同步服务", () => {
     const pending = service.sync();
     await entered.promise;
     const duplicate = second.service.sync();
-    await second.service.disconnect();
+    await second.service.disconnect((await second.service.getState()).current!.connectionId);
     release.resolve();
     await Promise.allSettled([pending, duplicate]);
     expect(count).toBe(2);

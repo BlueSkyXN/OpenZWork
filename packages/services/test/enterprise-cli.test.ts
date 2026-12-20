@@ -116,7 +116,13 @@ it("无桌面进程时通过管道接入，复用加密令牌手动同步、列�
         (await readFile(current, "utf8")) +
         (await readFile(join(root, "credentials.json"), "utf8")),
     ).not.toContain(token);
-    expect((await command(["sync"])).code).toBe(0);
+    const updated = await command(["sync"]);
+    expect(updated.code).toBe(0);
+    const initial = JSON.parse(connect.out).current;
+    const refreshed = JSON.parse(updated.out).current;
+    expect(initial.connectionId).toBeTruthy();
+    expect(refreshed.connectionId).toBe(initial.connectionId);
+    expect(refreshed.generation).not.toBe(initial.generation);
     const list = await command(["list"]);
     expect(list.out).toContain('"id":"demo"');
     expect(list.out).not.toMatch(/demo\.zip|private-content/);
