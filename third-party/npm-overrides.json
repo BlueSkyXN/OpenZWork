@@ -40,19 +40,18 @@
     "refs": [
       "b3b1287aad81def2e2ae707274b74531b61ddbaf"
     ],
-    "file": "third-party/upstream/f158b3bd10b867740fdbf81447216f1f8685473acf61e6a105ef91ba9fe8ebc3.txt",
-    "sha256": "f158b3bd10b867740fdbf81447216f1f8685473acf61e6a105ef91ba9fe8ebc3",
-    "source": "https://registry.npmjs.org/react-remove-scroll-bar/2.3.8",
-    "evidenceKind": "publisher-license-identifier-and-standard-terms",
+    "file": "third-party/upstream/a79aae0c0f21990d9d963bb3c5a79cdcea9a46f8523ba55c58d7fe776b6ebc84.txt",
+    "sha256": "a79aae0c0f21990d9d963bb3c5a79cdcea9a46f8523ba55c58d7fe776b6ebc84",
+    "source": "https://github.com/theKashey/react-remove-scroll-bar/blob/40feef13e0eb9df430e0e425c5664de93dc2750b/LICENSE",
     "license": "MIT",
     "reviewEvidence": {
-      "checkedOn": "2026-11-17",
-      "result": "The versioned npm archive contains no standalone complete LICENSE; existing publisher declaration and original README license sections remain preserved. Upstream authorization/copyright material is still required to close this review.",
+      "checkedOn": "2026-12-20",
+      "result": "The 2.3.8 archive omitted LICENSE. On 2026-12-10 the repository owner explicitly authorized use of the 2.3.9 LICENSE for 2.3.8. The snapshot is the unmodified file from the v2.3.9 commit.",
+      "authorizationUrl": "https://github.com/theKashey/react-remove-scroll-bar/issues/98#issuecomment-7572704424",
       "npmArchiveSha256": "ccc872d7a2dc007cbf9d755f30d56b8d80eabdbe22c44c95a709129bfdc46f01",
       "sourceRevision": "b3b1287aad81def2e2ae707274b74531b61ddbaf",
       "sourceTreeUrl": "https://api.github.com/repos/theKashey/react-remove-scroll-bar/git/trees/b3b1287aad81def2e2ae707274b74531b61ddbaf?recursive=1",
-      "upstreamLicenseFiles": [],
-      "recheckResult": "GitHub tree API at the version ref lists no LICENSE/COPYING/NOTICE file. Parent monorepo theKashey/react-remove-scroll has a root LICENSE but no tag/ref matching 2.3.8 (standalone repo tags stop at v2.3.7); no version-matched monorepo material exists."
+      "upstreamLicenseFiles": []
     }
   },
   {
