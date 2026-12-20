@@ -59,7 +59,12 @@ function metadata(raw: Row[string], plan: DataRelocationPlan): Row[string] {
 // OZ-C009：只转换请教的结构化地址。答复为方便汇总把核心助理排在最后，
 // 请求指纹则保留用户选择顺序，须先用旧指纹找回核心助理原来的位置。
 function relocateDiscussion(row: Row, plan: DataRelocationPlan): void {
-  type Ref = { sourceServerId: string; workspacePath: string; workspaceIdentity?: string; sessionId: string };
+  type Ref = {
+    sourceServerId: string;
+    workspacePath: string;
+    workspaceIdentity?: string;
+    sessionId: string;
+  };
   const record = JSON.parse(String(row.record)) as {
     origin?: { session: Ref };
     question: string;
@@ -67,21 +72,33 @@ function relocateDiscussion(row: Row, plan: DataRelocationPlan): void {
   };
   const from = record.origin?.session;
   if (!from) return;
-  const key = (ref: Ref) => JSON.stringify([ref.sourceServerId, ref.workspaceIdentity?.trim() || ref.workspacePath, ref.sessionId]);
+  const key = (ref: Ref) =>
+    JSON.stringify([
+      ref.sourceServerId,
+      ref.workspaceIdentity?.trim() || ref.workspacePath,
+      ref.sessionId,
+    ]);
   const recipients = record.replies.filter((reply) => reply.kind !== "core");
   const hasCore = recipients.length !== record.replies.length;
   const fingerprint = (position: number) => {
     const ids = recipients.map((reply) => key(reply.session!));
     if (hasCore) ids.splice(position, 0, "core");
-    return createHash("sha256").update(JSON.stringify([key(from), record.question, ids])).digest("hex");
+    return createHash("sha256")
+      .update(JSON.stringify([key(from), record.question, ids]))
+      .digest("hex");
   };
   let position = 0;
-  while (hasCore && position < recipients.length && fingerprint(position) !== row.fingerprint) position++;
+  while (hasCore && position < recipients.length && fingerprint(position) !== row.fingerprint)
+    position++;
   const matches = fingerprint(position) === row.fingerprint;
   let changed = false;
   for (const ref of [from, ...record.replies.map((reply) => reply.session)]) {
-    if (!ref || ref.sourceServerId !== from.sourceServerId ||
-        (ref.workspaceIdentity && ref.workspaceIdentity !== ref.workspacePath)) continue;
+    if (
+      !ref ||
+      ref.sourceServerId !== from.sourceServerId ||
+      (ref.workspaceIdentity && ref.workspaceIdentity !== ref.workspacePath)
+    )
+      continue;
     const next = relocateDataPath(ref.workspacePath, plan);
     if (next === ref.workspacePath) continue;
     if (ref.workspaceIdentity) ref.workspaceIdentity = next;

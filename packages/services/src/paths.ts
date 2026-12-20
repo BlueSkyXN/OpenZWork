@@ -547,16 +547,23 @@ async function copyExclusiveDataDirectory(
       const destination = join(stage, rel);
       await mkdir(dirname(destination), { recursive: true });
       // 普通 cp 会拆开 WAL 与主库；SQLite backup 读取同一个已提交快照。
+      // OZ-C009：空任务库也能备份出带页头的文件，必须在备份前识别。
+      const taskIndex = rel === "v2/tasks-index.sqlite";
       const sourceDb = new DatabaseSync(join(sourceRoot, rel), { readOnly: true });
       try {
+        if (taskIndex && !sourceDb.prepare("PRAGMA main.page_count").get()?.page_count) {
+          throw migrationError("DATA_DIRECTORY_DATABASE_INVALID", "Task storage has no database pages");
+        }
         await backup(sourceDb, destination);
       } finally {
         sourceDb.close();
       }
       const copiedDb = new DatabaseSync(destination, { readOnly: true });
       try {
-        const check = copiedDb.prepare("PRAGMA quick_check").all();
-        if (check.length !== 1 || Object.values(check[0] ?? {})[0] !== "ok") {
+        // quick_check 不验证二级索引条目，任务库不能带着缺项切换数据根。
+        const check = copiedDb.prepare(taskIndex ? "PRAGMA integrity_check(1)" : "PRAGMA quick_check").all();
+        if ((taskIndex && !copiedDb.prepare("PRAGMA main.page_count").get()?.page_count) ||
+            check.length !== 1 || Object.values(check[0] ?? {})[0] !== "ok") {
           throw migrationError(
             "DATA_DIRECTORY_DATABASE_INVALID",
             "Copied database failed integrity validation",

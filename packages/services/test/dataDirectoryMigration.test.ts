@@ -60,6 +60,39 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
+it("OZ-C009 任务表已发布的普通索引缺项时只重建索引，不改任务", async () => {
+  const { checkTasksIndexIntegrity } = await import("../src/project-storage/startup-integrity.js");
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec(
+      await readFile(
+        new URL("../src/project-storage/schema.baseline.sql", import.meta.url),
+        "utf8",
+      ),
+    );
+    const names = db
+      .prepare(`SELECT name FROM pragma_index_list('tasks') WHERE origin = 'c' AND "unique" = 0`)
+      .all()
+      .map((row) => String(row.name));
+    expect(names.length).toBeGreaterThan(0);
+    // 用受控谓词制造每个索引都缺一条的真实 SQLite 诊断，无须改写数据库文件。
+    db.exec(
+      "DROP TABLE tasks; CREATE TABLE tasks(id INTEGER PRIMARY KEY); INSERT INTO tasks VALUES(1);",
+    );
+    let visible = 0;
+    db.function("include_task", { deterministic: true }, (_id) => visible);
+    for (const name of names) db.exec(`CREATE INDEX "${name}" ON tasks(id) WHERE include_task(id)`);
+    visible = 1;
+    db.exec("BEGIN IMMEDIATE");
+    expect(checkTasksIndexIntegrity(db).sort()).toEqual(names.sort());
+    expect(db.prepare("SELECT * FROM tasks").all()).toEqual([{ id: 1 }]);
+    expect(checkTasksIndexIntegrity(db)).toEqual([]);
+    db.exec("COMMIT");
+  } finally {
+    db.close();
+  }
+});
+
 describe("data directory migration", () => {
   it.each([false, true])(
     "retries after a process exits during marker write (previous marker: %s)",
@@ -375,6 +408,39 @@ describe("data directory migration", () => {
     expect(await readFile(join(context.home, ".openzwork/v2/tasks-index.sqlite"), "utf8")).toBe(
       "invalid database",
     );
+  });
+
+  it.each(["empty", "index"])("refuses to publish invalid task storage (%s)", async (damage) => {
+    const context = await runtime();
+    const target = await temp();
+    const path = join(context.home, ".openzwork/v2/tasks-index.sqlite");
+    const db = new DatabaseSync(path);
+    try {
+      if (damage === "index") {
+        // 仅在建库连接替换内置函数，下一次正常打开时可复现普通索引缺项。
+        db.function("length", { deterministic: true }, (_id) => 0);
+        db.exec(`CREATE TABLE tasks(id INTEGER);
+          INSERT INTO tasks VALUES(1);
+          CREATE INDEX idx_tasks_project ON tasks(id) WHERE length(id)>0;`);
+      }
+    } finally {
+      db.close();
+    }
+    if (damage === "index") {
+      const check = new DatabaseSync(path, { readOnly: true });
+      try {
+        expect(check.prepare("PRAGMA quick_check").get()?.quick_check).toBe("ok");
+        expect(check.prepare("PRAGMA integrity_check(1)").get()?.integrity_check).toContain(
+          "missing from index",
+        );
+      } finally {
+        check.close();
+      }
+    }
+    await expect(context.copyDataDirectory(context.home, target)).rejects.toMatchObject({
+      code: "DATA_DIRECTORY_DATABASE_INVALID",
+    });
+    await expect(readdir(join(target, ".openzwork"))).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("does not switch to an empty store when a database path is a directory", async () => {
@@ -706,7 +772,8 @@ it.skipIf(process.platform === "win32")("OZ-C009 迁移不跟随悬空、循环�
   const context = await runtime();
   const target = await temp();
   const workspace = (base: string) => join(base, ".openzwork", "workspace", "default");
-  const from = workspace(context.home), to = workspace(target);
+  const from = workspace(context.home),
+    to = workspace(target);
   await mkdir(from, { recursive: true });
   await symlink(join(from, "missing"), join(from, "broken"));
   await symlink(join(from, "loop"), join(from, "loop"));
@@ -721,29 +788,46 @@ it("OZ-C009 请教历史随根迁移，保留正文、原请求顺序和远端�
   const context = await runtime();
   const target = await temp();
   const workspace = (base: string) => join(base, ".openzwork", "workspace", "default");
-  const from = workspace(context.home), to = workspace(target);
+  const from = workspace(context.home),
+    to = workspace(target);
   const dbPath = (base: string) => join(base, ".openzwork", "v2", "zbot.sqlite");
   const db = new DatabaseSync(dbPath(context.home));
   const key = (path: string, id: string) => JSON.stringify(["host", path, id]);
-  const digest = (path: string) => createHash("sha256").update(JSON.stringify([key(path,"q"), from, ["core", key(path,"a")]])).digest("hex");
+  const digest = (path: string) =>
+    createHash("sha256")
+      .update(JSON.stringify([key(path, "q"), from, ["core", key(path, "a")]]))
+      .digest("hex");
   const ref = (sessionId: string) => ({ sessionId, workspacePath: from, sourceServerId: "host" });
-  const record = { origin: { session: ref("q") }, question: from, replies: [
-    { kind: "session", session: ref("a"), answer: from }, { kind: "core", session: { ...ref("c"), workspaceIdentity: "remote" } },
-  ] };
+  const record = {
+    origin: { session: ref("q") },
+    question: from,
+    replies: [
+      { kind: "session", session: ref("a"), answer: from },
+      { kind: "core", session: { ...ref("c"), workspaceIdentity: "remote" } },
+    ],
+  };
   try {
     db.exec("CREATE TABLE zbot_discussions (origin TEXT, fingerprint TEXT, record TEXT)");
-    db.prepare("INSERT INTO zbot_discussions VALUES(?,?,?)").run(key(from,"q"),digest(from),JSON.stringify(record));
-  } finally { db.close(); }
+    db.prepare("INSERT INTO zbot_discussions VALUES(?,?,?)").run(
+      key(from, "q"),
+      digest(from),
+      JSON.stringify(record),
+    );
+  } finally {
+    db.close();
+  }
   await context.copyDataDirectory(context.home, target);
   const copy = new DatabaseSync(dbPath(target), { readOnly: true });
   try {
     const row = copy.prepare("SELECT * FROM zbot_discussions").get()!;
-    expect(row.origin).toBe(key(to,"q"));
+    expect(row.origin).toBe(key(to, "q"));
     expect(row.fingerprint).toBe(digest(to));
     const moved = JSON.parse(String(row.record));
     expect(moved.origin.session.workspacePath).toBe(to);
     expect(moved.replies[0]).toMatchObject({ session: { workspacePath: to }, answer: from });
     expect(moved.replies[1]).toEqual(record.replies[1]);
     expect(moved.question).toBe(from);
-  } finally { copy.close(); }
+  } finally {
+    copy.close();
+  }
 });
