@@ -1337,8 +1337,8 @@ patches:
     trigger: 手动或定时运行的认领超时，同一计划再次被另一方认领后收到旧运行的回执、结算或心跳。休眠期间心跳暂停，调度器或其他窗口在执行 Host 之前恢复。
     impact: 新一轮仍在执行时，旧运行的回执或迟到定时结算会释放它的锁，同一计划可以被并发再次认领；旧心跳也会给新一轮续租。
     cause: 认领释放、续租与定时结算只匹配计划、工作区和 running，没有校验持有锁的运行 ID；休眠后仅根据心跳时间判断失主，也会回收仍由 Host 持有的手动运行。
-    evidence: 上游 v4.0.0 的 releaseManualClaim 和 touchManualClaim 按计划 ID、工作区和 running 更新；定时结算 markDispatched / markDispatchFailed / releaseClaim / skipAndReschedule 及 claimDue 截止收口、restart 重置也无条件清空 running。SQLite 回归覆盖超时重领、旧回执与旧心跳、定时超时被手动接管后的迟到结算、手动锁释放前后及调度器释放后收到的同槽位跳过回执、截止收口与重置期间的在途手动锁保护、超时回收清理持有者与升级补回持有者。双连接回归覆盖未接纳与已接纳的直派、两处轮询、再次立即运行、重启计划和同一运行的迟到尝试。
-    fix: 认领时把手动运行 ID 写入 automations.manual_claim_run_id，Host 与调度器用同一 ID 续租和释放。执行 Host 从准备派发到输入终态持有该运行的进程锁。回收方在写事务外尝试取得同一把锁，核对原运行 ID 和原心跳后才清理。重启计划保留仍有持有者的手动认领。定时回执经 settleScheduledRun 或跳过路径结算，退出释放和截止收口保留在途手动锁。tasks 库迁移 0008 为唯一的在途手动运行补回持有者。
+    evidence: 上游 v4.0.0 的 releaseManualClaim 和 touchManualClaim 按计划 ID、工作区和 running 更新；定时结算 markDispatched / markDispatchFailed / releaseClaim / skipAndReschedule 及 claimDue 截止收口、restart 重置也无条件清空 running。SQLite 回归覆盖超时重领、旧回执与旧心跳、定时超时被手动接管后的迟到结算、手动锁释放前后及调度器释放后收到的同槽位跳过回执、截止收口与重置期间的在途手动锁保护、超时回收清理持有者与升级补回持有者。双连接回归覆盖未接纳与已接纳的直派、两处轮询、再次立即运行、重启计划和同一运行的迟到尝试。下游 165f8dff8 的直派取锁异常发生在发送失败处理之前，原尝试仍可被重新派发。新增回归覆盖取锁拒绝和已被接管两种结果。
+    fix: 认领时把手动运行 ID 写入 automations.manual_claim_run_id，Host 与调度器用同一 ID 续租和释放。执行 Host 从准备派发到输入终态持有该运行的进程锁。回收方在写事务外尝试取得同一把锁，核对原运行 ID 和原心跳后才清理。重启计划保留仍有持有者的手动认领。直派取锁发生 IO 错误时，用同一事务校验工作区、运行 ID、尝试次数和未派发状态，标记失败并释放本次认领。定时回执经 settleScheduledRun 或跳过路径结算，退出释放和截止收口保留在途手动锁。tasks 库迁移 0008 为唯一的在途手动运行补回持有者。
     files:
       - packages/desktop/src/host/index.ts
       - packages/services/src/session/automationRepo.ts

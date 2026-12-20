@@ -690,7 +690,33 @@ export class AutomationRepo {
 
   async holdManualClaim(automationId: string, workspaceKey: string, runId: string, attempt?: number) {
     await this.ensureReady();
-    const release = await acquireFileLock(this.manualClaimPath(runId), [10, 25, 50, 100], 100, 8_000);
+    let release: () => Promise<void>;
+    try {
+      release = await acquireFileLock(this.manualClaimPath(runId), [10, 25, 50, 100], 100, 8_000);
+    } catch (error) {
+      // OW-P064：直派取锁失败早于 Host 的发送异常处理。遗留 claimed 会让已提示失败的
+      // 请求在超时后自行执行。竞争中的锁可能已有执行方，调度器的派发则由原回执路径结算。
+      if (attempt !== undefined && !isZCodeFileLockTimeoutError(error)) {
+        this.writeDispatch(() => {
+          const db = this.getDatabase();
+          const now = Date.now();
+          const failed = db.prepare(`UPDATE automation_runs
+            SET dispatch_status = 'failed_to_dispatch', error = ?, updated_at = ?
+            WHERE run_id = ? AND automation_id = ? AND workspace_key = ? AND attempts = ?
+              AND trigger = 'manual' AND dispatch_status = 'claimed' AND outcome IS NULL
+              AND EXISTS (SELECT 1 FROM automations a WHERE a.automation_id = automation_runs.automation_id
+                AND a.workspace_key = automation_runs.workspace_key AND a.running = 1
+                AND a.manual_claim_run_id = automation_runs.run_id)`)
+            .run(error instanceof Error ? error.message : String(error), now, runId, automationId, workspaceKey, attempt);
+          if (failed.changes) {
+            db.prepare(`UPDATE automations SET running = 0, claimed_at = NULL, manual_claim_run_id = NULL, updated_at = ?
+              WHERE automation_id = ? AND workspace_key = ? AND manual_claim_run_id = ?`)
+              .run(now, automationId, workspaceKey, runId);
+          }
+        });
+      }
+      throw error;
+    }
     try {
       // 取得锁前原认领可能已经被回收。恢复派发会复用 runId，旧直派还要核对尝试次数。
       const owner = this.getDatabase().prepare(`SELECT 1 FROM automations a

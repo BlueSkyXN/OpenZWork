@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { parseAutomationRunId } from "@zcode/shared";
+import * as sharedNode from "@zcode/shared/node";
 import { AutomationRepo, CLAIM_STALE_MS } from "../src/session/automationRepo.js";
 import { AutomationService } from "../src/session/automationService.js";
 import { runTasksDatabaseMigrations } from "../src/session/tasksDatabase/migrations.js";
@@ -1354,6 +1355,40 @@ it.each([false, true])("OW-P064 Host 直派跨休眠保留手动认领（已接�
     ).rejects.toThrow();
   } finally {
     peer.close();
+    host.close();
+  }
+});
+
+it.each([false, true])("OW-P064 直派取锁失败只结算当前尝试（已被接管 %s）", async (takenOver) => {
+  const file = join(root, "manual-lock-failure.sqlite");
+  const host = new AutomationRepo(file);
+  const scheduler = new AutomationRepo(file);
+  const now = Date.now(),
+    wake = now + CLAIM_STALE_MS + 1;
+  try {
+    const a = await plan(host, wake + 3_600_000);
+    const { run } = (await host.runNow(a.automationId, { now }))!;
+    if (takenOver) expect(await scheduler.claimManualRuns(wake)).toHaveLength(1);
+    const error = Object.assign(new Error("fixture lock unavailable"), { code: "EACCES" });
+    const lock = vi.spyOn(sharedNode, "acquireFileLock").mockRejectedValueOnce(error);
+    try {
+      await expect(
+        host.holdManualClaim(a.automationId, a.workspaceKey, run.runId, run.attempts),
+      ).rejects.toBe(error);
+    } finally {
+      lock.mockRestore();
+    }
+    expect(await host.getRun(run.runId)).toMatchObject({
+      attempts: takenOver ? 2 : 1,
+      dispatchStatus: takenOver ? "claimed" : "failed_to_dispatch",
+    });
+    expect(claimRow(file, a.automationId).manual_claim_run_id).toBe(takenOver ? run.runId : null);
+    expect(await scheduler.claimManualRuns(wake + 1)).toEqual([]);
+    const retry = await host.runNow(a.automationId, { now: wake + 2 });
+    if (takenOver) expect(retry).toBeNull();
+    else expect(retry?.run.runId).toBeTruthy();
+  } finally {
+    scheduler.close();
     host.close();
   }
 });
