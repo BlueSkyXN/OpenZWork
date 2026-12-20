@@ -80,28 +80,54 @@ export function enterpriseSkillDirectory(root: string, skill: EnterpriseSkill): 
   return join(root, "enterprise", "skills", key, skill.sha256.toLowerCase());
 }
 
+// 目录损坏只阻断自身与依赖链。按依赖拓扑加入可用集合，缺失和环都不会被误判为可用。
+function resolvableSkillIds(
+  skills: readonly EnterpriseSkill[],
+  installed: ReadonlySet<string>,
+): Set<string> {
+  const waiting = new Map<string, number>();
+  const dependents = new Map<string, string[]>();
+  const ready: string[] = [];
+  for (const skill of skills) {
+    if (skill.enabled === false || !installed.has(skill.id)) continue;
+    const dependencies = skill.dependencies ?? [];
+    waiting.set(skill.id, dependencies.length);
+    if (!dependencies.length) ready.push(skill.id);
+    for (const id of dependencies) {
+      const list = dependents.get(id) ?? [];
+      list.push(skill.id);
+      dependents.set(id, list);
+    }
+  }
+  for (const id of ready) {
+    for (const child of dependents.get(id) ?? []) {
+      const pending = waiting.get(child)! - 1;
+      waiting.set(child, pending);
+      if (!pending) ready.push(child);
+    }
+  }
+  return new Set(ready);
+}
+
 export function assertEnterpriseSkillDependencies(
   skills: readonly EnterpriseSkill[],
   installedSkills: readonly string[],
 ): void {
   const active = new Set(installedSkills);
-  const catalog = new Map(
-    skills
-      .filter((item) => item.enabled !== false && active.has(item.id))
-      .map((item) => [item.id, item]),
-  );
-  const checked = new Set<string>();
-  const checking = new Set<string>();
-  function visit(id: string) {
-    if (checked.has(id)) return;
-    const skill = catalog.get(id);
-    if (!skill || checking.has(id)) throw new Error("企业技能依赖缺失、停用或存在循环");
-    checking.add(id);
-    for (const dependency of skill.dependencies ?? []) visit(dependency);
-    checking.delete(id);
-    checked.add(id);
+  if (resolvableSkillIds(skills, active).size !== active.size)
+    throw new Error("企业技能依赖缺失、停用或存在循环");
+}
+
+export async function isEnterpriseSkillInstalled(
+  root: string,
+  skill: EnterpriseSkill,
+): Promise<boolean> {
+  const path = enterpriseSkillDirectory(root, skill);
+  try {
+    return (await lstat(path)).isDirectory() && (await lstat(join(path, "SKILL.md"))).isFile();
+  } catch {
+    return false;
   }
-  for (const id of active) visit(id);
 }
 
 export async function readEnterpriseSkillRoots(
@@ -110,24 +136,17 @@ export async function readEnterpriseSkillRoots(
   const current = await readEnterpriseResources(root);
   if (!current?.installedSkills.length) return [];
   const installed = new Set(current.installedSkills);
-  const roots: { path: string; namespace: string; id: string; version: string }[] = [];
-  try {
-    assertEnterpriseSkillDependencies(current.skills, current.installedSkills);
-    for (const skill of current.skills) {
-      if (!installed.has(skill.id)) continue;
-      const path = enterpriseSkillDirectory(root, skill);
-      if (!(await lstat(path)).isDirectory() || !(await lstat(join(path, "SKILL.md"))).isFile())
-        return [];
-      roots.push({
-        path,
-        namespace: "enterprise-" + skill.id,
-        id: skill.id,
-        version: skill.version,
-      });
-    }
-  } catch {
-    // 磁盘缺项时无法证明依赖完整，保留所有个人和项目技能。
-    return [];
+  for (const item of current.skills) {
+    if (installed.has(item.id) && !(await isEnterpriseSkillInstalled(root, item)))
+      installed.delete(item.id);
   }
-  return roots;
+  const active = resolvableSkillIds(current.skills, installed);
+  return current.skills
+    .filter((item) => active.has(item.id))
+    .map((skill) => ({
+      path: enterpriseSkillDirectory(root, skill),
+      namespace: "enterprise-" + skill.id,
+      id: skill.id,
+      version: skill.version,
+    }));
 }

@@ -7,7 +7,11 @@ import type { Readable } from "node:stream";
 import { crc32 } from "node:zlib";
 import { parse as parseYaml } from "yaml";
 import { fromBuffer, type Entry, type ZipFile } from "yauzl";
-import { enterpriseSkillDirectory } from "@zcode/shared/enterprise-node";
+import { withFileLock } from "@zcode/shared/node";
+import {
+  enterpriseSkillDirectory,
+  isEnterpriseSkillInstalled,
+} from "@zcode/shared/enterprise-node";
 import { enterpriseSkillSchema, type EnterpriseSkill } from "@zcode/shared/enterprise-protocol";
 
 const MAX_ENTRIES = 2048;
@@ -135,17 +139,24 @@ export async function prepareEnterpriseSkill(input: {
           mode: (file.externalFileAttributes >>> 16) & 0o100 ? 0o700 : 0o600,
         });
       }
-      try {
-        await rename(staging, target);
-      } catch (error) {
-        // 另一窗口或回滚已发布相同摘要。仅复用已完成的普通目录。
-        if (
-          !["EEXIST", "ENOTEMPTY", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? "") ||
-          !(await lstat(target)).isDirectory() ||
-          !(await lstat(join(target, "SKILL.md"))).isFile()
-        )
+      // 原先同摘要目录残留非入口文件时 rename 永远失败。锁内复核后只替换已损坏的缓存。
+      await withFileLock(target, async () => {
+        if (await isEnterpriseSkillInstalled(root, skill)) return;
+        const old = await lstat(target).catch((error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return undefined;
           throw error;
-      }
+        });
+        if (!old) return rename(staging, target);
+        const damaged = staging + ".damaged";
+        await rename(target, damaged);
+        try {
+          await rename(staging, target);
+        } catch (error) {
+          await rename(damaged, target);
+          throw error;
+        }
+        await rm(damaged, { recursive: true, force: true });
+      });
     } finally {
       await rm(staging, { recursive: true, force: true });
     }

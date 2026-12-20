@@ -7,6 +7,9 @@ import { ZipFile } from "yazl";
 import { afterAll, expect, it, vi } from "vitest";
 import {
   assertEnterpriseSkillDependencies,
+  enterpriseSkillDirectory,
+  isEnterpriseSkillInstalled,
+  readEnterpriseSkillRoots,
   readEnterpriseResources,
 } from "@zcode/shared/enterprise-node";
 import type { EnterpriseSkill } from "@zcode/shared/enterprise-protocol";
@@ -199,4 +202,28 @@ it("企业来源与个人同名共存，凭据只绑定原端点，设置和模�
   } finally {
     runtime.dispose();
   }
+});
+
+it("单项缓存损坏只影响它和依赖者，同一版本可并发修复", async () => {
+  const pack = await makeSkill("recover");
+  const items = ["base", "client", "consumer", "independent"].map((id, index) => ({
+    ...pack.skill,
+    id,
+    dependencies: index === 1 ? ["base"] : index === 2 ? ["client"] : [],
+  }));
+  for (const skill of items) await prepareEnterpriseSkill({ ...pack, skill });
+  await publish(
+    { skills: { items } },
+    items.map((item) => item.id),
+  );
+  const directory = enterpriseSkillDirectory(root, items[0]!);
+  await writeFile(join(directory, "stale.txt"), "old");
+  await rm(join(directory, "SKILL.md"));
+  const available = async () => (await readEnterpriseSkillRoots(root)).map((skill) => skill.id);
+  expect(await available()).toEqual(["independent"]);
+  expect(await isEnterpriseSkillInstalled(root, items[0]!)).toBe(false);
+  await Promise.all([0, 1].map(() => prepareEnterpriseSkill({ ...pack, skill: items[0]! })));
+  expect(await available()).toEqual(items.map((item) => item.id));
+  await expect(readFile(join(directory, "stale.txt"))).rejects.toMatchObject({ code: "ENOENT" });
+  await rm(current);
 });
