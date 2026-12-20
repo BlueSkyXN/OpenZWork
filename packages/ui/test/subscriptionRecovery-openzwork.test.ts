@@ -1,5 +1,6 @@
 // OW-P078：只让当前恢复帧的失败终止强制快照。在线坏帧不能清空已有会话。
 import { expect, it, vi } from "vitest";
+import { PROTOCOL_V4_LIMITS } from "@zcode/shared/zcode-protocol-v4";
 import { ConversationProjectionStore } from "@/v4/conversationProjectionStore.js";
 import { SessionsIndexStore } from "@/v4/sessionsIndexStore.js";
 
@@ -145,3 +146,81 @@ it("OW-P078 恢复帧之后的在线内容错误需要新快照，不能按普�
     store.close();
   }
 });
+
+// OW-P078：resync 沿用订阅 ID。收到 resume 确认就切到强制快照，会把随后到达的
+// 增量错误误认为新快照失败。窗口投影与会话列表必须遵守相同的交接顺序。
+for (const kind of ["index", "conversation"]) {
+  it.each(["ACK 先到", "坏帧先到", "有效增量", "增量超时"] as const)(
+    `OW-P078 ${kind} 等待 resume 结束后仅请求一次强制快照（%s）`,
+    async (order) => {
+      const t = transport();
+      const resume = Promise.withResolvers<{ ack: typeof ack }>();
+      t.resync.mockImplementationOnce(() => resume.promise);
+      const store =
+        kind === "index"
+          ? new SessionsIndexStore()
+          : new ConversationProjectionStore(topic, t as never);
+      const snapshot = (seq: number) => ({
+        subscriptionId,
+        topic,
+        fromSeq: 0,
+        toSeq: seq,
+        payload: {
+          kind: "snapshot",
+          snapshot: {
+            logEpoch: "e",
+            seq,
+            workspaceId: "w",
+            sessions: [{ sessionId: "visible" }],
+            sessionId: "session",
+            rows: { window: [], totalCount: 0, firstRowId: null },
+            queue: { items: [] },
+            pendingCommands: [],
+            modelTransition: null,
+          },
+        },
+      });
+      const watermark = () =>
+        store instanceof SessionsIndexStore ? store.getState().seq : store.getState().snapshot?.seq;
+      if (order === "增量超时") vi.useFakeTimers();
+      try {
+        if (store instanceof SessionsIndexStore) await store.connect(t as never);
+        else await store.connect();
+        store.handleFrame(snapshot(1) as never, { deliveryKind: "initial" });
+        t.fault("online", "proto.frameAssemblyTimeout");
+        t.fault("online");
+        if (order === "坏帧先到") t.fault("recovery");
+        resume.resolve({ ack: { ...ack, mode: "resume" } });
+        await Promise.resolve();
+        if (order !== "坏帧先到") expect(t.resync).toHaveBeenCalledTimes(1);
+        if (order === "ACK 先到") t.fault("recovery");
+        if (order === "有效增量") {
+          store.handleFrame(
+            {
+              subscriptionId,
+              topic,
+              fromSeq: 1,
+              toSeq: 1,
+              payload: { kind: "deltas", deltas: [] },
+            } as never,
+            { deliveryKind: "recovery" },
+          );
+        }
+        if (order === "增量超时")
+          await vi.advanceTimersByTimeAsync(PROTOCOL_V4_LIMITS.logicalFrameAssemblyTimeoutMs);
+        expect(watermark()).toBe(1);
+        expect(t.resync).toHaveBeenCalledTimes(2);
+        expect(t.resync).toHaveBeenLastCalledWith(expect.objectContaining({ forceSnapshot: true }));
+        t.recovered();
+        await Promise.resolve();
+        store.handleFrame(snapshot(5) as never, { deliveryKind: "recovery" });
+        expect(watermark()).toBe(5);
+        expect(t.unsubscribe).not.toHaveBeenCalled();
+        expect(t.resync).toHaveBeenCalledTimes(2);
+      } finally {
+        await store.close();
+        if (order === "增量超时") vi.useRealTimers();
+      }
+    },
+  );
+}

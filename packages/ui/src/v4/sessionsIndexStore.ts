@@ -536,14 +536,14 @@ export class SessionsIndexStore {
       }
       return;
     }
-    if (recovery.onlineContentFault === "before" && recovery.ackMode === "resume" && !recovery.forceSnapshot) {
-      recovery.contentFault = true;
-      this.issueRecovery(recovery, true);
-      return;
-    }
     if (recovery.validFrameSeen) {
       this.clearRecoveryDeadline(recovery);
-      if (recovery.postRecoveryGapPending) {
+      // OW-P078：resume 的 ACK 先于增量帧到达时，本轮尚未结束。提前升级会
+      // 把随后被拒绝的增量帧误判为强制快照失败。坏帧与超时沿用各自的升级入口。
+      if (recovery.onlineContentFault === "before" && recovery.ackMode === "resume" && !recovery.forceSnapshot) {
+        recovery.contentFault = true;
+        this.issueRecovery(recovery, true);
+      } else if (recovery.postRecoveryGapPending) {
         recovery.contentFault = recovery.onlineContentFault === "after";
         this.issueRecovery(recovery, recovery.contentFault);
       } else {
