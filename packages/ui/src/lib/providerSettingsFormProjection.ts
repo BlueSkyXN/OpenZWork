@@ -12,7 +12,8 @@ export function projectProviderSettingsViewToFormProviders(
 function projectProviderSettingsProviders(
   providers: ProviderSettingsView["providers"],
 ): ProviderSettingsFormProvider[] {
-  return providers.map((provider) => ({
+  // OpenZWork(OZ-F017)：企业连接由独立来源维护，不把其地址或 Key 交给个人编辑器。
+  return providers.filter((provider) => !provider.enterprise).map((provider) => ({
     providerId: provider.providerId,
     providerName: provider.providerName,
     templateId: provider.templateId,
@@ -47,7 +48,7 @@ export function resolveProviderSettingsFormProviders(params: {
 
 export function resolvePersonalProviderIds(view: ProviderSettingsView): string[] {
   return view.providers
-    .filter((provider) => provider.effectiveConfig.group === "standard-personal")
+    .filter((provider) => !provider.enterprise && provider.effectiveConfig.group === "standard-personal")
     .map((provider) => provider.providerId);
 }
 

@@ -2,6 +2,17 @@
   "version": 1,
   "suites": [
     {
+      "capability": "enterprise-v1",
+      "files": [
+        "packages/shared/test/enterpriseProtocol.test.ts",
+        "packages/services/test/enterprise-sync.test.ts",
+        "packages/services/test/enterprise-cli.test.ts",
+        "packages/services/test/enterprise-resources.test.ts",
+        "packages/services/test/enterpriseDynamicWorkflow.test.ts",
+        "packages/ui/test/enterpriseSettings-openzwork.test.ts"
+      ]
+    },
+    {
       "capability": "config-package",
       "files": [
         "packages/services/test/configPackageRoundTrip.test.ts",

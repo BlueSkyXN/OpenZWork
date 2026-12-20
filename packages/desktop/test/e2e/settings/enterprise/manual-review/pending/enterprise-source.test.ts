@@ -17,7 +17,15 @@ describe("OZ-F017 企业服务", () => {
     const server = createServer((_req, res) => {
       requests++;
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ schemaVersion: 1, id: "demo", name: "E2E Enterprise " + revision, revision: String(revision), resources: {} }));
+      res.end(
+        JSON.stringify({
+          schemaVersion: 1,
+          id: "demo",
+          name: "E2E Enterprise " + revision,
+          revision: String(revision),
+          resources: {},
+        }),
+      );
     });
     server.listen(0, "127.0.0.1");
     try {
