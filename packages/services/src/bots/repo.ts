@@ -110,6 +110,13 @@ export class BotsRepo {
   private readonly configDir = getAppConfigDir();
   private readonly configPath = join(this.configDir, BOTS_CONFIG_FILE);
 
+  // OW-P076：凭据键按 Bot ID 复用。单次保存或清理跨越多个文件，
+  // 用独立的跨 Host 锁保护该 Bot，不占用其他 Bot 读写配置的锁。
+  withBotMutation<T>(botId: string, operation: () => Promise<T>): Promise<T> {
+    const id = createHash("sha256").update(botId).digest("hex");
+    return withFileLock(`${this.configPath}.${id}`, operation);
+  }
+
   async readConfig(): Promise<BotsConfigFile> {
     return withFileLock(this.configPath, () => this.readConfigLocked());
   }

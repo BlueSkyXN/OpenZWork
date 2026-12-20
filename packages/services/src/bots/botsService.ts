@@ -1163,6 +1163,22 @@ export function createBotsService(
     return check;
   }
 
+  // OW-P076：等待同一 Bot 的旧清理结束后才能复用凭据键。排队期间可能发生存储恢复，
+  // 因此在排队前记录代次，取得操作锁后和最终合入配置时都要复核。
+  function serializeBotMutation<P, R>(
+    botId: (params: P) => string,
+    operation: (params: P, check: () => void) => Promise<R>,
+  ) {
+    return async (params: P) => {
+      const check = guardBotStorage();
+      await ensureBotStorageMigrated();
+      return repo.withBotMutation(botId(params), () => {
+        check();
+        return operation(params, check);
+      });
+    };
+  }
+
   async function writeBotConfig(
     check: () => void,
     update: (current: BotsConfigFile) => BotsConfigFile,
@@ -8395,11 +8411,7 @@ export function createBotsService(
       await ensureBotStorageMigrated();
       return (await repo.readConfig()).bots;
     },
-    async saveBot(params: BotSaveBotParams) {
-      // OW-P076：恢复会替换存储，旧的凭据或名称查询完成后不能把旧草稿写回新配置。
-      const checkStorage = guardBotStorage();
-      await ensureBotStorageMigrated();
-      checkStorage();
+    saveBot: serializeBotMutation((params: BotSaveBotParams) => params.bot.id.trim(), async (params, checkStorage) => {
       let bot: BotConfig = {
         ...params.bot,
         id: params.bot.id.trim(),
@@ -8462,10 +8474,8 @@ export function createBotsService(
       weixinRuntime.scheduleRefresh(savedConfig);
       feishuRuntime.scheduleRefresh(savedConfig);
       return bot;
-    },
-    async removeBotSecret(botId: string) {
-      const check = guardBotStorage();
-      await ensureBotStorageMigrated();
+    }),
+    removeBotSecret: serializeBotMutation((id: string) => id, async (botId, check) => {
       const config = await repo.readConfig();
       const bot = findBot(config, botId);
       if (!bot) {
@@ -8495,6 +8505,7 @@ export function createBotsService(
         weixinRuntime.stopPolling(bot.id);
       }
       await repo.updateContext(bot.id, () => undefined);
+      check();
       telegramRuntime.scheduleRefresh(savedConfig);
       weixinRuntime.scheduleRefresh(savedConfig);
       feishuRuntime.scheduleRefresh(savedConfig);
@@ -8505,10 +8516,8 @@ export function createBotsService(
         await deps.credentialService.delete(bot.webhookSecretRef);
       }
       return nextBot;
-    },
-    async deleteBot(botId: string) {
-      const check = guardBotStorage();
-      await ensureBotStorageMigrated();
+    }),
+    deleteBot: serializeBotMutation((id: string) => id, async (botId, check) => {
       const config = await repo.readConfig();
       const bot = findBot(config, botId);
       if (!bot) return;
@@ -8529,13 +8538,14 @@ export function createBotsService(
       weixinRuntime.scheduleRefresh(saved);
       feishuRuntime.scheduleRefresh(saved);
       await repo.updateContext(botId, () => undefined);
+      check();
       if (bot?.credentialRef) {
         await deps.credentialService.delete(bot.credentialRef);
       }
       if (bot?.webhookSecretRef) {
         await deps.credentialService.delete(bot.webhookSecretRef);
       }
-    },
+    }),
     async testBot(botId: string): Promise<BotTestResult> {
       await ensureBotStorageMigrated();
       const config = await repo.readConfig();

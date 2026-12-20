@@ -3,7 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { BotConfig, BotsConfigFile } from "@zcode/shared";
-import { createDefaultBotCommands } from "../src/bots/config.js";
+import {
+  buildBotCredentialKey,
+  buildBotWebhookSecretKey,
+  createDefaultBotCommands,
+} from "../src/bots/config.js";
 import { createBotsService } from "../src/bots/botsService.js";
 import { BotsRepo } from "../src/bots/repo.js";
 import { setDataBaseDir } from "../src/paths.js";
@@ -26,11 +30,23 @@ const saveCredential = vi.fn(async (_key: string, _value: string) => {});
 let repo: BotsRepo;
 let service: ReturnType<typeof createBotsService>;
 
-function createHost(repo: BotsRepo) {
+function createHost(repo: BotsRepo, secrets?: Map<string, string>) {
   return createBotsService({
     repo,
     runStartupBackgroundTasks: false,
-    credentialService: { load: vi.fn(), save: saveCredential, delete: vi.fn() },
+    credentialService: {
+      inspectStore: vi.fn(),
+      recoverStore: vi.fn(),
+      load: async (key) => secrets?.get(key) ?? null,
+      save: secrets
+        ? async (key, value) => {
+            secrets.set(key, value);
+          }
+        : saveCredential,
+      delete: async (key) => {
+        secrets?.delete(key);
+      },
+    },
     projectService: { readProjects: vi.fn(), readTree: vi.fn(), prepareSession: vi.fn() },
     modelSelectionService: { getView: vi.fn() },
     zcodeTaskService: {} as IZCodeTaskService,
@@ -279,3 +295,56 @@ it.each(["deleteBot", "removeBotSecret"] as const)(
     );
   },
 );
+
+// OW-P076：凭据使用固定键，先暂停清理，在另一 Host 重新写入同一 Bot。
+for (const action of ["removeBotSecret", "deleteBot"] as const) {
+  it.each(["original", "replacement"])(
+    `OW-P076 ${action} 的旧清理不能删除另一窗口保存的凭据（%s）`,
+    async (value) => {
+      const secrets = new Map<string, string>();
+      const first = createHost(repo, secrets);
+      const peer = createHost(new BotsRepo(), secrets);
+      const target = {
+        ...bot,
+        provider: "weixin" as const,
+        enabled: false,
+        credentialRef: undefined,
+      };
+      const paused = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      try {
+        await first.saveBot({
+          bot: target,
+          credentialValue: "original",
+          webhookSecretValue: "original",
+        });
+        await peer.listBots();
+        const update = repo.updateContext.bind(repo);
+        vi.spyOn(repo, "updateContext").mockImplementationOnce(async (...args) => {
+          paused.resolve();
+          await resume.promise;
+          return update(...args);
+        });
+        const clearing = first[action](bot.id);
+        await paused.promise;
+        const saving = peer.saveBot({
+          bot: target,
+          credentialValue: value,
+          webhookSecretValue: value,
+        });
+        // 独立 Bot 可以在清理暂停时完成，不能用全局串行队列或延迟掩盖交错。
+        await peer.saveBot({ bot: { ...target, id: "another", name: "Another" } });
+        resume.resolve();
+        await Promise.all([clearing, saving]);
+        const saved = (await repo.readConfig()).bots.find((item) => item.id === bot.id);
+        expect(saved?.credentialRef).toBe(buildBotCredentialKey(bot.id));
+        expect(saved?.webhookSecretRef).toBe(buildBotWebhookSecretKey(bot.id));
+        expect(secrets.get(saved!.credentialRef!)).toBe(value);
+        expect(secrets.get(saved!.webhookSecretRef!)).toBe(value);
+      } finally {
+        resume.resolve();
+        await Promise.all([first.disposeAllAndWait(), peer.disposeAllAndWait()]);
+      }
+    },
+  );
+}

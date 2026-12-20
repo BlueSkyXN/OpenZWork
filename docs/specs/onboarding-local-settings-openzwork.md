@@ -56,6 +56,18 @@ OccupationOnboarding / SettingsPage / WorkspaceSidebarFooter
 ```
 
 - Host 在配置锁内基于最新版本执行 Bot 单项修改、删除和凭据清除。其他窗口的独立修改必须保留。存储恢复前的异步操作不能重新写回旧配置。显式整份保存仍覆盖完整配置，并检查恢复代次。
+- 同一 Bot 的单项保存、清除凭据和删除按 Bot ID 跨 Host 串行执行。一次清理结束后才允许下一次写入复用原凭据键和 Webhook 密钥键，即使两次写入的值相同。不同 Bot 仍可独立准备，配置合并沿用原锁。
+
+```mermaid
+sequenceDiagram
+    participant A as 窗口 A
+    participant R as BotsRepo
+    participant B as 窗口 B
+    A->>R: 取得该 Bot 的操作锁并清除配置引用
+    B->>R: 等待保存同一 Bot
+    A->>R: 清理上下文与旧凭据，释放操作锁
+    B->>R: 复核恢复代次，写入凭据并合并配置
+```
 
 ### 停用、绑定与旧凭据
 
