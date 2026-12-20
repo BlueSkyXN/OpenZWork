@@ -732,6 +732,7 @@ entries:
       - apps/zcode-cli/packages/contracts/src/model/invocation-context.ts
       - apps/zcode-cli/packages/core/src/mcp/runtime/module.ts
       - apps/zcode-cli/packages/core/src/mcp/runtime/session.ts
+      - apps/zcode-cli/packages/core/src/skills/module.ts
       - packages/client/src/remoteServiceAccess.ts
       - packages/desktop/src/host/windowHostAttachmentRpcPolicy.ts
       - packages/provider-node/src/provider-config-runtime.ts

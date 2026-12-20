@@ -891,7 +891,7 @@ modules:
       - apps/zcode-cli/packages/adapters/tests/skill-catalog.test.ts
       - apps/zcode-cli/packages/core/tests/skills-listing.test.ts
     managed: true
-    requires: [zcode-cli, shared, live-config-watch]
+    requires: [zcode-cli, shared, live-config-watch, enterprise-node]
     publicEntrypoints:
       - apps/zcode-cli/packages/core/src/skills/listing.ts
       - apps/zcode-cli/packages/core/src/skills/listing-metadata.ts
