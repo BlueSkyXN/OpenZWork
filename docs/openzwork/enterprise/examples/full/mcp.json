@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "items": [
+    {
+      "id": "docs",
+      "name": "文档检索",
+      "type": "http",
+      "url": "https://docs.example.org/mcp",
+      "enabled": false
+    }
+  ]
+}

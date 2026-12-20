@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "items": [
+    {
+      "id": "dynamicWorkflow",
+      "enabled": true,
+      "minClientVersion": "4.2.0"
+    }
+  ]
+}

@@ -2,6 +2,14 @@
 
 企业资源服务默认关闭。启用后，用户指定一个清单 URL，可选用静态站点或带鉴权的服务。只读站点只需提供清单和列出的资源，客户端不得推断存在管理、上报或投稿接口。
 
+## 快速接入
+
+- [最简目录](../openzwork/enterprise/examples/minimal/manifest.json) 只含一个 Provider。将整个目录放到静态站点，在客户端填写 manifest.json 的 URL。
+- [完整目录](../openzwork/enterprise/examples/full/manifest.json) 含全部 11 类资源和一个可校验的技能 ZIP。示例中的 example.org 模型、MCP、市场和更新地址需替换为部署方提供的实际地址。静态目录不开放写入。
+- [OpenAPI 3.1](../openzwork/enterprise/openapi.json) 列出动态服务示例路由。部署时与 [JSON Schema 2020-12](../openzwork/enterprise/v1.schema.json) 放在同一目录。Schema 的根对象校验清单，类别文件按类别名引用，例如 `v1.schema.json#/$defs/skills`。上报、投稿、回执分别引用 report、contribute、receipt。URL 策略、ID 唯一性和模型引用完整性还须按本文检查。
+
+在仓库根目录运行 `python3 -m http.server 8080 --bind 127.0.0.1 --directory docs/openzwork/enterprise/examples`，可用 `http://127.0.0.1:8080/full/manifest.json` 验证本机读取。
+
 ## 读取与发布
 
 ```text
@@ -32,6 +40,12 @@
 ## 可选写入
 
 清单可单独声明 `endpoints.report` 与 `endpoints.contribute`。只有明确启用对应操作才允许 POST。响应为 `{accepted:true,id:string}`。上报按 reportId 去重，只发送设备标识、客户端版本、清单版本、时间和资源结果，失败原因使用短代码。投稿只接受用户主动选择的技能或文本内容，由管理员审核后另行发布。禁止上传令牌、模型凭据、会话和本地路径。管理操作另行鉴权，客户端不使用管理接口。
+
+### 管理端参考接口
+
+动态服务示例以 `/openapi/openzwork/v1/manifest` 为入口。管理端使用独立的 `/api/enterprise/` 路由，要求平台登录并校验管理角色。本地离线工具只绑定回环地址。管理员读取 overview 后，通过 publish 创建版本或通过 activate 切换已有版本。二者都携带 expectedVersion，首次发布为 null，版本冲突时返回 409，管理端重新读取状态后由操作者确认。activate 的 version 为 null 时撤回该资源。
+
+发布技能时提交平台文件定位信息 archive，服务端读取 ZIP，生成下载链接、长度与摘要并填入技能条目。离线工具可先把 ZIP 提交到 upload 换取定位信息。通过 review 接受或拒绝投稿，接受后单独执行发布。清单和普通客户端令牌均不授予管理权限。
 
 ## 验收
 

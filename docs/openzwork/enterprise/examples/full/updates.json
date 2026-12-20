@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "items": [
+    {
+      "id": "desktop-mac-arm64",
+      "product": "desktop",
+      "version": "4.2.0",
+      "platform": "darwin",
+      "arch": "arm64",
+      "downloadUrl": "https://downloads.example.org/OpenZWork.dmg",
+      "channel": "stable",
+      "releaseNotes": "示例版本，下载地址仅作演示。"
+    }
+  ]
+}

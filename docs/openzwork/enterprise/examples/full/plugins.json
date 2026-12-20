@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "items": [
+    {
+      "id": "review",
+      "name": "变更检查",
+      "marketplaceId": "tools",
+      "version": "1.0.0",
+      "installMode": "optional"
+    }
+  ]
+}

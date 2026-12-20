@@ -1,0 +1,797 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "OpenZWork Enterprise",
+    "version": "1.0.0",
+    "description": "动态服务示例路由。客户端从用户提供的清单 URL 发现类别、附件与可选写入地址。管理接口供受信任的管理端使用。"
+  },
+  "security": [
+    {},
+    {
+      "serviceToken": []
+    }
+  ],
+  "paths": {
+    "/openapi/openzwork/v1/manifest": {
+      "get": {
+        "summary": "读取 manifest",
+        "operationId": "getManifest",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./v1.schema.json#/$defs/manifest"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/openapi/openzwork/v1/providers": {
+      "get": {
+        "summary": "读取 providers",
+        "operationId": "getProviders",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./v1.schema.json#/$defs/providers"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "parameters": [
+          {
+            "name": "revision",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "可选的不可变类别版本。调用方使用清单给定的 URL。"
+          }
+        ]
+      }
+    },
+    "/openapi/openzwork/v1/skills": {
+      "get": {
+        "summary": "读取 skills",
+        "operationId": "getSkills",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./v1.schema.json#/$defs/skills"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "parameters": [
+          {
+            "name": "revision",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "可选的不可变类别版本。调用方使用清单给定的 URL。"
+          }
+        ]
+      }
+    },
+    "/openapi/openzwork/v1/mcp": {
+      "get": {
+        "summary": "读取 mcp",
+        "operationId": "getMcp",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./v1.schema.json#/$defs/mcp"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "parameters": [
+          {
+            "name": "revision",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "可选的不可变类别版本。调用方使用清单给定的 URL。"
+          }
+        ]
+      }
+    },
+    "/openapi/openzwork/v1/plugins": {
+      "get": {
+        "summary": "读取 plugins",
+        "operationId": "getPlugins",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./v1.schema.json#/$defs/plugins"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "parameters": [
+          {
+            "name": "revision",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "可选的不可变类别版本。调用方使用清单给定的 URL。"
+          }
+        ]
+      }
+    },
+    "/openapi/openzwork/v1/marketplaces": {
+      "get": {
+        "summary": "读取 marketplaces",
+        "operationId": "getMarketplaces",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./v1.schema.json#/$defs/marketplaces"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "parameters": [
+          {
+            "name": "revision",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "可选的不可变类别版本。调用方使用清单给定的 URL。"
+          }
+        ]
+      }
+    },
+    "/openapi/openzwork/v1/features": {
+      "get": {
+        "summary": "读取 features",
+        "operationId": "getFeatures",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./v1.schema.json#/$defs/features"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "parameters": [
+          {
+            "name": "revision",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "可选的不可变类别版本。调用方使用清单给定的 URL。"
+          }
+        ]
+      }
+    },
+    "/openapi/openzwork/v1/settings": {
+      "get": {
+        "summary": "读取 settings",
+        "operationId": "getSettings",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./v1.schema.json#/$defs/settings"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "parameters": [
+          {
+            "name": "revision",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "可选的不可变类别版本。调用方使用清单给定的 URL。"
+          }
+        ]
+      }
+    },
+    "/openapi/openzwork/v1/updates": {
+      "get": {
+        "summary": "读取 updates",
+        "operationId": "getUpdates",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./v1.schema.json#/$defs/updates"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "parameters": [
+          {
+            "name": "revision",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "可选的不可变类别版本。调用方使用清单给定的 URL。"
+          }
+        ]
+      }
+    },
+    "/openapi/openzwork/v1/agents": {
+      "get": {
+        "summary": "读取 agents",
+        "operationId": "getAgents",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./v1.schema.json#/$defs/agents"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "parameters": [
+          {
+            "name": "revision",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "可选的不可变类别版本。调用方使用清单给定的 URL。"
+          }
+        ]
+      }
+    },
+    "/openapi/openzwork/v1/commands": {
+      "get": {
+        "summary": "读取 commands",
+        "operationId": "getCommands",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./v1.schema.json#/$defs/commands"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "parameters": [
+          {
+            "name": "revision",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "可选的不可变类别版本。调用方使用清单给定的 URL。"
+          }
+        ]
+      }
+    },
+    "/openapi/openzwork/v1/prompts": {
+      "get": {
+        "summary": "读取 prompts",
+        "operationId": "getPrompts",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./v1.schema.json#/$defs/prompts"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "parameters": [
+          {
+            "name": "revision",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "可选的不可变类别版本。调用方使用清单给定的 URL。"
+          }
+        ]
+      }
+    },
+    "/openapi/openzwork/v1/download": {
+      "get": {
+        "operationId": "downloadSkill",
+        "summary": "下载技能 ZIP",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "校验摘要后方可安装",
+            "content": {
+              "application/zip": {}
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/openapi/openzwork/v1/report": {
+      "post": {
+        "summary": "提交设备资源状态，按 reportId 去重",
+        "operationId": "report",
+        "security": [
+          {
+            "serviceToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "./v1.schema.json#/$defs/report"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./v1.schema.json#/$defs/receipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/openapi/openzwork/v1/contribute": {
+      "post": {
+        "summary": "提交待审文本",
+        "operationId": "contribute",
+        "security": [
+          {
+            "serviceToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "./v1.schema.json#/$defs/contribute"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./v1.schema.json#/$defs/receipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/enterprise/overview": {
+      "get": {
+        "summary": "读取受限的发布、报告和投稿管理视图",
+        "operationId": "overview",
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "管理界面投影由部署方定义。"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/enterprise/publish": {
+      "post": {
+        "summary": "按期望版本发布资源",
+        "operationId": "publish",
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Version"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "description": "当前版本与 expectedVersion 不一致，重新获取状态后再确认修改。"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "category": {
+                    "type": "string",
+                    "enum": [
+                      "providers",
+                      "skills",
+                      "mcp",
+                      "plugins",
+                      "marketplaces",
+                      "features",
+                      "settings",
+                      "updates",
+                      "agents",
+                      "commands",
+                      "prompts"
+                    ]
+                  },
+                  "version": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "item": {
+                    "type": "object",
+                    "description": "须符合对应类别的 items 元素约束。上传技能时服务端补齐 version、downloadUrl、sha256 和 sizeBytes。",
+                    "required": ["id"],
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    }
+                  },
+                  "expectedVersion": {
+                    "type": ["string", "null"],
+                    "minLength": 1
+                  },
+                  "archive": {
+                    "$ref": "#/components/schemas/Archive"
+                  }
+                },
+                "required": ["category", "version", "item", "expectedVersion"],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/enterprise/activate": {
+      "post": {
+        "summary": "切换当前版本，version 为 null 时撤回",
+        "operationId": "activate",
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Version"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "description": "当前版本与 expectedVersion 不一致，重新获取状态后再确认修改。"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "category": {
+                    "type": "string",
+                    "enum": [
+                      "providers",
+                      "skills",
+                      "mcp",
+                      "plugins",
+                      "marketplaces",
+                      "features",
+                      "settings",
+                      "updates",
+                      "agents",
+                      "commands",
+                      "prompts"
+                    ]
+                  },
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "version": {
+                    "type": ["string", "null"],
+                    "minLength": 1
+                  },
+                  "expectedVersion": {
+                    "type": ["string", "null"],
+                    "minLength": 1
+                  }
+                },
+                "required": ["category", "id", "version", "expectedVersion"],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/enterprise/review": {
+      "post": {
+        "summary": "审核投稿，接受后仍须单独发布",
+        "operationId": "review",
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Review"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Review"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/enterprise/upload": {
+      "post": {
+        "summary": "本地管理工具的可选 ZIP 上传接口",
+        "operationId": "upload",
+        "security": [
+          {
+            "adminSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Archive"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/zip": {}
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "serviceToken": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "adminSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "session",
+        "description": "示例管理员会话名。以部署平台身份及管理角色为准。"
+      }
+    },
+    "schemas": {
+      "Archive": {
+        "type": "object",
+        "properties": {
+          "bucketId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "filePath": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": ["bucketId", "filePath"],
+        "additionalProperties": false
+      },
+      "Review": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "decision": {
+            "enum": ["accepted", "rejected"]
+          }
+        },
+        "required": ["id", "decision"],
+        "additionalProperties": false
+      },
+      "Version": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": ["string", "null"],
+            "minLength": 1
+          }
+        },
+        "required": ["version"],
+        "additionalProperties": false
+      }
+    },
+    "responses": {
+      "Error": {
+        "description": "请求无效、身份验证失败、权限不足、目标不存在或版本冲突。"
+      }
+    }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "items": [
+    {
+      "id": "editor",
+      "name": "文档编辑",
+      "content": "检查术语是否一致，保留原文中的数据和引用。"
+    }
+  ]
+}
