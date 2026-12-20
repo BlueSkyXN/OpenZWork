@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { OPENZWORK_DATA_DIR_NAME } from "@zcode/shared";
 import { enterpriseCurrentPath, enterpriseSkillDirectory } from "@zcode/shared/enterprise-node";
+import { getDefaultConfigPath } from "../src/config/file-config.adapter.js";
 import { createMcpConfigurationLoader } from "../src/mcp/config-loader.js";
 import { createCatalogSkillPort, createSkillCatalogSource } from "../src/skills/catalog.js";
 import { SkillNotFoundError } from "@zcode/contracts";
@@ -224,4 +225,55 @@ it("rejects an enterprise skill by short name after a missed disconnect event", 
   } finally {
     events.muted = false;
   }
+});
+
+it("keeps custom configuration files isolated and binds the declared OpenZWork home", async () => {
+  await publish(["docs"]);
+  const custom = join(root, "profile", "config.json");
+  for (const path of [custom, join(root, ".zcode", "v2", "config.json")]) {
+    for (const env of [undefined, options().env]) {
+      const loader = createMcpConfigurationLoader({
+        ...options(),
+        configPaths: [path],
+        userConfigPath: path,
+        env,
+      });
+      expect(loader.enterpriseRoot).toBeUndefined();
+      const loaded = await loader.load();
+      expect(loaded.files.has(file)).toBe(false);
+      expect(loaded.configuration.servers).toEqual({});
+    }
+  }
+  for (const env of [undefined, { ZCODE_DATA_BASE_DIR: join(root, "other-home") }]) {
+    const loader = createMcpConfigurationLoader({ ...options(), env });
+    expect(loader.enterpriseRoot).toBe(join(root, OPENZWORK_DATA_DIR_NAME));
+    const loaded = await loader.load();
+    expect(loaded.files.has(file)).toBe(true);
+    expect(Object.values(loaded.configuration.servers)).toContainEqual({
+      type: "http",
+      url: "https://docs.example.org",
+      source: { kind: "enterprise" },
+    });
+  }
+});
+
+it("keeps the default CLI root and honors Desktop's selected data directory", async () => {
+  await publish(["events"]);
+  const path = getDefaultConfigPath();
+  const base = { ...options(), configPaths: [], userConfigPath: path };
+  expect(createMcpConfigurationLoader({ ...base, env: {} }).enterpriseRoot).toBe(
+    dirname(dirname(path)),
+  );
+  const desktop = createMcpConfigurationLoader({
+    ...base,
+    env: { ZCODE_DATA_BASE_DIR: root, ZCODE_STORAGE_DIR: join(root, OPENZWORK_DATA_DIR_NAME) },
+  });
+  expect(desktop.enterpriseRoot).toBe(join(root, OPENZWORK_DATA_DIR_NAME));
+  const loaded = await desktop.load();
+  expect(loaded.files.has(file)).toBe(true);
+  expect(Object.values(loaded.configuration.servers)).toContainEqual({
+    type: "sse",
+    url: "https://events.example.org",
+    source: { kind: "enterprise" },
+  });
 });

@@ -21,3 +21,9 @@ OZ-F017。企业服务提供目录，只有本机用户确认启用的 HTTP 和 
 验收见 `packages/adapters/tests/enterprise-mcp.test.ts`。让目录监听就绪但不传递后续事件，按实际发布顺序写入连接意图，再原子替换当前快照。首次接入、改版、撤回与删除后，业务检查点必须读到当前版本，个人条目保留。
 
 企业技能目录也使用同一个提交文件检查。只在读取目录或使用技能时核对文件元数据，变更才触发原有目录重读。业务目录及项目配置不增加监听锚点，不重扫未变化的文件。企业技能按限定名或短名读取正文前，均须确认目录没有撤回该条目。已有会话首次接入、换版和退出见 `packages/adapters/tests/skill-catalog.test.ts`。
+
+## 用户数据根
+
+用户配置位于 `<home>/.openzwork/cli/config.json` 时，从同一产品根下的 `v2/enterprise/current.json` 发现资源。只有进程默认用户配置路径允许由 Desktop 传入的 `ZCODE_DATA_BASE_DIR` 改指当前数据目录。其他自定义配置文件不读取或监听系统用户的企业资源。跳过用户配置或使用显式 MCP 全量覆盖时不接入企业 MCP。
+
+`packages/adapters/tests/enterprise-mcp.test.ts` 覆盖默认路径、Desktop 自定义数据根、独立用户 home 和其他配置文件。原有 `packages/adapters/tests/mcp-config-source-anchors.test.ts` 验证配置目录缺失时的监听范围。

@@ -1,5 +1,5 @@
 import { mkdir, stat } from "node:fs/promises";
-import { join, normalize } from "node:path";
+import { dirname, join, normalize } from "node:path";
 import type {
   Logger,
   McpConfigurationSnapshot,
@@ -15,9 +15,8 @@ import {
 } from "../config/plugin-secrets.adapter.js";
 // OpenZWork(OZ-F017): 只从用户数据根读取已发布的 MCP 选择。
 import { createHash } from "node:crypto";
-import { OPENZWORK_DATA_DIR_NAME } from "@zcode/shared";
-import { enterpriseCurrentPath, readEnterpriseResources } from "@zcode/shared/enterprise-node";
-import { resolveZCodeDataBaseDir, type PluginOptionLayer } from "../config/config-factory.js";
+import { enterpriseCurrentPath, readEnterpriseResources, resolveEnterpriseConfigRoot } from "@zcode/shared/enterprise-node";
+import type { PluginOptionLayer } from "../config/config-factory.js";
 import { parseConfigFileToRuntimePatchWithDiagnostics } from "../config/schema.js";
 import {
   normalizeMcpServersShape,
@@ -50,9 +49,10 @@ type StablePlugins = Map<string, { id: string; servers: Record<string, McpServer
 
 export function createMcpConfigurationLoader(options: McpConfigurationLoaderOptions) {
   // OpenZWork(OZ-F017): 会话传入完整覆盖列表或跳过用户配置时不追加企业声明。
-  const enterpriseRoot = options.userConfigPath && !options.explicitServers
-    ? join(resolveZCodeDataBaseDir(options.env), OPENZWORK_DATA_DIR_NAME)
+  const configRoot = options.userConfigPath && !options.explicitServers
+    ? resolveEnterpriseConfigRoot(options)
     : undefined;
+  const enterpriseRoot = configRoot ? dirname(configRoot) : undefined;
   // 读文件的回退基础与 warn 去重由共享 reader 持有，只在结果被采纳时提交。
   const reader = createLiveFileReader({
     label: "MCP configuration",
@@ -189,10 +189,9 @@ export function createMcpConfigurationLoader(options: McpConfigurationLoaderOpti
     }
     servers = { ...pluginServers, ...(options.explicitServers ?? servers) };
     // OpenZWork(OZ-F017): 只投影手工批准的网络条目，不从企业目录复制命令、环境或请求头。
-    if (enterpriseRoot) {
-      const root = join(enterpriseRoot, "v2");
-      pass.files.add(enterpriseCurrentPath(root));
-      const current = await readEnterpriseResources(root);
+    if (configRoot) {
+      pass.files.add(enterpriseCurrentPath(configRoot));
+      const current = await readEnterpriseResources(configRoot);
       if (current) {
         const approved = new Set(current.enabledMcpIds);
         for (const item of current.mcp) {

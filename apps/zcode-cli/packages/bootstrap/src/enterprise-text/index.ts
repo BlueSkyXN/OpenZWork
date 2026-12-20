@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { join } from "node:path";
-import { resolveZCodeDataBaseDir } from "@zcode/adapters/config";
 import type { CustomCommandContent, CustomCommandPort } from "@zcode/contracts";
-import { OPENZWORK_DATA_DIR_NAME, type AgentProfile } from "@zcode/shared";
-import { readEnterpriseResources } from "@zcode/shared/enterprise-node";
+import type { AgentProfile } from "@zcode/shared";
+import {
+  readEnterpriseResources,
+  resolveEnterpriseConfigRoot,
+} from "@zcode/shared/enterprise-node";
 import type { EnterpriseTextOptions } from "./contract.js";
 
 const PREFIX = "enterprise:";
@@ -20,8 +21,8 @@ function nameFor(id: string) {
 
 async function read(options: EnterpriseTextOptions) {
   if (options.skipUserConfig) return undefined;
-  const base = options.homeDirectory ?? resolveZCodeDataBaseDir(options.env);
-  return readEnterpriseResources(join(base, OPENZWORK_DATA_DIR_NAME, "v2"));
+  const root = resolveEnterpriseConfigRoot(options);
+  return root ? readEnterpriseResources(root) : undefined;
 }
 
 export async function readEnterpriseAgents(

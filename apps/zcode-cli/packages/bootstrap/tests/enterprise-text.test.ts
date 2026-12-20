@@ -7,6 +7,7 @@ import { enterpriseCurrentPath } from "@zcode/shared/enterprise-node";
 import { createRegistryBackedTestApp } from "./helpers/registry-backed-test-app.js";
 import { inspectZCodeCustomCommand, listZCodeCustomCommands } from "../src/custom-commands.js";
 import { resolveZCodeCustomCommandPrompt } from "../src/custom-command-prompt.js";
+import { readEnterpriseAgents } from "../src/enterprise-text/index.js";
 import { listProtocolSlashCommands } from "../src/zcode-protocol/slash-commands.js";
 
 let home: string;
@@ -37,7 +38,8 @@ beforeEach(async () => {
   work = join(home, "workspace");
   file = enterpriseCurrentPath(join(home, OPENZWORK_DATA_DIR_NAME, "v2"));
   await mkdir(work);
-  await writeFile(join(home, "config.json"), "{}");
+  await mkdir(dirname(options().userConfigPath), { recursive: true });
+  await writeFile(options().userConfigPath, "{}");
 });
 afterEach(async () => {
   await rm(home, { recursive: true, force: true });
@@ -50,7 +52,7 @@ function options() {
       ZCODE_SESSION_DB_PATH: join(home, "db.sqlite"),
     },
     homeDirectory: home,
-    userConfigPath: join(home, "config.json"),
+    userConfigPath: join(home, OPENZWORK_DATA_DIR_NAME, "cli", "config.json"),
     workingDirectory: work,
   };
 }
@@ -141,3 +143,22 @@ it.each(["host", "files"])(
   },
   30000,
 );
+
+it("uses the selected command and Agent home without leaking another user profile", async () => {
+  await publish(true);
+  const selected = { userConfigPath: options().userConfigPath, workingDirectory: work };
+  expect((await readEnterpriseAgents(selected)).map((item) => item.name)).toContain(
+    "enterprise:review",
+  );
+  expect((await listZCodeCustomCommands(selected)).commands.map((item) => item.name)).toContain(
+    "enterprise:review",
+  );
+  expect((await readEnterpriseAgents({ homeDirectory: home })).map((item) => item.name)).toContain(
+    "enterprise:review",
+  );
+  const isolated = { ...options(), userConfigPath: join(home, "other.json") };
+  expect(await readEnterpriseAgents(isolated)).toEqual([]);
+  expect((await listZCodeCustomCommands(isolated)).commands.map((item) => item.name)).not.toContain(
+    "enterprise:review",
+  );
+});

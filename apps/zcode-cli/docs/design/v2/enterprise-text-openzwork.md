@@ -17,3 +17,5 @@ OZ-F017。企业同步服务保存用户已采用的 Agent 与命令 ID。客户
 | ---------------------------------- | ------------------------------------------------ | ------------------------------------------------ |
 | 显式采用、个人同名、命令调用和撤回 | 保留原命令，企业正文仅作文本，退出后无法加载     | packages/bootstrap/tests/enterprise-text.test.ts |
 | Host 与独立 CLI 的连续父轮         | 采用后提供 Agent，个人与内置定义保留，撤回后移除 | 同上                                             |
+
+企业命令和 Agent 使用与 [企业 MCP](enterprise-mcp-openzwork.md) 一致的用户根规则。显式指定独立 home 时使用该 home；异形用户配置不得回退到进程的用户目录。未传入配置文件和自定义 home 时，沿用 Host 选择的数据根或进程默认 home。隔离回归见 `packages/bootstrap/tests/enterprise-text.test.ts`。

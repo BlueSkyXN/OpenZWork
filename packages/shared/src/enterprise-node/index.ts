@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { lstat, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import { OPENZWORK_DATA_DIR_NAME } from "../productIdentity.js";
 import { z } from "zod";
 import {
   enterpriseResourceSchemas,
@@ -30,6 +32,29 @@ const currentSchema = z.object({
     features: z.object({ items: enterpriseResourceSchemas.features.shape.items }).optional(),
   }),
 });
+
+/** 只从同一用户配置根发现企业快照。自定义配置不可隐式读回进程用户的目录。 */
+export function resolveEnterpriseConfigRoot(input: {
+  userConfigPath?: string;
+  homeDirectory?: string;
+  env?: Record<string, string | undefined>;
+}): string | undefined {
+  const systemHome = homedir();
+  const home = resolve(input.homeDirectory || systemHome);
+  if (input.userConfigPath !== undefined) {
+    const file = input.userConfigPath.startsWith("~/")
+      ? resolve(home, input.userConfigPath.slice(2))
+      : resolve(input.userConfigPath);
+    const root = dirname(dirname(file));
+    if (basename(root) !== OPENZWORK_DATA_DIR_NAME || file !== join(root, "cli", "config.json"))
+      return undefined;
+    // 明确指向另一个 home 的配置始终与该 home 配对，不能继承当前桌面进程的环境覆盖。
+    if (root !== join(systemHome, OPENZWORK_DATA_DIR_NAME)) return join(root, "v2");
+  }
+  const override = (input.env ?? process.env).ZCODE_DATA_BASE_DIR?.trim();
+  const base = home !== systemHome ? home : override || home;
+  return resolve(base, OPENZWORK_DATA_DIR_NAME, "v2");
+}
 
 export function enterpriseCurrentPath(root: string): string {
   return join(root, "enterprise", "current.json");
