@@ -18,6 +18,10 @@ export interface EnterpriseResources extends EnterpriseBinding {
   readonly skills: EnterpriseSkill[];
   readonly features: EnterpriseResourceItem<"features">[];
   readonly installedSkills: string[];
+  readonly enabledAgentIds: string[];
+  readonly enabledCommandIds: string[];
+  readonly agents: EnterpriseResourceItem<"agents">[];
+  readonly commands: EnterpriseResourceItem<"commands">[];
   readonly enabledMcpIds: string[];
   readonly mcp: EnterpriseResourceItem<"mcp">[];
 }
