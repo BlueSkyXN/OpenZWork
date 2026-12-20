@@ -39,12 +39,36 @@ function Row({
   );
 }
 
+function ProviderRows({
+  providers,
+  run,
+  busy,
+}: {
+  providers: EnterpriseProvider[];
+  run: Operation;
+  busy: boolean;
+}) {
+  const { providerSettingsService } = useServices();
+  const read = useProviderSettingsServiceView(providerSettingsService);
+  return providers.map((item) => (
+    <ProviderRow
+      key={JSON.stringify([item.id, item.api])}
+      provider={item}
+      read={read}
+      run={run}
+      busy={busy}
+    />
+  ));
+}
+
 function ProviderRow({
   provider,
+  read,
   run,
   busy,
 }: {
   provider: EnterpriseProvider;
+  read: ReturnType<typeof useProviderSettingsServiceView>;
   run: Operation;
   busy: boolean;
 }) {
@@ -52,7 +76,6 @@ function ProviderRow({
   const [editing, setEditing] = useState(false);
   const [key, setKey] = useState("");
   const { providerSettingsService } = useServices();
-  const read = useProviderSettingsServiceView(providerSettingsService);
   const view = read.state.status === "ready" ? read.state.view : undefined;
   const match = view?.providers.find(
     (item) =>
@@ -225,14 +248,9 @@ function Items({
   const resources = current.resources;
   switch (category) {
     case "providers":
-      return resources.providers?.items.map((item) => (
-        <ProviderRow
-          key={JSON.stringify([item.id, item.api])}
-          provider={item}
-          run={run}
-          busy={busy}
-        />
-      ));
+      return resources.providers?.items.length ? (
+        <ProviderRows providers={resources.providers.items} run={run} busy={busy} />
+      ) : null;
     case "skills":
       return resources.skills?.items.map((item) => (
         <Row

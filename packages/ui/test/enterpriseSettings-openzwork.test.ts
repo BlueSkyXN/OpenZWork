@@ -304,3 +304,20 @@ it("中文投稿按整个 JSON 的 UTF-8 字节限制拦截，可修改后继续
   await screen.findByText("enterprise.submitted");
   expect(service.contribute).toHaveBeenCalledOnce();
 });
+
+it("多个企业提供方只读取一份模型设置视图", async () => {
+  mocks.readProviders.mockClear().mockReturnValue({ state: { status: "loading" } });
+  show({
+    providers: {
+      revision: "1",
+      items: ["a", "b", "c"].map((id) => ({
+        id,
+        name: "Provider-" + id,
+        api: { type: "openai-responses" as const, baseUrl: "https://example.org/" + id },
+        models: [{ id: "model", name: "Model" }],
+      })),
+    },
+  });
+  await screen.findByText("Provider-c");
+  expect(mocks.readProviders).toHaveBeenCalledOnce();
+});
