@@ -874,6 +874,8 @@ modules:
     managed: true
     requires: [zcode-cli, plugin-discovery, workspace-plugin-declaration]
     publicEntrypoints:
+      # OpenZWork(OZ-F017): 核对企业资源提交文件
+      - apps/zcode-cli/packages/adapters/src/watch/enterprise-source.ts
       - apps/zcode-cli/packages/adapters/src/watch/watched-source.ts
       - apps/zcode-cli/packages/adapters/src/watch/contract.ts
       - apps/zcode-cli/packages/adapters/src/plugins/live-inventory.ts

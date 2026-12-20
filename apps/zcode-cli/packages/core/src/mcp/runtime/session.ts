@@ -207,9 +207,13 @@ export function createMcpSession(options: {
       return reconcile();
     },
     async prepare(background: boolean): Promise<void> {
+      // OpenZWork(OZ-F017): 目录事件可能丢失，开始一轮前先追平企业配置。
+      await source?.refresh?.();
       if (!background) await startup;
     },
     async resolve(descriptor: McpToolDefinition, signal?: AbortSignal): Promise<McpToolResolution> {
+      // OpenZWork(OZ-F017): 生成工具描述后，用户仍可能撤回企业服务。
+      await source?.refresh?.();
       const name = descriptor.serverName;
       const currentClass = () =>
         classifyServer(configuration, name, port.getToolSnapshot()[name]?.status);

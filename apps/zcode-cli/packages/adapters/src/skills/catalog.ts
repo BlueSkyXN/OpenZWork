@@ -26,8 +26,6 @@ import {
 } from "../plugins/live-inventory.js";
 import {
   createRefcountedRegistry,
-  createWatchedEntry,
-  type WatchedEntry,
   type WatchedLoad,
 } from "../watch/watched-source.js";
 import {
@@ -38,6 +36,8 @@ import {
   scanSkillRoot,
   throwIfAborted,
 } from "./index.js";
+// OpenZWork(OZ-F017): 目录与 MCP 共用提交点核对。
+import { createEnterpriseEntry, type EnterpriseEntry } from "../watch/enterprise-source.js";
 import { enterpriseSkillCommitPoint, findWorktreeRoot, resolveDefaultSkillRoots } from "./roots.js";
 
 // OpenZWork(OZ-C001)：用户级技能目录位于 ~/.openzwork/skills（或自定义数据根 <dataRoot>/skills）。
@@ -67,6 +67,8 @@ export interface SkillCatalogSourceOptions {
 /** 会话持有的 view：快照只读，多个会话共用同一对象。 */
 export interface SkillCatalogSource {
   getSnapshot(): SkillLoadOutcome;
+  /** OpenZWork(OZ-F017): 仅在企业提交变化时重读。 */
+  refreshEnterprise?(): Promise<void>;
   /** 跳过去抖立即全量重读，等到结果被采纳。 */
   flush(): Promise<void>;
   /** 幂等释放；最后一个 view 释放时关闭 watcher。 */
@@ -88,7 +90,7 @@ interface LoadedSkillCatalog extends WatchedLoad {
   outcome: SkillLoadOutcome;
 }
 
-type SharedSkillCatalogEntry = WatchedEntry<LoadedSkillCatalog>;
+type SharedSkillCatalogEntry = EnterpriseEntry<LoadedSkillCatalog>;
 
 export function createSkillCatalogSourceRegistry(
   registryOptions: { logger?: Logger } = {},
@@ -121,12 +123,19 @@ export function createCatalogSkillPort(source: SkillCatalogSource): CatalogSkill
     source.getSnapshot().skills.find((skill) => matchesSkillRequest(skill, name));
   return {
     async discoverSkills() {
+      await source.refreshEnterprise?.();
       return source.getSnapshot();
     },
     currentCatalog: () => source.getSnapshot(),
     async loadSkill(request, options) {
       throwIfAborted(options);
-      const listed = find(request.name);
+      // OpenZWork(OZ-F017): 已撤回的缓存目录仍可能存在，命中旧快照前先确认当前版本。
+      let listed = find(request.name);
+      if (listed?.qualifiedName?.startsWith("enterprise-")) {
+        await source.refreshEnterprise?.();
+        throwIfAborted(options);
+        listed = find(request.name);
+      }
       const content = listed && (await readListedSkill(listed, request.maxBytes));
       if (content) return content;
       // 模型刚写入的 skill 可能还在去抖窗口内：未命中时立即全量重读一次再判定，结果确定，不靠等待。
@@ -200,7 +209,13 @@ function createCatalogView(
 ): SkillCatalogSource {
   let closed = false;
   return {
-    getSnapshot: () => entry.current().outcome,
+    getSnapshot: () => {
+      if (!closed) void entry.checkEnterprise?.(false);
+      return entry.current().outcome;
+    },
+    refreshEnterprise: async () => {
+      if (!closed) await entry.checkEnterprise?.(true);
+    },
     flush: () => (closed ? Promise.resolve() : entry.flush()),
     close() {
       // 一次 app 关闭会多次走 beginShutdown；只释放一次引用。
@@ -218,7 +233,7 @@ async function createSharedSkillCatalogEntry(
   const workingDirectory = resolve(options.workingDirectory);
   const projectBound = (await findWorktreeRoot(workingDirectory)) ?? workingDirectory;
   const loader = createSkillCatalogLoader({ ...options, homeDirectory: home, workingDirectory });
-  return createWatchedEntry({
+  return createEnterpriseEntry(enterpriseSkillCommitPoint(home), {
     load: () => loader.load(),
     // 缺失目录只在这些边界之内向上找锚点：不监听用户目录这类大目录。
     bounds: [

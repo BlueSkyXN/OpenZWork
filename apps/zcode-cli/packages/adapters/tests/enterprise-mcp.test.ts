@@ -1,11 +1,29 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { EventEmitter } from "node:events";
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { OPENZWORK_DATA_DIR_NAME } from "@zcode/shared";
-import { enterpriseCurrentPath } from "@zcode/shared/enterprise-node";
+import { enterpriseCurrentPath, enterpriseSkillDirectory } from "@zcode/shared/enterprise-node";
 import { createMcpConfigurationLoader } from "../src/mcp/config-loader.js";
+import { createCatalogSkillPort, createSkillCatalogSource } from "../src/skills/catalog.js";
+import { SkillNotFoundError } from "@zcode/contracts";
 import { createDynamicMcpConfigSource } from "../src/mcp/config-source.js";
+
+// 在不更改其他用例监听行为的前提下，重现目录已就绪但首个原生事件丢失。
+const events = vi.hoisted(() => ({ muted: false }));
+vi.mock("chokidar", async (original) => {
+  const real = await original<typeof import("chokidar")>();
+  return {
+    ...real,
+    watch: (...args: Parameters<typeof real.watch>) => {
+      if (!events.muted) return real.watch(...args);
+      const silent = Object.assign(new EventEmitter(), { close: async () => {} });
+      queueMicrotask(() => silent.emit("ready"));
+      return silent;
+    },
+  };
+});
 
 let root: string;
 let file: string;
@@ -42,7 +60,7 @@ function options() {
 async function publish(enabledMcpIds: string[]) {
   await mkdir(dirname(file), { recursive: true });
   await writeFile(
-    file,
+    file + ".pending",
     JSON.stringify({
       connectionId: "device",
       generation: "1",
@@ -54,6 +72,7 @@ async function publish(enabledMcpIds: string[]) {
       enabledMcpIds,
     }),
   );
+  await rename(file + ".pending", file);
 }
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "enterprise-mcp-"));
@@ -126,3 +145,83 @@ it("publishes first connection, revocation and disconnect to an existing session
     source.close();
   }
 }, 25000);
+
+it("rechecks atomic enterprise commits at use when the directory watcher delivers no events", async () => {
+  events.muted = true;
+  try {
+    const source = await createDynamicMcpConfigSource(options());
+    const changed = vi.fn();
+    source.subscribe(changed);
+    try {
+      expect(Object.keys(source.getSnapshot().servers)).toEqual(["docs"]);
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(join(dirname(file), "connection-intent"), "device");
+      await publish(["events"]);
+      await source.refresh?.();
+      expect(Object.values(source.getSnapshot().servers)).toContainEqual({
+        type: "sse",
+        url: "https://events.example.org",
+        source: { kind: "enterprise" },
+      });
+      await publish(["docs"]);
+      await Promise.all([source.refresh?.(), source.refresh?.()]);
+      expect(Object.values(source.getSnapshot().servers)).toContainEqual({
+        type: "http",
+        url: "https://docs.example.org",
+        source: { kind: "enterprise" },
+      });
+      await rm(file);
+      await source.refresh?.();
+      expect(Object.keys(source.getSnapshot().servers)).toEqual(["docs"]);
+      expect(changed).toHaveBeenCalledTimes(3);
+    } finally {
+      source.close();
+    }
+  } finally {
+    events.muted = false;
+  }
+});
+
+it("rejects an enterprise skill by short name after a missed disconnect event", async () => {
+  const config = join(root, OPENZWORK_DATA_DIR_NAME, "v2");
+  const skill = {
+    id: "team",
+    name: "demo",
+    version: "1",
+    downloadUrl: "demo.zip",
+    sha256: "1".repeat(64),
+  };
+  const folder = enterpriseSkillDirectory(config, skill);
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "SKILL.md"), "---\nname: demo\ndescription: demo\n---\nbody");
+  await writeFile(
+    file,
+    JSON.stringify({
+      id: "org",
+      name: "Example",
+      revision: "1",
+      generation: "1",
+      url: "https://example.org/",
+      connectionId: "test",
+      installedSkills: ["team"],
+      resources: { skills: { items: [skill] } },
+    }),
+  );
+  events.muted = true;
+  try {
+    const port = createCatalogSkillPort(
+      await createSkillCatalogSource({ ...options(), homeDirectory: root, bundledRoots: [] }),
+    );
+    const load = () =>
+      port.loadSkill({ workingDirectory: options().workingDirectory, name: "demo" });
+    try {
+      expect((await load()).metadata.qualifiedName).toBe("enterprise-team/demo");
+      await rm(file);
+      await expect(load()).rejects.toBeInstanceOf(SkillNotFoundError);
+    } finally {
+      port.close();
+    }
+  } finally {
+    events.muted = false;
+  }
+});

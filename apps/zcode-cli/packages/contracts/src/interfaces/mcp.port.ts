@@ -277,6 +277,8 @@ export interface McpConfigurationSnapshot {
   servers: Record<string, McpServerConfig>;
 }
 export interface McpConfigurationSource {
+  /** OpenZWork(OZ-F017): 在使用前核对外部提交点，等变更进入原有的配置发布链。 */
+  refresh?(): Promise<void>;
   getSnapshot(): McpConfigurationSnapshot;
   subscribe(listener: () => void): () => void;
   close(): void;

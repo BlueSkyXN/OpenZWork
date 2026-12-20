@@ -1,5 +1,8 @@
+// OpenZWork(OZ-F017): 复用同一个企业提交点检查。
+import { enterpriseCurrentPath } from "@zcode/shared/enterprise-node";
+import { createEnterpriseEntry, type EnterpriseEntry } from "../watch/enterprise-source.js";
 import { createHash } from "node:crypto";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import type {
   Logger,
   McpConfigurationSnapshot,
@@ -13,9 +16,7 @@ import {
 } from "./config-loader.js";
 import {
   createRefcountedRegistry,
-  createWatchedEntry,
   WATCHED_SOURCE_DEBOUNCE_MS,
-  type WatchedEntry,
 } from "../watch/watched-source.js";
 
 /** 一次保存常产生多个 raw / all 事件；尾部去抖把它们合成一次读盘。 */
@@ -41,7 +42,7 @@ type LoadedConfiguration = Awaited<
   ReturnType<ReturnType<typeof createMcpConfigurationLoader>["load"]>
 >;
 
-type SharedConfigEntry = WatchedEntry<LoadedConfiguration>;
+type SharedConfigEntry = EnterpriseEntry<LoadedConfiguration>;
 
 /** 单个调用方的配置源（TUI、headless、测试）：私有 registry，view 释放即关闭全部资源。 */
 export async function createDynamicMcpConfigSource(
@@ -133,7 +134,14 @@ function createConfigView(
     for (const listener of Array.from(listeners)) listener();
   });
   return {
-    getSnapshot: () => current,
+    // OpenZWork(OZ-F017): 同步读仍返回内存快照；如果发现迟到的提交，由原订阅通知消费者。
+    getSnapshot: () => {
+      if (!closed) void entry.checkEnterprise?.(false);
+      return current;
+    },
+    refresh: async () => {
+      if (!closed) await entry.checkEnterprise?.(true);
+    },
     subscribe(listener) {
       if (closed) return () => {};
       listeners.add(listener);
@@ -157,7 +165,8 @@ function createSharedConfigEntry(
   options: McpConfigurationLoaderOptions,
 ): Promise<SharedConfigEntry> {
   const loader = createMcpConfigurationLoader(options);
-  return createWatchedEntry({
+  const file = loader.enterpriseRoot ? enterpriseCurrentPath(join(loader.enterpriseRoot, "v2")) : undefined;
+  return createEnterpriseEntry(file, {
     load: () => loader.load(),
     // 缺失目录只在这些根目录之内向上找锚点。
     bounds: [
