@@ -109,10 +109,14 @@ jobs:
           node --test scripts/test/automatic-release.test.mjs scripts/test/conversation-session-formal-admission-audit.test.mjs
           pnpm exec vitest run --config vitest.core.config.ts apps/dev-docs/test/featureBoundaryGraph.test.ts
 
-      # 三方许可门禁（allowlist 之外或许可未知即失败）；strict 的既有 14 项例外
-      # 不进 CI 终态，另行人工核对（与本地口径一致）。
       - name: Dependency license check
         run: node scripts/licenses.mjs check
+
+      # 基础检查负责许可标识和新鲜度。历史缺口逐项比较，严格检查仍要求全部关闭。
+      - name: Third-party material review
+        run: node scripts/check-third-party-review.mjs
+        env:
+          THIRD_PARTY_REVIEW_BASE: ${{ github.event.pull_request.base.sha || (github.ref_type == 'branch' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || '' }}
 
       - name: Architecture boundaries
         run: pnpm architecture:check

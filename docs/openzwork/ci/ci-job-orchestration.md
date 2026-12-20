@@ -37,6 +37,19 @@ OpenZWork 以 [third-party/inventory.json](../../../third-party/inventory.json) 
 
 `tests/ci/license-declarations.test.mjs` 核对发布方授权、原文字节和发行声明中的版本归属。基础检查仍验证许可标识与材料新鲜度，`node scripts/licenses.mjs check --strict` 仍要求全部待核验事项关闭。
 
+静态作业在基础检查后执行 `node scripts/check-third-party-review.mjs`。PR 与目标分支提交比，main 推送与推送前的提交比。正式 tag、定时和手动运行没有事件基线时，与上一个 OpenZWork 正式标签以及此后第一父提交历史中的材料登记变更逐一比较。这样，版本号提交和其他材料的更新都不能掩盖已关闭事项的回退。取不到基线时检查失败。本地可用 `node scripts/check-third-party-review.mjs origin/main` 指定基线。
+
+检查从 `third-party/` 下的 `npm-overrides.json`、`copied-components.json`、`embedded-components.json` 和 `native-search/sources.json` 复核清单。删除待核验标记时，仍在使用的组件须有新增原文或构建证据。移除 npm 包要核对实际生产图，复制源码要核对 Git 跟踪的文件。原生组件与归档缺少逐项对应关系，仍有旧归档时，单独删除组件登记不能证明它已经退出。证据的适用性由评审人核对。
+
+| 验收场景                                                         | 预期结果             |
+| ---------------------------------------------------------------- | -------------------- |
+| 既有项不变、补齐原文或对应依赖退出生产图                         | 通过并列出减少的事项 |
+| 新增、已关闭项重新出现、总数不变但换包或换版本                   | 阻断并列出具体项目   |
+| 内嵌组件的父包或 revision 改变，复制源码的参考版本或文件内容改变 | 仍待核验时阻断       |
+| 只改生成清单、只删待核验标记或缺少比较基线                       | 阻断                 |
+
+这些场景由 `tests/ci/third-party-review.test.mjs` 在静态作业中回归。
+
 ## 作业与平台
 
 | 作业                        | PR 层                               | 完整层                                       |
