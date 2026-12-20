@@ -27,6 +27,7 @@ import { Buffer } from "node:buffer";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type { IDisposable } from "@zcode/rpc";
 import { completeNewModelSelection } from "@zcode/provider";
 import {
@@ -1150,8 +1151,29 @@ export function createBotsService(
     stateWriteTail = next;
     return next;
   }
-  async function writeBotConfig(next: BotsConfigFile): Promise<BotsConfigFile> {
-    const change = await commitBotConfig(() => repo.updateConfig(() => next));
+  // OW-P076：异步准备不能跨存储恢复，单项操作在配置锁内合并。目标本身已变更时
+  // 要求重新读取，避免撤销刚换绑的身份或删除新凭据。
+  function guardBotStorage() {
+    const generation = storageGeneration;
+    const check = () => {
+      if (storageRecoveryPromise || generation !== storageGeneration)
+        throw new Error("Bot storage recovery in progress. Refresh bot settings and try again.");
+    };
+    check();
+    return check;
+  }
+
+  async function writeBotConfig(
+    check: () => void,
+    update: (current: BotsConfigFile) => BotsConfigFile,
+    target?: BotConfig,
+  ): Promise<BotsConfigFile> {
+    const change = await commitBotConfig(() => repo.updateConfig((current) => {
+      check();
+      if (target && !isDeepStrictEqual(findBot(current, target.id), target))
+        throw new Error("Bot settings changed. Refresh bot settings and try again.");
+      return update(current);
+    }));
     return change.saved;
   }
 
@@ -3564,6 +3586,7 @@ export function createBotsService(
     user: BotConfig;
     workspaces: BotWorkspaceRef[];
   }> {
+    const check = guardBotStorage();
     const workspaces = await listWorkspaceRefs({ currentWorkspace });
     const nextAllowedWorkspaces = normalizeConfiguredAllowedWorkspaces(
       (await normalizeBotWorkspaceIdentities(bot)).allowedWorkspaces,
@@ -3574,14 +3597,11 @@ export function createBotsService(
       // 旧路径授权只在项目候选唯一时交接；同 cwd 多项目不能扩大权限。
       allowedWorkspaces: nextAllowedWorkspaces,
     };
-    const nextConfig: BotsConfigFile = {
-      ...config,
-      bots: config.bots.map((item) => (item.id === bot.id ? nextBot : item)),
-    };
     const shouldWrite = nextBot.allowedWorkspaces.join("\n") !== bot.allowedWorkspaces.join("\n");
-    if (shouldWrite) {
-      await writeBotConfig(nextConfig);
-    }
+    const nextConfig = shouldWrite ? await writeBotConfig(check, (current) => ({
+      ...current,
+      bots: current.bots.map((item) => (item.id === bot.id ? nextBot : item)),
+    }), bot) : config;
     return { config: nextConfig, bot: nextBot, user: nextBot, workspaces };
   }
 
@@ -8363,8 +8383,9 @@ export function createBotsService(
       return pollWeixinQrRegistration(params);
     },
     async saveConfig(config) {
+      const check = guardBotStorage();
       await ensureBotStorageMigrated();
-      const savedConfig = await writeBotConfig(normalizeConfigBots(config));
+      const savedConfig = await writeBotConfig(check, () => normalizeConfigBots(config));
       telegramRuntime.scheduleRefresh(savedConfig);
       weixinRuntime.scheduleRefresh(savedConfig);
       feishuRuntime.scheduleRefresh(savedConfig);
@@ -8376,12 +8397,7 @@ export function createBotsService(
     },
     async saveBot(params: BotSaveBotParams) {
       // OW-P076：恢复会替换存储，旧的凭据或名称查询完成后不能把旧草稿写回新配置。
-      const generation = storageGeneration;
-      const checkStorage = () => {
-        if (storageRecoveryPromise || generation !== storageGeneration)
-          throw new Error("Bot storage recovery in progress. Refresh bot settings and try again.");
-      };
-      checkStorage();
+      const checkStorage = guardBotStorage();
       await ensureBotStorageMigrated();
       checkStorage();
       let bot: BotConfig = {
@@ -8448,20 +8464,12 @@ export function createBotsService(
       return bot;
     },
     async removeBotSecret(botId: string) {
+      const check = guardBotStorage();
       await ensureBotStorageMigrated();
       const config = await repo.readConfig();
       const bot = findBot(config, botId);
       if (!bot) {
         throw new Error(`Bot not found: ${botId}`);
-      }
-      if (bot.provider === "telegram") {
-        void telegramRuntime.syncCommands({ ...bot, enabled: false });
-      }
-      if (isFeishuBotProvider(bot.provider)) {
-        feishuRuntime.stopWebSocket(bot.id);
-      }
-      if (bot.provider === "weixin") {
-        weixinRuntime.stopPolling(bot.id);
       }
       // Bugfix: 只移除密钥时如果保留旧绑定身份，UI 会显示“已连通”，但运行时已经没有 token 可用。
       // 这里同步清理绑定状态，让 Bot token 行回到可重新添加的状态。
@@ -8473,10 +8481,19 @@ export function createBotsService(
         displayName: undefined,
         feishuAppId: isFeishuBotProvider(bot.provider) ? undefined : bot.feishuAppId,
       });
-      const savedConfig = await writeBotConfig({
-        ...config,
-        bots: config.bots.map((item) => (item.id === bot.id ? nextBot : item)),
-      });
+      const savedConfig = await writeBotConfig(check, (current) => ({
+        ...current,
+        bots: current.bots.map((item) => (item.id === bot.id ? nextBot : item)),
+      }), bot);
+      if (bot.provider === "telegram") {
+        void telegramRuntime.syncCommands({ ...bot, enabled: false });
+      }
+      if (isFeishuBotProvider(bot.provider)) {
+        feishuRuntime.stopWebSocket(bot.id);
+      }
+      if (bot.provider === "weixin") {
+        weixinRuntime.stopPolling(bot.id);
+      }
       await repo.updateContext(bot.id, () => undefined);
       telegramRuntime.scheduleRefresh(savedConfig);
       weixinRuntime.scheduleRefresh(savedConfig);
@@ -8490,9 +8507,15 @@ export function createBotsService(
       return nextBot;
     },
     async deleteBot(botId: string) {
+      const check = guardBotStorage();
       await ensureBotStorageMigrated();
       const config = await repo.readConfig();
       const bot = findBot(config, botId);
+      if (!bot) return;
+      const saved = await writeBotConfig(check, (current) => ({
+        ...current,
+        bots: current.bots.filter((item) => item.id !== botId),
+      }), bot);
       if (bot?.provider === "telegram") {
         void telegramRuntime.syncCommands({ ...bot, enabled: false });
       }
@@ -8502,12 +8525,9 @@ export function createBotsService(
       if (bot?.provider === "weixin") {
         weixinRuntime.stopPolling(bot.id);
       }
-      await writeBotConfig({
-        ...config,
-        bots: config.bots.filter((item) => item.id !== botId),
-      });
-      telegramRuntime.scheduleRefresh();
-      weixinRuntime.scheduleRefresh();
+      telegramRuntime.scheduleRefresh(saved);
+      weixinRuntime.scheduleRefresh(saved);
+      feishuRuntime.scheduleRefresh(saved);
       await repo.updateContext(botId, () => undefined);
       if (bot?.credentialRef) {
         await deps.credentialService.delete(bot.credentialRef);
