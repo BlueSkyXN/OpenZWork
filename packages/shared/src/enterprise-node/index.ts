@@ -18,9 +18,11 @@ const currentSchema = z.object({
   generation: z.string().min(1),
   url: z.string().min(1),
   installedSkills: z.array(z.string()).default([]),
+  enabledMcpIds: z.array(z.string()).default([]),
   resources: z.object({
     providers: z.object({ items: enterpriseResourceSchemas.providers.shape.items }).optional(),
     skills: z.object({ items: enterpriseResourceSchemas.skills.shape.items }).optional(),
+    mcp: z.object({ items: enterpriseResourceSchemas.mcp.shape.items }).optional(),
     features: z.object({ items: enterpriseResourceSchemas.features.shape.items }).optional(),
   }),
 });
@@ -41,6 +43,7 @@ export async function readEnterpriseResources(
       providers: resources.providers?.items ?? [],
       skills: resources.skills?.items ?? [],
       features: resources.features?.items ?? [],
+      mcp: resources.mcp?.items ?? [],
     };
   } catch {
     // 没有已提交的有效快照时，不允许目录残留或旧连接继续生效。
