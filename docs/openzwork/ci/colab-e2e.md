@@ -26,6 +26,8 @@ python3 scripts/colab-e2e/run.py --verify local/colab-e2e/runs/RUN_ID
 }
 ```
 
+`release` 和 `local-package` 从已校验的归档中使用 `zcode/openzwork`。为复测改名前的历史版本，旧包仍可使用 `zcode/zcode`。两者都存在时优先使用新入口。
+
 `release` 锁定标签对应的提交、资产名、大小、SHA-256 和 Node 版本。`local-package` 使用计划目录下选定的 Linux 包 `path`、`expectedVersion` 和 `node`，可附 `buildInfo` 构建记录。`source` 通过公开 GitHub `repo` 和完整 `commit` 指定 OpenZWork 源码，用于桌面 WebdriverIO 用例。预检列出实际上传文件。Colab、GitHub 的个人凭据由本机 CLI 管理。模型响应使用 VM 内回环测试服务。
 
 ## 加入临时复现用例

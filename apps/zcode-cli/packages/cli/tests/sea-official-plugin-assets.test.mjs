@@ -78,27 +78,27 @@ test("includes the document judge agent in official SEA assets", async () => {
   }
 });
 
-for (const missing of [
-  "skills/docx/SKILL.md",
-  "scripts/libreoffice-profile/user/basic/Standard/ZCode.xba",
+// OZ-C001：恢复工具的目标库检查脚本必须随 SEA 发布。
+for (const [name, missing] of [
+  ["documents", "skills/docx/SKILL.md"],
+  ["documents", "scripts/libreoffice-profile/user/basic/Standard/ZCode.xba"],
+  ["restore-legacy-sessions", "skills/restore-legacy-sessions/scripts/restore-paths-openzwork.mjs"],
 ]) {
-  test(`rejects a documents SEA seed missing ${missing}`, async () => {
+  test(`rejects a ${name} SEA seed missing ${missing}`, async () => {
     const directory = await mkdtemp(join(tmpdir(), "zcode-sea-document-missing-"));
     const root = join(directory, "root");
     const stagingDirectory = join(directory, "staging");
     try {
-      // 夹具必须覆盖清单里所有条目的 seed 资产，只让 documents 缺目标文件：collect 按清单
-      // 顺序逐条校验 manifest 与 seed 资产，先于 documents 的条目缺资产会以别的错误先抛，
-      // 本测试想覆盖的 documents 拒绝路径就永远走不到（历史上 visualize 排到首位后即如此）。
+      // 补全之前会先被校验的其他插件，只让目标文件缺失。
       for (const plugin of officialSeaPlugins) {
         await writeTestFile(root, `${plugin.rootPath}/.zcode-plugin/plugin.json`, "{}");
         for (const path of plugin.requiredSeedPaths ?? []) {
-          if (plugin.name === "documents" && path === missing) continue;
+          if (plugin.name === name && path === missing) continue;
           await writeTestFile(root, `${plugin.rootPath}/${path}`, "fixture");
         }
       }
       await assert.rejects(collectSeaOfficialPluginAssets({ root, stagingDirectory }), (error) => {
-        assert.ok(error.message.includes("Missing documents required seed asset"));
+        assert.ok(error.message.includes(`Missing ${name} required seed asset`));
         assert.ok(error.message.replaceAll("\\", "/").endsWith(missing));
         return true;
       });

@@ -79,7 +79,9 @@ export function classifyFiles(files) {
   const groups = new Set();
   const reasons = [];
   for (const file of files) {
-    if (DOC_PATHS.some((pattern) => pattern.test(file))) continue;
+    // 内置插件的 README.md 会随 CLI 打包进 SEA。
+    const pluginReadme = /^apps\/zcode-cli\/packages\/[^/]+-plugin\/README\.md$/.test(file);
+    if (!pluginReadme && DOC_PATHS.some((pattern) => pattern.test(file))) continue;
     if (GLOBAL_PATHS.some((pattern) => pattern.test(file))) {
       ALL_GROUPS.forEach((group) => groups.add(group));
       reasons.push(`${file}：全局配置`);

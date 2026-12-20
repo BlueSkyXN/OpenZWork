@@ -38,6 +38,8 @@ test(".agents 脚本配置与运行时模板/技能/夹具 Markdown 不得按纯
     ".agents/skills/architecture-governance/scripts/context-package.mjs",
     "apps/zcode-cli/packages/zbot-plugin/templates/AGENTS.md",
     "apps/zcode-cli/packages/zbot-plugin/templates/COMPANION.md",
+    "apps/zcode-cli/packages/restore-legacy-sessions-plugin/README.md",
+    "apps/zcode-cli/packages/design-plugin/README.md",
     "apps/zcode-cli/packages/documents-plugin/skills/docx/SKILL.md",
     "apps/zcode-cli/packages/android-emulator-plugin/templates/compose-app/README.md",
     "apps/zcode-cli/packages/core/tests/fixtures/memory/dream-prompt.md",
