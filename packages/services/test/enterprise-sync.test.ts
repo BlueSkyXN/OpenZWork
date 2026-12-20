@@ -6,6 +6,7 @@ import { once } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { exposeWindowHostAttachmentServices } from "../../desktop/src/host/windowHostAttachmentRpcPolicy.js";
 import { ServiceCollection } from "../src/collection.js";
+import { enterpriseResourceKinds } from "@zcode/shared/enterprise-protocol";
 import { IProviderSettingsService } from "../src/model-provider/providerFacadeServices.js";
 import { IEnterpriseSyncService } from "../src/enterprise-sync/index.js";
 import { createEnterpriseSyncService } from "../src/enterprise-sync/node.js";
@@ -117,6 +118,29 @@ describe("企业同步服务", () => {
     await service.disconnect();
     expect(secrets.size).toBe(0);
     await expect(disk()).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("小型静态服务同时只能承接三类请求时完整读取所有目录", async () => {
+    const resources = Object.fromEntries(
+      enterpriseResourceKinds.map((kind) => [kind, { revision: "1", url: kind }]),
+    );
+    let pending = 0;
+    const { service } = await fixture(async (input) => {
+      if (String(input) === url) return json({ ...manifest, resources });
+      pending++;
+      try {
+        if (pending > 3) throw new Error("ECONNRESET");
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        return json({ schemaVersion: 1, items: [] });
+      } finally {
+        pending--;
+      }
+    });
+    const state = await service.connect({ url });
+    expect(state.categoryErrors).toEqual({});
+    expect(Object.keys(state.current!.resources).sort()).toEqual(
+      [...enterpriseResourceKinds].sort(),
+    );
   });
 
   it("真实回环请求使用 Bearer，拒绝重定向，失败保留最近可用目录", async () => {

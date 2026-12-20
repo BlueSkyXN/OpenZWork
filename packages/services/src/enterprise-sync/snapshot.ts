@@ -189,6 +189,16 @@ export function sameText(
   );
 }
 
+// 一次连接会声明多类目录。一次性并发请求会让小型静态服务器重置连接，
+// 因此三条下载链共享同一迭代器，某一类下载较慢时其他链仍可继续。
+async function loadCategories(load: (kind: EnterpriseResourceKind) => Promise<void>) {
+  const pending = enterpriseResourceKinds.values();
+  async function worker() {
+    for (const kind of pending) await load(kind);
+  }
+  await Promise.all([worker(), worker(), worker()]);
+}
+
 export async function loadSnapshot(input: {
   root: string;
   url: string;
@@ -205,50 +215,46 @@ export async function loadSnapshot(input: {
   const categoryErrors: Snapshot["categoryErrors"] = {};
   const resources: Resources = {};
   let installedSkills: string[] = [];
-  await Promise.all(
-    enterpriseResourceKinds.map(async (kind) => {
-      const ref = manifest.resources[kind];
-      if (!ref) return;
-      const old = previous?.resources[kind];
-      try {
-        const documentUrl = address(ref.url, url);
-        if (old && old.revision === ref.revision && old.url === documentUrl) {
-          Object.assign(resources, { [kind]: old });
-          if (kind === "skills") installedSkills = previous!.installedSkills;
-          return;
-        }
-        const document = enterpriseResourceSchemas[kind].safeParse(
-          await transport.json(documentUrl),
-        );
-        if (!document.success) throw new EnterpriseError("invalid");
-        const items = document.data.items;
-        const entry = { url: documentUrl, revision: ref.revision, items };
-        if (kind === "skills") {
-          const catalog = entry as NonNullable<Resources["skills"]>;
-          const next = catalog.items
-            .filter(
-              (item) =>
-                item.enabled !== false &&
-                (item.installMode === "auto" || previous?.installedSkills.includes(item.id)),
-            )
-            .map((item) => item.id);
-          await prepareSkills(root, transport, input.prepare, catalog, next, previous);
-          installedSkills = next;
-        }
-        if (kind === "updates" || kind === "marketplaces") {
-          for (const item of items) {
-            if ("downloadUrl" in item) item.downloadUrl = address(item.downloadUrl, documentUrl);
-            if ("source" in item) item.source = address(item.source, documentUrl);
-          }
-        }
-        Object.assign(resources, { [kind]: entry });
-      } catch (error) {
-        categoryErrors[kind] = safeError(error).message;
-        if (old) Object.assign(resources, { [kind]: old });
-        if (kind === "skills") installedSkills = previous?.installedSkills ?? [];
+  await loadCategories(async (kind) => {
+    const ref = manifest.resources[kind];
+    if (!ref) return;
+    const old = previous?.resources[kind];
+    try {
+      const documentUrl = address(ref.url, url);
+      if (old && old.revision === ref.revision && old.url === documentUrl) {
+        Object.assign(resources, { [kind]: old });
+        if (kind === "skills") installedSkills = previous!.installedSkills;
+        return;
       }
-    }),
-  );
+      const document = enterpriseResourceSchemas[kind].safeParse(await transport.json(documentUrl));
+      if (!document.success) throw new EnterpriseError("invalid");
+      const items = document.data.items;
+      const entry = { url: documentUrl, revision: ref.revision, items };
+      if (kind === "skills") {
+        const catalog = entry as NonNullable<Resources["skills"]>;
+        const next = catalog.items
+          .filter(
+            (item) =>
+              item.enabled !== false &&
+              (item.installMode === "auto" || previous?.installedSkills.includes(item.id)),
+          )
+          .map((item) => item.id);
+        await prepareSkills(root, transport, input.prepare, catalog, next, previous);
+        installedSkills = next;
+      }
+      if (kind === "updates" || kind === "marketplaces") {
+        for (const item of items) {
+          if ("downloadUrl" in item) item.downloadUrl = address(item.downloadUrl, documentUrl);
+          if ("source" in item) item.source = address(item.source, documentUrl);
+        }
+      }
+      Object.assign(resources, { [kind]: entry });
+    } catch (error) {
+      categoryErrors[kind] = safeError(error).message;
+      if (old) Object.assign(resources, { [kind]: old });
+      if (kind === "skills") installedSkills = previous?.installedSkills ?? [];
+    }
+  });
   const now = new Date().toISOString();
   const partial = Object.keys(categoryErrors).length > 0;
   const enabledMcpIds = (resources.mcp?.items ?? [])
