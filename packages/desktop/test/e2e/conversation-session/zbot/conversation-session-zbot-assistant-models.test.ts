@@ -1,6 +1,7 @@
 // OZ-F015：Zbot 默认开启与设置开关（ZB-01），在 Zbot 里就地处理另一条会话的审批（ZB-05），助理的对话模型（docs/specs/zbot-openzwork.md
 // 「助理的模型」ZB-11、ZB-12、ZB-16），以及网页远控打开同一个 Zbot（ZB-08）、面板在不同宽度、
 // 主题与语言下的布局（ZB-09）。
+import { getV4ComposerDraftScopeSnapshot } from "#e2e/helpers/conversation-session-store";
 import { copyFile, mkdir, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -107,6 +108,9 @@ async function clickInPanel(testId: string): Promise<void> {
     (target) => (target as unknown as HTMLElement).scrollIntoView({ block: "center" }),
     await element,
   );
+  // 抽屉滑入时“打开来源”和文件预览相邻，动画中的点击曾落在预览按钮。
+  await element.waitForStable();
+  await element.waitForClickable();
   await element.click();
 }
 
@@ -1014,6 +1018,11 @@ describe("Zbot 助理模型 E2E", () => {
         (await $(css("zbot-discussion-targets")).getText()).includes("Notes assistant"),
       { timeout: 12_000 },
     );
+    // OZ-F015：选中对象后，在下一次输入覆盖现场前核对同一会话的持久草稿。
+    const invited = await getV4ComposerDraftScopeSnapshot(DEFAULT_WORKSPACE, origin.sessionId!);
+    expect(invited.exists).toBe(true);
+    expect(invited.text.trim()).toBe("");
+    expect(invited.editorStateJson ?? "").not.toContain("@Notes");
     // 收件人和文字恢复后直接点发送，不能借重新输入或重选目标掩盖路由变化。
     const ask = "E2E_ZBOT_ASK What should we verify?";
     await setInputValueByTestIdDom(TID_V4_COMPOSER_INPUT, ask, {

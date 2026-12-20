@@ -386,3 +386,31 @@ it("只解包 Zbot 正式投递的请教消息，普通粘贴、同名扩展与�
     replies: [{ name: "设计", answer: "建议收起" }],
   });
 });
+
+it("修改新任务默认项目不丢当前会话的请教预选，更换输入框草稿则取消预选", async () => {
+  const h = fixture();
+  let requestId = "";
+  h.startDiscussion.mockImplementation(async (...args: unknown[]) => {
+    requestId = (args[0] as { requestId: string }).requestId;
+    return { ...record, requestId };
+  });
+  h.getDiscussions.mockImplementation(async () => (requestId ? [{ ...record, requestId }] : []));
+  const draft = Symbol("active session");
+  const chat = renderHook(
+    (props: { draftScopeKey: string; draftScopeToken: symbol }) =>
+      useDraftDiscussion({ ...source, service: h.service, ...props }),
+    { initialProps: { draftScopeKey: "new-project-a", draftScopeToken: draft } },
+  );
+  await waitFor(() => expect(chat.result.current).not.toBeNull());
+  act(() => chat.result.current!.toggle(worker));
+  await act(async () => {
+    await chat.result.current!.submit("检查", [], false);
+  });
+  await waitFor(() => expect(chat.result.current?.continuation?.text).toBe("检查草稿"));
+  chat.rerender({ draftScopeKey: "new-project-b", draftScopeToken: draft });
+  await waitFor(() => expect(chat.result.current).not.toBeNull());
+  expect(chat.result.current?.continuation?.text).toBe("检查草稿");
+  chat.rerender({ draftScopeKey: "new-project-b", draftScopeToken: Symbol("replacement") });
+  await waitFor(() => expect(chat.result.current).not.toBeNull());
+  expect(chat.result.current?.continuation).toBeUndefined();
+});
