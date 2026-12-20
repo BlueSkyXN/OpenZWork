@@ -617,6 +617,21 @@ modules:
     layers:
       adapters: .
     owner: persistence
+  # OpenZWork(OZ-F017): 企业 Agent 与命令从本机快照只读发现
+  - id: cli-enterprise-text
+    roots:
+      - apps/zcode-cli/packages/bootstrap/src/enterprise-text
+    managed: true
+    requires:
+      - enterprise-node
+      - shared
+      - zcode-cli
+    publicEntrypoints:
+      - apps/zcode-cli/packages/bootstrap/src/enterprise-text/index.ts
+      - apps/zcode-cli/packages/bootstrap/src/enterprise-text/contract.ts
+    layers:
+      adapters: .
+    owner: agent
   # cli-subagent-config：由 architecture:adopt 登记
   - id: cli-subagent-config
     roots:
