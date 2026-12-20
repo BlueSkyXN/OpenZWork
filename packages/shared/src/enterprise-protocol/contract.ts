@@ -90,8 +90,21 @@ const mcp = z.discriminatedUnion("type", [
   }),
 ]);
 const documentItem = z.strictObject({ id, name: text, description, content });
+// v1 只消费已声明字段。外层允许增量元数据，凭据保留字在静态 Schema 和运行时均拒绝。
+const forbidden = z.never().optional();
+const noCredentials = {
+  token: forbidden,
+  accessToken: forbidden,
+  apiKey: forbidden,
+  authorization: forbidden,
+  headers: forbidden,
+  credentials: forbidden,
+  password: forbidden,
+  secret: forbidden,
+};
+
 function catalog<T extends z.ZodType<{ id: string }>>(item: T) {
-  return z.strictObject({ schemaVersion, items: z.array(item).refine(uniqueIds) });
+  return z.object({ ...noCredentials, schemaVersion, items: z.array(item).refine(uniqueIds) });
 }
 
 export const enterpriseResourceSchemas = {
@@ -131,14 +144,22 @@ export const enterpriseResourceKinds = Object.keys(
 const category = z.enum(enterpriseResourceKinds);
 const reference = z.strictObject({ revision: text, url: link });
 
-export const enterpriseManifestSchema = z.strictObject({
+// 枚举来自唯一类别表。z.object 会丢弃未来类别，已知引用仍由 strictObject 校验。
+const resourceReferences = Object.fromEntries(
+  enterpriseResourceKinds.map((kind) => [kind, reference.optional()]),
+) as Record<EnterpriseResourceKind, z.ZodOptional<typeof reference>>;
+
+export const enterpriseManifestSchema = z.object({
+  ...noCredentials,
   schemaVersion,
   id,
   name: text,
   revision: text,
   syncInterval: z.int().positive().optional(),
-  resources: z.partialRecord(category, reference),
-  endpoints: z.strictObject({ report: link.optional(), contribute: link.optional() }).optional(),
+  resources: z.object(resourceReferences),
+  endpoints: z
+    .object({ ...noCredentials, report: link.optional(), contribute: link.optional() })
+    .optional(),
 });
 
 export const enterpriseReportSchema = z.strictObject({

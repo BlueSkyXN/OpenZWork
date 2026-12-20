@@ -45,13 +45,52 @@ describe("OpenZWork Enterprise v1", () => {
     }
   });
 
+  it("ignores new categories and envelope metadata without weakening known item validation", async () => {
+    const manifest = await json(new URL("examples/minimal/manifest.json", root));
+    const known = await json(new URL("examples/minimal/providers.json", root));
+    const next = {
+      ...manifest,
+      publication: { label: "optional" },
+      resources: { ...manifest.resources, futureType: { url: "./other.json", revision: "2" } },
+      endpoints: { report: "./report", futureWrite: "./future" },
+    };
+    expect(enterpriseManifestSchema.parse(next)).toEqual({
+      ...manifest,
+      endpoints: { report: "./report" },
+    });
+    expect(enterpriseResourceSchemas.providers.parse({ ...known, notes: "v1.1" })).toEqual(known);
+    for (const extra of [
+      { token: "x" },
+      { apiKey: "x" },
+      { authorization: "x" },
+      { headers: {} },
+    ]) {
+      expect(enterpriseManifestSchema.safeParse({ ...next, ...extra }).success).toBe(false);
+      expect(enterpriseResourceSchemas.providers.safeParse({ ...known, ...extra }).success).toBe(
+        false,
+      );
+    }
+    expect(
+      enterpriseManifestSchema.safeParse({
+        ...next,
+        resources: { ...next.resources, skills: { revision: "1", url: 42 } },
+      }).success,
+    ).toBe(false);
+    expect(
+      enterpriseResourceSchemas.providers.safeParse({
+        ...known,
+        items: [{ ...known.items[0], futureKey: true }],
+      }).success,
+    ).toBe(false);
+  });
+
   it("rejects foreign revisions, credential fields, wrong transports and malformed links", async () => {
     const manifest = await json(new URL("examples/minimal/manifest.json", root));
     const providers = await json(new URL("examples/minimal/providers.json", root));
     const provider = providers.items[0];
     for (const change of [
       { schemaVersion: 2 },
-      { resources: { other: {} } },
+      { resources: { providers: {} } },
       { token: "x" },
       { syncInterval: 0 },
     ]) {
@@ -142,7 +181,7 @@ describe("OpenZWork Enterprise v1", () => {
       receipt: enterpriseReceiptSchema,
     };
     for (const [name, contract] of Object.entries(contracts)) {
-      const generated = z.toJSONSchema(contract);
+      const generated = z.toJSONSchema(contract, { io: "input" });
       delete generated.$schema;
       expect(schema.$defs[name]).toEqual(generated);
     }

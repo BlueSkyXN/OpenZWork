@@ -7,6 +7,30 @@
     "manifest": {
       "type": "object",
       "properties": {
+        "token": {
+          "not": {}
+        },
+        "accessToken": {
+          "not": {}
+        },
+        "apiKey": {
+          "not": {}
+        },
+        "authorization": {
+          "not": {}
+        },
+        "headers": {
+          "not": {}
+        },
+        "credentials": {
+          "not": {}
+        },
+        "password": {
+          "not": {}
+        },
+        "secret": {
+          "not": {}
+        },
         "schemaVersion": {
           "type": "number",
           "const": 1
@@ -32,44 +56,234 @@
         },
         "resources": {
           "type": "object",
-          "propertyNames": {
-            "type": "string",
-            "enum": [
-              "providers",
-              "skills",
-              "mcp",
-              "plugins",
-              "marketplaces",
-              "features",
-              "settings",
-              "updates",
-              "agents",
-              "commands",
-              "prompts"
-            ]
-          },
-          "additionalProperties": {
-            "type": "object",
-            "properties": {
-              "revision": {
-                "type": "string",
-                "maxLength": 256,
-                "pattern": "\\S"
+          "properties": {
+            "providers": {
+              "type": "object",
+              "properties": {
+                "revision": {
+                  "type": "string",
+                  "maxLength": 256,
+                  "pattern": "\\S"
+                },
+                "url": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "description": "HTTPS 或回环 HTTP 地址，允许相对当前文档的引用"
+                }
               },
-              "url": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 4096,
-                "description": "HTTPS 或回环 HTTP 地址，允许相对当前文档的引用"
-              }
+              "required": ["revision", "url"],
+              "additionalProperties": false
             },
-            "required": ["revision", "url"],
-            "additionalProperties": false
+            "skills": {
+              "type": "object",
+              "properties": {
+                "revision": {
+                  "type": "string",
+                  "maxLength": 256,
+                  "pattern": "\\S"
+                },
+                "url": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "description": "HTTPS 或回环 HTTP 地址，允许相对当前文档的引用"
+                }
+              },
+              "required": ["revision", "url"],
+              "additionalProperties": false
+            },
+            "mcp": {
+              "type": "object",
+              "properties": {
+                "revision": {
+                  "type": "string",
+                  "maxLength": 256,
+                  "pattern": "\\S"
+                },
+                "url": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "description": "HTTPS 或回环 HTTP 地址，允许相对当前文档的引用"
+                }
+              },
+              "required": ["revision", "url"],
+              "additionalProperties": false
+            },
+            "plugins": {
+              "type": "object",
+              "properties": {
+                "revision": {
+                  "type": "string",
+                  "maxLength": 256,
+                  "pattern": "\\S"
+                },
+                "url": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "description": "HTTPS 或回环 HTTP 地址，允许相对当前文档的引用"
+                }
+              },
+              "required": ["revision", "url"],
+              "additionalProperties": false
+            },
+            "marketplaces": {
+              "type": "object",
+              "properties": {
+                "revision": {
+                  "type": "string",
+                  "maxLength": 256,
+                  "pattern": "\\S"
+                },
+                "url": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "description": "HTTPS 或回环 HTTP 地址，允许相对当前文档的引用"
+                }
+              },
+              "required": ["revision", "url"],
+              "additionalProperties": false
+            },
+            "features": {
+              "type": "object",
+              "properties": {
+                "revision": {
+                  "type": "string",
+                  "maxLength": 256,
+                  "pattern": "\\S"
+                },
+                "url": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "description": "HTTPS 或回环 HTTP 地址，允许相对当前文档的引用"
+                }
+              },
+              "required": ["revision", "url"],
+              "additionalProperties": false
+            },
+            "settings": {
+              "type": "object",
+              "properties": {
+                "revision": {
+                  "type": "string",
+                  "maxLength": 256,
+                  "pattern": "\\S"
+                },
+                "url": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "description": "HTTPS 或回环 HTTP 地址，允许相对当前文档的引用"
+                }
+              },
+              "required": ["revision", "url"],
+              "additionalProperties": false
+            },
+            "updates": {
+              "type": "object",
+              "properties": {
+                "revision": {
+                  "type": "string",
+                  "maxLength": 256,
+                  "pattern": "\\S"
+                },
+                "url": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "description": "HTTPS 或回环 HTTP 地址，允许相对当前文档的引用"
+                }
+              },
+              "required": ["revision", "url"],
+              "additionalProperties": false
+            },
+            "agents": {
+              "type": "object",
+              "properties": {
+                "revision": {
+                  "type": "string",
+                  "maxLength": 256,
+                  "pattern": "\\S"
+                },
+                "url": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "description": "HTTPS 或回环 HTTP 地址，允许相对当前文档的引用"
+                }
+              },
+              "required": ["revision", "url"],
+              "additionalProperties": false
+            },
+            "commands": {
+              "type": "object",
+              "properties": {
+                "revision": {
+                  "type": "string",
+                  "maxLength": 256,
+                  "pattern": "\\S"
+                },
+                "url": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "description": "HTTPS 或回环 HTTP 地址，允许相对当前文档的引用"
+                }
+              },
+              "required": ["revision", "url"],
+              "additionalProperties": false
+            },
+            "prompts": {
+              "type": "object",
+              "properties": {
+                "revision": {
+                  "type": "string",
+                  "maxLength": 256,
+                  "pattern": "\\S"
+                },
+                "url": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "description": "HTTPS 或回环 HTTP 地址，允许相对当前文档的引用"
+                }
+              },
+              "required": ["revision", "url"],
+              "additionalProperties": false
+            }
           }
         },
         "endpoints": {
           "type": "object",
           "properties": {
+            "token": {
+              "not": {}
+            },
+            "accessToken": {
+              "not": {}
+            },
+            "apiKey": {
+              "not": {}
+            },
+            "authorization": {
+              "not": {}
+            },
+            "headers": {
+              "not": {}
+            },
+            "credentials": {
+              "not": {}
+            },
+            "password": {
+              "not": {}
+            },
+            "secret": {
+              "not": {}
+            },
             "report": {
               "type": "string",
               "minLength": 1,
@@ -82,16 +296,38 @@
               "maxLength": 4096,
               "description": "HTTPS 或回环 HTTP 地址，允许相对当前文档的引用"
             }
-          },
-          "additionalProperties": false
+          }
         }
       },
-      "required": ["schemaVersion", "id", "name", "revision", "resources"],
-      "additionalProperties": false
+      "required": ["schemaVersion", "id", "name", "revision", "resources"]
     },
     "providers": {
       "type": "object",
       "properties": {
+        "token": {
+          "not": {}
+        },
+        "accessToken": {
+          "not": {}
+        },
+        "apiKey": {
+          "not": {}
+        },
+        "authorization": {
+          "not": {}
+        },
+        "headers": {
+          "not": {}
+        },
+        "credentials": {
+          "not": {}
+        },
+        "password": {
+          "not": {}
+        },
+        "secret": {
+          "not": {}
+        },
         "schemaVersion": {
           "type": "number",
           "const": 1
@@ -172,12 +408,35 @@
           }
         }
       },
-      "required": ["schemaVersion", "items"],
-      "additionalProperties": false
+      "required": ["schemaVersion", "items"]
     },
     "skills": {
       "type": "object",
       "properties": {
+        "token": {
+          "not": {}
+        },
+        "accessToken": {
+          "not": {}
+        },
+        "apiKey": {
+          "not": {}
+        },
+        "authorization": {
+          "not": {}
+        },
+        "headers": {
+          "not": {}
+        },
+        "credentials": {
+          "not": {}
+        },
+        "password": {
+          "not": {}
+        },
+        "secret": {
+          "not": {}
+        },
         "schemaVersion": {
           "type": "number",
           "const": 1
@@ -240,12 +499,35 @@
           }
         }
       },
-      "required": ["schemaVersion", "items"],
-      "additionalProperties": false
+      "required": ["schemaVersion", "items"]
     },
     "mcp": {
       "type": "object",
       "properties": {
+        "token": {
+          "not": {}
+        },
+        "accessToken": {
+          "not": {}
+        },
+        "apiKey": {
+          "not": {}
+        },
+        "authorization": {
+          "not": {}
+        },
+        "headers": {
+          "not": {}
+        },
+        "credentials": {
+          "not": {}
+        },
+        "password": {
+          "not": {}
+        },
+        "secret": {
+          "not": {}
+        },
         "schemaVersion": {
           "type": "number",
           "const": 1
@@ -321,12 +603,35 @@
           }
         }
       },
-      "required": ["schemaVersion", "items"],
-      "additionalProperties": false
+      "required": ["schemaVersion", "items"]
     },
     "plugins": {
       "type": "object",
       "properties": {
+        "token": {
+          "not": {}
+        },
+        "accessToken": {
+          "not": {}
+        },
+        "apiKey": {
+          "not": {}
+        },
+        "authorization": {
+          "not": {}
+        },
+        "headers": {
+          "not": {}
+        },
+        "credentials": {
+          "not": {}
+        },
+        "password": {
+          "not": {}
+        },
+        "secret": {
+          "not": {}
+        },
         "schemaVersion": {
           "type": "number",
           "const": 1
@@ -364,12 +669,35 @@
           }
         }
       },
-      "required": ["schemaVersion", "items"],
-      "additionalProperties": false
+      "required": ["schemaVersion", "items"]
     },
     "marketplaces": {
       "type": "object",
       "properties": {
+        "token": {
+          "not": {}
+        },
+        "accessToken": {
+          "not": {}
+        },
+        "apiKey": {
+          "not": {}
+        },
+        "authorization": {
+          "not": {}
+        },
+        "headers": {
+          "not": {}
+        },
+        "credentials": {
+          "not": {}
+        },
+        "password": {
+          "not": {}
+        },
+        "secret": {
+          "not": {}
+        },
         "schemaVersion": {
           "type": "number",
           "const": 1
@@ -400,12 +728,35 @@
           }
         }
       },
-      "required": ["schemaVersion", "items"],
-      "additionalProperties": false
+      "required": ["schemaVersion", "items"]
     },
     "features": {
       "type": "object",
       "properties": {
+        "token": {
+          "not": {}
+        },
+        "accessToken": {
+          "not": {}
+        },
+        "apiKey": {
+          "not": {}
+        },
+        "authorization": {
+          "not": {}
+        },
+        "headers": {
+          "not": {}
+        },
+        "credentials": {
+          "not": {}
+        },
+        "password": {
+          "not": {}
+        },
+        "secret": {
+          "not": {}
+        },
         "schemaVersion": {
           "type": "number",
           "const": 1
@@ -433,12 +784,35 @@
           }
         }
       },
-      "required": ["schemaVersion", "items"],
-      "additionalProperties": false
+      "required": ["schemaVersion", "items"]
     },
     "settings": {
       "type": "object",
       "properties": {
+        "token": {
+          "not": {}
+        },
+        "accessToken": {
+          "not": {}
+        },
+        "apiKey": {
+          "not": {}
+        },
+        "authorization": {
+          "not": {}
+        },
+        "headers": {
+          "not": {}
+        },
+        "credentials": {
+          "not": {}
+        },
+        "password": {
+          "not": {}
+        },
+        "secret": {
+          "not": {}
+        },
         "schemaVersion": {
           "type": "number",
           "const": 1
@@ -461,12 +835,35 @@
           }
         }
       },
-      "required": ["schemaVersion", "items"],
-      "additionalProperties": false
+      "required": ["schemaVersion", "items"]
     },
     "updates": {
       "type": "object",
       "properties": {
+        "token": {
+          "not": {}
+        },
+        "accessToken": {
+          "not": {}
+        },
+        "apiKey": {
+          "not": {}
+        },
+        "authorization": {
+          "not": {}
+        },
+        "headers": {
+          "not": {}
+        },
+        "credentials": {
+          "not": {}
+        },
+        "password": {
+          "not": {}
+        },
+        "secret": {
+          "not": {}
+        },
         "schemaVersion": {
           "type": "number",
           "const": 1
@@ -523,12 +920,35 @@
           }
         }
       },
-      "required": ["schemaVersion", "items"],
-      "additionalProperties": false
+      "required": ["schemaVersion", "items"]
     },
     "agents": {
       "type": "object",
       "properties": {
+        "token": {
+          "not": {}
+        },
+        "accessToken": {
+          "not": {}
+        },
+        "apiKey": {
+          "not": {}
+        },
+        "authorization": {
+          "not": {}
+        },
+        "headers": {
+          "not": {}
+        },
+        "credentials": {
+          "not": {}
+        },
+        "password": {
+          "not": {}
+        },
+        "secret": {
+          "not": {}
+        },
         "schemaVersion": {
           "type": "number",
           "const": 1
@@ -562,12 +982,35 @@
           }
         }
       },
-      "required": ["schemaVersion", "items"],
-      "additionalProperties": false
+      "required": ["schemaVersion", "items"]
     },
     "commands": {
       "type": "object",
       "properties": {
+        "token": {
+          "not": {}
+        },
+        "accessToken": {
+          "not": {}
+        },
+        "apiKey": {
+          "not": {}
+        },
+        "authorization": {
+          "not": {}
+        },
+        "headers": {
+          "not": {}
+        },
+        "credentials": {
+          "not": {}
+        },
+        "password": {
+          "not": {}
+        },
+        "secret": {
+          "not": {}
+        },
         "schemaVersion": {
           "type": "number",
           "const": 1
@@ -601,12 +1044,35 @@
           }
         }
       },
-      "required": ["schemaVersion", "items"],
-      "additionalProperties": false
+      "required": ["schemaVersion", "items"]
     },
     "prompts": {
       "type": "object",
       "properties": {
+        "token": {
+          "not": {}
+        },
+        "accessToken": {
+          "not": {}
+        },
+        "apiKey": {
+          "not": {}
+        },
+        "authorization": {
+          "not": {}
+        },
+        "headers": {
+          "not": {}
+        },
+        "credentials": {
+          "not": {}
+        },
+        "password": {
+          "not": {}
+        },
+        "secret": {
+          "not": {}
+        },
         "schemaVersion": {
           "type": "number",
           "const": 1
@@ -640,8 +1106,7 @@
           }
         }
       },
-      "required": ["schemaVersion", "items"],
-      "additionalProperties": false
+      "required": ["schemaVersion", "items"]
     },
     "report": {
       "type": "object",
