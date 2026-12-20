@@ -822,6 +822,7 @@ entries:
       - packages/zcode-server-cli/src/runtime/updateCommand.ts
     source: "PR #21、PR #69，身份与数据隔离规范的产品命名规则 N1～N8"
     tests:
+      - apps/zcode-cli/packages/cli/tests/build-sea.test.mjs
       - apps/zcode-cli/packages/cli/tests/sea-official-plugin-assets.test.mjs
       - apps/zcode-cli/packages/adapters/tests/skill-catalog.test.ts
       - scripts/test/openzwork-cli-distribution.test.mjs
