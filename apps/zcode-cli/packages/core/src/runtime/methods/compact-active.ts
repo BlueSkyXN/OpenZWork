@@ -177,19 +177,18 @@ async function compactActiveConversationImpl(
   const trigger = options.trigger ?? CompactTrigger.Manual;
   const phase = options.phase ?? defaultCompactPhaseForTrigger(trigger);
   const compactReason = options.compactReason ?? defaultCompactReasonForTrigger(trigger);
-  const compactModel =
-    options.model ??
-    configuredAuxiliaryModel(this, "compaction")?.model ?? // OpenZWork(OZ-F016)：Host 指定的压缩总结模型
-    createRuntimeModel(this, {
-      selection: this.getSessionModelSelection(),
-    });
+  // OpenZWork(OZ-F016)：三条生产入口传入的都是续写模型，不能用它短路摘要选型。
+  const sessionModel = options.model ?? createRuntimeModel(this, {
+    selection: this.getSessionModelSelection(),
+  });
+  const compactModel = configuredAuxiliaryModel(this, "compaction")?.model ?? sessionModel;
   // Active compact 会跨多个 await 保留这份成员浅快照；它依赖 RuntimeMessageEntry
   // 不可变约定。selection、provider render 和最终 replace 会创建各自拥有的副本，
   // 禁止在 compact 期间原地修改 activeEntries 内共享的 entry/message/content。
   const activeEntries = [
     ...(options.activeEntries ?? this.messageHistory.borrowReadOnlyRuntimeEntries()),
   ];
-  const useMidConversationSystem = shouldUseMidConversationSystem(this.config, compactModel);
+  const useMidConversationSystem = shouldUseMidConversationSystem(this.config, sessionModel);
   const initialSelection = selectInitialCompactEntriesForActiveConversation({
     activeEntries,
     initialPromptTooLongCause: options.initialPromptTooLongCause,
@@ -258,7 +257,7 @@ async function compactActiveConversationImpl(
   // 与主循环同一份工具目录（含本轮禁用规则），由同一个请求准备入口投影。
   // 修复原因：摘要请求另选工具（只带 ToolSearch 相关工具，或超过 100 个时发空列表）时，
   // tools 段与主循环不同，整个摘要请求不命中主循环的前缀缓存。
-  const compactCandidates = options.getContinuationTools?.() ?? this.getTools(compactModel);
+  const compactCandidates = options.getContinuationTools?.() ?? this.getTools(sessionModel);
   const registry = this.getToolRegistry();
 
   while (true) {
@@ -504,7 +503,7 @@ async function compactActiveConversationImpl(
       throwIfTurnAborted(options.abortSignal);
       // 重读的指令内容只用于 summary 之前的完整公告；compact 落库后才交给 runtime。
       const rereadInstructionContext = instructionReread
-        ? buildRereadInstructionContext(this, instructionReread, compactModel)
+        ? buildRereadInstructionContext(this, instructionReread, sessionModel)
         : undefined;
       const preCompactDiscoveredTools = collectDiscoveredTools(activeEntries);
       const discovery = compactDiscoveryMetadata({
@@ -523,9 +522,9 @@ async function compactActiveConversationImpl(
       };
       const toolAnnouncement = buildToolSearchAnnouncement(
         {
-          model: compactModel,
+          model: sessionModel,
           mode: this.config.toolSearch?.mode,
-          tools: options.getContinuationTools?.() ?? this.getTools(compactModel),
+          tools: options.getContinuationTools?.() ?? this.getTools(sessionModel),
           registry,
           entries: [...preservedEntries, deliveryCarrier],
           mcp: this.mcpServerStatusFacts,
@@ -535,12 +534,12 @@ async function compactActiveConversationImpl(
       const agentListingEntry = collectRuntimeAgentListing(
         this,
         preservedEntries,
-        options.agentListingTools ?? this.getTools(options.model ?? compactModel),
+        options.agentListingTools ?? this.getTools(sessionModel),
       );
       const skillsListingEntry = collectSkillsListing(
         this,
         preservedEntries,
-        options.agentListingTools ?? this.getTools(options.model ?? compactModel),
+        options.agentListingTools ?? this.getTools(sessionModel),
       );
       // 保留段非空时，请求前公告放在 summary 之前（去掉保留段已有的来源），Git 按当前目录重读；
       // 保留段为空时由下一次请求的请求前公告追加在末尾，Git 也在那时读取。
@@ -577,14 +576,14 @@ async function compactActiveConversationImpl(
         preservedEntries,
         turnTraceContext,
         options.abortSignal,
-        compactModel,
+        sessionModel,
       );
       // hook runner 把取消当作单个 hook 失败，不会抛错；hook 返回后要再检查一次取消，
       // 否则 hook 运行期间点停止，compaction 仍会提交。
       throwIfTurnAborted(options.abortSignal);
       // 后台任务状态：summary 返回后读一次本 runtime 的注册表，之后结束的任务由通知队列送达。
       const continuationToolNames = (
-        options.agentListingTools ?? this.getTools(options.model ?? compactModel)
+        options.agentListingTools ?? this.getTools(sessionModel)
       ).map((tool) => tool.name);
       const taskStatusEntries = buildCompactTaskStatusEntries({
         branchGeneration: this.branchGeneration,
@@ -695,7 +694,7 @@ async function compactActiveConversationImpl(
         modelTraceContext,
         {
           created: compactCreated,
-          model: compactModel,
+          model: sessionModel,
           operationId: compactTimeline.operationId,
           leadingReminderEntries: leadingEntries,
           postCompactReminderEntries: postCompactAttachmentEntries,
@@ -743,7 +742,7 @@ async function compactActiveConversationImpl(
       );
       replaceReadFileStateAfterCompact(this.readFileState, fileRestore.readFileStateEntries);
       if (instructionReread) {
-        applyRereadInstructionSources(this, instructionReread, compactModel);
+        applyRereadInstructionSources(this, instructionReread, sessionModel);
         // MEMORY.md 的读取状态与 runtime 持有的索引一致；必须在上面的整表替换之后写入。
         if (instructionReread.memoryIndex) {
           setReadFileStateEntry(
@@ -757,7 +756,7 @@ async function compactActiveConversationImpl(
       // 本轮请求的前缀，下一次主循环请求重新记录。不重建时旧 system 会被当成新快照记下来。
       const entries = (await clearPromptSnapshot(this, turnTraceContext))
         ? rebuildContextPrefix(this, {
-            model: compactModel,
+            model: sessionModel,
             turnRequestEntries: postCompactEntries,
           })
         : postCompactEntries;

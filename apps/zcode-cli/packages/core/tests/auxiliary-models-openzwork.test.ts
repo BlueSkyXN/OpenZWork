@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   CompactTrigger,
+  ModelErrorCode,
   createModelId,
   createModelProviderId,
   createRootTraceContext,
@@ -26,10 +27,11 @@ const selection = (modelId: string, reasoningLevel?: string): ModelSelection => 
 
 function runtimeWith(
   auxiliaryModels: AgentRuntimeConfig["auxiliaryModels"],
-  options: { failModel?: string } = {},
+  options: { failModel?: string; trigger?: "auto" | "reactive" } = {},
 ) {
   const calls: Array<{ modelId: string; reasoningLevel?: string; operation?: string }> = [];
   const warn = vi.fn();
+  let steps = 0;
   const sessionId = createSessionId("auxiliary-models");
   const runtime = createTestAgentRuntime(
     sessionId,
@@ -37,6 +39,10 @@ function runtimeWith(
       mode: "yolo",
       modelSelection: selection("session-model", "high"),
       workingDirectory: "/workspace/aux",
+      titleGeneration: { enabled: false },
+      ...(options.trigger === "auto"
+        ? { compact: { bufferTokens: 10, contextWindow: 120, summaryReserveTokens: 0 } }
+        : {}),
       ...(auxiliaryModels ? { auxiliaryModels } : {}),
     },
     {
@@ -66,6 +72,15 @@ function runtimeWith(
               ? { operation: observation.invocationContext.modelCall.operation }
               : {}),
           });
+          if (observation.invocationContext?.modelCall?.operation === "agent_step") {
+            steps++;
+            if (options.trigger === "reactive" && steps === 3)
+              throw Object.assign(new Error("context window exceeded"), {
+                code: ModelErrorCode.ModelContextExceeded,
+              });
+            if (options.trigger === "auto" && steps === 2)
+              return { finishReason: "length", text: "A", usage: { inputTokens: 115, outputTokens: 1, totalTokens: 116 } } as never;
+          }
           return {
             text: "summary",
             finishReason: "stop",
@@ -121,6 +136,22 @@ describe("后台记忆与上下文压缩的模型", () => {
       "Auxiliary model unavailable; using the session model",
       expect.objectContaining({ purpose: "compaction", modelId: "removed-model" }),
     );
+  });
+
+  it.each(["manual", "auto", "reactive"] as const)("AM-03 %s 经真实回合入口选用摘要模型，续写仍用原模型", async (trigger) => {
+    const { runtime, calls } = runtimeWith(
+      { compaction: selection("compaction-model", "low") },
+      trigger === "manual" ? {} : { trigger },
+    );
+    const agent = runtime as unknown as { executeTurn(input: string): Promise<unknown> };
+    await agent.executeTurn("first");
+    await agent.executeTurn("second");
+    if (trigger === "manual") await agent.executeTurn("/compact");
+    if (trigger !== "auto") await agent.executeTurn("continue");
+    expect(calls.filter((call) => call.operation === "context_compaction")).toEqual([
+      { operation: "context_compaction", modelId: "compaction-model", reasoningLevel: "low" },
+    ]);
+    expect(calls.at(-1)).toMatchObject({ modelId: "session-model", reasoningLevel: "high" });
   });
 
   it("上下文压缩请求使用指定的模型与思考强度；未指定时用会话模型", async () => {
