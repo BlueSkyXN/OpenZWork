@@ -596,6 +596,7 @@ entries:
       - packages/ui/src/i18n/locales/ru-RU.ts
       - packages/ui/src/i18n/locales/zh-CN.ts
       - packages/ui/src/project-sidebar/ProjectSidebarNavigation.tsx
+      - packages/ui/src/project-sidebar/contract.ts
       - packages/ui/src/project-sidebar/index.tsx
       - packages/ui/src/root/RootWorkspaceContent.tsx
       - packages/ui/src/v4/V4ConversationContext.tsx

@@ -65,18 +65,19 @@ export function useZbotWorkspace(target: Target) {
   }, [service]);
   const open = async (ref: ZbotSessionRef, onOpened?: () => void) => {
     try {
-      if (nav.current) {
-        const result = await nav.current(ref.workspacePath, ref.sessionId, ref.workspaceIdentity);
-        if (result.status !== "opened") {
-          if (
-            result.reason === "project.navigation-cancelled" ||
-            result.reason === "project.remote-notified"
-          )
-            return;
+      const result = await nav.current?.(ref.workspacePath, ref.sessionId, ref.workspaceIdentity);
+      if (result?.status !== "opened") {
+        if (
+          result?.reason === "project.navigation-cancelled" ||
+          result?.reason === "project.remote-notified"
+        )
+          return;
+        // Host 的会话引用可能早于项目树。只在缺行或首页没有侧栏时使用配对工作区切换器。
+        if (!target.openRemote || (result && result.reason !== "project.task-not-found"))
           throw new Error("zbot.session.unreachable");
-        }
-      } else if (target.openRemote) await target.openRemote(ref);
-      else throw new Error("zbot.session.unreachable");
+        await target.openRemote(ref);
+        if (resolveWorkspaceKey(ref) === currentKey) enterMobileChat.current?.();
+      }
       onOpened?.();
       dismiss();
     } catch {
@@ -119,17 +120,9 @@ export function useZbotWorkspace(target: Target) {
       else if (result.creation === "existing") setExisting(result.session);
       // 仅创建成功且用户仍停留在首发页时跳转。已有会话的回执没有接纳这条消息。
       if (visit.current === page && result.creation === "created") {
-        // 创建回执早于目录刷新。远控直接交给已有工作区切换器，避免拿旧树否定已接纳的消息。
-        // 导航失败也不能让首发页把已提交的正文当成其他窗口留下的草稿。
+        // 即使导航失败，已接纳的首发也不能再次提交或覆盖剪贴板。
         dismiss();
-        if (target.openRemote) {
-          try {
-            await target.openRemote(result.session);
-            enterMobileChat.current?.();
-          } catch {
-            toast(intl.formatMessage({ id: "zbot.session.unreachable" }), { variant: "warning" });
-          }
-        } else await open(result.session);
+        await open(result.session);
       }
       void refresh();
     } catch {

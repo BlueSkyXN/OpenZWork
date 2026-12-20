@@ -86,6 +86,9 @@ export function useProjectTaskNavigation(
             (item.workspaceIdentity || item.workspacePath) === (identity || path),
         );
         if (props.webRemoteControlWorkspaceSwitcher) {
+          // OpenZWork(OZ-F015)：助理有 Host 提供的会话引用，目录尚未刷新时由调用方继续导航。
+          if (!task && options?.deferMissingRemoteTask)
+            return { status: "unavailable", reason: "project.task-not-found" };
           if (!task) throw new Error("project.task-not-found");
           // OpenZWork(OZ-F015)：跨目录由新 Root 接管。旧窗口 selectionResult 会把已打开误报成失败。
           let switched = false;
