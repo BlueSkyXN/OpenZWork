@@ -37,6 +37,9 @@ flowchart LR
 
 ## 复制范围与失败语义
 
+- 保留相对链接和外部链接。重定向旧根内的绝对链接时不遍历目标，包含悬空链接与循环链接。受保护的数据库目录仍拒绝链接。
+- 请教记录随本机工作区迁移，来源键、结构化会话引用和重试身份须一致。只改受管路径，保留请求 ID、提问和答复原文。
+
 - 复制 `v2`、`cli`、`workspace`、`zbot`、`agent-memory` 及关联的 `clipboard`、`git-checkpoint-index`、`backup`、`tmp`、`cache`、`mailbox`、`security`，覆盖会话正文、工具输出、用户级子代理记忆、信任记录和引用文件。
 - Zbot 名册中的本机工作区、会话路径、附加目录和本地委托引用随根转换，助理 ID、会话 ID、远端身份和正文保留。派工授权原样保留旧签名，工作区身份变化后需本人重新授权。详见[专属工作区与升级](../specs/zbot-workspace-openzwork.md)。
 - 不复制固定 HOME 的 `v2/setting.json`、它的锁和临时文件；CLI 用户配置 `cli/config.json` 及其临时/备份文件仍留 HOME。Server/发行 runtime、全局 Skills/commands/AGENTS 不在搬迁清单中。

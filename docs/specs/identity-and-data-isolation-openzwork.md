@@ -94,6 +94,7 @@ OpenZWork 不读取、写入或复用官方用户目录 `~/.zcode`，不隐式�
   共用服务根或运行目录时，拒绝操作。POSIX 还需检查实际控制套接字，单独链接该文件
   也不能连接原版服务。Windows 保留按物理根派生的命名管道。独立自定义根和指向它的正常别名仍然可用。
   保留安装标记、服务注册名与控制协议。启动器的错误提示和 Linux 服务说明使用 OpenZWork Server。
+- `running-tasks` 等所有控制请求在连接前执行相同的隔离检查。原版资源或控制端点即使链接到尚未创建的目标，创建前也要排除共用。按路径段区分上级目录与名称以两个点开头的子目录，大小写别名按所在卷处理。安装器遇到无法判断归属的路径时中止并提示检查目录链接。
 - 发行安装脚本（`scripts/zcode-distribution/installer.mjs`）：`INSTALL_DIR` 默认
   `$HOME/.openzwork/runtime`，`OPENZWORK_DIST_HOME` 可显式覆盖，旧选项 `ZCODE_DIST_HOME` 仍可用。
 - 全局 saved workflows：`{home}/.openzwork/workflows`（contracts 的
