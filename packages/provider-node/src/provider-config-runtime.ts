@@ -10,7 +10,12 @@ import {
   type PersonalProviderConfigRecoveryEvent,
 } from "./personal-provider-config-repository.js";
 
+// OpenZWork(OZ-F017): 企业来源与配置服务共用生命周期，目录随本机 Provider 配置定位。
+import { dirname } from "node:path";
+import { EnterpriseProviderSource, type EnterpriseProviderCredentials } from "./enterprise-provider-source.js";
+
 export interface NodeProviderConfigRuntimeOptions {
+  readonly enterpriseCredentials?: EnterpriseProviderCredentials;
   readonly zcodeBuiltinFilePath: string;
   readonly zcodeBuiltinActiveFilePath?: string;
   readonly onPersonalConfigRecovery?: (event: PersonalProviderConfigRecoveryEvent) => void;
@@ -26,6 +31,7 @@ export interface NodeProviderConfigRuntimeOptions {
 /** Owns local configuration readers and their file-change subscriptions. */
 export class NodeProviderConfigRuntime {
   readonly configService: ProviderConfigService;
+  readonly #enterpriseSource?: EnterpriseProviderSource;
   readonly #zcodeBuiltinSource: NodeZCodeBuiltinProviderConfigSource;
   readonly #personalRepository: NodePersonalProviderConfigRepository;
   #startPromise: Promise<void> | null = null;
@@ -48,7 +54,11 @@ export class NodeProviderConfigRuntime {
           }
         : {}),
     });
+    if (options.enterpriseCredentials) {
+      this.#enterpriseSource = new EnterpriseProviderSource(dirname(options.personalFilePath), options.enterpriseCredentials, options.watch !== false);
+    }
     this.configService = new ProviderConfigService({
+      enterpriseSource: this.#enterpriseSource,
       zcodeBuiltinSource: this.#zcodeBuiltinSource,
       personalRepository: this.#personalRepository,
     });
@@ -77,6 +87,7 @@ export class NodeProviderConfigRuntime {
     if (this.#disposed) return;
     this.#disposed = true;
     this.configService.dispose();
+    this.#enterpriseSource?.dispose();
     this.#personalRepository.dispose();
     this.#zcodeBuiltinSource.dispose();
   }

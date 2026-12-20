@@ -244,7 +244,10 @@ export async function runZCodeProtocolAgent(
     providerRegistryRuntime = await acquireProtocolStartupResource({
       signal: options.lifecycle?.signal,
       logger,
-      create: () => startProcessProviderRegistryRuntime(runtimeEnv),
+      // OpenZWork(OZ-F017): 仅请求期间使用已就绪的 Host 解密桥，启动阶段不发 RPC。
+      create: () => startProcessProviderRegistryRuntime(runtimeEnv, {
+        loadEnterpriseCredentials: (keys) => mcpCredentialStore.loadMany(keys),
+      }),
       disposeLate: (runtime) => runtime.dispose(),
     });
     options.lifecycle?.signal.throwIfAborted();

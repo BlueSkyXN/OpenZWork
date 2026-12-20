@@ -29,6 +29,8 @@ export type {
 } from "@zcode/provider";
 
 export interface IProviderSettingsService {
+  // OpenZWork(OZ-F017): 本机企业连接独立凭据入口，禁止通过普通草稿写入。
+  setEnterpriseProviderCredential(providerId: string, apiKey: string | null, basedOnRevision: number): Promise<ProviderSettingsView>;
   readonly onDidChange: Event<ProviderSettingsView>;
   getView(): Promise<ProviderSettingsView>;
   refresh(reason: string): Promise<ProviderSettingsView>;
@@ -124,6 +126,10 @@ export function createProviderSettingsService(
       await ensureReady();
       return facade.refresh(reason);
     },
+    setEnterpriseProviderCredential: async (providerId, apiKey, basedOnRevision) => {
+      await ensureReady();
+      return facade.setEnterpriseProviderCredential(providerId, apiKey, basedOnRevision);
+    },
     createPersonalProvider: async (input) => {
       await ensureReady();
       return facade.createPersonalProvider(input);
@@ -132,7 +138,7 @@ export function createProviderSettingsService(
       await ensureReady();
       await facade.waitForProviderOperations(providerId);
       const provider = facade.getView().providers.find((item) => item.providerId === providerId);
-      if (!provider || !provider.enabled || !discoverModels)
+      if (!provider || provider.enterprise || !provider.enabled || !discoverModels)
         return { ok: false, error: "invalid-connection" };
       const result = await discoverModels(provider.effectiveConfig);
       if (!result.ok) return result;

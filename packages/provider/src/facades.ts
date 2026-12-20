@@ -176,6 +176,7 @@ export interface ProviderSettingsProviderView extends Pick<
   ProviderConfigRule,
   "providerName" | "templateId"
 > {
+  readonly enterprise?: import("./sources.js").EnterpriseProviderMetadata;
   readonly enabled: boolean;
   readonly providerId: ProviderId;
   /** 当前 Effective Config 是否已经进入 Registry，可用于模型选择和创建。 */
@@ -214,6 +215,7 @@ export interface ModelSelectionProviderView extends Pick<
   ProviderConfigRule,
   "providerName" | "templateId"
 > {
+  readonly enterprise?: import("./sources.js").EnterpriseProviderMetadata;
   readonly providerId: ProviderId;
   readonly config: ProviderConfigObject;
   readonly models: readonly ModelSelectionModelView[];
@@ -344,6 +346,18 @@ export class ProviderSettingsFacade {
           : {}),
       }),
     ).then(({ result, view }) => ({ providerId: result.providerId, view }));
+  }
+
+  // OpenZWork(OZ-F017): 用户写凭据时复核设置版本，不能把旧表单提交到新地址。
+  async setEnterpriseProviderCredential(providerId: string, apiKey: string | null, basedOnRevision: number): Promise<ProviderSettingsView> {
+    const snapshot = requireSnapshot(this.#source);
+    const entry = snapshot.resolution.resolvedProviders.find(item => item.providerId === providerId)?.enterprise;
+    if (!entry?.setCredential || snapshot.registry.revision !== basedOnRevision)
+      throw new Error("企业模型设置已变化，请刷新后重试");
+    await entry.setCredential(apiKey, () => {
+      if (this.#source.getSnapshot() !== snapshot) throw new Error("企业模型设置已变化，请刷新后重试");
+    });
+    return this.refresh("enterprise-credential");
   }
 
   savePersonalProviderOverlay(
@@ -494,6 +508,9 @@ export class ProviderSettingsFacade {
     reason: string,
     operation: (target: ProviderSettingsMutationTarget) => Promise<unknown>,
   ): Promise<ProviderSettingsView> {
+    if (this.#source.getSnapshot()?.resolution.resolvedProviders.some(item => item.providerId === providerId && item.enterprise)) {
+      return Promise.reject(new Error("企业模型由管理员维护"));
+    }
     const previous = this.#providerMutationTails.get(providerId) ?? Promise.resolve();
     const waitForPrevious = previous.catch(() => undefined);
     const result = waitForPrevious.then(() => this.#mutate(reason, operation));
@@ -601,7 +618,8 @@ export function projectModelSelectionProviderView(
     providerId: provider.providerId,
     providerName: provider.providerName,
     templateId: provider.templateId,
-    config: serializeRegistryProviderConfig(provider.config),
+    ...(provider.enterprise ? { enterprise: provider.enterprise.metadata } : {}),
+    config: provider.enterprise ? { ...provider.config.toJSON(), access: { type: "api-key" as const } } : serializeRegistryProviderConfig(provider.config),
     models: Object.freeze(
       provider.models.map((model) =>
         Object.freeze({
@@ -652,7 +670,8 @@ function createProviderSettingsView(input: {
         ? { effectiveBuiltinConfig: provider.effectiveBuiltinConfig.toJSON() }
         : {}),
       ...(personalConfig ? { personalConfig: personalConfig.toJSON() } : {}),
-      effectiveConfig: provider.config.toJSON(),
+      ...(provider.enterprise ? { enterprise: provider.enterprise.metadata } : {}),
+      effectiveConfig: provider.enterprise ? { ...provider.config.toJSON(), access: { type: "api-key" as const } } : provider.config.toJSON(),
       issues: provider.providerIssues,
       models: Object.freeze(
         provider.models.map((model) => {
@@ -703,7 +722,7 @@ function createProviderSettingsView(input: {
     ),
     providerOrder: Object.freeze(
       configuredProviders
-        .filter((provider) => provider.config.group === "standard-personal")
+        .filter((provider) => !provider.enterprise && provider.config.group === "standard-personal")
         .map((provider) => provider.providerId),
     ),
     providers: Object.freeze(configuredProviders.map(projectProvider)),

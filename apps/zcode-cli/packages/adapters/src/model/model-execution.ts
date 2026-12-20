@@ -494,6 +494,14 @@ function withScopedAuthTransport(
   kind: AiSdkProviderKind,
   auth?: ModelRequestAuth,
 ): ProviderFetch {
+  // OpenZWork(OZ-F017): 部分 SDK 对显式空 Key 仍合成认证头，匿名模式在发出前统一移除。
+  if (auth?.anonymous) {
+    return (input, init) => {
+      const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+      for (const key of ["authorization", "x-api-key", "x-goog-api-key"]) headers.delete(key);
+      return fetch(input, { ...init, headers });
+    };
+  }
   if (!auth || auth.apiKey?.trim() || kind === "openai-compatible") return fetch;
   // OpenAI 与 Anthropic SDK 即使收到空 Key 也会生成认证头。仅由自定义头鉴权时去掉 SDK 的空头。
   const sdkHeader = kind === "anthropic" ? "x-api-key" : "authorization";

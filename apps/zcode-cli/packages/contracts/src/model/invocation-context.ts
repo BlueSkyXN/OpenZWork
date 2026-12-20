@@ -96,6 +96,8 @@ export interface ModelInvocationContext {
 
 /** Adapter 为单个物理请求 attempt 使用的动态鉴权材料。 */
 export interface ModelRequestAuth {
+  /** OpenZWork(OZ-F017): 仅在已确认当前连接无需凭据时显式返回。 */
+  anonymous?: true;
   apiKey?: string;
   headers?: Record<string, string>;
 }

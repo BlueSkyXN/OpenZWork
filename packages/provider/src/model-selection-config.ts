@@ -40,6 +40,14 @@ export function resolveInitialModelSelection(input: {
     }
   }
 
+  // OpenZWork(OZ-F017): 只在个人默认无效或未设置时使用已注册的企业推荐模型。
+  for (const provider of input.registry.providers) {
+    const modelId = provider.enterprise?.metadata.defaultModel;
+    if (!modelId || provider.config.visibility === "hidden") continue;
+    const selection = completeNewModelSelection(input.registry, { providerId: provider.providerId, modelId });
+    if (selection) return { source: "registry-fallback", selection: freezeSelection(selection) };
+  }
+
   // 仅用于全新草稿的 Host 初始推荐；历史未绑定状态不能进入这个初始化分支。
   for (const provider of input.registry.providers) {
     if (provider.config.visibility === "hidden") continue;

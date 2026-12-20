@@ -103,3 +103,93 @@ it("摘要损坏、越界、缺少入口和依赖异常不会得到可发布版�
     ).toThrow();
   }
 });
+
+it("企业来源与个人同名共存，凭据只绑定原端点，设置和模型选择消费同一注册表", async () => {
+  const { createProviderRuntime } = await import("../src/model-provider/providerRuntime.js");
+  const { fileURLToPath } = await import("node:url");
+  const personalFilePath = join(root, "provider_config.json");
+  const keys = new Map<string, string>();
+  const runtime = createProviderRuntime({
+    zcodeBuiltinFilePath: fileURLToPath(
+      new URL("../../../config/provider/zcode-builtin.json", import.meta.url),
+    ),
+    personalFilePath,
+    watch: false,
+    personalPollingIntervalMs: false,
+    enterpriseCredentials: {
+      loadMany: async (ids: readonly string[]) =>
+        Object.fromEntries(ids.map((id) => [id, keys.get(id) ?? null])),
+      updateMany: async (changes: Readonly<Record<string, string | null>>) => {
+        for (const [id, key] of Object.entries(changes)) {
+          if (key === null) keys.delete(id);
+          else keys.set(id, key);
+        }
+        return true;
+      },
+    },
+  });
+  try {
+    const settings = runtime.providerSettings;
+    const { providerId: personalId } = await settings.createPersonalProvider({
+      providerName: "Team",
+    });
+    const personalBefore = await readFile(personalFilePath, "utf8");
+    const provider = {
+      id: personalId,
+      name: "Team",
+      api: { type: "openai-chat-completions", baseUrl: "https://test.invalid/v1" },
+      models: [
+        { id: "first", name: "First" },
+        { id: "recommended", name: "Recommended" },
+      ],
+      defaultModel: "recommended",
+    };
+    await publish({ providers: { items: [provider] } });
+    const initial = await settings.refresh("enterprise");
+    const enterprise = initial.providers.find((item) => item.enterprise);
+    expect(enterprise?.executable).toBe(false);
+    expect(initial.providers.filter((item) => item.providerName === "Team")).toHaveLength(2);
+    const providerId = enterprise!.providerId;
+    expect(providerId).not.toBe(personalId);
+    expect((await runtime.modelSelection.getView()).providers).toHaveLength(0);
+    const updated = await settings.setEnterpriseProviderCredential(
+      providerId,
+      "fixture-only",
+      initial.revision,
+    );
+    expect(updated.providers.find((item) => item.enterprise)?.executable).toBe(true);
+    const selected = await runtime.modelSelection.getView();
+    expect(selected.preferredSelection).toMatchObject({ providerId, modelId: "recommended" });
+    expect(JSON.stringify([selected, updated])).not.toContain("fixture-only");
+    await expect(settings.deletePersonalProvider(providerId)).rejects.toThrow();
+    const cleared = await settings.setEnterpriseProviderCredential(
+      providerId,
+      null,
+      updated.revision,
+    );
+    expect(cleared.providers.find((item) => item.enterprise)?.executable).toBe(false);
+    const beforeMove = await settings.setEnterpriseProviderCredential(
+      providerId,
+      "fixture-only",
+      cleared.revision,
+    );
+    await publish({
+      providers: {
+        items: [{ ...provider, api: { ...provider.api, baseUrl: "https://elsewhere.invalid/v1" } }],
+      },
+    });
+    await expect(
+      settings.setEnterpriseProviderCredential(providerId, "late", beforeMove.revision),
+    ).rejects.toThrow();
+    expect(
+      (await settings.refresh("enterprise")).providers.find((item) => item.enterprise)?.executable,
+    ).toBe(false);
+    await rm(current);
+    expect((await settings.refresh("enterprise")).providers.map((item) => item.providerId)).toEqual(
+      [personalId],
+    );
+    expect(await readFile(personalFilePath, "utf8")).toBe(personalBefore);
+  } finally {
+    runtime.dispose();
+  }
+});

@@ -6,6 +6,7 @@ export interface ProviderSource<TSnapshot> {
 }
 
 export interface ProviderConfigSnapshot {
+  readonly enterprise?: EnterpriseProviderLayer;
   readonly revision: string;
   readonly zcodeBuiltinRevision: string;
   readonly personalRevision: string;
@@ -28,4 +29,27 @@ export interface AccountProviderConfigSnapshot {
   readonly basedOnZCodeBuiltinRevision: string;
   readonly providers: ProviderConfigMap;
   readonly states?: AccountProviderStates;
+}
+
+// OpenZWork(OZ-F017): 企业层独立持有成员、来源与请求鉴权，视图只公开 metadata。
+export interface EnterpriseProviderMetadata {
+  readonly id: string;
+  readonly name: string;
+  readonly credentialMode: "user-provided" | "none";
+  readonly credentialConfigured: boolean;
+  readonly defaultModel?: string;
+}
+
+export interface EnterpriseProviderRegistration {
+  readonly metadata: EnterpriseProviderMetadata;
+  readonly rule: import("./config/index.js").ProviderConfigRule;
+  resolve(input: { modelId: string; abortSignal?: AbortSignal }): Promise<
+    { apiKey: string } | { anonymous: true } | undefined
+  >;
+  setCredential?(value: string | null, assertCurrent: () => void): Promise<void>;
+}
+
+export interface EnterpriseProviderLayer {
+  readonly revision: string;
+  readonly entries: ReadonlyMap<string, EnterpriseProviderRegistration>;
 }

@@ -11,6 +11,8 @@ import { getAppConfigDir } from "../paths.js";
 import { importLegacyPersonalProviderConfig } from "./legacyPersonalProviderConfigImporter.js";
 
 export interface ProviderConfigRuntimeOptions {
+  // OpenZWork(OZ-F017): 凭据服务只由本机 Host 注入。
+  readonly enterpriseCredentials?: NodeProviderConfigRuntimeOptions["enterpriseCredentials"];
   readonly zcodeBuiltinFilePath: string;
   readonly zcodeBuiltinActiveFilePath?: string;
   readonly onPersonalConfigRecovery?: (event: PersonalProviderConfigRecoveryEvent) => void;
@@ -31,6 +33,7 @@ export class ProviderConfigRuntime {
 
   constructor(options: ProviderConfigRuntimeOptions) {
     const runtimeOptions: NodeProviderConfigRuntimeOptions = {
+      enterpriseCredentials: options.enterpriseCredentials,
       zcodeBuiltinFilePath: options.zcodeBuiltinFilePath,
       zcodeBuiltinActiveFilePath: options.zcodeBuiltinActiveFilePath,
       onPersonalConfigRecovery: options.onPersonalConfigRecovery,

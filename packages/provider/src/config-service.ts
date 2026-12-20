@@ -44,6 +44,8 @@ export interface PersonalProviderConfigRepository extends ProviderSource<Provide
 }
 
 export interface ProviderConfigServiceDependencies {
+  // OpenZWork(OZ-F017): 只读企业层不参与 Personal 仓库的持久化及远端分发。
+  readonly enterpriseSource?: ProviderSource<import("./sources.js").EnterpriseProviderLayer | undefined>;
   readonly zcodeBuiltinSource: ProviderSource<ProviderConfigLayerSnapshot>;
   readonly personalRepository: PersonalProviderConfigRepository;
 }
@@ -94,6 +96,7 @@ function writableProviderOverlay(
 }
 
 export class ProviderConfigService implements ProviderSource<ProviderConfigSnapshot> {
+  readonly #enterpriseSource: ProviderConfigServiceDependencies["enterpriseSource"];
   readonly #zcodeBuiltinSource: ProviderSource<ProviderConfigLayerSnapshot>;
   readonly #personalRepository: PersonalProviderConfigRepository;
   readonly #listeners = new Set<(reason: string) => void>();
@@ -101,9 +104,11 @@ export class ProviderConfigService implements ProviderSource<ProviderConfigSnaps
   #disposed = false;
 
   constructor(dependencies: ProviderConfigServiceDependencies) {
+    this.#enterpriseSource = dependencies.enterpriseSource;
     this.#zcodeBuiltinSource = dependencies.zcodeBuiltinSource;
     this.#personalRepository = dependencies.personalRepository;
     this.#sourceDisposers = [
+      ...(this.#enterpriseSource ? [this.#enterpriseSource.onDidChange((reason) => this.#emit(`enterprise:${reason}`))] : []),
       this.#zcodeBuiltinSource.onDidChange((reason) => this.#emit(`zcodeBuiltin:${reason}`)),
       this.#personalRepository.onDidChange((reason) => this.#emit(`personal:${reason}`)),
     ];
@@ -111,12 +116,14 @@ export class ProviderConfigService implements ProviderSource<ProviderConfigSnaps
 
   async read(): Promise<ProviderConfigSnapshot> {
     this.#assertNotDisposed();
-    const [zcodeBuiltin, personal] = await Promise.all([
+    const [zcodeBuiltin, personal, enterprise] = await Promise.all([
       this.#zcodeBuiltinSource.read(),
       this.#personalRepository.read(),
+      this.#enterpriseSource?.read(),
     ]);
     return Object.freeze({
-      revision: JSON.stringify([zcodeBuiltin.revision, personal.revision]),
+      ...(enterprise ? { enterprise } : {}),
+      revision: JSON.stringify([zcodeBuiltin.revision, personal.revision, ...(enterprise ? [enterprise.revision] : [])]),
       zcodeBuiltinRevision: zcodeBuiltin.revision,
       personalRevision: personal.revision,
       zcodeBuiltinProviders: zcodeBuiltin.providers,

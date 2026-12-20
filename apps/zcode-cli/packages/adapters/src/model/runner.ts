@@ -364,6 +364,8 @@ function requireMaxOutputTokens(options: ModelOptions): number {
 function hasRequestAuth(
   requestAuth: ModelRequestAuth | undefined,
 ): requestAuth is ModelRequestAuth {
+  // OpenZWork(OZ-F017): 仅接受显式匿名授权，来源缺失和空凭据继续失败。
+  if (requestAuth?.anonymous) return !requestAuth.apiKey && !requestAuth.headers;
   if (requestAuth?.apiKey?.trim()) return true;
   return Object.values(requestAuth?.headers ?? {}).some((value) => value.trim().length > 0);
 }
