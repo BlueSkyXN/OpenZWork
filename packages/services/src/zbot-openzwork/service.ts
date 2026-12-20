@@ -1,17 +1,17 @@
 import type { ModelSelectionView } from "@zcode/provider";
 import { dirname } from "node:path";
 import { lockAssistant } from "#src/zbot-openzwork/companion-workspace.js";
-import { toAppRef, toRef } from "#src/zbot-openzwork/session-refs.js";
+import {
+  targetsOwnSession,
+  toAppRef,
+  toRef,
+  type ZbotCommandEvent,
+  type ZbotCommandTarget,
+} from "#src/zbot-openzwork/session-refs.js";
 import { CORE_SOUL, soulRevision } from "#src/zbot-openzwork/soul.js";
 import { Emitter, type Event } from "@zcode/rpc";
 import { resolveWorkspaceKey, type ModelSelection } from "@zcode/shared";
-import {
-  SessionControlError,
-  type AppSessionRef,
-  type AppTrustedContext,
-  type CreateSessionResult,
-  type SendToSessionResult,
-} from "@zcode/session-control/contracts";
+import { SessionControlError, type AppTrustedContext } from "@zcode/session-control/contracts";
 import type { AppControlServiceHandle } from "#src/app-control/contract.js";
 import type { ServiceLogger } from "#src/logger/serviceLogger.js";
 import {
@@ -50,6 +50,7 @@ import { collectDeliveryFiles } from "./delivery-files.js";
 import { startCoreTurn, type ZbotWorkspacePort, type ZbotProjectPort } from "./core-session.js";
 
 export type { ZbotWorkspacePort, ZbotProjectPort } from "./core-session.js";
+export type { ZbotCommandEvent, ZbotCommandTarget } from "./session-refs.js";
 
 const OVERVIEW_WAIT_MS = 300;
 const POLL_MS = 30_000;
@@ -88,13 +89,6 @@ export interface ZbotServiceDeps {
   pollMs?: number;
 }
 
-export interface ZbotCommandEvent {
-  context: AppTrustedContext;
-  kind: "create" | "send";
-  prompt: string;
-  result: CreateSessionResult<AppSessionRef> | SendToSessionResult<AppSessionRef>;
-}
-
 /** 普通会话使用的全局后台模型；null 表示会话模型。 */
 export interface ZbotGlobalAuxiliaryModels {
   memory: ModelSelection | null;
@@ -104,12 +98,6 @@ export interface ZbotGlobalAuxiliaryModels {
 export interface ZbotRuntimePreferences {
   auxiliaryModels?: ZbotGlobalAuxiliaryModels;
   assignedModel?: ModelSelection;
-}
-
-/** 写命令的目标会话；新建和分叉省略。 */
-export interface ZbotCommandTarget {
-  sessionId: string;
-  sourceServerId?: string;
 }
 
 export interface ZbotServiceInstance extends IZbotService {
@@ -734,9 +722,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       if (!hostId) return;
       const root = context.rootSession;
       const rootSource = root.sourceServerId ?? hostId;
-      const ownSession =
-        target?.sessionId === root.sessionId && (target.sourceServerId ?? hostId) === rootSource;
-      if (ownSession) return;
+      if (targetsOwnSession(root, target, hostId)) return;
       const store = await deps.store();
       if (!store.companions.ownsSession(rootSource, root)) return;
       if (await enabled(true, "restrict"))
@@ -757,16 +743,10 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       // 等待开关或存储期间可能已停用并重开，旧回执不能写进新一轮跟进。
       const gen = generation;
       const hostId = deps.appControl()?.sourceServerId;
-      if (!hostId) return;
+      if (!hostId || targetsOwnSession(root, operation.session, hostId)) return;
       const store = await deps.store();
       if (gen !== generation) return;
       const assistant = store.findAssistantBySession(root.sourceServerId ?? hostId, root.sessionId);
-      // ZB-28：允许助理操作本会话，但不要把自己的输入登记为跨会话委托。
-      if (
-        operation.session.sessionId === root.sessionId &&
-        (operation.session.sourceServerId ?? hostId) === (root.sourceServerId ?? hostId)
-      )
-        return;
       if (
         !assistant?.session ||
         resolveWorkspaceKey(assistant.session) !== resolveWorkspaceKey(root)

@@ -1,4 +1,10 @@
-import type { AppSessionRef, OperationSnapshot } from "@zcode/session-control/contracts";
+import type {
+  AppSessionRef,
+  AppTrustedContext,
+  CreateSessionResult,
+  SendToSessionResult,
+  OperationSnapshot,
+} from "@zcode/session-control/contracts";
 import type { ZbotDelegationStatus, ZbotSessionRef } from "#src/zbot-openzwork/contract.js";
 
 /** 引用缺来源时属于当前 Host（session-control 的引用里来源可省略）。 */
@@ -38,4 +44,29 @@ export function delegationStatusOf(
     default:
       return undefined;
   }
+}
+
+export interface ZbotCommandEvent {
+  context: AppTrustedContext;
+  kind: "create" | "send";
+  prompt: string;
+  result: CreateSessionResult<AppSessionRef> | SendToSessionResult<AppSessionRef>;
+}
+
+/** 写命令的目标会话；新建和分叉省略。 */
+export interface ZbotCommandTarget {
+  sessionId: string;
+  sourceServerId?: string;
+}
+
+/** 命令准入和回执登记共用同一身份判断。对自己发消息不产生委托或回流。 */
+export function targetsOwnSession(
+  root: ZbotCommandTarget,
+  target: ZbotCommandTarget | undefined,
+  hostId: string,
+): boolean {
+  return (
+    target?.sessionId === root.sessionId &&
+    (target.sourceServerId ?? hostId) === (root.sourceServerId ?? hostId)
+  );
 }
