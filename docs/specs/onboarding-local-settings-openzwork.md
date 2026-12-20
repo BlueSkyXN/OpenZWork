@@ -55,6 +55,8 @@ OccupationOnboarding / SettingsPage / WorkspaceSidebarFooter
   （device-code 注册结果仅在显式流程中暂存于 Bot UI 当前内存，随后由 UI 调用 host `saveBot` / `ICredentialService` 加密写入本机；Bot JSON 只存 credentialRef，secret 不进 settings-sync、遥测或 relay）
 ```
 
+- Host 在配置锁内基于最新版本执行 Bot 单项修改、删除和凭据清除。其他窗口的独立修改必须保留。存储恢复前的异步操作不能重新写回旧配置。显式整份保存仍覆盖完整配置，并检查恢复代次。
+
 ### 停用、绑定与旧凭据
 
 - OW-P076 指定项目时，最后一个勾选项保持选中且不可取消。先选入另一个项目才能移除原项目。仅显式选择全部时提交 `["*"]`，读取旧配置仍兼容空列表。

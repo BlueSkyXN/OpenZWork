@@ -750,7 +750,7 @@ async function dispatchCronRun(request: CronRunDispatchRequest): Promise<{
         );
       }
     }
-    // OpenZWork(OZ-F015)：额度检查可能直接跳过，真正发送前再订阅终态，避免留下虚假的运行中记录。
+    // OW-P080：额度检查可能直接跳过，真正发送前再订阅终态，避免留下虚假的运行中记录。
     const send = () => {
       trackedKey = cronRunSubscriptionKey(task.taskId, promptTraceId);
       trackCronRunOutcome({

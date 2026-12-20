@@ -529,6 +529,8 @@ entries:
       - apps/zcode-cli/docs/design/v2/zbot-openzwork.md
       - docs/testing/zbot-e2e-openzwork.md
     hooks:
+      - apps/zcode-cli/packages/bootstrap/src/zcode-protocol-v4/v4-gateway.ts
+      - packages/ui/src/App.tsx
       - apps/zcode-cli/packages/bootstrap/src/session-control/contract.ts
       - apps/zcode-cli/packages/bootstrap/src/session-control/index.ts
       - apps/zcode-cli/packages/core/src/tool/executor/call-runner.ts
@@ -625,6 +627,7 @@ entries:
       - packages/ui/src/project-sidebar/useProjectTaskNavigation.ts
       - packages/ui/src/hooks/useWebRemoteControlTaskOpen.ts
     tests:
+      - apps/zcode-cli/packages/bootstrap/tests/v4-gateway.test.ts
       - apps/zcode-cli/packages/bootstrap/tests/plugins.test.ts
       - packages/services/test/zbotCompanions-openzwork.test.ts
       - packages/services/test/zbotGrants-openzwork.test.ts
@@ -682,6 +685,7 @@ entries:
       - packages/ui/src/i18n/locales/ko-KR.ts
       - packages/ui/src/i18n/locales/ru-RU.ts
     tests:
+      - apps/zcode-cli/packages/core/tests/runtime-output-token-continuation-compact.test.ts
       - apps/zcode-cli/packages/core/tests/auxiliary-models-openzwork.test.ts
       - apps/zcode-cli/packages/bootstrap/tests/auxiliary-models-protocol-openzwork.test.ts
       - packages/ui/test/auxiliaryModelSettings-openzwork.test.ts
@@ -706,6 +710,15 @@ entries:
       - scripts/zcode-distribution-skills-smoke.mjs
       - apps/zcode-cli/packages/core/src/context/prompt-settings/contract.ts
     hooks:
+      - apps/zcode-cli/packages/cli/scripts/sea-official-plugin-assets.mjs
+      - apps/zcode-cli/packages/cli/tests/cli.unit.test.ts
+      - apps/zcode-cli/packages/cli/tests/plugins-command.test.ts
+      - apps/zcode-cli/packages/cli/tests/skills-command.test.ts
+      - packages/ui/src/i18n/locales/es-ES.ts
+      - packages/ui/src/i18n/locales/hi-IN.ts
+      - packages/ui/src/i18n/locales/id-ID.ts
+      - packages/ui/src/i18n/locales/pt-BR.ts
+      - packages/ui/src/i18n/locales/tr-TR.ts
       - apps/zcode-cli/packages/cli/src/main.ts
       - apps/zcode-cli/packages/cli/src/cli-types.ts
       - apps/zcode-cli/packages/cli/src/run.ts
@@ -808,6 +821,7 @@ entries:
       - packages/zcode-server-cli/src/runtime/updateCommand.ts
     source: "PR #21、PR #69，身份与数据隔离规范的产品命名规则 N1～N8"
     tests:
+      - apps/zcode-cli/packages/cli/tests/sea-official-plugin-assets.test.mjs
       - apps/zcode-cli/packages/adapters/tests/skill-catalog.test.ts
       - scripts/test/openzwork-cli-distribution.test.mjs
       - scripts/test/restore-legacy-sessions-openzwork.test.mjs
@@ -979,6 +993,7 @@ entries:
       - cli-storage-relocation
       - host-storage-relocation
     hooks:
+      - packages/services/src/project-storage/startup-integrity.ts
       - packages/shared/src/settings-errors.ts
       - packages/services/src/storage/domain/storageCatalog.ts
       - packages/services/src/subagents/subagentStorage.ts
@@ -1285,12 +1300,14 @@ entries:
       - packages/shared/src/subagent-state-migration.ts
       - apps/zcode-cli/packages/bootstrap/tests/subagent-state-defaults-revision.test.ts
     tests:
+      - apps/zcode-cli/packages/core/tests/subagent-default-flash-model.test.ts
       - apps/zcode-cli/packages/bootstrap/tests/subagent-state-defaults-revision.test.ts
       - packages/desktop/test/e2e/settings/agent/manual-review/pending/settings-subagent-built-in-defaults-revision.test.ts
       - packages/ui/test/automationKeepAwakeCopy.test.ts
       - packages/ui/test/composerThoughtControl.test.ts
       - packages/desktop/test/e2e/conversation-session/composer/conversation-session-v4-composer-toolbar.test.ts
     paths:
+      - apps/zcode-cli/packages/adapters/tests/project-token-clock-skew.test.ts
       - .agents/skills/guide-coding-plan/SKILL.md
       - docs/plans/2026-12-01-coding-plan-credits-pack.md
       - docs/prototypes/overseas-credits-pack.html

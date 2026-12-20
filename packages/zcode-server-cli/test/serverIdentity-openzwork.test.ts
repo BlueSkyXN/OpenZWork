@@ -33,10 +33,17 @@ it("OZ-C001 · 主目录和配置基目录的原版 Server 根不能由别名、
     for (const root of [home, base]) {
       const original = join(root, ".zcode");
       const peer = join(original, "server");
-      await expect(resolveCanonicalServerLayout(join(original, "..server"))).rejects.toThrow(/OpenZWork/);
+      await expect(resolveCanonicalServerLayout(join(original, "..server"))).rejects.toThrow(
+        /OpenZWork/,
+      );
       let diagnostic = "";
       await runServerCli(["running-tasks", "--server-root", peer], {
-        stderr: { write: (text) => { diagnostic += text; return true; } },
+        stderr: {
+          write: (text) => {
+            diagnostic += text;
+            return true;
+          },
+        },
       });
       expect(diagnostic).toMatch(/OpenZWork/);
       const self = join(root, ".openzwork", "server");
@@ -259,7 +266,10 @@ it.skipIf(process.platform !== "darwin")("OZ-C001 · 新建原版目录前按卷
   vi.stubEnv("HOME", home);
   try {
     await mkdir(join(home, "probe"));
-    const insensitive = await realpath(join(home, "PROBE")).then(() => true, () => false);
+    const insensitive = await realpath(join(home, "PROBE")).then(
+      () => true,
+      () => false,
+    );
     const result = resolveCanonicalServerLayout(join(home, ".Zcode", "server"));
     if (insensitive) await expect(result).rejects.toThrow(/OpenZWork/);
     else await expect(result).resolves.toBeDefined();

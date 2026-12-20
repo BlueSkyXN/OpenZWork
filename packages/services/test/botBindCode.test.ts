@@ -250,19 +250,32 @@ it("恢复前开始的保存迟到时，不能把旧草稿写入已恢复的配�
   expect(await repo.readConfig()).toEqual(config);
 });
 
-it.each(["deleteBot", "removeBotSecret"] as const)("OW-P076 %s 不覆盖另一窗口刚保存的独立 Bot", async (action) => {
-  const other = new BotsRepo();
-  const sibling = { ...bot, id: "sibling", name: "before", enabled: false, credentialRef: undefined };
-  await repo.writeConfig({ ...config, bots: [bot, sibling] });
-  await service.listBots();
-  const update = repo.updateConfig.bind(repo);
-  vi.spyOn(repo, "updateConfig").mockImplementationOnce(async (mutate) => {
-    await other.updateConfig(current => ({
-      ...current,
-      bots: current.bots.map(item => item.id === sibling.id ? { ...item, name: "after" } : item),
-    }));
-    return update(mutate);
-  });
-  await service[action](bot.id);
-  expect((await other.readConfig()).bots.find(item => item.id === sibling.id)?.name).toBe("after");
-});
+it.each(["deleteBot", "removeBotSecret"] as const)(
+  "OW-P076 %s 不覆盖另一窗口刚保存的独立 Bot",
+  async (action) => {
+    const other = new BotsRepo();
+    const sibling = {
+      ...bot,
+      id: "sibling",
+      name: "before",
+      enabled: false,
+      credentialRef: undefined,
+    };
+    await repo.writeConfig({ ...config, bots: [bot, sibling] });
+    await service.listBots();
+    const update = repo.updateConfig.bind(repo);
+    vi.spyOn(repo, "updateConfig").mockImplementationOnce(async (mutate) => {
+      await other.updateConfig((current) => ({
+        ...current,
+        bots: current.bots.map((item) =>
+          item.id === sibling.id ? { ...item, name: "after" } : item,
+        ),
+      }));
+      return update(mutate);
+    });
+    await service[action](bot.id);
+    expect((await other.readConfig()).bots.find((item) => item.id === sibling.id)?.name).toBe(
+      "after",
+    );
+  },
+);

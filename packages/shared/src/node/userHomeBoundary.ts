@@ -20,7 +20,8 @@ export async function resolvePhysicalDataPath(path: string): Promise<string> {
         if (cause.code !== "ENOENT") throw cause;
       });
       if (entry?.isSymbolicLink()) {
-        if (++links > 40) throw Object.assign(new Error("Too many symbolic links"), { code: "ELOOP" });
+        if (++links > 40)
+          throw Object.assign(new Error("Too many symbolic links"), { code: "ELOOP" });
         candidate = resolve(dirname(candidate), await readlink(candidate));
         continue;
       }
@@ -55,7 +56,8 @@ export async function isProtectedDataPath(root: string, target: string): Promise
     return !isAbsolute(diff) && diff !== ".." && !diff.startsWith(".." + sep);
   };
   if (within(root, target)) return true;
-  if (process.platform !== "darwin" || !within(root.toLowerCase(), target.toLowerCase())) return false;
+  if (process.platform !== "darwin" || !within(root.toLowerCase(), target.toLowerCase()))
+    return false;
   let device: number | undefined;
   for (let dir = root; dirname(dir) !== dir; dir = dirname(dir)) {
     const info = await lstat(dir).catch((error: NodeJS.ErrnoException) => {
@@ -65,11 +67,15 @@ export async function isProtectedDataPath(root: string, target: string): Promise
     device ??= info.dev;
     if (info.dev !== device) break;
     const name = basename(dir);
-    const alias = name.replace(/[a-z]/i, (c) => c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase());
+    const alias = name.replace(/[a-z]/i, (c) =>
+      c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase(),
+    );
     if (alias === name) continue;
-    const other = await lstat(resolve(dirname(dir), alias)).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== "ENOENT") throw error;
-    });
+    const other = await lstat(resolve(dirname(dir), alias)).catch(
+      (error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+      },
+    );
     return other?.dev === info.dev && other.ino === info.ino;
   }
   return true;

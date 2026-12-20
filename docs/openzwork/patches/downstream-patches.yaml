@@ -1424,7 +1424,7 @@ patches:
     impact: 窗口打开了项目，新草稿却没有该文件。
     cause: 分开发送时旧输入框会提前消费文件。文件校验期间目标关窗时，缓存还可能错过其他窗口已发送的就绪通知。
     evidence: 原桌面回放复现旧输入框提前收件。新增四项时序回归在修复前失败，上游同版在目标丢失时也仅等待下次就绪。OFA06 验证关窗后剩余窗口实际收件。
-    fix: Main 固定来源窗口，授权完成后复核目录归属，窗口就绪或关闭时重新投递等待中的请求。Root 按工作区和草稿代次接收同批文件。
+    fix: Main 固定来源窗口，授权完成后复核目录归属，窗口就绪或关闭时重新投递等待中的请求。Root 按工作区和草稿代次接收同批文件。目录深链、二次启动和冷启动共用主窗口选择，不向资源管理器等辅助窗口投递。
     files:
       - packages/desktop/src/main/index.ts
       - packages/desktop/src/main/desktopOAuthDeepLink.ts
@@ -1520,8 +1520,8 @@ patches:
     trigger: 定时回执重复到达，或在改期、暂停及重启失败计划后才到达。
     impact: 迟到回执可能重复计数、遗留旧锁、释放新的定时认领，或提前结束重启后的有限次计划。
     cause: 运行历史与计划曾分别提交。按计划开关和派发状态推测持锁者无法区分新的定时认领，重启清零后也缺少判断回执归属的依据。
-    evidence: 两个连接重放成功回执可重复消费次数。新定时运行被认领后再次改期或暂停，旧回执可放开新锁。有限次计划重启后，旧成功可清空新排期。桌面旧库升级回放核对新增 0009 迁移、v4.2.0 既有 0011 迁移。休眠、改期、截止和跨连接删除回归使用独立任务库。
-    fix: SQLite 事务按运行 ID 结算一次。认领时记录定时持锁者，重启时递增计数代际。恢复、派发和退出释放使用同一运行身份。迁移 0009 保留原运行 ID，只为可核实的旧定时认领补回持锁者；调度器回收前续租在途派发，Host 退出通知调度器，手动入口不回收仍有定时持有者的锁。派发回执在提交前由调度器保留，写库失败只重试结算。过期、失去持有者且不能恢复的旧定时历史可清理，终态更新不得重建已删历史。
+    evidence: 两个连接重放成功回执可重复消费次数。新定时运行被认领后再次改期或暂停，旧回执可放开新锁。有限次计划重启后，旧成功可清空新排期。桌面旧库升级回放核对新增 0009 迁移、v4.2.0 既有 0011 迁移。休眠、改期、截止和跨连接删除回归使用独立任务库。两个数据库连接模拟手动运行中休眠，核对两种唤醒顺序均不释放在途锁。
+    fix: SQLite 事务按运行 ID 结算一次。认领时记录定时持锁者，重启时递增计数代际。恢复、派发和退出释放使用同一运行身份。迁移 0009 保留原运行 ID，只为可核实的旧定时认领补回持锁者；调度器回收前续租在途派发，Host 退出通知调度器，手动入口不回收仍有定时持有者的锁。派发回执在提交前由调度器保留，写库失败只重试结算。过期、失去持有者且不能恢复的旧定时历史可清理，终态更新不得重建已删历史。两个轮询入口均先按在途运行 ID 续租手动和定时认领。回执结算失败时逐步延长重试间隔，保留原回执。
     files:
       - packages/desktop/src/scheduler/index.ts
       - packages/desktop/src/main/desktopCronScheduler.ts
@@ -1584,7 +1584,7 @@ patches:
     impact: 授权扩大或已保存的修改丢失，错误回调也可能记录私聊标识。
     cause: 空数组兼容全部授权，整份配置在锁外生成，恢复前的草稿没有失效。
     evidence: 权限卡渲染、双 Host 交错提交、恢复中迟到写入及错误日志回归。
-    fix: 保留最后一个指定项目，锁内读最新配置并增量合入，恢复期间拦截创建并收窄回调日志。
+    fix: 保留最后一个指定项目，锁内读最新配置并增量合入，恢复期间拦截创建并收窄回调日志。删除 Bot、移除凭据和规范化工作区同样只提交自己的变更。整份替换保留原语义并在持锁后核对恢复代次。
     files:
       - packages/services/src/bots/repo.ts
       - packages/services/src/bots/botsService.ts
@@ -1605,10 +1605,11 @@ patches:
     trigger: 连接未完成握手、连接已换代，或受控标签切换到受限页面。
     impact: 旧请求可能继续操作标签，不同入口对同一页面的处理不一致。
     cause: 部分入口未复核有效连接和当前页面。
-    evidence: 桌面后端和随包服务脚本联合验证认领、重连、导航和清理。
-    fix: 保留原有连接协议，握手完成后才接收请求，按连接和页面复核并清理失效附件。
+    evidence: 桌面后端和随包服务脚本联合验证认领、重连、导航和清理。另以受控延迟交错附加、交还、初始化失败和同一标签页上的旧命令。
+    fix: 保留原有连接协议，握手完成后才接收请求，按连接和页面复核并清理失效附件。重连时丢弃旧命令队列，延迟返回的附加请求按代次清理。初始化失败可重试，握手错误由当前连接处理。
     files:
       - packages/desktop/src/main/browserView/chromeExtension/chromeExtensionBrowserBackend.ts
+      - packages/desktop/src/main/browserView/chromeExtension/chromeExtensionBridgeServer.ts
       - packages/desktop/src/main/browserView/chromeExtension/chromeExtensionTabView.ts
       - packages/desktop/resources/chrome-extension/service-worker.js
     regression:
@@ -1618,15 +1619,15 @@ patches:
       - docs/specs/chrome-bridge-security-openzwork.md
     retire: 上游全路径校验页面，拒绝未就绪或失效连接的请求。
   - id: OW-P078
-    title: 重复在线内容错误会误终止强制快照恢复
+    title: 在线内容错误会误终止订阅恢复
     kind: product
     status: fixed
     upstream: { since: 4.2.0, checked: 4.2.0 }
-    trigger: 会话或列表发出强制快照请求后再次收到在线坏帧。
+    trigger: 会话或列表恢复期间在快照确认之前或之后再次收到在线坏帧。
     impact: 仍有机会成功的恢复被提前终止，列表清空。
     cause: 在线错误被当成恢复快照自身失败。
     evidence: 同代在线错误连续到达，随后成功快照或恢复错误分别进入预期状态。
-    fix: 强制恢复期间合并在线错误，并保留针对恢复帧的终态处理。
+    fix: 普通与强制恢复都区分在线帧和恢复帧。合并当前快照可覆盖的错误，较晚的缺口另行恢复，只有恢复内容本身出错才终止本次内容恢复。
     files:
       - packages/ui/src/v4/sessionsIndexStore.ts
       - packages/ui/src/v4/conversationProjectionStore.ts
@@ -1664,13 +1665,14 @@ patches:
     trigger: 会话已写回执行结果，派发状态未写入，或同批计划中的一项写运行历史失败。
     impact: 手动运行被重复提交，定时历史同时显示成功和跳过，或同批其他任务错过执行。
     cause: 恢复只判断派发状态，没有核对已执行的证据。同批认领后按顺序在同一段异常处理内提交。
-    evidence: 修复前两个 SQLite 连接复现已执行的手动运行被重领，过期窗口覆盖成功历史。模拟同批第一条历史写入失败时，第二条未派发。修复后另用触发器拒绝计数写入，重开任务库能补结算且不重发。
+    evidence: 修复前两个 SQLite 连接复现已执行的手动运行被重领，过期窗口覆盖成功历史。模拟同批第一条历史写入失败时，第二条未派发。修复后另用触发器拒绝计数写入，重开任务库能补结算且不重发。额外覆盖跳过前后迟到的运行中状态、暂停后恢复失败的计数事务。
     files:
+      - packages/desktop/src/host/index.ts
       - packages/services/src/session/automationRepo.ts
       - packages/desktop/src/host/cronRunLifecycle.ts
       - packages/desktop/src/scheduler/index.ts
       - packages/desktop/test/e2e/automations/schedule/automations-run-now-host-mismatch.test.ts
-    fix: Host 通过已匹配输入的终态交付会话身份。按运行 ID 恢复已有执行证据时复用正常的计数事务。提交前单项异常只交还它自己的锁，同批其他计划继续。
+    fix: Host 通过已匹配输入的终态交付会话身份。按运行 ID 恢复已有执行证据时复用正常的计数事务。提交前单项异常只交还它自己的锁，同批其他计划继续。额度放行后再开始追踪。跳过和派发失败不接纳迟到的运行中状态。轮询独立补结算暂停、改期后已执行的运行，不覆盖新排期。
     regression:
       - packages/services/test/automationManualClaimOwner-openzwork.test.ts
       - packages/desktop/test/cronRunLifecycle-openzwork.test.ts
@@ -1687,10 +1689,10 @@ patches:
     trigger: 手机远控预览文件时从竖屏切到跨过 767px 断点的横屏。
     impact: 用户丢失正在查看的预览，切回竖屏后仍要重新打开。
     cause: 远控从覆盖式布局进入分栏，首次测得的窄对话列触发了桌面缩窗的右侧面板收起规则。
-    evidence: 配对网页从 390 × 844 切换为 844 × 390 后对话仅宽 114px，窗口尺寸变化结束时命中 480px 阈值，预览宽度从 456px 降到零。
+    evidence: 配对网页从 390 × 844 切换为 844 × 390 后对话仅宽 114px，窗口尺寸变化结束时命中 480px 阈值，预览宽度从 456px 降到零。配对网页回放进一步在横屏固定宽度下缩短和恢复视口高度，校验预览保持可见。
     files:
       - packages/ui/src/app-shell/WorkspaceShellLayout.tsx
-    fix: 区分远控覆盖式布局与普通分栏。离开覆盖式布局时保留当前预览，对话过窄则收起左栏并恢复正常的分栏比例。
+    fix: 区分远控覆盖式布局与普通分栏。离开覆盖式布局时保留当前预览，对话过窄则收起左栏并恢复正常的分栏比例。手机键盘或地址栏只改变视口高度时，不触发桌面缩窗规则。
     regression:
       - packages/desktop/test/e2e/conversation-session/zbot/conversation-session-zbot-assistant-models.test.ts
     refs:
@@ -1731,3 +1733,19 @@ patches:
     regression:
       - apps/zcode-cli/packages/adapters/tests/dwf-journal-store.test.ts
     retire: 上游对基线建库使用单次事务或等效的批量初始化，并保留新库与升级库的索引和数据校验。
+
+  - id: OW-P084
+    title: 从工作树设置打开任务后分屏仍显示原会话
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 工作台分屏已激活，从设置的工作树列表打开任务。
+    impact: 工作区已切换，但活动分屏未选中目标会话。
+    cause: 设置事件只更新任务状态，未经过工作台的会话选择入口。
+    evidence: 导航回归核对同一路径的本机与远程目标。未连接的远程目标保留设置页，已连接目标以工作区身份和远程会话定位分屏。
+    fix: 仅在工作区已接纳设置页导航后选择工作台会话，远控网页保持原路由。
+    files:
+      - packages/ui/src/app-shell/useWorkspaceTaskNavigation.ts
+    regression:
+      - packages/ui/test/worktreeTaskNavigation-openzwork.test.ts
+    retire: 上游设置页导航能够同步工作台会话并隔离同路径的不同设备。

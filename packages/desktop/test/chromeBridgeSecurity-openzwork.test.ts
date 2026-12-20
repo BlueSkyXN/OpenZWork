@@ -303,60 +303,82 @@ it.each(["detach", "enable"])("OW-P077 附加中交还页面或初始化失败�
   const gate = Promise.withResolvers<void>();
   const events: string[] = [];
   let first = true;
-  const view = new ChromeExtensionTabView({
-    onEvent: () => () => {},
-    async request(method: string, args: {method?:string}) {
-      events.push(args.method ?? method);
-      if (method === "debugger.attach") await gate.promise;
-      if (first && args.method === "Page.enable" && mode === "enable") throw new Error("failed");
-    },
-  } as unknown as ChromeExtensionConnection, 7);
+  const view = new ChromeExtensionTabView(
+    {
+      onEvent: () => () => {},
+      async request(method: string, args: { method?: string }) {
+        events.push(args.method ?? method);
+        if (method === "debugger.attach") await gate.promise;
+        if (first && args.method === "Page.enable" && mode === "enable") throw new Error("failed");
+      },
+    } as unknown as ChromeExtensionConnection,
+    7,
+  );
   const attach = view.ensureAttached();
   const leave = mode === "detach" ? view.detach() : undefined;
   gate.resolve();
-  await Promise.allSettled([attach,leave]);
+  await Promise.allSettled([attach, leave]);
   expect(view.attached).toBe(false);
   expect(events).toContain("debugger.detach");
   first = false;
   await view.ensureAttached();
   expect(view.attached).toBe(true);
-  expect(events.filter(v => v === "debugger.attach")).toHaveLength(2);
+  expect(events.filter((v) => v === "debugger.attach")).toHaveLength(2);
   await view.detach();
   view.dispose();
 });
 
 it("OW-P077 同一标签页的旧排队请求不得通过新连接执行", async () => {
-  const backend = new ChromeExtensionBrowserBackend({logger:{debug:vi.fn(),info:vi.fn(),warn:vi.fn()}});
+  const backend = new ChromeExtensionBrowserBackend({
+    logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn() },
+  });
   const gate = Promise.withResolvers<void>();
   const started = Promise.withResolvers<void>();
   let block = false;
   const connect = (gen: number) => {
-    const request = vi.fn(async (method:string, args:{method?:string}) => {
-      const current = {url:"https://example.test/",tabId:7};
+    const request = vi.fn(async (method: string, args: { method?: string }) => {
+      const current = { url: "https://example.test/", tabId: 7 };
       if (method === "tabs.get") return current;
       if (args.method === "Page.getNavigationHistory") {
-        if (gen === 1 && block) {started.resolve(); await gate.promise;}
-        return {currentIndex:0,entries:[current]};
+        if (gen === 1 && block) {
+          started.resolve();
+          await gate.promise;
+        }
+        return { currentIndex: 0, entries: [current] };
       }
       return {};
     });
     backend.attachConnection({
-      hello:{instanceId:"fixture1"}, onEvent:()=>()=>{},onClose:()=>()=>{},request,
-      close(){ if (gen === 1) gate.reject(new Error("disconnected")); },
+      hello: { instanceId: "fixture1" },
+      onEvent: () => () => {},
+      onClose: () => () => {},
+      request,
+      close() {
+        if (gen === 1) gate.reject(new Error("disconnected"));
+      },
     } as unknown as ChromeExtensionConnection);
     return request;
   };
-  const run = (requestId:string,method: "getState"|"claimTab" = "getState") => backend.execute({
-    browserId:"extension:fixture1", browserGeneration:1,workspaceKey:"work",sessionId:"task",requestId,
-  },{method,tabId});
+  const run = (requestId: string, method: "getState" | "claimTab" = "getState") =>
+    backend.execute(
+      {
+        browserId: "extension:fixture1",
+        browserGeneration: 1,
+        workspaceKey: "work",
+        sessionId: "task",
+        requestId,
+      },
+      { method, tabId },
+    );
   connect(1);
-  expect((await run("claim","claimTab")).ok).toBe(true);
+  expect((await run("claim", "claimTab")).ok).toBe(true);
   block = true;
-  const first = run("first"), queued = run("second");
+  const first = run("first"),
+    queued = run("second");
   await started.promise;
   const next = connect(2);
   await first;
-  expect(await queued).toMatchObject({ok:false,error:{code:"backend_unavailable"}});
+  expect(await queued).toMatchObject({ ok: false, error: { code: "backend_unavailable" } });
   expect(next).not.toHaveBeenCalled();
   backend.close();
 });
