@@ -1,5 +1,8 @@
 import { useState } from "react";
-import type { EnterpriseContribution } from "@zcode/shared/enterprise-protocol";
+import {
+  ENTERPRISE_MAX_POST_BYTES,
+  type EnterpriseContribution,
+} from "@zcode/shared/enterprise-protocol";
 import { Input } from "@/components/ui/input.js";
 import { Textarea } from "@/components/ui/textarea.js";
 import { Button } from "@/components/ui/button.js";
@@ -30,13 +33,13 @@ export function Contribute({ service, current, busy, run }: ActionProps & { curr
   const [category, setCategory] = useState<EnterpriseContribution["category"]>("skills");
   const [content, setContent] = useState("");
   const [failed, setFailed] = useState(false);
+  const draft: EnterpriseContribution = { schemaVersion: 1, category, name: name.trim(), content };
+  const tooLarge =
+    new TextEncoder().encode(JSON.stringify(draft)).byteLength > ENTERPRISE_MAX_POST_BYTES;
   const submit = async () => {
-    if (!target || !name.trim() || !content.trim()) return;
+    if (!target || !draft.name || !content.trim() || tooLarge) return;
     const accepted = await run(async () => {
-      await service.contribute(
-        { schemaVersion: 1, category, name: name.trim(), content },
-        target.generation,
-      );
+      await service.contribute(draft, target.generation);
     }, "submitted");
     if (accepted) {
       setTarget(undefined);
@@ -104,9 +107,9 @@ export function Contribute({ service, current, busy, run }: ActionProps & { curr
             value={content}
             onChange={(e) => setContent(e.target.value)}
           />
-          {failed && (
+          {(failed || tooLarge) && (
             <p role="alert" className="text-ui-sm text-destructive">
-              {t("submitError")}
+              {t(tooLarge ? "submitSize" : "submitError")}
             </p>
           )}
           <DialogFooter>
@@ -114,7 +117,7 @@ export function Contribute({ service, current, busy, run }: ActionProps & { curr
               {t("cancel")}
             </Button>
             <Button
-              disabled={!name.trim() || !content.trim() || busy}
+              disabled={!draft.name || !content.trim() || busy || tooLarge}
               onClick={() => void submit()}
             >
               {t("submit")}

@@ -62,6 +62,17 @@ export function EnterpriseSettings({ service }: EnterpriseSettingsProps) {
                     {current.name}
                   </h3>
                   <p className="break-all text-ui-sm text-foreground-subtle">{state.url}</p>
+                  <p
+                    className="break-all text-ui-sm text-foreground-subtle"
+                    title={current.revision}
+                  >
+                    {t("revision", {
+                      revision:
+                        current.revision.length > 24
+                          ? current.revision.slice(0, 12) + "…"
+                          : current.revision,
+                    })}
+                  </p>
                 </div>
               </div>
               <Button

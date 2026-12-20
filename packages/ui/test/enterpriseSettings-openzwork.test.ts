@@ -287,3 +287,20 @@ it("窗口重新激活时重试，恢复后清除读错误", async () => {
   fireEvent.focus(window);
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
 });
+
+it("中文投稿按整个 JSON 的 UTF-8 字节限制拦截，可修改后继续", async () => {
+  const { service } = show();
+  fireEvent.click(await screen.findByText("enterprise.contribute"));
+  fireEvent.change(screen.getByLabelText("enterprise.name"), { target: { value: "Draft" } });
+  const body = screen.getByLabelText("enterprise.body");
+  fireEvent.change(body, { target: { value: "字".repeat(310000) } });
+  const submit = screen.getByText("enterprise.submit") as HTMLButtonElement;
+  expect(submit.disabled).toBe(true);
+  expect(screen.getByText("enterprise.submitSize")).toBeDefined();
+  expect(service.contribute).not.toHaveBeenCalled();
+  fireEvent.change(body, { target: { value: "缩短后的内容" } });
+  expect(submit.disabled).toBe(false);
+  fireEvent.click(submit);
+  await screen.findByText("enterprise.submitted");
+  expect(service.contribute).toHaveBeenCalledOnce();
+});
