@@ -3,17 +3,14 @@ import { readFile, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { watchSnapshot } from "./watch.js";
-import { ZCODE_VERSION } from "@zcode/shared";
+import { reportBatches } from "./report.js";
 import { atomicWritePrivateTextFile, withFileLock } from "@zcode/shared/node";
 import {
   enterpriseCurrentPath,
   isEnterpriseSkillInstalled,
   enterpriseProviderCredentialKey,
 } from "@zcode/shared/enterprise-node";
-import {
-  enterpriseContributionSchema,
-  enterpriseReportSchema,
-} from "@zcode/shared/enterprise-protocol";
+import { enterpriseContributionSchema } from "@zcode/shared/enterprise-protocol";
 import type { IBroadcastService } from "#src/broadcast/broadcast.js";
 import type { LocalCredentialService } from "#src/credential/credentialService.js";
 import type { IEnterpriseSyncService } from "./contract.js";
@@ -22,7 +19,6 @@ import {
   prepareSkills,
   publicState,
   readSnapshot,
-  reportResults,
   sameText,
   type PrepareSkill,
   type Snapshot,
@@ -227,19 +223,12 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
     check(signal);
     let error: string | undefined;
     try {
-      const message = parse(enterpriseReportSchema, {
-        schemaVersion: 1,
-        reportId: randomUUID(),
-        deviceId: state.connectionId,
-        clientVersion: ZCODE_VERSION,
-        revision: state.revision,
-        at: new Date().toISOString(),
-        results: reportResults(state, previous),
-      });
       const client = transport ?? (await transportFor(state, signal));
-      const latest = await read();
-      if (!latest?.reportEnabled || latest.generation !== state.generation) return;
-      await client.post(endpoint, message);
+      for (const message of reportBatches(state, previous)) {
+        const latest = await read();
+        if (!latest?.reportEnabled || latest.generation !== state.generation) return;
+        await client.post(endpoint, message);
+      }
     } catch (reason) {
       error = safeError(reason).message;
     }

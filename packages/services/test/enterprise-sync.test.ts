@@ -8,7 +8,7 @@ import { once } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { exposeWindowHostAttachmentServices } from "../../desktop/src/host/windowHostAttachmentRpcPolicy.js";
 import { ServiceCollection } from "../src/collection.js";
-import { enterpriseResourceKinds } from "@zcode/shared/enterprise-protocol";
+import { enterpriseResourceKinds, type EnterpriseReport } from "@zcode/shared/enterprise-protocol";
 import { IProviderSettingsService } from "../src/model-provider/providerFacadeServices.js";
 import { IEnterpriseSyncService } from "../src/enterprise-sync/index.js";
 import { createEnterpriseSyncService } from "../src/enterprise-sync/node.js";
@@ -217,6 +217,75 @@ describe("企业同步服务", () => {
       id: "receipt",
     });
     expect(posts[1]).toEqual({ url: "https://org.example/api/submit", body });
+  });
+
+  it("回报同时按条数和整份 JSON 字节数分批，每个资源只发送一次", async () => {
+    const small = Array.from({ length: 2200 }, (_, i) => ({ id: "f" + i, enabled: false }));
+    const large = Array.from({ length: 1400 }, (_, i) => ({
+      id: "u" + i,
+      product: "app",
+      version: "版本".repeat(120),
+      platform: "darwin",
+      arch: "arm64",
+      downloadUrl: "./app",
+    }));
+    const bodies: string[] = [];
+    const { service } = await fixture(async (input, init) => {
+      if (init?.method === "POST") {
+        bodies.push(String(init.body));
+        return json({ accepted: true, id: "ok" });
+      }
+      if (String(input) === url)
+        return json({
+          ...manifest,
+          revision: "更新".repeat(120),
+          endpoints: { report: "events" },
+          resources: {
+            features: { url: "features", revision: "f" },
+            updates: { url: "updates", revision: "u" },
+          },
+        });
+      return json({ schemaVersion: 1, items: String(input).endsWith("features") ? small : large });
+    });
+    const result = await service.connect({ url, reportEnabled: true });
+    expect(result.reportError).toBeUndefined();
+    const batches: EnterpriseReport[] = bodies.map((body) => JSON.parse(body));
+    expect(batches).toHaveLength(3);
+    expect(batches[0]!.results).toHaveLength(2000);
+    expect(new Set(batches.map((batch) => batch.reportId)).size).toBe(batches.length);
+    expect(bodies.every((body) => Buffer.byteLength(body) <= 900 * 1024)).toBe(true);
+    expect(batches.flatMap((batch) => batch.results.map((item) => item.id))).toEqual(
+      [...small, ...large].map((item) => item.id),
+    );
+  });
+
+  it("首批回报失败或用户中途关闭时停止后续批次", async () => {
+    let sent = 0;
+    const features = Array.from({ length: 2001 }, (_, i) => ({
+      id: "feature-" + i,
+      enabled: true,
+    }));
+    const { service } = await fixture(async (input, init) => {
+      if (init?.method === "POST") {
+        sent++;
+        if (sent === 1) return new Response("reject", { status: 503 });
+        await service.setReporting(false, (await service.getState()).current!.connectionId);
+        return json({ accepted: true, id: "ok" });
+      }
+      return String(input) === url
+        ? json({
+            ...manifest,
+            endpoints: { report: "events" },
+            resources: { features: { url: "features", revision: "1" } },
+          })
+        : json({ schemaVersion: 1, items: features });
+    });
+    expect((await service.connect({ url, reportEnabled: true })).reportError).toBe(
+      "enterprise.http",
+    );
+    expect(sent).toBe(1);
+    expect((await service.sync()).reportEnabled).toBe(false);
+    expect(sent).toBe(2);
   });
 
   it("仅凭原连接标识调整回报和退出，旧窗口对同地址重连无权操作", async () => {
