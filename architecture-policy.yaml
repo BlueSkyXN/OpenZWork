@@ -832,7 +832,8 @@ modules:
       - apps/zcode-cli/packages/core/tests/mcp
       - apps/zcode-cli/packages/core/tests/mcp-runtime-fixture.ts
     managed: true
-    requires: [zcode-cli, shared, plugin-discovery, live-config-watch, plugin-host-queries]
+    # OpenZWork(OZ-F017): 企业 MCP 与动态配置使用同一加载器
+    requires: [zcode-cli, shared, plugin-discovery, live-config-watch, plugin-host-queries, enterprise-node]
     publicEntrypoints:
       - apps/zcode-cli/packages/core/src/mcp/runtime/session.ts
       - apps/zcode-cli/packages/core/src/mcp/runtime/contract.ts

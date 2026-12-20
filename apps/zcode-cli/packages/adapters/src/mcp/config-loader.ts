@@ -13,7 +13,11 @@ import {
   resolvePluginSecretOverrides,
   resolvePluginSecretsPath,
 } from "../config/plugin-secrets.adapter.js";
-import type { PluginOptionLayer } from "../config/config-factory.js";
+// OpenZWork(OZ-F017): 只从用户数据根读取已发布的 MCP 选择。
+import { createHash } from "node:crypto";
+import { OPENZWORK_DATA_DIR_NAME } from "@zcode/shared";
+import { enterpriseCurrentPath, readEnterpriseResources } from "@zcode/shared/enterprise-node";
+import { resolveZCodeDataBaseDir, type PluginOptionLayer } from "../config/config-factory.js";
 import { parseConfigFileToRuntimePatchWithDiagnostics } from "../config/schema.js";
 import {
   normalizeMcpServersShape,
@@ -45,6 +49,10 @@ export interface McpConfigurationLoaderOptions {
 type StablePlugins = Map<string, { id: string; servers: Record<string, McpServerConfig> }>;
 
 export function createMcpConfigurationLoader(options: McpConfigurationLoaderOptions) {
+  // OpenZWork(OZ-F017): 会话传入完整覆盖列表或跳过用户配置时不追加企业声明。
+  const enterpriseRoot = options.userConfigPath && !options.explicitServers
+    ? join(resolveZCodeDataBaseDir(options.env), OPENZWORK_DATA_DIR_NAME)
+    : undefined;
   // 读文件的回退基础与 warn 去重由共享 reader 持有，只在结果被采纳时提交。
   const reader = createLiveFileReader({
     label: "MCP configuration",
@@ -180,6 +188,24 @@ export function createMcpConfigurationLoader(options: McpConfigurationLoaderOpti
       }
     }
     servers = { ...pluginServers, ...(options.explicitServers ?? servers) };
+    // OpenZWork(OZ-F017): 只投影手工批准的网络条目，不从企业目录复制命令、环境或请求头。
+    if (enterpriseRoot) {
+      const root = join(enterpriseRoot, "v2");
+      pass.files.add(enterpriseCurrentPath(root));
+      const current = await readEnterpriseResources(root);
+      if (current) {
+        const approved = new Set(current.enabledMcpIds);
+        for (const item of current.mcp) {
+          if (item.type === "stdio" || item.enabled === false || !approved.has(item.id)) continue;
+          // 工具名会折叠标点。把连接和端点纳入身份，避免改源或同名时复用旧连接及授权。
+          const suffix = createHash("sha256")
+            .update(JSON.stringify([current.connectionId, item.id, item.type, item.url]))
+            .digest("hex").slice(0, 12);
+          const name = `enterprise-${item.id.slice(0, 16)}-${suffix}`;
+          servers[name] ??= { type: item.type, url: item.url, source: { kind: "enterprise" } };
+        }
+      }
+    }
     const filesystem = servers.filesystem;
     // 配置重载发生在真正的执行环境；只补当前 workspace，不能丢掉首次创建时的目录授权。
     if (
@@ -223,5 +249,5 @@ export function createMcpConfigurationLoader(options: McpConfigurationLoaderOpti
     };
   }
 
-  return { load };
+  return { load, enterpriseRoot };
 }

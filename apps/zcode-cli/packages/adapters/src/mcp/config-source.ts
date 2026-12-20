@@ -163,6 +163,8 @@ function createSharedConfigEntry(
     bounds: [
       options.workingDirectory,
       dirname(options.pluginStorageRoot),
+      // OpenZWork(OZ-F017): 首次启用时 enterprise 目录可能尚未创建。
+      ...(loader.enterpriseRoot ? [loader.enterpriseRoot] : []),
       ...(options.userConfigPath ? [dirname(options.userConfigPath)] : []),
     ],
     label: "MCP configuration",
