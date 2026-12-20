@@ -38,7 +38,7 @@ import {
   scanSkillRoot,
   throwIfAborted,
 } from "./index.js";
-import { findWorktreeRoot, resolveDefaultSkillRoots } from "./roots.js";
+import { enterpriseSkillCommitPoint, findWorktreeRoot, resolveDefaultSkillRoots } from "./roots.js";
 
 // OpenZWork(OZ-C001)：用户级技能目录位于 ~/.openzwork/skills（或自定义数据根 <dataRoot>/skills）。
 const AGENTS_DIR = ".agents";
@@ -310,6 +310,8 @@ export function createSkillCatalogLoader(
       ],
       pluginNameCache,
     };
+    // OpenZWork(OZ-F017): 安装、回滚或退出通过同一个发布点使会话目录失效。
+    pass.files.add(enterpriseSkillCommitPoint(options.homeDirectory));
     const roots = await resolveDefaultSkillRoots(options.workingDirectory, adapterOptions);
     const outcome = await new NodeSkillAdapter(adapterOptions).discoverSkills({
       workingDirectory: options.workingDirectory,

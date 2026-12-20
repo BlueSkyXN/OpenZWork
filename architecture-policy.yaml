@@ -134,6 +134,22 @@ modules:
     roots: [packages/rpc/src]
     managed: false
   # OpenZWork(OZ-F017): 企业资源协议仅依赖 Zod
+  # OpenZWork(OZ-F017): Host 和 CLI 共用企业生效快照与安装路径。
+  - id: enterprise-node
+    roots:
+      - packages/shared/src/enterprise-node
+      - packages/services/src/skills/enterpriseSkillInstaller.ts
+      - packages/provider-node/src/enterprise-provider-source.ts
+      - apps/zcode-cli/packages/bootstrap/tests/enterprise-provider.test.ts
+    managed: true
+    requires: [enterprise-protocol, provider, shared, zcode-cli, provider-node]
+    publicEntrypoints:
+      - packages/shared/src/enterprise-node/index.ts
+      - packages/shared/src/enterprise-node/contract.ts
+      - packages/provider-node/src/enterprise-provider-source.ts
+      - packages/services/src/skills/enterpriseSkillInstaller.ts
+    layers: {adapters: .}
+    owner: enterprise
   - id: enterprise-protocol
     roots: [packages/shared/src/enterprise-protocol]
     managed: true

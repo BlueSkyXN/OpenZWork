@@ -5,6 +5,17 @@ import type { SkillRoot, SkillSource } from "@zcode/contracts";
 import { OPENZWORK_DATA_DIR_NAME } from "@zcode/shared";
 import { isUserHomeDirectory } from "@zcode/shared/node";
 
+// OpenZWork(OZ-F017): 企业安装缓存不属于个人根，只有当前快照所指的版本参与发现。
+import { enterpriseCurrentPath, readEnterpriseSkillRoots } from "@zcode/shared/enterprise-node";
+
+function enterpriseConfigRoot(home: string): string {
+  return join(process.env.ZCODE_DATA_BASE_DIR?.trim() || home, OPENZWORK_DATA_DIR_NAME, "v2");
+}
+
+export function enterpriseSkillCommitPoint(home: string): string {
+  return enterpriseCurrentPath(enterpriseConfigRoot(home));
+}
+
 const GIT_MARKER = ".git";
 const HOME_PREFIX = "~/";
 const PRIORITY_STEP = 10;
@@ -72,6 +83,11 @@ export async function resolveDefaultSkillRoots(
   }
 
   roots.push(...(options.extraResolvedRoots ?? []));
+  if (includeZcode) {
+    for (const entry of await readEnterpriseSkillRoots(enterpriseConfigRoot(home))) {
+      roots.push({ ...root(entry.path, "user", "zcode", nextPriority()), namespace: entry.namespace });
+    }
+  }
 
   return roots;
 }
