@@ -382,3 +382,53 @@ it("OW-P077 同一标签页的旧排队请求不得通过新连接执行", async
   expect(next).not.toHaveBeenCalled();
   backend.close();
 });
+
+it("OW-P077 附加尚未完成时不能重复认领，重连后不保留未成功的归属", async () => {
+  const backend = new ChromeExtensionBrowserBackend({
+    logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn() },
+  });
+  const page = { url: "https://example.test/", tabId: 7 };
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const connect = (generation: number) =>
+    backend.attachConnection({
+      hello: { instanceId: "fixture1" },
+      onEvent: () => () => {},
+      onClose: () => () => {},
+      close: () => {},
+      async request(method: string, args: { method?: string }) {
+        if (method === "tabs.get") return page;
+        if (method === "tabs.list") return [page];
+        if (method === "debugger.attach" && generation === 1) {
+          started.resolve();
+          await finish.promise;
+        }
+        if (args.method === "Page.getNavigationHistory")
+          return { currentIndex: 0, entries: [page] };
+        return {};
+      },
+    } as unknown as ChromeExtensionConnection);
+  const claim = (browserGeneration: number, requestId: string, sessionId: string) =>
+    backend.execute(
+      {
+        browserId: "extension:fixture1",
+        browserGeneration,
+        requestId,
+        sessionId,
+        workspaceKey: "work",
+      },
+      { method: "claimTab", tabId },
+    );
+  connect(1);
+  const first = claim(1, "first", "old");
+  await started.promise;
+  expect(backend.status()[0]?.controlledTabCount).toBe(0);
+  expect((await claim(1, "repeat", "old")).ok).toBe(false);
+  expect((await claim(1, "competing", "other")).ok).toBe(false);
+  connect(2);
+  finish.resolve();
+  expect((await first).ok).toBe(false);
+  expect(backend.status()[0]?.controlledTabCount).toBe(0);
+  expect((await claim(2, "new", "other")).ok).toBe(true);
+  backend.close();
+});
