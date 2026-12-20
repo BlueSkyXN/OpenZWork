@@ -56,6 +56,44 @@ function metadata(raw: Row[string], plan: DataRelocationPlan): Row[string] {
   return JSON.stringify(next) === JSON.stringify(data) ? raw : JSON.stringify(next);
 }
 
+// OZ-C009：只转换请教的结构化地址。答复为方便汇总把核心助理排在最后，
+// 请求指纹则保留用户选择顺序，须先用旧指纹找回核心助理原来的位置。
+function relocateDiscussion(row: Row, plan: DataRelocationPlan): void {
+  type Ref = { sourceServerId: string; workspacePath: string; workspaceIdentity?: string; sessionId: string };
+  const record = JSON.parse(String(row.record)) as {
+    origin?: { session: Ref };
+    question: string;
+    replies: { kind: string; session?: Ref }[];
+  };
+  const from = record.origin?.session;
+  if (!from) return;
+  const key = (ref: Ref) => JSON.stringify([ref.sourceServerId, ref.workspaceIdentity?.trim() || ref.workspacePath, ref.sessionId]);
+  const recipients = record.replies.filter((reply) => reply.kind !== "core");
+  const hasCore = recipients.length !== record.replies.length;
+  const fingerprint = (position: number) => {
+    const ids = recipients.map((reply) => key(reply.session!));
+    if (hasCore) ids.splice(position, 0, "core");
+    return createHash("sha256").update(JSON.stringify([key(from), record.question, ids])).digest("hex");
+  };
+  let position = 0;
+  while (hasCore && position < recipients.length && fingerprint(position) !== row.fingerprint) position++;
+  const matches = fingerprint(position) === row.fingerprint;
+  let changed = false;
+  for (const ref of [from, ...record.replies.map((reply) => reply.session)]) {
+    if (!ref || ref.sourceServerId !== from.sourceServerId ||
+        (ref.workspaceIdentity && ref.workspaceIdentity !== ref.workspacePath)) continue;
+    const next = relocateDataPath(ref.workspacePath, plan);
+    if (next === ref.workspacePath) continue;
+    if (ref.workspaceIdentity) ref.workspaceIdentity = next;
+    ref.workspacePath = next;
+    changed = true;
+  }
+  if (!changed) return;
+  if (matches) row.fingerprint = fingerprint(position);
+  row.origin = key(from);
+  row.record = JSON.stringify(record);
+}
+
 /** Host 组织态只在副本中转换，session/project 的稳定业务 ID 不参与重建。 */
 export async function relocateHostStorage(plan: DataRelocationPlan): Promise<void> {
   const keyMap = new Map<string, string>();
@@ -75,6 +113,7 @@ export async function relocateHostStorage(plan: DataRelocationPlan): Promise<voi
       // OZ-C009：只改未发布副本中的本地引用。派工授权的 source_key 参与签名，
       // 必须保留原身份；工作区键改变后由本人重新授权，不能替换签名中的路径。
       if (filename === "zbot.sqlite") {
+        updateRows(db, "zbot_discussions", (row) => relocateDiscussion(row, plan));
         const assistantHosts = new Map<string, string>();
         updateRows(db, "zbot_assistants", (row) => {
           if (typeof row.id === "string" && typeof row.source_server_id === "string")

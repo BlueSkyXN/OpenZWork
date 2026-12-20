@@ -604,7 +604,15 @@ async function relocateCopiedLinks(directory: string, plan: DataRelocationPlan):
       const target = await readlink(path);
       const next = relocateDataPath(target, plan);
       if (target === next) continue;
-      const type = (await stat(path)).isDirectory() ? "dir" : "file";
+      // OZ-C009：POSIX 重建链接无需访问目标。Windows 优先沿用目录类型，
+      // 悬空或循环链接无法探测时仍保留链接，其他文件系统错误照常终止迁移。
+      const type = process.platform === "win32" && await stat(path).then(
+        (info) => info.isDirectory(),
+        (error: NodeJS.ErrnoException) => {
+          if (error.code !== "ENOENT" && error.code !== "ELOOP") throw error;
+          return false;
+        },
+      ) ? "dir" : "file";
       await unlink(path);
       await symlink(next, path, type);
     }

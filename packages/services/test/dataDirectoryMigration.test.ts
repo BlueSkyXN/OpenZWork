@@ -1,5 +1,6 @@
 import {
   mkdtemp,
+  readlink,
   mkdir,
   readFile,
   readdir,
@@ -11,7 +12,7 @@ import {
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
@@ -699,4 +700,50 @@ it("OZ-C009 切根时迁移 Zbot 工作区和本机路径，保留签名原文�
   } finally {
     copy.close();
   }
+});
+
+it.skipIf(process.platform === "win32")("OZ-C009 迁移不跟随悬空、循环或相对链接", async () => {
+  const context = await runtime();
+  const target = await temp();
+  const workspace = (base: string) => join(base, ".openzwork", "workspace", "default");
+  const from = workspace(context.home), to = workspace(target);
+  await mkdir(from, { recursive: true });
+  await symlink(join(from, "missing"), join(from, "broken"));
+  await symlink(join(from, "loop"), join(from, "loop"));
+  await symlink("missing", join(from, "relative"));
+  await context.copyDataDirectory(context.home, target);
+  expect(await readlink(join(to, "broken"))).toBe(join(to, "missing"));
+  expect(await readlink(join(to, "loop"))).toBe(join(to, "loop"));
+  expect(await readlink(join(to, "relative"))).toBe("missing");
+});
+
+it("OZ-C009 请教历史随根迁移，保留正文、原请求顺序和远端身份", async () => {
+  const context = await runtime();
+  const target = await temp();
+  const workspace = (base: string) => join(base, ".openzwork", "workspace", "default");
+  const from = workspace(context.home), to = workspace(target);
+  const dbPath = (base: string) => join(base, ".openzwork", "v2", "zbot.sqlite");
+  const db = new DatabaseSync(dbPath(context.home));
+  const key = (path: string, id: string) => JSON.stringify(["host", path, id]);
+  const digest = (path: string) => createHash("sha256").update(JSON.stringify([key(path,"q"), from, ["core", key(path,"a")]])).digest("hex");
+  const ref = (sessionId: string) => ({ sessionId, workspacePath: from, sourceServerId: "host" });
+  const record = { origin: { session: ref("q") }, question: from, replies: [
+    { kind: "session", session: ref("a"), answer: from }, { kind: "core", session: { ...ref("c"), workspaceIdentity: "remote" } },
+  ] };
+  try {
+    db.exec("CREATE TABLE zbot_discussions (origin TEXT, fingerprint TEXT, record TEXT)");
+    db.prepare("INSERT INTO zbot_discussions VALUES(?,?,?)").run(key(from,"q"),digest(from),JSON.stringify(record));
+  } finally { db.close(); }
+  await context.copyDataDirectory(context.home, target);
+  const copy = new DatabaseSync(dbPath(target), { readOnly: true });
+  try {
+    const row = copy.prepare("SELECT * FROM zbot_discussions").get()!;
+    expect(row.origin).toBe(key(to,"q"));
+    expect(row.fingerprint).toBe(digest(to));
+    const moved = JSON.parse(String(row.record));
+    expect(moved.origin.session.workspacePath).toBe(to);
+    expect(moved.replies[0]).toMatchObject({ session: { workspacePath: to }, answer: from });
+    expect(moved.replies[1]).toEqual(record.replies[1]);
+    expect(moved.question).toBe(from);
+  } finally { copy.close(); }
 });
