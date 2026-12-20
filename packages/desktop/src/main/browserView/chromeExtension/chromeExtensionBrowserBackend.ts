@@ -129,13 +129,17 @@ export class ChromeExtensionBrowserBackend {
   attachConnection(connection: ChromeExtensionConnection): void {
     const browserId = `${BROWSER_ID_PREFIX}${connection.hello.instanceId}`;
     const previous = this.#browsers.get(browserId);
-    const sessions = previous?.sessions ?? this.#retainedSessions.get(browserId) ?? new Map();
+    // OW-P077：保留标签页归属，但在途请求与旧队列不得拿到新连接的 view。
+    const retained = previous?.sessions ?? this.#retainedSessions.get(browserId);
     this.#retainedSessions.delete(browserId);
-    for (const session of sessions.values()) {
+    const sessions = new Map<string, SessionState>();
+    for (const session of retained?.values() ?? []) {
+      const tabs = new Map<string, ControlledTab>();
       for (const tab of session.tabs.values()) {
         tab.view.dispose();
-        tab.view = this.#createView(connection, tab.view.chromeTabId);
+        tabs.set(tab.tabId, { ...tab, queue: Promise.resolve(), view: this.#createView(connection, tab.view.chromeTabId) });
       }
+      sessions.set(session.key, { ...session, tabs });
     }
     const generation = (this.#generations.get(browserId) ?? 0) + 1;
     this.#generations.set(browserId, generation);
@@ -499,7 +503,14 @@ export class ChromeExtensionBrowserBackend {
           signal,
         );
         return await this.#enqueue(tab, async () => {
+          const checkCurrent = () => {
+            if (signal.aborted) throw abortError();
+            if (this.#browsers.get(browser.browserId) !== browser || session.tabs.get(tab.tabId) !== tab || tab.userCancelled)
+              throw new ExtensionCommandError("backend_unavailable", "Chrome tab ownership changed. List tabs again.");
+          };
+          checkCurrent();
           await tab.view.refresh();
+          checkCurrent();
           markDispatched();
           const result = await executeBrowserCommandOnView(tab.view, command, { signal });
           const { elapsedMs: _elapsedMs, ...partial } = result;
@@ -743,6 +754,7 @@ export class ChromeExtensionBrowserBackend {
   }
 
   #onConnectionEvent(browser: ConnectedBrowser, event: string, params: unknown): void {
+    if (this.#browsers.get(browser.browserId) !== browser) return;
     if (event === "debugger.detached") {
       const parsed = chromeExtensionDebuggerDetachedSchema.safeParse(params);
       if (!parsed.success) return;

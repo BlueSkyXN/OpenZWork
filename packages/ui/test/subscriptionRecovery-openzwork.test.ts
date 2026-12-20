@@ -20,12 +20,12 @@ function transport() {
     activate: () => {},
     unsubscribe: vi.fn(async () => {}),
     resync: vi.fn(() => deferred.promise),
-    fault(deliveryKind: "online" | "recovery") {
+    fault(deliveryKind: "online" | "recovery", reasonCode = "proto.frameAssemblyInvalidPayload") {
       notify({
         topic,
         subscriptionId,
         deliveryKind,
-        reasonCode: "proto.frameAssemblyInvalidPayload",
+        reasonCode,
       });
     },
     recovered: () => deferred.resolve({ ack }),
@@ -83,4 +83,42 @@ it.each(["index", "conversation"])("OW-P078：%s 只有恢复自身失败才终�
   } finally {
     await store.close();
   }
+});
+
+it.each([true, false])("OW-P078 普通恢复遇在线内容错误仍接纳快照（ACK 先到 %s）", async (ackFirst) => {
+  const t = transport(), store = new SessionsIndexStore();
+  const frame = (sessionId: string, toSeq: number) => ({
+    subscriptionId, toSeq,
+    payload: { kind: "snapshot", snapshot: { workspaceId: "w", logEpoch: "e", sessions: [{ sessionId }] } },
+  });
+  try {
+    await store.connect(t as never);
+    store.handleFrame(frame("before", 1) as never, { deliveryKind: "initial" });
+    t.fault("online", "proto.frameAssemblyTimeout");
+    if (ackFirst) { t.recovered(); await Promise.resolve(); }
+    t.fault("online");
+    store.handleFrame(frame("after", 2) as never, { deliveryKind: "recovery" });
+    if (!ackFirst) { t.recovered(); await Promise.resolve(); }
+    expect(store.getStatus()).toBe("live");
+    expect(store.getState().sessions.has("after")).toBe(true);
+    expect(t.unsubscribe).not.toHaveBeenCalled();
+    expect(t.resync).toHaveBeenCalledTimes(1);
+  } finally { store.close(); }
+});
+
+it("OW-P078 恢复帧之后的在线内容错误需要新快照，不能按普通断档续传", async () => {
+  const t = transport(), store = new SessionsIndexStore();
+  try {
+    await store.connect(t as never);
+    t.fault("online");
+    store.handleFrame({
+      subscriptionId, toSeq: 2,
+      payload: {kind: "snapshot", snapshot: {workspaceId: "w",logEpoch: "e",sessions: []}},
+    } as never, {deliveryKind: "recovery"});
+    t.fault("online");
+    t.recovered();
+    await Promise.resolve();
+    expect(t.resync).toHaveBeenCalledTimes(2);
+    expect(t.resync).toHaveBeenLastCalledWith(expect.objectContaining({forceSnapshot:true}));
+  } finally { store.close(); }
 });

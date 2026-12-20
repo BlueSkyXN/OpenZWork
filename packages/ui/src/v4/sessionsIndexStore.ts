@@ -160,6 +160,7 @@ export class SessionsIndexStore {
     ackMode: "snapshot" | "resume" | null;
     forceSnapshot: boolean;
     postRecoveryGapPending: boolean;
+    onlineContentFault: "before" | "after" | null;
     frameDeadline: ReturnType<typeof setTimeout> | null;
     /** 本次 flight 是为内容确定性失败发起的：终态用 contentRejected，且不再无限退避重订阅。 */
     contentFault: boolean;
@@ -400,17 +401,19 @@ export class SessionsIndexStore {
     // 内容确定性失败不进瞬态阶梯（04-sync 封闭规则 11）：resume 只会重投同一批被拒的内容。
     // 直接跳到唯一可能产出不同字节的强制 snapshot；它再被内容拒绝就停手。本 store 的 fail
     // closed 会清空投影并有界退避重订阅——对确定性失败那就是一个永不收敛的重订阅循环。
-    // OW-P078：强制恢复期间的在线坏帧来自原始流，只有恢复帧自身被拒绝才能终止这次恢复。
-    if (deliveryKind === "online" && this.recovery?.forceSnapshot) {
-      this.recovery.postRecoveryGapPending ||= this.recovery.validFrameSeen;
+    // OW-P078：普通恢复也可能返回完整快照。在线坏帧不能判为恢复内容失败；
+    // 快照之前的缺口可由它补齐，之后的缺口需要下一轮恢复。
+    if (deliveryKind === "online" && this.recovery) {
+      const recovery = this.recovery;
+      recovery.postRecoveryGapPending ||= recovery.validFrameSeen;
+      if (isDeterministicContentFault(reasonCode)) {
+        recovery.onlineContentFault = recovery.validFrameSeen ? "after" : "before";
+        this.settleRecovery(recovery);
+      }
       return;
     }
     if (isDeterministicContentFault(reasonCode)) {
       this.requestRecovery(true, { contentFault: true });
-      return;
-    }
-    if (deliveryKind === "online" && this.recovery) {
-      this.recovery.postRecoveryGapPending ||= this.recovery.validFrameSeen;
       return;
     }
     this.requestRecovery(
@@ -449,6 +452,7 @@ export class SessionsIndexStore {
       ackMode: null as "snapshot" | "resume" | null,
       forceSnapshot: false,
       postRecoveryGapPending: false,
+      onlineContentFault: null,
       frameDeadline: null,
       contentFault,
     };
@@ -472,6 +476,7 @@ export class SessionsIndexStore {
     recovery.upgradePending = false;
     recovery.forceSnapshot = effectiveForceSnapshot;
     recovery.postRecoveryGapPending = false;
+    recovery.onlineContentFault = null;
     void transport
       .resync({
         subscriptionId: recovery.subscriptionId,
@@ -531,10 +536,19 @@ export class SessionsIndexStore {
       }
       return;
     }
+    if (recovery.onlineContentFault === "before" && recovery.ackMode === "resume" && !recovery.forceSnapshot) {
+      recovery.contentFault = true;
+      this.issueRecovery(recovery, true);
+      return;
+    }
     if (recovery.validFrameSeen) {
       this.clearRecoveryDeadline(recovery);
-      if (recovery.postRecoveryGapPending) this.issueRecovery(recovery, false);
-      else this.recovery = null;
+      if (recovery.postRecoveryGapPending) {
+        recovery.contentFault = recovery.onlineContentFault === "after";
+        this.issueRecovery(recovery, recovery.contentFault);
+      } else {
+        this.recovery = null;
+      }
       return;
     }
     if (recovery.frameDeadline) return;

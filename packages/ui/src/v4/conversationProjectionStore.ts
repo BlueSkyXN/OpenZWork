@@ -475,6 +475,7 @@ export class ConversationProjectionStore {
     ackMode: "snapshot" | "resume" | null;
     forceSnapshot: boolean;
     postRecoveryGapPending: boolean;
+    onlineContentFault: "before" | "after" | null;
     frameDeadline: ReturnType<typeof setTimeout> | null;
     /** 本次 flight 是为内容确定性失败发起的：终态用 contentRejected，不混进瞬态统计。 */
     contentFault: boolean;
@@ -1126,9 +1127,15 @@ export class ConversationProjectionStore {
     // 内容确定性失败不进瞬态阶梯（04-sync 封闭规则 11）：resume 只会把同一批 delta 再投一遍，
     // 必然再被拒；deliveryKind 也不改变结论——本端读不懂这份内容。唯一可能产出不同字节的是
     // 强制 snapshot，所以直接跳到它，它再被内容拒绝就停手，不把订阅烧在必然失败的重试上。
-    // OW-P078：强制恢复期间的在线坏帧来自原始流，只有恢复帧自身被拒绝才能终止这次恢复。
-    if (deliveryKind === "online" && this.recovery?.forceSnapshot) {
-      this.recovery.postRecoveryGapPending ||= this.recovery.validFrameSeen;
+    // OW-P078：普通恢复也可能返回完整快照。在线坏帧不能判为恢复内容失败；
+    // 快照之前的缺口可由它补齐，之后的缺口需要下一轮恢复。
+    if (deliveryKind === "online" && this.recovery) {
+      const recovery = this.recovery;
+      recovery.postRecoveryGapPending ||= recovery.validFrameSeen;
+      if (isDeterministicContentFault(reasonCode)) {
+        recovery.onlineContentFault = recovery.validFrameSeen ? "after" : "before";
+        this.settleRecovery(recovery);
+      }
       return;
     }
     if (isDeterministicContentFault(reasonCode)) {
@@ -1139,10 +1146,6 @@ export class ConversationProjectionStore {
     // 必须 fail closed/升级，不能把坏 recovery 当普通 burst 后永远等待。
     const recoveryFault =
       deliveryKind === "recovery" || (deliveryKind === undefined && this.recovery !== null);
-    if (deliveryKind === "online" && this.recovery) {
-      this.recovery.postRecoveryGapPending ||= this.recovery.validFrameSeen;
-      return;
-    }
     this.requestRecovery(recoveryFault, { reason: "assemblyFault" });
   }
 
@@ -1185,6 +1188,7 @@ export class ConversationProjectionStore {
       ackMode: null,
       forceSnapshot: false,
       postRecoveryGapPending: false,
+      onlineContentFault: null,
       frameDeadline: null,
       contentFault,
     };
@@ -1219,6 +1223,7 @@ export class ConversationProjectionStore {
     recovery.validFrameSeen = false;
     recovery.forceSnapshot = effectiveForceSnapshot;
     recovery.postRecoveryGapPending = false;
+    recovery.onlineContentFault = null;
     void this.transport
       .resync({
         subscriptionId: recovery.subscriptionId,
@@ -1275,10 +1280,16 @@ export class ConversationProjectionStore {
       }
       return;
     }
+    if (recovery.onlineContentFault === "before" && recovery.ackMode === "resume" && !recovery.forceSnapshot) {
+      recovery.contentFault = true;
+      this.issueRecovery(recovery, true);
+      return;
+    }
     if (recovery.validFrameSeen) {
       this.clearRecoveryDeadline(recovery);
       if (recovery.postRecoveryGapPending) {
-        this.issueRecovery(recovery, false);
+        recovery.contentFault = recovery.onlineContentFault === "after";
+        this.issueRecovery(recovery, recovery.contentFault);
       } else {
         this.recovery = null;
       }

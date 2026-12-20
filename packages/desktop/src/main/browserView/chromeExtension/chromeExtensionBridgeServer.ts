@@ -133,6 +133,9 @@ export class ChromeExtensionBridgeServer {
   }
 
   #awaitHello(ws: WebSocket): void {
+    // OW-P077：连接对象尚未接管 socket，握手失败只终止本次连接。
+    const fail = () => ws.terminate();
+    ws.on("error", fail);
     const timer = setTimeout(() => ws.terminate(), HELLO_TIMEOUT_MS);
     ws.once("message", (data) => {
       clearTimeout(timer);
@@ -157,6 +160,7 @@ export class ChromeExtensionBridgeServer {
         }),
       );
       const connection = new ChromeExtensionConnection(ws, parsed.data);
+      ws.off("error", fail);
       this.#options.logger.info(
         `[chrome-extension-bridge] connected browser=${parsed.data.browserName ?? "?"} extension=${parsed.data.extensionVersion}`,
       );
