@@ -2305,6 +2305,15 @@ modules:
       adapters: .
     owner: conversation
 
+  # OpenZWork(OZ-F017)：本机企业接入和已发布资源的操作界面。
+  - id: enterprise-settings-ui
+    roots: [packages/ui/src/enterprise-openzwork]
+    managed: true
+    requires: [ui, services, shared, enterprise-protocol, enterprise-sync-service, provider]
+    publicEntrypoints: [packages/ui/src/enterprise-openzwork/index.ts, packages/ui/src/enterprise-openzwork/contract.ts]
+    layers: {contract: contract.ts, ui: .}
+    owner: desktop-settings
+
   # auxiliary-models-ui：OpenZWork(OZ-F016) 继承或自定义模型的控件与后台模型设置
   - id: auxiliary-models-ui
     roots:
