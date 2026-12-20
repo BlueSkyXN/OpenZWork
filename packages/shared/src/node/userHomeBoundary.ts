@@ -1,18 +1,29 @@
-import { realpath } from "node:fs/promises";
+import { lstat, readlink, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, resolve } from "node:path";
+import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 
 // OpenZWork(OZ-C001)：首次安装和导入时末段可能还不存在。沿最近的现存祖先
 // 解析目录链接，再拼回待创建的部分，权限或循环链接错误不能当成缺失路径。
 export async function resolvePhysicalDataPath(path: string): Promise<string> {
   let candidate = resolve(path);
   const missing: string[] = [];
+  let links = 0;
   while (true) {
     try {
       const actual = await realpath(candidate);
       return resolve(actual, ...missing.reverse());
     } catch (error) {
       if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+      // OZ-C001：目标尚未创建时 realpath 也会返回 ENOENT。先展开悬空链接，
+      // 否则反向链接会在首次创建资源或控制端点后才生效。
+      const entry = await lstat(candidate).catch((cause: NodeJS.ErrnoException) => {
+        if (cause.code !== "ENOENT") throw cause;
+      });
+      if (entry?.isSymbolicLink()) {
+        if (++links > 40) throw Object.assign(new Error("Too many symbolic links"), { code: "ELOOP" });
+        candidate = resolve(dirname(candidate), await readlink(candidate));
+        continue;
+      }
       const parent = dirname(candidate);
       if (parent === candidate) throw error;
       missing.push(basename(candidate));
@@ -34,4 +45,32 @@ export async function isUserHomeDirectory(
     realpath(home).catch(() => home),
   ]);
   return canonicalPath === canonicalHome;
+}
+
+// OZ-C001：只用于隔离判断，不改变实际写入路径。缺失段无法靠 realpath 校正大小写，
+// 在 macOS 上用同卷现存祖先的另一种大小写核对文件身份，不在用户目录创建探针。
+export async function isProtectedDataPath(root: string, target: string): Promise<boolean> {
+  const within = (base: string, path: string) => {
+    const diff = relative(base, path);
+    return !isAbsolute(diff) && diff !== ".." && !diff.startsWith(".." + sep);
+  };
+  if (within(root, target)) return true;
+  if (process.platform !== "darwin" || !within(root.toLowerCase(), target.toLowerCase())) return false;
+  let device: number | undefined;
+  for (let dir = root; dirname(dir) !== dir; dir = dirname(dir)) {
+    const info = await lstat(dir).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    if (!info) continue;
+    device ??= info.dev;
+    if (info.dev !== device) break;
+    const name = basename(dir);
+    const alias = name.replace(/[a-z]/i, (c) => c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase());
+    if (alias === name) continue;
+    const other = await lstat(resolve(dirname(dir), alias)).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    return other?.dev === info.dev && other.ino === info.ino;
+  }
+  return true;
 }

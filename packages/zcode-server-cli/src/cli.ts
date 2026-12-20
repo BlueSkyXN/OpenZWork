@@ -157,7 +157,7 @@ export async function runServerCli(
     // 同一物理 data-root 的符号链接别名会派生不同 control endpoint 和 OS service
     // identity。生命周期命令统一在 IO 前收敛 root，避免第二个 Supervisor 绕过探测重复注册。
     const layout =
-      ["serve", "status", "stop", "restart", "update", "uninstall"].includes(command) ||
+      ["serve", "status", "running-tasks", "stop", "restart", "update", "uninstall"].includes(command) ||
       proxyStdioRequested ||
       migrateRetryRequested
         ? await resolveCanonicalServerLayout(parsed.layout.serverRoot)

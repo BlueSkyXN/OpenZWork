@@ -254,7 +254,7 @@ test("OZ-C001 · 原版单独链接到项目资源目录时也拒绝导入", asy
     await mkdir(original, { recursive: true });
     for (const category of ["commands", "skills"] as const) {
       const target = join(project, category);
-      await mkdir(target, { recursive: true });
+      if (category === "skills") await mkdir(target, { recursive: true });
       const alias = join(original, category);
       await symlink(target, alias, process.platform === "win32" ? "junction" : "dir");
       const request = {

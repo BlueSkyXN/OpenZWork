@@ -407,3 +407,12 @@ test("OZ-C001 · 现有运行目录归属不明时先报错，不下载、不修
   await assert.rejects(install(f), /OPENZWORK_DIST_HOME/);
   assert.equal(await readFile(join(f.runtime, "current"), "utf8"), "foreign");
 });
+
+test("OZ-C001 · 原版目录链接指向尚未创建的运行目录时在下载前拒绝", options, async (t) => {
+  const f = await fixture();
+  t.after(() => rm(f.root, { recursive: true, force: true }));
+  await stageDistribution(f);
+  await symlink(f.runtime, join(f.home, ".zcode"));
+  await assert.rejects(install(f), /OPENZWORK_DIST_HOME/);
+  await assert.rejects(lstat(f.runtime), { code: "ENOENT" });
+});

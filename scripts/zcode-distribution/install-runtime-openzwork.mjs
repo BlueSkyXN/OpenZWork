@@ -34,14 +34,23 @@ async function entry(path) {
 }
 
 // 安装前目录可能还不存在。先解析已有祖先，防止经父目录链接写入原版运行时。
-async function physical(path) {
-  if (await entry(path)) return realpath(path);
-  return join(await physical(dirname(path)), basename(path));
+async function physical(path, links = 0) {
+  // OZ-C001：悬空链接也声明了未来的目录归属，安装前按链接目标核对。
+  const info = await entry(path);
+  if (info?.isSymbolicLink()) {
+    if (links >= 40) throw new Error(rootConflict);
+    return physical(resolve(dirname(path), await readlink(path)), links + 1);
+  }
+  if (info) return realpath(path);
+  return join(await physical(dirname(path), links), basename(path));
 }
 
 async function checkDirectories(root, bin) {
   const home = process.env.HOME;
   const official = resolve(home, ".zcode");
+  const original = await entry(official);
+  if (original && !original.isDirectory() && !original.isSymbolicLink())
+    throw new Error("Check the ZCode home directory before installing OpenZWork. " + rootConflict);
   const protectedPaths = [
     official,
     await physical(official),
