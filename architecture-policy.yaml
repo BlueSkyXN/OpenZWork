@@ -2199,6 +2199,17 @@ modules:
     layers:
       domain: .
     owner: desktop-settings
+  # OpenZWork(OZ-F017): 桌面本机企业资源同步
+  - id: enterprise-sync-service
+    roots: [packages/services/src/enterprise-sync]
+    managed: true
+    requires: [enterprise-protocol, services, shared]
+    publicEntrypoints:
+      - packages/services/src/enterprise-sync/index.ts
+      - packages/services/src/enterprise-sync/contract.ts
+    layers: {adapters: .}
+    owner: desktop-settings
+
   # config-package-service：由 architecture:adopt 登记
   - id: config-package-service
     roots:
