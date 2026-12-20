@@ -428,3 +428,25 @@ test("OZ-C001 · 安装前按链接的实际所在目录判断尚不存在的相
   await assert.rejects(install(f), /OPENZWORK_DIST_HOME/);
   await assert.rejects(lstat(f.env.ZCODE_DIST_HOME), { code: "ENOENT" });
 });
+
+for (const exists of [true, false]) {
+  test(
+    `OZ-C001 · 链接目标经过目录别名再回退，安装前保护原版根（已存在 ${exists}）`,
+    options,
+    async (t) => {
+      const f = await fixture();
+      t.after(() => rm(f.root, { recursive: true, force: true }));
+      await stageDistribution(f);
+      const parent = join(f.home, "drive", "profiles");
+      await mkdir(join(parent, "nested"), { recursive: true });
+      if (exists) await mkdir(join(parent, "app"));
+      await symlink("drive/profiles/nested", join(f.home, "alias"));
+      await symlink("alias/../app", join(f.home, ".zcode"));
+      for (const subdir of ["runtime", "tools"]) {
+        f.env.ZCODE_DIST_HOME = join(parent, "app", subdir);
+        await assert.rejects(install(f), /OPENZWORK_DIST_HOME/);
+        await assert.rejects(lstat(f.env.ZCODE_DIST_HOME), { code: "ENOENT" });
+      }
+    },
+  );
+}

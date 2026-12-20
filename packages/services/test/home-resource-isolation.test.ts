@@ -239,6 +239,46 @@ test("OZ-C001 · 外部导入拒绝将 HOME 或其别名当项目，用户和普
   }
 });
 
+test.skipIf(process.platform === "win32")(
+  "OZ-C001 · 原版命令目录经两层链接回退时，首次导入也要拒绝",
+  async () => {
+    const isolated = join(fixtureRoot, "nested-import");
+    const workspacePath = join(isolated, "work");
+    const project = join(workspacePath, ".zcode");
+    const original = join(isolated, ".zcode", "commands");
+    vi.stubEnv("HOME", isolated);
+    vi.stubEnv("USERPROFILE", isolated);
+    try {
+      await writeResource(isolated, ".claude", "sample");
+      await mkdir(dirname(original));
+      await mkdir(join(project, "nested"), { recursive: true });
+      await symlink(join(project, "nested"), join(isolated, "alias"));
+      await symlink("../alias/../commands", original);
+      const sync = createSettingsSyncService({
+        settingService: {} as Parameters<typeof createSettingsSyncService>[0]["settingService"],
+      });
+      const request = {
+        workspacePath,
+        selections: [
+          {
+            agent: "claudeCode",
+            category: "commands",
+            sourceScope: "global",
+            targetScope: "project",
+            importMode: "copy",
+          } as const,
+        ],
+      };
+      await assert.rejects(sync.importSelected(request), /原版/);
+      await assert.rejects(readFile(join(project, "commands", "sample.md")), { code: "ENOENT" });
+      await rm(original);
+      assert.equal((await sync.importSelected(request)).successCount, 1);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+);
+
 test("OZ-C001 · 原版单独链接到项目资源目录时也拒绝导入", async () => {
   const isolated = join(fixtureRoot, "reverse-import");
   const workspacePath = join(isolated, "sub");

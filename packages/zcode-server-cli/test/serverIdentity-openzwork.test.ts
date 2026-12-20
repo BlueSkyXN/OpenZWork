@@ -280,6 +280,30 @@ it.skipIf(process.platform !== "darwin")("OZ-C001 · 新建原版目录前按卷
 });
 
 it.skipIf(process.platform === "win32")(
+  "OZ-C001 · 悬空目标先经过目录别名再回退时按真实位置检查 Server",
+  async () => {
+    const home = await realpath(await mkdtemp(join(tmpdir(), "oz-server-alias-")));
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("ZCODE_DATA_BASE_DIR", home);
+    try {
+      const target = join(home, ".openzwork", "server");
+      await mkdir(join(home, ".zcode"));
+      await mkdir(join(home, ".openzwork", "nested"), { recursive: true });
+      await symlink(".openzwork/nested", join(home, "alias"));
+      await symlink("../alias/../server", join(home, ".zcode", "server"));
+      await expect(resolveCanonicalServerLayout(target)).rejects.toThrow(/OpenZWork/);
+      await expect(resolveCanonicalServerLayout(join(home, "server"))).resolves.toBeDefined();
+      await mkdir(target);
+      expect(await realpath(join(home, ".zcode", "server"))).toBe(target);
+      await expect(resolveCanonicalServerLayout(target)).rejects.toThrow(/OpenZWork/);
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(home, { recursive: true, force: true });
+    }
+  },
+);
+
+it.skipIf(process.platform === "win32")(
   "OZ-C001 · 原版根是目录链接时按实际父目录解析相对悬空链接",
   async () => {
     const root = await realpath(await mkdtemp(join(tmpdir(), "oz-server-nested-")));

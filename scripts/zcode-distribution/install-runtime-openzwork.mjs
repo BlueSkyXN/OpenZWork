@@ -17,7 +17,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
@@ -35,14 +35,21 @@ async function entry(path) {
 
 // 安装前目录可能还不存在。先解析已有祖先，防止经父目录链接写入原版运行时。
 async function physical(path, links = 0) {
-  // OZ-C001：悬空链接也声明了未来的目录归属，安装前按链接目标核对。
+  // OZ-C001：已有路径按文件系统解析。先用 resolve 折叠链接目标中的 ..
+  // 会跳过中途的目录链接，导致安装器误把原版目录当成独立目录。
+  try {
+    return await realpath(path);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
   const info = await entry(path);
   if (info?.isSymbolicLink()) {
     if (links >= 40) throw new Error(rootConflict);
-    // 与应用目录校验一致，相对链接以实际所在目录为基准。
-    return physical(resolve(await realpath(dirname(path)), await readlink(path)), links + 1);
+    const target = await readlink(path);
+    const raw = isAbsolute(target) ? target : (await realpath(dirname(path))) + sep + target;
+    return physical(raw, links + 1);
   }
-  if (info) return realpath(path);
+  if (dirname(path) === path || basename(path) === "..") throw new Error(rootConflict);
   return join(await physical(dirname(path), links), basename(path));
 }
 

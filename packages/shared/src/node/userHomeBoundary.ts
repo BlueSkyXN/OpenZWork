@@ -22,12 +22,17 @@ export async function resolvePhysicalDataPath(path: string): Promise<string> {
       if (entry?.isSymbolicLink()) {
         if (++links > 40)
           throw Object.assign(new Error("Too many symbolic links"), { code: "ELOOP" });
-        // 父目录本身可能是链接。相对目标中的 .. 必须从实际父目录回退。
-        candidate = resolve(await realpath(dirname(candidate)), await readlink(candidate));
+        // OZ-C001：目标内部也可能经过目录链接。保留原始路径交给 realpath，
+        // 提前用 resolve/join 折叠 .. 会从别名所在目录回退，误判两款产品的归属。
+        const target = await readlink(candidate);
+        candidate = isAbsolute(target)
+          ? target
+          : (await realpath(dirname(candidate))) + sep + target;
         continue;
       }
       const parent = dirname(candidate);
-      if (parent === candidate) throw error;
+      // 缺失目录之后的回退没有可核实的真实父目录。
+      if (parent === candidate || basename(candidate) === "..") throw error;
       missing.push(basename(candidate));
       candidate = parent;
     }
