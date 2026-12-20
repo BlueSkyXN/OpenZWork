@@ -769,6 +769,7 @@ entries:
       - apps/zcode-cli/packages/bootstrap/tests/protocol-slash-commands.test.ts
       - apps/zcode-cli/packages/adapters/tests/enterprise-mcp.test.ts
       - apps/zcode-cli/packages/adapters/tests/skill-catalog.test.ts
+      - apps/zcode-cli/packages/adapters/tests/skill-catalog-diagnostics.test.ts
       - apps/zcode-cli/packages/bootstrap/tests/enterprise-provider.test.ts
       - apps/zcode-cli/packages/bootstrap/tests/enterprise-text.test.ts
       - apps/zcode-cli/packages/bootstrap/tests/plugins-protocol.test.ts

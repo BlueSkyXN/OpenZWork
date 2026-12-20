@@ -38,7 +38,8 @@ import {
 } from "./index.js";
 // OpenZWork(OZ-F017): 目录与 MCP 共用提交点核对。
 import { createEnterpriseEntry, type EnterpriseEntry } from "../watch/enterprise-source.js";
-import { enterpriseSkillCommitPoint, findWorktreeRoot, resolveDefaultSkillRoots } from "./roots.js";
+import { enterpriseCurrentPath, resolveEnterpriseConfigRoot } from "@zcode/shared/enterprise-node";
+import { findWorktreeRoot, resolveDefaultSkillRoots } from "./roots.js";
 
 // OpenZWork(OZ-C001)：用户级技能目录位于 ~/.openzwork/skills（或自定义数据根 <dataRoot>/skills）。
 const AGENTS_DIR = ".agents";
@@ -233,7 +234,7 @@ async function createSharedSkillCatalogEntry(
   const workingDirectory = resolve(options.workingDirectory);
   const projectBound = (await findWorktreeRoot(workingDirectory)) ?? workingDirectory;
   const loader = createSkillCatalogLoader({ ...options, homeDirectory: home, workingDirectory });
-  return createEnterpriseEntry(enterpriseSkillCommitPoint(home), {
+  return createEnterpriseEntry(loader.enterpriseFile, {
     load: () => loader.load(),
     // 缺失目录只在这些边界之内向上找锚点：不监听用户目录这类大目录。
     bounds: [
@@ -261,6 +262,9 @@ async function createSharedSkillCatalogEntry(
 export function createSkillCatalogLoader(
   options: SkillCatalogSourceOptions & { homeDirectory: string },
 ) {
+  // OpenZWork(OZ-F017)：跳过个人配置的会话也跳过企业快照，读取和监听必须指向相同的根。
+  const enterpriseConfigRoot = options.userConfigPath ? resolveEnterpriseConfigRoot(options) : undefined;
+  const enterpriseFile = enterpriseConfigRoot ? enterpriseCurrentPath(enterpriseConfigRoot) : undefined;
   const reader = createLiveFileReader({
     label: "Skill catalog",
     logger: options.logger,
@@ -313,6 +317,7 @@ export function createSkillCatalogLoader(
       pass.warnings.push(["Plugin skill configuration diagnostic", { ...diagnostic }]);
 
     const adapterOptions = {
+      enterpriseConfigRoot: enterpriseConfigRoot ?? null,
       homeDirectory: options.homeDirectory,
       additionalDirectories: options.additionalDirectories,
       extraRoots: merged.skills?.roots ?? [],
@@ -326,7 +331,7 @@ export function createSkillCatalogLoader(
       pluginNameCache,
     };
     // OpenZWork(OZ-F017): 安装、回滚或退出通过同一个发布点使会话目录失效。
-    pass.files.add(enterpriseSkillCommitPoint(options.homeDirectory));
+    if (enterpriseFile) pass.files.add(enterpriseFile);
     const roots = await resolveDefaultSkillRoots(options.workingDirectory, adapterOptions);
     const outcome = await new NodeSkillAdapter(adapterOptions).discoverSkills({
       workingDirectory: options.workingDirectory,
@@ -354,5 +359,5 @@ export function createSkillCatalogLoader(
     };
   }
 
-  return { load };
+  return { load, enterpriseFile };
 }

@@ -503,3 +503,26 @@ it("keeps enterprise skills in the live catalog only while their published versi
     port.close();
   }
 }, 12_000);
+
+// OpenZWork(OZ-F017)：隔离运行时不能从默认用户目录带入已接入的企业技能。
+it("reads and watches enterprise skills only for the selected user configuration", async () => {
+  const { enterpriseCurrentPath, enterpriseSkillDirectory } = await import("@zcode/shared/enterprise-node");
+  const config = join(fixture.home, OPENZWORK_DATA_DIR_NAME, "v2");
+  const current = enterpriseCurrentPath(config);
+  const skill = { id: "team", name: "Demo", version: "1", downloadUrl: "demo.zip", sha256: "a".repeat(64) };
+  await writeSkill(enterpriseSkillDirectory(config, skill), "demo", "1");
+  await writeJson(current, {
+    id: "org", name: "Org", revision: "1", generation: "1", url: "https://example.invalid/",
+    connectionId: "test", resources: { skills: { items: [skill] } }, installedSkills: ["team"],
+  });
+  const normal = await load(fixture.options);
+  expect(normal.files.has(current)).toBe(true);
+  expect(names(normal.outcome)).toContain("enterprise-team/demo");
+  for (const userConfigPath of [undefined, join(fixture.root, "only-for-this-run.json")]) {
+    const loaded = await load({
+      ...fixture.options, userConfigPath, configPaths: userConfigPath ? [userConfigPath] : [],
+    });
+    expect(loaded.files.has(current)).toBe(false);
+    expect(names(loaded.outcome)).not.toContain("enterprise-team/demo");
+  }
+});
