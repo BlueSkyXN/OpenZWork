@@ -36,6 +36,8 @@ export interface EnterpriseSyncState {
     canContribute: boolean;
     installedSkills: string[];
     enabledMcpIds: string[];
+    enabledAgentIds: string[];
+    enabledCommandIds: string[];
     resources: {
       [K in EnterpriseResourceKind]?: { revision: string; items: EnterpriseResourceItem<K>[] };
     };
@@ -54,6 +56,12 @@ export interface IEnterpriseSyncService {
     id: string,
     enabled: boolean,
     expected: { url: string; type: "http" | "sse"; source: string },
+  ): Promise<EnterpriseSyncState>;
+  setTextResourceEnabled(
+    kind: "agents" | "commands",
+    id: string,
+    enabled: boolean,
+    expected: { name: string; content: string; description?: string; source: string },
   ): Promise<EnterpriseSyncState>;
   contribute(input: EnterpriseContribution): Promise<EnterpriseReceipt>;
 }

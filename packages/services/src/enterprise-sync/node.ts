@@ -21,6 +21,7 @@ import {
   publicState,
   readSnapshot,
   reportResults,
+  sameText,
   type PrepareSkill,
   type Snapshot,
 } from "./snapshot.js";
@@ -385,6 +386,28 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
             : current.enabledMcpIds.filter((key) => key !== id),
         };
         await publish(current, next, signal);
+        return publicState(await read());
+      }),
+    setTextResourceEnabled: (kind, id, enabled, expected) =>
+      rpc(async (signal) => {
+        if ((kind !== "agents" && kind !== "commands") || typeof enabled !== "boolean")
+          throw new EnterpriseError("unsupported");
+        const current = await connected();
+        const item = current.resources[kind]?.items.find((entry) => entry.id === id);
+        if (!item || expected?.source !== current.url || !sameText(item, expected))
+          throw new EnterpriseError("stale");
+        const field = kind === "agents" ? "enabledAgentIds" : "enabledCommandIds";
+        const active = current[field];
+        if (active.includes(id) === enabled) return publicState(current);
+        await publish(
+          current,
+          {
+            ...current,
+            generation: randomUUID(),
+            [field]: enabled ? [...active, id] : active.filter((key) => key !== id),
+          },
+          signal,
+        );
         return publicState(await read());
       }),
     contribute: (input) =>

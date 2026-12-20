@@ -42,6 +42,8 @@ const stateSchema = z.strictObject({
   ),
   installedSkills: z.array(z.string()),
   enabledMcpIds: z.array(z.string()).default([]),
+  enabledAgentIds: z.array(z.string()).default([]),
+  enabledCommandIds: z.array(z.string()).default([]),
   lastAttemptAt: z.iso.datetime(),
   lastSuccessAt: z.iso.datetime().optional(),
   lastError: z.string().optional(),
@@ -135,6 +137,8 @@ export function publicState(snapshot?: Snapshot): EnterpriseSyncState {
       syncInterval,
       installedSkills,
       enabledMcpIds: snapshot.enabledMcpIds,
+      enabledAgentIds: snapshot.enabledAgentIds,
+      enabledCommandIds: snapshot.enabledCommandIds,
       resources,
       canReport: !!snapshot.report,
       canContribute: !!snapshot.contribute,
@@ -172,6 +176,17 @@ export async function prepareSkills(
       throw new EnterpriseError("skill");
     }
   }
+}
+
+export function sameText(
+  item: EnterpriseResourceItem<"commands">,
+  expected: Pick<EnterpriseResourceItem<"commands">, "name" | "description" | "content">,
+) {
+  return (
+    item.name === expected.name &&
+    item.description === expected.description &&
+    item.content === expected.content
+  );
 }
 
 export async function loadSnapshot(input: {
@@ -251,7 +266,17 @@ export async function loadSnapshot(input: {
         ),
     )
     .map((item) => item.id);
+  function retainedText(kind: "agents" | "commands", active: string[] = []) {
+    const updated = new Map(resources[kind]?.items.map((item) => [item.id, item]));
+    return active.filter((id) => {
+      const item = updated.get(id);
+      const old = previous?.resources[kind]?.items.find((entry) => entry.id === id);
+      return item && old && sameText(item, old);
+    });
+  }
   const snapshot: Snapshot = {
+    enabledAgentIds: retainedText("agents", previous?.enabledAgentIds),
+    enabledCommandIds: retainedText("commands", previous?.enabledCommandIds),
     enabledMcpIds,
     id: manifest.id,
     name: manifest.name,
@@ -292,7 +317,9 @@ export function reportResults(snapshot: Snapshot, previous?: Snapshot) {
             ? snapshot.installedSkills.includes(item.id)
               ? "applied"
               : "pending"
-            : category === "mcp" && snapshot.enabledMcpIds.includes(item.id)
+            : (category === "mcp" && snapshot.enabledMcpIds.includes(item.id)) ||
+                (category === "agents" && snapshot.enabledAgentIds.includes(item.id)) ||
+                (category === "commands" && snapshot.enabledCommandIds.includes(item.id))
               ? "applied"
               : "available";
       results.push({

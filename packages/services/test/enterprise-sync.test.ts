@@ -323,6 +323,50 @@ describe("企业同步服务", () => {
     expect(request).toHaveBeenCalledTimes(2);
   });
 
+  it("企业子智能体与命令同名时独立采用，变更正文或撤回立即失效", async () => {
+    let revision = "1";
+    const source = { id: "demo", name: "Demo", description: "Tools", content: "Review" };
+    const { service } = await fixture(async (input) => {
+      if (String(input) === url)
+        return json({
+          ...manifest,
+          resources: {
+            agents: { url: "agents", revision },
+            commands: { url: "commands", revision },
+          },
+        });
+      const items =
+        revision === "1"
+          ? [source]
+          : String(input).endsWith("agents")
+            ? [{ ...source, content: "New" }]
+            : [];
+      return json({ schemaVersion: 1, items });
+    });
+    const expected = { ...source, source: url };
+    expect((await service.connect({ url })).current).toMatchObject({
+      enabledAgentIds: [],
+      enabledCommandIds: [],
+    });
+    await service.setTextResourceEnabled("agents", "demo", true, expected);
+    expect((await service.sync()).current).toMatchObject({
+      enabledAgentIds: ["demo"],
+      enabledCommandIds: [],
+    });
+    expect(
+      (await service.setTextResourceEnabled("commands", "demo", true, expected)).current
+        ?.enabledCommandIds,
+    ).toEqual(["demo"]);
+    revision = "2";
+    expect((await service.sync()).current).toMatchObject({
+      enabledAgentIds: [],
+      enabledCommandIds: [],
+    });
+    await expect(service.setTextResourceEnabled("agents", "demo", true, expected)).rejects.toThrow(
+      "enterprise.stale",
+    );
+  });
+
   it("MCP 按完整地址授权，拒绝自动启用、stdio 与改址继承", async () => {
     let version = "1";
     const { service } = await fixture(async (input) =>
