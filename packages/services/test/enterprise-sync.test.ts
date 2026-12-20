@@ -361,6 +361,70 @@ describe("企业同步服务", () => {
     expect((await observer.service.getState()).enabled).toBe(false);
   });
 
+  it("只允许单个试点或稳定渠道，恢复、同步和切换均按来源隔离", async () => {
+    const pilot = url + "?channel=pilot";
+    const stable = url + "?channel=stable";
+    let source = pilot;
+    const calls: string[] = [];
+    const { service, start, secrets, disk } = await fixture(async (input, init) => {
+      const target = String(input);
+      calls.push(target);
+      expect(new Headers(init?.headers).get("authorization")).toBe(
+        source === pilot ? "Bearer test-token" : null,
+      );
+      if (target === source)
+        return json({
+          ...manifest,
+          resources: { commands: { revision: "same", url: "commands" } },
+        });
+      return json({ schemaVersion: 1, items: [{ id: "item", name: "Command", content: "same" }] });
+    });
+    for (const query of [
+      "?",
+      "?channel=",
+      "?channel=other",
+      "?channel=stable&channel=pilot",
+      "?channel=pilot&token=x",
+      "?x=1&channel=stable",
+      "?channel=stable&",
+      "?%63hannel=pilot",
+    ]) {
+      await expect(service.connect({ url: url + query })).rejects.toThrow("enterprise.url");
+    }
+    expect(calls).toEqual([]);
+    await service.connect({ url: pilot, token: "test-token" });
+    const second = start();
+    await second.ready;
+    expect((await second.service.getState()).url).toBe(pilot);
+    expect((await second.service.sync()).url).toBe(pilot);
+    const expected = { source: pilot, name: "Command", content: "same" };
+    expect(
+      (await second.service.setTextResourceEnabled("commands", "item", true, expected)).current
+        ?.enabledCommandIds,
+    ).toEqual(["item"]);
+    source = stable;
+    const switched = await service.connect({ url: stable });
+    expect(switched).toMatchObject({
+      url: stable,
+      hasToken: false,
+      current: { enabledCommandIds: [] },
+    });
+    expect(secrets.size).toBe(0);
+    expect(calls).toEqual([
+      pilot,
+      "https://org.example/api/commands",
+      pilot,
+      stable,
+      "https://org.example/api/commands",
+    ]);
+    await expect(
+      second.service.setTextResourceEnabled("commands", "item", true, expected),
+    ).rejects.toThrow("enterprise.stale");
+    await second.service.disconnect();
+    expect((await service.getState()).enabled).toBe(false);
+    await expect(disk()).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   it("拒绝不可信入口和跨域写入，切换失败保留原来源", async () => {
     const request = vi.fn(async (input: Parameters<typeof fetch>[0]) => {
       if (String(input) !== url) return new Response("secret", { status: 401 });

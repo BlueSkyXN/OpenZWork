@@ -31,6 +31,8 @@ export function safeError(error: unknown, fallback: Code = "storage"): Enterpris
 
 export function address(value: string, base?: string): string {
   const target = URL.parse(value, base);
+  // 妙搭试点与稳定渠道共用入口路径。只接受这两种完整查询串，禁止夹带凭据或重复渠道。
+  const query = value.indexOf("?");
   if (
     !target ||
     value.length > 4096 ||
@@ -38,7 +40,7 @@ export function address(value: string, base?: string): string {
     value.startsWith("//") ||
     target.username ||
     target.password ||
-    (!base && target.search) ||
+    (!base && query !== -1 && !/^\?channel=(?:pilot|stable)$/u.test(value.slice(query))) ||
     (target.protocol !== "https:" &&
       !(
         target.protocol === "http:" &&
