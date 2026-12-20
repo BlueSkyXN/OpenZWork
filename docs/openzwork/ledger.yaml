@@ -905,7 +905,7 @@ entries:
     kind: change
     status: active
     title: 本地引导与 Bot 数据边界
-    summary: 本地首次偏好、混合来源 Bot 凭据迁移、同一 Bot 的跨窗口凭据保存与清理、绑定码撤销和 Telegram 菜单清理。
+    summary: 本地首次偏好、混合来源 Bot 凭据迁移、Bot 跨窗口按字段保存、凭据引用切换、恢复代次核对、绑定码撤销和 Telegram 菜单清理。
     spec: docs/specs/onboarding-local-settings-openzwork.md
     paths:
       - packages/ui/src/onboarding/onboardingVisibility.ts
@@ -922,6 +922,7 @@ entries:
     source: "PR #17；ad4f5b943；onboarding-local-settings-openzwork.md 的 WP-E7 规则"
     hooks:
       - packages/services/src/bots/config.ts
+      - packages/services/src/bots/bots.ts
       - packages/ui/src/BotsDialog.tsx
       - packages/ui/src/BotsDialog/WorkspaceAccessCard.tsx
       - packages/ui/src/BotsDialog/ProviderSettingsCard.tsx

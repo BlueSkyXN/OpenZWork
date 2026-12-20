@@ -139,13 +139,23 @@ export class BotsRepo {
     return join(this.configDir, "bot-bind-generations", name);
   }
 
-  async writeConfig(config: BotsConfigFile): Promise<BotsConfigFile> {
-    return (await this.updateConfig(() => config)).saved;
+  // OW-P076：进程内代次无法感知另一窗口恢复。旧目录在首次恢复前没有代次文件。
+  async recoveryGeneration(): Promise<string> {
+    return readFile(`${this.configPath}.recovery-generation`, "utf8").catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+      return "";
+    });
+  }
+
+  async writeConfig(config: BotsConfigFile, generation?: string): Promise<BotsConfigFile> {
+    return (await this.updateConfig(() => config, generation)).saved;
   }
 
   // OW-P076：锁内读改写，返回同一次提交的前后配置供 Host 判断哪些上下文需要失效。
-  async updateConfig(update: (current: BotsConfigFile) => BotsConfigFile) {
+  async updateConfig(update: (current: BotsConfigFile) => BotsConfigFile, generation?: string) {
     return withFileLock(this.configPath, async () => {
+      if (generation !== undefined && generation !== await this.recoveryGeneration())
+        throw new Error("Bot storage changed during recovery. Refresh bot settings and try again.");
       const previous = await this.readConfigLocked();
       const parsed = botsConfigFileSchema.parse(update(previous));
       const nextById = new Map(parsed.bots.map((bot) => [bot.id, bot]));
@@ -282,6 +292,8 @@ export class BotsRepo {
             throw new Error("Bot backup verification failed. Original data was kept.");
           }
         }
+        // OW-P076：备份核验通过后先使所有 Host 的旧请求失效，再重建配置或状态。
+        await atomicWritePrivateTextFile(`${this.configPath}.recovery-generation`, randomUUID());
         for (const issue of issues) {
           await writeJson(
             join(this.configDir, storageFiles[issue.kind][0]!),

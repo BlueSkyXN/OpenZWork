@@ -100,6 +100,22 @@ describe("BOT-E2E-STORAGE-01 invalid Bot JSON", () => {
           async () => JSON.parse(await readFile(configPath, "utf8")).bots.length === 1,
           { timeout: 15_000, timeoutMsg: "恢复后仍无法添加机器人" },
         );
+        // OW-P076：开始改名后模拟另一窗口调整授权。旧表单只能提交本次名称修改。
+        const rename = await $('[data-testid="bots-settings"]').$("button=新机器人");
+        await rename.waitForClickable({ timeout: 15_000 });
+        await rename.click();
+        const input = await $('[data-testid="bots-settings"] input[placeholder="新机器人"]');
+        await input.waitForDisplayed();
+        const changed = JSON.parse(await readFile(configPath, "utf8"));
+        changed.bots[0].allowedWorkspaces = ["fixture-project"];
+        await writeFile(configPath, JSON.stringify(changed));
+        await input.setValue("fixture-renamed");
+        await browser.keys("Enter");
+        await browser.waitUntil(
+          async () => JSON.parse(await readFile(configPath, "utf8")).bots[0]?.name === "fixture-renamed",
+          { timeout: 15_000, timeoutMsg: "恢复后改名未写入" },
+        );
+        expect(JSON.parse(await readFile(configPath, "utf8")).bots[0].allowedWorkspaces).toEqual(["fixture-project"]);
         if (artifactDir) {
           await browser.saveScreenshot(join(artifactDir, `${provider}-${filename}-restored.png`));
         }

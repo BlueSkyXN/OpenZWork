@@ -61,6 +61,7 @@ import {
   type BotActor,
   type BotTaskBroadcastPayload,
   type BotTaskStreamBroadcastPayload,
+  botConfigSchema,
   type BotConfig,
   type BotContextState,
   type BotDraftOptions,
@@ -130,7 +131,6 @@ import {
   buildBotWebhookSecretKey,
   getDefaultBotReplyGranularity,
   normalizeBotCommandPolicy,
-  normalizeBotCurrentOptions,
 } from "./config.js";
 import { BOT_MENU_COMMAND_ORDER } from "./commandOrder.js";
 import { parseBotCommand } from "./commandParser.js";
@@ -180,7 +180,6 @@ import {
   getWorkspaceLabel,
   getWorkspaceKey,
   isWorkspaceAllowed,
-  normalizeAllowedWorkspaces,
   normalizeConfiguredAllowedWorkspaces,
   resolveWorkspaceByValue,
 } from "./workspaceHelpers.js";
@@ -282,6 +281,34 @@ const helpMessageByCommand = {
   thoughtLevel: "helpThoughtLevel",
   reply: "helpReply",
 } as const satisfies Record<(typeof BOT_MENU_COMMAND_ORDER)[number], BotMessageId>;
+
+// OW-P076：设置页会提交完整表单。基线只用来识别用户改过的字段，
+// 未编辑的授权、身份和凭据均以当前文件为准，避免旧窗口改名时撤销其他窗口的操作。
+function mergeBotEdit(params: BotSaveBotParams, current: BotConfig | null): BotConfig {
+  const { previous, bot } = params;
+  const changed = () => new Error("Bot settings changed. Refresh bot settings and try again.");
+  if (previous === null && current) throw changed();
+  if (!previous) {
+    // 旧调用没有基线，仍允许新建。携带已有凭据引用的旧编辑不得复活已删除的 Bot。
+    if (previous === undefined && !current &&
+        (bot.credentialRef?.startsWith(buildBotCredentialKey(bot.id)) ||
+         bot.webhookSecretRef?.startsWith(buildBotWebhookSecretKey(bot.id)))) throw changed();
+    return { ...bot, credentialRef: current?.credentialRef, webhookSecretRef: current?.webhookSecretRef };
+  }
+  if (!current || current.id !== previous.id || current.provider !== previous.provider ||
+      bot.provider !== current.provider) throw changed();
+  if ((params.credentialValue?.trim() && current.credentialRef !== previous.credentialRef) ||
+      (params.webhookSecretValue?.trim() && current.webhookSecretRef !== previous.webhookSecretRef)) throw changed();
+  const merged = { ...current };
+  for (const key of ["name", "enabled", "allowedWorkspaces", "allowedCommands", "currentOptions",
+    "replyMode", "webhookUrl", "webhookAuthHeaderName", "feishuAppId", "providerUserId", "displayName"] as const) {
+    if (isDeepStrictEqual(previous[key], bot[key])) continue;
+    if (!isDeepStrictEqual(current[key], previous[key]) && !isDeepStrictEqual(current[key], bot[key]))
+      throw changed();
+    Object.assign(merged, { [key]: bot[key] });
+  }
+  return merged;
+}
 
 function validateBotConfig(config: BotsConfigFile, candidate: BotConfig): void {
   if (!candidate.id.trim()) {
@@ -1153,43 +1180,48 @@ export function createBotsService(
   }
   // OW-P076：异步准备不能跨存储恢复，单项操作在配置锁内合并。目标本身已变更时
   // 要求重新读取，避免撤销刚换绑的身份或删除新凭据。
-  function guardBotStorage() {
+  async function guardBotStorage() {
     const generation = storageGeneration;
     const check = () => {
       if (storageRecoveryPromise || generation !== storageGeneration)
         throw new Error("Bot storage recovery in progress. Refresh bot settings and try again.");
     };
     check();
-    return check;
+    const epoch = await repo.recoveryGeneration();
+    check();
+    return { check, epoch };
   }
+  type BotStorageGuard = Awaited<ReturnType<typeof guardBotStorage>>;
 
   // OW-P076：等待同一 Bot 的旧清理结束后才能复用凭据键。排队期间可能发生存储恢复，
   // 因此在排队前记录代次，取得操作锁后和最终合入配置时都要复核。
   function serializeBotMutation<P, R>(
     botId: (params: P) => string,
-    operation: (params: P, check: () => void) => Promise<R>,
+    operation: (params: P, guard: BotStorageGuard) => Promise<R>,
   ) {
     return async (params: P) => {
-      const check = guardBotStorage();
+      const guard = await guardBotStorage();
       await ensureBotStorageMigrated();
-      return repo.withBotMutation(botId(params), () => {
-        check();
-        return operation(params, check);
+      return repo.withBotMutation(botId(params), async () => {
+        guard.check();
+        if (guard.epoch !== await repo.recoveryGeneration())
+          throw new Error("Bot storage changed during recovery. Refresh bot settings and try again.");
+        return operation(params, guard);
       });
     };
   }
 
   async function writeBotConfig(
-    check: () => void,
+    guard: BotStorageGuard,
     update: (current: BotsConfigFile) => BotsConfigFile,
     target?: BotConfig,
   ): Promise<BotsConfigFile> {
     const change = await commitBotConfig(() => repo.updateConfig((current) => {
-      check();
+      guard.check();
       if (target && !isDeepStrictEqual(findBot(current, target.id), target))
         throw new Error("Bot settings changed. Refresh bot settings and try again.");
       return update(current);
-    }));
+    }, guard.epoch));
     return change.saved;
   }
 
@@ -2305,11 +2337,12 @@ export function createBotsService(
     // Bot config/state 初始化与凭据 key 前缀迁移共用单一 promise，先完成本地引用提交再启动 provider。
     if (!botStorageMigrationPromise) {
       botStorageMigrationPromise = (async () => {
+        const epoch = await repo.recoveryGeneration();
         const [config] = await Promise.all([repo.readConfig(), repo.readState()]);
         const migration = await migrateBotCredentialKeys({
           config,
           credentialStore: deps.credentialService,
-          writeConfig: (nextConfig) => repo.writeConfig(nextConfig),
+          writeConfig: (nextConfig) => repo.writeConfig(nextConfig, epoch),
           resolveCredentialValue: (_key, value) =>
             value.startsWith("enc:v1:") ? credentialCipher.decrypt(value) : value,
           buildCredentialKey: buildBotCredentialKey,
@@ -3602,7 +3635,7 @@ export function createBotsService(
     user: BotConfig;
     workspaces: BotWorkspaceRef[];
   }> {
-    const check = guardBotStorage();
+    const guard = await guardBotStorage();
     const workspaces = await listWorkspaceRefs({ currentWorkspace });
     const nextAllowedWorkspaces = normalizeConfiguredAllowedWorkspaces(
       (await normalizeBotWorkspaceIdentities(bot)).allowedWorkspaces,
@@ -3614,7 +3647,7 @@ export function createBotsService(
       allowedWorkspaces: nextAllowedWorkspaces,
     };
     const shouldWrite = nextBot.allowedWorkspaces.join("\n") !== bot.allowedWorkspaces.join("\n");
-    const nextConfig = shouldWrite ? await writeBotConfig(check, (current) => ({
+    const nextConfig = shouldWrite ? await writeBotConfig(guard, (current) => ({
       ...current,
       bots: current.bots.map((item) => (item.id === bot.id ? nextBot : item)),
     }), bot) : config;
@@ -8399,9 +8432,9 @@ export function createBotsService(
       return pollWeixinQrRegistration(params);
     },
     async saveConfig(config) {
-      const check = guardBotStorage();
+      const guard = await guardBotStorage();
       await ensureBotStorageMigrated();
-      const savedConfig = await writeBotConfig(check, () => normalizeConfigBots(config));
+      const savedConfig = await writeBotConfig(guard, () => normalizeConfigBots(config));
       telegramRuntime.scheduleRefresh(savedConfig);
       weixinRuntime.scheduleRefresh(savedConfig);
       feishuRuntime.scheduleRefresh(savedConfig);
@@ -8411,71 +8444,87 @@ export function createBotsService(
       await ensureBotStorageMigrated();
       return (await repo.readConfig()).bots;
     },
-    saveBot: serializeBotMutation((params: BotSaveBotParams) => params.bot.id.trim(), async (params, checkStorage) => {
-      let bot: BotConfig = {
-        ...params.bot,
-        id: params.bot.id.trim(),
-        name: params.bot.name.trim(),
-        allowedWorkspaces: normalizeAllowedWorkspaces(params.bot.allowedWorkspaces),
-        allowedCommands: normalizeBotCommandPolicy(params.bot.allowedCommands),
-        currentOptions: normalizeBotCurrentOptions(params.bot.currentOptions),
-        replyMode: normalizeBotReplyGranularity(params.bot.provider, params.bot.replyMode),
+    saveBot: serializeBotMutation((params: BotSaveBotParams) => params.bot.id.trim(), async (params, guard) => {
+      const config = await repo.readConfig();
+      const id = params.bot.id.trim();
+      const original = findBot(config, id);
+      const draft = mergeBotEdit(params, original);
+      let bot = normalizeBotConfig({ ...draft, id, name: draft.name.trim() });
+      // OW-P076：替换时先写独立的键。配置原子提交前，运行中的渠道仍读原凭据。
+      // 失败只清理本次准备的键；提交后即使后续上下文同步失败，也不得删除已发布的键。
+      const prepared: string[] = [];
+      const obsolete: string[] = [];
+      let published: BotsConfigFile | undefined;
+      const stage = async (field: "credentialRef" | "webhookSecretRef", value: string | undefined, base: string) => {
+        if (!value?.trim()) return;
+        const old = original?.[field];
+        const inUse = config.bots.some((item) => item.credentialRef === base || item.webhookSecretRef === base);
+        const key = old || inUse ? `${base}:${randomUUID()}` : base;
+        prepared.push(key);
+        await deps.credentialService.save(key, value.trim());
+        bot[field] = key;
+        // 只回收本 Bot 管理的键，保留迁移时未能解密的旧来源凭据。
+        if (old && (old === base || old.startsWith(base + ":"))) obsolete.push(old);
       };
-      if (params.credentialValue?.trim()) {
-        const key = buildBotCredentialKey(bot.id);
-        await deps.credentialService.save(key, params.credentialValue.trim());
-        bot = { ...bot, credentialRef: key };
-      }
-      if (params.webhookSecretValue?.trim()) {
-        const key = buildBotWebhookSecretKey(bot.id);
-        await deps.credentialService.save(key, params.webhookSecretValue.trim());
-        bot = { ...bot, webhookSecretRef: key };
-      }
-      if (params.credentialValue?.trim() || !bot.name.trim()) {
-        const adapter = providers[bot.provider];
-        const resolveRetryDelaysMs = isFeishuBotProvider(bot.provider) ? [0, 800, 1_800] : [0];
-        let resolvedName: string | null | undefined = null;
-        let lastResolveNameError: unknown;
-        for (const retryDelayMs of resolveRetryDelaysMs) {
-          if (retryDelayMs > 0) {
-            // Bugfix: 飞书 / Lark 扫码创建应用后，应用信息接口可能短暂不可读；重试后再回填 Bot 名称。
-            await delay(retryDelayMs);
-          }
-          try {
-            resolvedName = await adapter?.resolveName?.(bot);
-            if (resolvedName?.trim()) {
-              break;
+      botConfigSchema.parse(bot);
+      validateBotConfig(config, bot);
+      try {
+        await stage("credentialRef", params.credentialValue, buildBotCredentialKey(id));
+        await stage("webhookSecretRef", params.webhookSecretValue, buildBotWebhookSecretKey(id));
+        if (params.credentialValue?.trim() || !bot.name.trim()) {
+          const adapter = providers[bot.provider];
+          const resolveRetryDelaysMs = isFeishuBotProvider(bot.provider) ? [0, 800, 1_800] : [0];
+          let resolvedName: string | null | undefined = null;
+          let lastResolveNameError: unknown;
+          for (const retryDelayMs of resolveRetryDelaysMs) {
+            if (retryDelayMs > 0) {
+              // Bugfix: 飞书 / Lark 扫码创建应用后，应用信息接口可能短暂不可读；重试后再回填 Bot 名称。
+              await delay(retryDelayMs);
             }
-          } catch (error) {
-            lastResolveNameError = error;
+            try {
+              resolvedName = await adapter?.resolveName?.(bot);
+              if (resolvedName?.trim()) {
+                break;
+              }
+            } catch (error) {
+              lastResolveNameError = error;
+            }
+          }
+          if (resolvedName?.trim()) {
+            bot = { ...bot, name: resolvedName.trim() };
+          } else if (lastResolveNameError) {
+            botsLogger.warn(
+              undefined,
+              `resolve bot name failed bot=${bot.id}: ${lastResolveNameError instanceof Error ? lastResolveNameError.message : String(lastResolveNameError)}`,
+            );
           }
         }
-        if (resolvedName?.trim()) {
-          bot = { ...bot, name: resolvedName.trim() };
-        } else if (lastResolveNameError) {
-          botsLogger.warn(
-            undefined,
-            `resolve bot name failed bot=${bot.id}: ${lastResolveNameError instanceof Error ? lastResolveNameError.message : String(lastResolveNameError)}`,
-          );
+        bot = normalizeBotConfig(bot);
+        const { saved } = await commitBotConfig(async () => {
+          const change = await repo.updateConfig((current) => {
+            guard.check();
+            if (!isDeepStrictEqual(findBot(current, id), original))
+              throw new Error("Bot settings changed. Refresh bot settings and try again.");
+            validateBotConfig(current, bot);
+            return { ...current, bots: [...current.bots.filter((item) => item.id !== id), bot] };
+          }, guard.epoch);
+          published = change.saved;
+          return change;
+        });
+        telegramRuntime.scheduleRefresh(saved);
+        weixinRuntime.scheduleRefresh(saved);
+        feishuRuntime.scheduleRefresh(saved);
+        return bot;
+      } finally {
+        for (const key of published ? obsolete : prepared) {
+          if (published?.bots.some((item) => item.credentialRef === key || item.webhookSecretRef === key)) continue;
+          await deps.credentialService.delete(key).catch(() => {
+            botsLogger.warn(undefined, "Bot 凭据清理失败，仍保留已提交的配置");
+          });
         }
       }
-      bot = normalizeBotConfig(bot);
-      // OW-P076：并发保存可能在凭据或名称查询期间提交，必须在同一把配置锁内校验并合入当前条目。
-      const { saved: savedConfig } = await commitBotConfig(() =>
-        repo.updateConfig((config) => {
-          checkStorage();
-          validateBotConfig(config, bot);
-          const bots = config.bots.filter((item) => item.id !== bot.id);
-          bots.push(bot);
-          return { ...config, bots };
-        }),
-      );
-      telegramRuntime.scheduleRefresh(savedConfig);
-      weixinRuntime.scheduleRefresh(savedConfig);
-      feishuRuntime.scheduleRefresh(savedConfig);
-      return bot;
     }),
-    removeBotSecret: serializeBotMutation((id: string) => id, async (botId, check) => {
+    removeBotSecret: serializeBotMutation((id: string) => id, async (botId, guard) => {
       const config = await repo.readConfig();
       const bot = findBot(config, botId);
       if (!bot) {
@@ -8491,7 +8540,7 @@ export function createBotsService(
         displayName: undefined,
         feishuAppId: isFeishuBotProvider(bot.provider) ? undefined : bot.feishuAppId,
       });
-      const savedConfig = await writeBotConfig(check, (current) => ({
+      const savedConfig = await writeBotConfig(guard, (current) => ({
         ...current,
         bots: current.bots.map((item) => (item.id === bot.id ? nextBot : item)),
       }), bot);
@@ -8505,7 +8554,7 @@ export function createBotsService(
         weixinRuntime.stopPolling(bot.id);
       }
       await repo.updateContext(bot.id, () => undefined);
-      check();
+      guard.check();
       telegramRuntime.scheduleRefresh(savedConfig);
       weixinRuntime.scheduleRefresh(savedConfig);
       feishuRuntime.scheduleRefresh(savedConfig);
@@ -8517,11 +8566,11 @@ export function createBotsService(
       }
       return nextBot;
     }),
-    deleteBot: serializeBotMutation((id: string) => id, async (botId, check) => {
+    deleteBot: serializeBotMutation((id: string) => id, async (botId, guard) => {
       const config = await repo.readConfig();
       const bot = findBot(config, botId);
       if (!bot) return;
-      const saved = await writeBotConfig(check, (current) => ({
+      const saved = await writeBotConfig(guard, (current) => ({
         ...current,
         bots: current.bots.filter((item) => item.id !== botId),
       }), bot);
@@ -8538,7 +8587,7 @@ export function createBotsService(
       weixinRuntime.scheduleRefresh(saved);
       feishuRuntime.scheduleRefresh(saved);
       await repo.updateContext(botId, () => undefined);
-      check();
+      guard.check();
       if (bot?.credentialRef) {
         await deps.credentialService.delete(bot.credentialRef);
       }
@@ -9757,6 +9806,7 @@ export function createBotsService(
             if (!replyGranularity)
               return [createOutbound(message.actor, msg(auth.locale, "replyMissing"))];
             await service.saveBot({
+              previous: auth.bot,
               bot: {
                 ...auth.bot,
                 replyMode: replyGranularity.id,

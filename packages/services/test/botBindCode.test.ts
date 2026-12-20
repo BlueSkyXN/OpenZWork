@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -10,7 +10,7 @@ import {
 } from "../src/bots/config.js";
 import { createBotsService } from "../src/bots/botsService.js";
 import { BotsRepo } from "../src/bots/repo.js";
-import { setDataBaseDir } from "../src/paths.js";
+import { getAppConfigDir, setDataBaseDir } from "../src/paths.js";
 import type { IZCodeTaskService } from "../src/session/zcodeTaskService.js";
 
 const bot: BotConfig = {
@@ -296,7 +296,137 @@ it.each(["deleteBot", "removeBotSecret"] as const)(
   },
 );
 
-// OW-P076：凭据使用固定键，先暂停清理，在另一 Host 重新写入同一 Bot。
+it("OW-P076 旧表单改名只合并名称，不能恢复已清除的凭据或已删除的机器人", async () => {
+  const other = createHost(new BotsRepo());
+  try {
+    const previous = (await other.listBots())[0]!;
+    await service.removeBotSecret(bot.id);
+    const renamed = await other.saveBot({ previous, bot: { ...previous, name: "renamed" } });
+    expect(renamed.credentialRef).toBeUndefined();
+    expect(renamed.name).toBe("renamed");
+    await expect(
+      other.saveBot({ previous, bot: { ...previous, name: "conflict" } }),
+    ).rejects.toThrow(/changed/i);
+    await service.deleteBot(bot.id);
+    await expect(
+      other.saveBot({ previous: renamed, bot: { ...renamed, name: "late" } }),
+    ).rejects.toThrow(/changed/i);
+    expect((await repo.readConfig()).bots).toEqual([]);
+  } finally {
+    await other.disposeAllAndWait();
+  }
+});
+
+it("OW-P076 另一窗口改名保留新授权，重复创建不能覆盖现有条目", async () => {
+  const previous = (await service.listBots())[0]!;
+  await repo.writeConfig({ version: 3, bots: [{ ...previous, allowedWorkspaces: ["A"] }] });
+  const saved = await service.saveBot({ previous, bot: { ...previous, name: "updated" } });
+  expect(saved.allowedWorkspaces).toEqual(["A"]);
+  await expect(service.saveBot({ previous: null, bot: previous })).rejects.toThrow(/changed/i);
+});
+
+it.each(["invalid", "write", "second-key", "success"])(
+  "OW-P076 更换凭据与配置保持一致（%s）",
+  async (scenario) => {
+    const secrets = new Map<string, string>();
+    const api = createHost(repo, secrets);
+    try {
+      const previous = await api.saveBot({
+        previous: null,
+        bot: {
+          ...bot,
+          id: "local",
+          provider: "webhook",
+          enabled: false,
+          credentialRef: undefined,
+        },
+        credentialValue: "original",
+        webhookSecretValue: "first",
+      });
+      const original = new Map(secrets);
+      const candidate = { ...previous, name: "changed" };
+      if (scenario === "invalid") {
+        candidate.enabled = true;
+        candidate.providerUserId = "existing";
+        await repo.writeConfig({
+          version: 3,
+          bots: [
+            previous,
+            { ...candidate, id: "other", credentialRef: undefined, webhookSecretRef: undefined },
+          ],
+        });
+      }
+      if (scenario === "write")
+        vi.spyOn(repo, "updateConfig").mockRejectedValueOnce(new Error("write failed"));
+      if (scenario === "second-key") {
+        const set = secrets.set.bind(secrets);
+        vi.spyOn(secrets, "set").mockImplementation((key, value) => {
+          if (value === "second") throw new Error("key failed");
+          return set(key, value);
+        });
+      }
+      const save = api.saveBot({
+        previous,
+        bot: candidate,
+        credentialValue: "replacement",
+        webhookSecretValue: "second",
+      });
+      if (scenario === "success") {
+        const updated = await save;
+        expect(secrets.get(updated.credentialRef!)).toBe("replacement");
+        expect(secrets.get(updated.webhookSecretRef!)).toBe("second");
+        expect(secrets.size).toBe(2);
+        expect(
+          (await repo.readConfig()).bots.find((item) => item.id === previous.id),
+        ).toMatchObject({ name: "changed", credentialRef: updated.credentialRef });
+      } else {
+        await expect(save).rejects.toThrow(/already exists|write failed|key failed/);
+        expect(new Map(secrets)).toEqual(original);
+        expect((await repo.readConfig()).bots.find((item) => item.id === previous.id)).toEqual(
+          previous,
+        );
+      }
+    } finally {
+      await api.disposeAllAndWait();
+    }
+  },
+);
+
+it.each(["bot-config.v3.json", "bot-state.v3.json"])(
+  "OW-P076 另一 Host 重建 %s 后拒绝旧保存",
+  async (file) => {
+    const peer = createHost(new BotsRepo());
+    const previous = (await service.listBots())[0]!;
+    const { paused, resume } = pauseCredentialSave();
+    const saving = service.saveBot({
+      previous,
+      bot: { ...previous, name: "stale" },
+      webhookSecretValue: "fixture",
+    });
+    try {
+      await paused.promise;
+      await writeFile(join(getAppConfigDir(), file), "{invalid");
+      const issues = await peer.getStorageIssues();
+      expect(issues).toHaveLength(1);
+      await peer.recoverStorage(issues);
+      resume.resolve();
+      await expect(saving).rejects.toThrow(/recover|changed/i);
+      const restored = await repo.readConfig();
+      expect(restored.bots.map((item) => item.name)).toEqual(
+        file.includes("config") ? [] : [bot.name],
+      );
+      await peer.saveBot({
+        previous: null,
+        bot: { ...bot, id: "fresh", enabled: false, credentialRef: undefined },
+      });
+    } finally {
+      resume.resolve();
+      await peer.disposeAllAndWait();
+    }
+  },
+);
+
+// OW-P076：先暂停清理，在另一 Host 重新写入同一 Bot。
 for (const action of ["removeBotSecret", "deleteBot"] as const) {
   it.each(["original", "replacement"])(
     `OW-P076 ${action} 的旧清理不能删除另一窗口保存的凭据（%s）`,
