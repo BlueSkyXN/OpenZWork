@@ -474,6 +474,7 @@ export class ConversationProjectionStore {
     upgradePending: boolean;
     ackMode: "snapshot" | "resume" | null;
     forceSnapshot: boolean;
+    replacementInitial: boolean;
     postRecoveryGapPending: boolean;
     onlineContentFault: "before" | "after" | null;
     frameDeadline: ReturnType<typeof setTimeout> | null;
@@ -644,6 +645,7 @@ export class ConversationProjectionStore {
   async connect(
     options: {
       forceSnapshot?: boolean;
+      afterRecoveryTimeout?: boolean;
       retryInitialization?: string;
       initialOverflowRetry?: boolean;
       rendererPrepareStartedAt?: number;
@@ -727,6 +729,8 @@ export class ConversationProjectionStore {
         subscriptionId: result.ack.subscriptionId,
         mode: result.ack.mode,
       };
+      // OW-P078：新订阅的首帧承担最后一次快照恢复。activate 可能同步交付首帧，须先设好期限。
+      if (options.afterRecoveryTimeout) this.requestRecovery(false, { replacementInitial: true });
       this.transport.activate(result.ack.subscriptionId);
       logger.lifecycle.info("v4 conversation store connect completed", {
         durationMs: roundedDuration(subscribeStartedAt, monotonicNow()),
@@ -893,7 +897,8 @@ export class ConversationProjectionStore {
     if (frame.subscriptionId !== this.state.subscriptionId) return;
     const awaitingInitial =
       this.awaitingInitial?.subscriptionId === frame.subscriptionId ? this.awaitingInitial : null;
-    const deliveryKind = delivery?.deliveryKind ?? "online";
+    const deliveryKind = delivery?.deliveryKind === "initial" && this.recovery?.replacementInitial
+      ? "recovery" : delivery?.deliveryKind ?? "online";
     const frameReceivedAt = monotonicNow();
     // RPC 时序无法证明帧用途。只有 publisher 标记的 initial 才消费
     // awaitingInitial；recovery 必须优先清除此状态，避免 recovery gap 被误判为
@@ -1118,6 +1123,7 @@ export class ConversationProjectionStore {
     reasonCode?: string,
   ): void {
     if (this.closed || subscriptionId !== this.state.subscriptionId) return;
+    if (deliveryKind === "initial" && this.recovery?.replacementInitial) deliveryKind = "recovery";
     if (
       this.awaitingInitial?.subscriptionId === subscriptionId &&
       (deliveryKind === "initial" || deliveryKind === "recovery" || deliveryKind === undefined)
@@ -1151,7 +1157,7 @@ export class ConversationProjectionStore {
 
   private requestRecovery(
     recoveryEvent = false,
-    options: { contentFault?: boolean; reason?: RecoveryReason } = {},
+    options: { contentFault?: boolean; reason?: RecoveryReason; replacementInitial?: boolean } = {},
   ): void {
     if (this.closed) return;
     const subscriptionId = this.state.subscriptionId;
@@ -1179,20 +1185,26 @@ export class ConversationProjectionStore {
       else this.failRecovery("fault.subscription.recoveryFailed");
       return;
     }
-    const recovery = {
+    const replacementInitial = options.replacementInitial === true;
+    const recovery: NonNullable<ConversationProjectionStore["recovery"]> = {
       subscriptionId,
       requestInFlight: false,
-      ackReceived: false,
+      ackReceived: replacementInitial,
       validFrameSeen: false,
       upgradePending: false,
-      ackMode: null,
-      forceSnapshot: false,
+      ackMode: replacementInitial ? "snapshot" : null,
+      forceSnapshot: replacementInitial,
+      replacementInitial,
       postRecoveryGapPending: false,
       onlineContentFault: null,
       frameDeadline: null,
       contentFault,
     };
     this.recovery = recovery;
+    if (replacementInitial) {
+      this.settleRecovery(recovery);
+      return;
+    }
     // 每次 recovery flight 的起因都要可归因。此前六个入口都不记录，排查时只能看到一次
     // resync，分不清是内容拒收、authority 失效还是 apply 断档——2026-11-03 查
     // contentRejected 时正是卡在这一步。reason 来自调用点，不从状态反推。
@@ -1222,6 +1234,7 @@ export class ConversationProjectionStore {
     recovery.upgradePending = false;
     recovery.validFrameSeen = false;
     recovery.forceSnapshot = effectiveForceSnapshot;
+    recovery.replacementInitial = false;
     recovery.postRecoveryGapPending = false;
     recovery.onlineContentFault = null;
     void this.transport
@@ -1299,9 +1312,17 @@ export class ConversationProjectionStore {
     recovery.frameDeadline = setTimeout(() => {
       recovery.frameDeadline = null;
       if (this.closed || this.recovery !== recovery || recovery.validFrameSeen) return;
-      if (!recovery.forceSnapshot) this.issueRecovery(recovery, true);
-      else
+      if (!recovery.forceSnapshot) {
+        // OW-P078：超时的旧响应可能仍在路上，同一订阅的两次恢复没有独立的请求标识。
+        // 先撤销旧代际，保留现有投影，再用新订阅取得不带水位的完整快照。
+        this.awaitingInitial = null;
+        this.subscriptionHasAppliedBase = false;
+        this.setState({ subscriptionId: null, projectionReady: false });
+        void this.transport.unsubscribe(recovery.subscriptionId).catch(() => undefined);
+        void this.connect({ forceSnapshot: true, afterRecoveryTimeout: true });
+      } else {
         this.failRecovery("fault.subscription.recoveryFrameTimedOut", { contentEligible: false });
+      }
     }, PROTOCOL_V4_LIMITS.logicalFrameAssemblyTimeoutMs);
   }
 

@@ -17,14 +17,18 @@ function transport() {
       notify = callback;
       return () => {};
     },
-    subscribe: async () => ({ ack }),
+    subscribe: vi.fn(async (_params: { base?: unknown }) => ({ ack })),
     activate: () => {},
     unsubscribe: vi.fn(async () => {}),
     resync: vi.fn(() => deferred.promise),
-    fault(deliveryKind: "online" | "recovery", reasonCode = "proto.frameAssemblyInvalidPayload") {
+    fault(
+      deliveryKind: "online" | "recovery" | "initial",
+      reasonCode = "proto.frameAssemblyInvalidPayload",
+      id = subscriptionId,
+    ) {
       notify({
         topic,
-        subscriptionId,
+        subscriptionId: id,
         deliveryKind,
         reasonCode,
       });
@@ -150,7 +154,7 @@ it("OW-P078 恢复帧之后的在线内容错误需要新快照，不能按普�
 // OW-P078：resync 沿用订阅 ID。收到 resume 确认就切到强制快照，会把随后到达的
 // 增量错误误认为新快照失败。窗口投影与会话列表必须遵守相同的交接顺序。
 for (const kind of ["index", "conversation"]) {
-  it.each(["ACK 先到", "坏帧先到", "有效增量", "增量超时"] as const)(
+  it.each(["ACK 先到", "坏帧先到", "有效增量", "增量超时", "新快照损坏", "新快照超时"] as const)(
     `OW-P078 ${kind} 等待 resume 结束后仅请求一次强制快照（%s）`,
     async (order) => {
       const t = transport();
@@ -182,7 +186,8 @@ for (const kind of ["index", "conversation"]) {
       });
       const watermark = () =>
         store instanceof SessionsIndexStore ? store.getState().seq : store.getState().snapshot?.seq;
-      if (order === "增量超时") vi.useFakeTimers();
+      const timeout = order === "增量超时" || order === "新快照损坏" || order === "新快照超时";
+      if (timeout) vi.useFakeTimers();
       try {
         if (store instanceof SessionsIndexStore) await store.connect(t as never);
         else await store.connect();
@@ -206,8 +211,40 @@ for (const kind of ["index", "conversation"]) {
             { deliveryKind: "recovery" },
           );
         }
-        if (order === "增量超时")
+        if (timeout) {
+          // OW-P078：旧增量在超时后才到达。新订阅确认前后都不允许旧帧或旧错误终止恢复。
+          const next = Promise.withResolvers<{ ack: typeof ack }>();
+          t.subscribe.mockImplementationOnce(() => next.promise);
           await vi.advanceTimersByTimeAsync(PROTOCOL_V4_LIMITS.logicalFrameAssemblyTimeoutMs);
+          expect(t.subscribe).toHaveBeenCalledTimes(2);
+          expect(t.subscribe.mock.calls.at(-1)?.[0].base).toBeUndefined();
+          expect(t.unsubscribe).toHaveBeenCalledWith(subscriptionId);
+          t.fault("recovery");
+          expect(watermark()).toBe(1);
+          next.resolve({ ack: { ...ack, subscriptionId: "new" } });
+          await vi.advanceTimersByTimeAsync(0);
+          t.fault("recovery");
+          store.handleFrame(snapshot(3) as never, { deliveryKind: "recovery" });
+          expect(watermark()).toBe(1);
+          const status = () =>
+            store instanceof SessionsIndexStore ? store.getStatus() : store.getState().status;
+          if (order === "增量超时") {
+            store.handleFrame({ ...snapshot(5), subscriptionId: "new" } as never, {
+              deliveryKind: "initial",
+            });
+            await vi.advanceTimersByTimeAsync(PROTOCOL_V4_LIMITS.logicalFrameAssemblyTimeoutMs);
+            expect(watermark()).toBe(5);
+            expect(status()).toBe("live");
+          } else {
+            if (order === "新快照损坏")
+              t.fault("initial", "proto.frameAssemblyInvalidPayload", "new");
+            else
+              await vi.advanceTimersByTimeAsync(PROTOCOL_V4_LIMITS.logicalFrameAssemblyTimeoutMs);
+            expect(status()).toBe("error");
+          }
+          expect(t.resync).toHaveBeenCalledTimes(1);
+          return;
+        }
         expect(watermark()).toBe(1);
         expect(t.resync).toHaveBeenCalledTimes(2);
         expect(t.resync).toHaveBeenLastCalledWith(expect.objectContaining({ forceSnapshot: true }));
@@ -219,7 +256,7 @@ for (const kind of ["index", "conversation"]) {
         expect(t.resync).toHaveBeenCalledTimes(2);
       } finally {
         await store.close();
-        if (order === "增量超时") vi.useRealTimers();
+        if (timeout) vi.useRealTimers();
       }
     },
   );

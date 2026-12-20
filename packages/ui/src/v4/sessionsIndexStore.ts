@@ -159,6 +159,7 @@ export class SessionsIndexStore {
     upgradePending: boolean;
     ackMode: "snapshot" | "resume" | null;
     forceSnapshot: boolean;
+    replacementInitial: boolean;
     postRecoveryGapPending: boolean;
     onlineContentFault: "before" | "after" | null;
     frameDeadline: ReturnType<typeof setTimeout> | null;
@@ -197,6 +198,7 @@ export class SessionsIndexStore {
     transport: SessionsIndexTransport,
     options: {
       forceSnapshot?: boolean;
+      afterRecoveryTimeout?: boolean;
       initialOverflowRetry?: boolean;
       subscribeRetryAttempt?: number;
       errorRecoveryRetryAttempt?: number;
@@ -259,6 +261,8 @@ export class SessionsIndexStore {
         subscriptionId: result.ack.subscriptionId,
         mode: result.ack.mode,
       };
+      // OW-P078：新订阅的首帧承担最后一次快照恢复。activate 可能同步交付首帧，须先设好期限。
+      if (options.afterRecoveryTimeout) this.requestRecovery(false, { replacementInitial: true });
       // initial 只经 notification 到达；先绑定代际，再 activate 释放 ACK 前早帧。
       transport.activate(result.ack.subscriptionId);
       this.emit();
@@ -353,7 +357,8 @@ export class SessionsIndexStore {
     }
     const awaitingInitial =
       this.awaitingInitial?.subscriptionId === frame.subscriptionId ? this.awaitingInitial : null;
-    const deliveryKind = delivery?.deliveryKind ?? "online";
+    const deliveryKind = delivery?.deliveryKind === "initial" && this.recovery?.replacementInitial
+      ? "recovery" : delivery?.deliveryKind ?? "online";
     const initial = deliveryKind === "initial" ? awaitingInitial : null;
     if (initial || (deliveryKind === "recovery" && awaitingInitial)) {
       this.awaitingInitial = null;
@@ -392,6 +397,7 @@ export class SessionsIndexStore {
     reasonCode?: string,
   ): void {
     if (subscriptionId !== this.subscriptionId) return;
+    if (deliveryKind === "initial" && this.recovery?.replacementInitial) deliveryKind = "recovery";
     if (
       this.awaitingInitial?.subscriptionId === subscriptionId &&
       (deliveryKind === "initial" || deliveryKind === "recovery" || deliveryKind === undefined)
@@ -421,7 +427,7 @@ export class SessionsIndexStore {
     );
   }
 
-  private requestRecovery(recoveryEvent = false, options: { contentFault?: boolean } = {}): void {
+  private requestRecovery(recoveryEvent = false, options: { contentFault?: boolean; replacementInitial?: boolean } = {}): void {
     const transport = this.transport;
     const subscriptionId = this.subscriptionId;
     if (this.closed || !transport || !subscriptionId) return;
@@ -443,20 +449,26 @@ export class SessionsIndexStore {
       else this.failRecovery("fault.subscription.recoveryFailed");
       return;
     }
-    const recovery = {
+    const replacementInitial = options.replacementInitial === true;
+    const recovery: NonNullable<SessionsIndexStore["recovery"]> = {
       subscriptionId,
       requestInFlight: false,
-      ackReceived: false,
+      ackReceived: replacementInitial,
       validFrameSeen: false,
       upgradePending: false,
-      ackMode: null as "snapshot" | "resume" | null,
-      forceSnapshot: false,
+      ackMode: replacementInitial ? "snapshot" : null,
+      forceSnapshot: replacementInitial,
+      replacementInitial,
       postRecoveryGapPending: false,
       onlineContentFault: null,
       frameDeadline: null,
       contentFault,
     };
     this.recovery = recovery;
+    if (replacementInitial) {
+      this.settleRecovery(recovery);
+      return;
+    }
     // 内容失败跳过 resume 档直接强制 snapshot；瞬态失败仍按原阶梯先试 resume。
     this.issueRecovery(recovery, contentFault);
   }
@@ -475,6 +487,7 @@ export class SessionsIndexStore {
     recovery.validFrameSeen = false;
     recovery.upgradePending = false;
     recovery.forceSnapshot = effectiveForceSnapshot;
+    recovery.replacementInitial = false;
     recovery.postRecoveryGapPending = false;
     recovery.onlineContentFault = null;
     void transport
@@ -555,9 +568,17 @@ export class SessionsIndexStore {
     recovery.frameDeadline = setTimeout(() => {
       recovery.frameDeadline = null;
       if (this.closed || this.recovery !== recovery || recovery.validFrameSeen) return;
-      if (!recovery.forceSnapshot) this.issueRecovery(recovery, true);
-      else
+      if (!recovery.forceSnapshot && this.transport) {
+        // OW-P078：超时的旧响应可能仍在路上，同一订阅的两次恢复没有独立的请求标识。
+        // 先撤销旧代际，保留现有投影，再用新订阅取得不带水位的完整快照。
+        this.awaitingInitial = null;
+        this.subscriptionHasAppliedBase = false;
+        this.subscriptionId = null;
+        void unsubscribeIgnoringFailure(this.transport, recovery.subscriptionId);
+        void this.connect(this.transport, { forceSnapshot: true, afterRecoveryTimeout: true });
+      } else {
         this.failRecovery("fault.subscription.recoveryFrameTimedOut", { contentEligible: false });
+      }
     }, PROTOCOL_V4_LIMITS.logicalFrameAssemblyTimeoutMs);
   }
 
