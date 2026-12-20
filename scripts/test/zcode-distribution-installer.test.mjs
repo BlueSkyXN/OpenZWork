@@ -416,3 +416,15 @@ test("OZ-C001 · 原版目录链接指向尚未创建的运行目录时在下载
   await assert.rejects(install(f), /OPENZWORK_DIST_HOME/);
   await assert.rejects(lstat(f.runtime), { code: "ENOENT" });
 });
+
+test("OZ-C001 · 安装前按链接的实际所在目录判断尚不存在的相对目标", options, async (t) => {
+  const f = await fixture();
+  t.after(() => rm(f.root, { recursive: true, force: true }));
+  const legacy = join(f.root, "other", "legacy");
+  await mkdir(legacy, { recursive: true });
+  await symlink(legacy, join(f.home, ".zcode"));
+  await symlink("../future-runtime", join(legacy, "runtime"));
+  f.env.ZCODE_DIST_HOME = join(f.root, "other", "future-runtime");
+  await assert.rejects(install(f), /OPENZWORK_DIST_HOME/);
+  await assert.rejects(lstat(f.env.ZCODE_DIST_HOME), { code: "ENOENT" });
+});

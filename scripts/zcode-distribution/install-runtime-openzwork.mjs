@@ -39,7 +39,8 @@ async function physical(path, links = 0) {
   const info = await entry(path);
   if (info?.isSymbolicLink()) {
     if (links >= 40) throw new Error(rootConflict);
-    return physical(resolve(dirname(path), await readlink(path)), links + 1);
+    // 与应用目录校验一致，相对链接以实际所在目录为基准。
+    return physical(resolve(await realpath(dirname(path)), await readlink(path)), links + 1);
   }
   if (info) return realpath(path);
   return join(await physical(dirname(path), links), basename(path));

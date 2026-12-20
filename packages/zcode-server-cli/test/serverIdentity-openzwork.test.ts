@@ -278,3 +278,29 @@ it.skipIf(process.platform !== "darwin")("OZ-C001 · 新建原版目录前按卷
     await rm(home, { recursive: true, force: true });
   }
 });
+
+it.skipIf(process.platform === "win32")(
+  "OZ-C001 · 原版根是目录链接时按实际父目录解析相对悬空链接",
+  async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "oz-server-nested-")));
+    const home = join(root, "home");
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("ZCODE_DATA_BASE_DIR", home);
+    try {
+      await mkdir(home);
+      const legacy = join(root, "other", "legacy");
+      await mkdir(legacy, { recursive: true });
+      await symlink(legacy, join(home, ".zcode"));
+      await symlink("../future-server", join(legacy, "server"));
+      await expect(
+        resolveCanonicalServerLayout(join(root, "other", "future-server")),
+      ).rejects.toThrow(/OpenZWork/);
+      await expect(
+        resolveCanonicalServerLayout(join(home, "future-server")),
+      ).resolves.toBeDefined();
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);

@@ -22,7 +22,8 @@ export async function resolvePhysicalDataPath(path: string): Promise<string> {
       if (entry?.isSymbolicLink()) {
         if (++links > 40)
           throw Object.assign(new Error("Too many symbolic links"), { code: "ELOOP" });
-        candidate = resolve(dirname(candidate), await readlink(candidate));
+        // 父目录本身可能是链接。相对目标中的 .. 必须从实际父目录回退。
+        candidate = resolve(await realpath(dirname(candidate)), await readlink(candidate));
         continue;
       }
       const parent = dirname(candidate);
