@@ -4,7 +4,7 @@
  */
 export const enterpriseSyncServiceModule = {
   id: "enterprise-sync-service",
-  requires: ["enterprise-protocol", "services", "shared"],
+  requires: ["enterprise-node", "enterprise-protocol", "services", "shared"],
   provides: ["enterprise-sync-service"],
-  publicEntrypoints: ["index.ts", "contract.ts"],
+  publicEntrypoints: ["index.ts", "contract.ts", "node.ts"],
 } as const;

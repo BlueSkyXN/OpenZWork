@@ -15,6 +15,9 @@ export interface EnterpriseConnectionInput {
 }
 
 export interface EnterpriseSyncState {
+  osPlatform: string;
+  osArch: string;
+  appVersion: string;
   enabled: boolean;
   url?: string;
   hasToken: boolean;
@@ -32,6 +35,7 @@ export interface EnterpriseSyncState {
     canReport: boolean;
     canContribute: boolean;
     installedSkills: string[];
+    enabledMcpIds: string[];
     resources: {
       [K in EnterpriseResourceKind]?: { revision: string; items: EnterpriseResourceItem<K>[] };
     };
@@ -46,6 +50,11 @@ export interface IEnterpriseSyncService {
   disconnect(): Promise<EnterpriseSyncState>;
   setReporting(enabled: boolean): Promise<EnterpriseSyncState>;
   install(kind: "skills", id: string): Promise<EnterpriseSyncState>;
+  setMcpEnabled(
+    id: string,
+    enabled: boolean,
+    expected: { url: string; type: "http" | "sse"; source: string },
+  ): Promise<EnterpriseSyncState>;
   contribute(input: EnterpriseContribution): Promise<EnterpriseReceipt>;
 }
 

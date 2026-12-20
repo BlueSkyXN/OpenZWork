@@ -1,0 +1,386 @@
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { exposeWindowHostAttachmentServices } from "../../desktop/src/host/windowHostAttachmentRpcPolicy.js";
+import { ServiceCollection } from "../src/collection.js";
+import { IProviderSettingsService } from "../src/model-provider/providerFacadeServices.js";
+import { IEnterpriseSyncService } from "../src/enterprise-sync/index.js";
+import { createEnterpriseSyncService } from "../src/enterprise-sync/node.js";
+import { createCredentialService } from "../src/credential/credentialService.js";
+
+const url = "https://org.example/api/manifest.json";
+const manifest = {
+  schemaVersion: 1,
+  id: "org",
+  name: "Organization",
+  revision: "1",
+  syncInterval: 1,
+  resources: { prompts: { revision: "1", url: "catalog/prompts.json" } },
+};
+const prompts = { schemaVersion: 1, items: [{ id: "a", name: "Example", content: "hello" }] };
+const json = (value: unknown) => Response.json(value);
+const cleanup: (() => Promise<void> | void)[] = [];
+
+afterEach(async () => {
+  for (const release of cleanup.splice(0).reverse()) await release();
+  vi.useRealTimers();
+});
+
+async function fixture(fetch: typeof globalThis.fetch) {
+  const root = await mkdtemp(join(tmpdir(), "oz-enterprise-"));
+  cleanup.push(() => rm(root, { recursive: true, force: true }));
+  const secrets = new Map<string, string>();
+  const credentials = {
+    async loadMany(keys: readonly string[]) {
+      return Object.fromEntries(keys.map((key) => [key, secrets.get(key) ?? null]));
+    },
+    async updateMany(changes: Readonly<Record<string, string | null>>) {
+      for (const [key, value] of Object.entries(changes)) {
+        if (value === null) secrets.delete(key);
+        else secrets.set(key, value);
+      }
+      return true;
+    },
+  };
+  const prepareSkill = vi.fn(async () => {});
+  const onApplied = vi.fn(async () => {});
+  const start = () => {
+    const host = createEnterpriseSyncService({ root, fetch, credentials, prepareSkill, onApplied });
+    cleanup.push(host.dispose);
+    return host;
+  };
+  const host = start();
+  await host.ready;
+  return {
+    root,
+    start,
+    host,
+    service: host.service,
+    secrets,
+    prepareSkill,
+    onApplied,
+    disk: () => readFile(join(root, "enterprise/current.json"), "utf8"),
+  };
+}
+
+describe("企业同步服务", () => {
+  it("未连接无请求或写入，连接后按分类复用并保留失败的旧版本，撤销不留投影", async () => {
+    let revision = "1";
+    let fail = false;
+    const calls: string[] = [];
+    const { service, root, disk, secrets } = await fixture(async (input, init) => {
+      const href = String(input);
+      calls.push(href);
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer test-token");
+      expect(init?.redirect).toBe("error");
+      if (href === url)
+        return json({
+          ...manifest,
+          revision,
+          resources: {
+            prompts: { revision, url: "catalog/prompts.json" },
+            settings: { revision, url: "settings" },
+          },
+        });
+      if (href.endsWith("/settings"))
+        return json({ schemaVersion: 1, items: [{ id: "page", value: revision }] });
+      if (fail) throw new Error("contains private URL and test-token");
+      return json(prompts);
+    });
+    expect((await service.getState()).enabled).toBe(false);
+    expect(await readdir(root)).toEqual([]);
+    expect(calls).toEqual([]);
+    const initial = await service.connect({ url, token: "test-token" });
+    expect(initial.current?.syncInterval).toBe(60);
+    expect(initial).toMatchObject({
+      osPlatform: process.platform,
+      osArch: process.arch,
+      appVersion: expect.any(String),
+    });
+    expect(initial.current?.resources.prompts?.items).toEqual(prompts.items);
+    expect(JSON.stringify(initial) + (await disk())).not.toContain("test-token");
+    expect(calls).toContain("https://org.example/api/catalog/prompts.json");
+    await service.sync();
+    expect(calls).toHaveLength(4);
+    revision = "2";
+    fail = true;
+    const partial = await service.sync();
+    expect(partial.categoryErrors.prompts).toBe("enterprise.network");
+    expect(partial.current?.resources.prompts?.revision).toBe("1");
+    expect(partial.current?.resources.settings?.revision).toBe("2");
+    expect(await disk()).not.toContain("test-token");
+    fail = false;
+    expect((await service.sync()).current?.resources.prompts?.revision).toBe("2");
+    await service.disconnect();
+    expect(secrets.size).toBe(0);
+    await expect(disk()).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("真实回环请求使用 Bearer，拒绝重定向，失败保留最近可用目录", async () => {
+    let redirect = false;
+    const received: string[] = [];
+    const server = createServer((req, res) => {
+      received.push(req.url + " " + req.headers.authorization);
+      if (redirect) return res.writeHead(302, { location: "/forbidden" }).end();
+      res
+        .writeHead(200, { "content-type": "application/json" })
+        .end(JSON.stringify(req.url === "/manifest" ? manifest : prompts));
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    cleanup.push(() => {
+      server.close();
+      server.closeAllConnections();
+    });
+    const addr = server.address();
+    if (!addr || typeof addr === "string") throw new Error("loopback");
+    const { service } = await fixture(fetch);
+    await service.connect({ url: `http://127.0.0.1:${addr.port}/manifest`, token: "synthetic" });
+    redirect = true;
+    const state = await service.sync();
+    expect(state.lastError).toBe("enterprise.network");
+    expect(state.current?.resources.prompts?.items).toEqual(prompts.items);
+    expect(received).toEqual([
+      "/manifest Bearer synthetic",
+      "/catalog/prompts.json Bearer synthetic",
+      "/manifest Bearer synthetic",
+    ]);
+  });
+
+  it("不能把令牌转发到异域下载；回报默认关闭，独立处理回报失败及投稿", async () => {
+    const posts: { url: string; body: unknown }[] = [];
+    let broken = true;
+    const { service } = await fixture(async (input, init) => {
+      const href = String(input);
+      if (href === url)
+        return json({
+          ...manifest,
+          endpoints: { report: "events", contribute: "submit" },
+          resources: { prompts: { revision: "1", url: "https://cdn.example/list" } },
+        });
+      if (href === "https://cdn.example/list") {
+        expect(new Headers(init?.headers).has("authorization")).toBe(false);
+        return json(prompts);
+      }
+      posts.push({ url: href, body: JSON.parse(String(init?.body)) });
+      if (broken) return new Response("not public", { status: 503 });
+      return json({ accepted: true, id: "receipt" });
+    });
+    await service.connect({ url, token: "test-token" });
+    expect(posts).toHaveLength(0);
+    await service.setReporting(true);
+    expect((await service.sync()).reportError).toBe("enterprise.http");
+    expect(posts[0]?.url).toBe("https://org.example/api/events");
+    expect(JSON.stringify(posts)).not.toMatch(/hello|test-token|prompts.json/);
+    broken = false;
+    await service.setReporting(false);
+    await service.sync();
+    expect(posts).toHaveLength(1);
+    const body = {
+      schemaVersion: 1,
+      category: "prompts",
+      name: "Publish",
+      content: "explicit",
+    } as const;
+    expect(await service.contribute(body)).toEqual({ accepted: true, id: "receipt" });
+    expect(posts[1]).toEqual({ url: "https://org.example/api/submit", body });
+  });
+
+  it("拒绝不可信入口和跨域写入，切换失败保留原来源", async () => {
+    const request = vi.fn(async (input: Parameters<typeof fetch>[0]) => {
+      if (String(input) !== url) return new Response("secret", { status: 401 });
+      return json({
+        ...manifest,
+        resources: {},
+        endpoints: {
+          report: "https://other.example/report",
+          contribute: "https://other.example/submit",
+        },
+      });
+    });
+    const { service } = await fixture(request);
+    for (const target of [
+      "http://org.example/insecure",
+      "https://key@example.org/",
+      url + "?token=x",
+      url + "#t",
+    ]) {
+      await expect(service.connect({ url: target })).rejects.toThrow("enterprise.url");
+    }
+    expect(request).not.toHaveBeenCalled();
+    const state = await service.connect({ url, reportEnabled: true });
+    expect(state.current).toMatchObject({ canReport: false, canContribute: false });
+    await expect(service.connect({ url: "https://new.example/" })).rejects.toThrow(
+      "enterprise.auth",
+    );
+    expect((await service.getState()).url).toBe(url);
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it("同时同步只请求一次，另一窗口断开后迟到响应不能恢复连接", async () => {
+    let count = 0;
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const { service, start } = await fixture(async () => {
+      count++;
+      if (count > 1) {
+        entered.resolve();
+        await release.promise;
+      }
+      return json({ ...manifest, resources: {} });
+    });
+    await service.connect({ url });
+    const second = start();
+    await second.ready;
+    const pending = service.sync();
+    await entered.promise;
+    const duplicate = second.service.sync();
+    await second.service.disconnect();
+    release.resolve();
+    await Promise.allSettled([pending, duplicate]);
+    expect(count).toBe(2);
+    expect((await service.getState()).enabled).toBe(false);
+  });
+
+  it("较早连接的请求最后返回，仍保留后接入的企业", async () => {
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const { service, start } = await fixture(async (input) => {
+      if (String(input) === url) {
+        entered.resolve();
+        await release.promise;
+      }
+      return json({ ...manifest, id: String(input) === url ? "first" : "second", resources: {} });
+    });
+    const other = start();
+    const pending = service.connect({ url });
+    await entered.promise;
+    await other.service.connect({ url: "https://second.example/manifest" });
+    release.resolve();
+    await Promise.allSettled([pending]);
+    expect((await service.getState()).current?.id).toBe("second");
+  });
+
+  it("按目录地址获取可选技能，激活成功才发布；损坏的新版本保留旧安装", async () => {
+    let version = "v1";
+    const downloads: string[] = [];
+    const { service, prepareSkill } = await fixture(async (input) => {
+      const href = String(input);
+      if (href === url)
+        return json({
+          ...manifest,
+          resources: { skills: { revision: version, url: "assets/skills.json" } },
+        });
+      if (href.endsWith("skills.json"))
+        return json({
+          schemaVersion: 1,
+          items: [
+            {
+              id: "skill",
+              name: "Skill",
+              version,
+              sha256: "0".repeat(64),
+              downloadUrl: "pkg.zip",
+              installMode: "optional",
+            },
+          ],
+        });
+      downloads.push(href);
+      return new Response("fake zip");
+    });
+    expect((await service.connect({ url })).current?.installedSkills).toEqual([]);
+    expect((await service.install("skills", "skill")).current?.installedSkills).toEqual(["skill"]);
+    expect(downloads).toEqual(["https://org.example/api/assets/pkg.zip"]);
+    version = "v2";
+    prepareSkill.mockRejectedValueOnce(new Error("raw error"));
+    const after = await service.sync();
+    expect(after.current?.resources.skills?.revision).toBe("v1");
+    expect(after.categoryErrors.skills).toBe("enterprise.skill");
+  });
+
+  it("恢复后依据上次同步时间调度，释放 Host 停止请求", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const request = vi.fn(async () => json({ ...manifest, resources: {} }));
+    const { service, host, start, onApplied } = await fixture(request);
+    expect(vi.getTimerCount()).toBe(0);
+    await service.connect({ url });
+    host.dispose();
+    await vi.advanceTimersByTimeAsync(30_000);
+    const another = start();
+    await another.ready;
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(request).toHaveBeenCalledTimes(1);
+    const applied = Promise.withResolvers<void>();
+    onApplied.mockImplementationOnce(async () => applied.resolve());
+    await vi.advanceTimersByTimeAsync(1);
+    await applied.promise;
+    expect(request).toHaveBeenCalledTimes(2);
+    another.dispose();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it("MCP 按完整地址授权，拒绝自动启用、stdio 与改址继承", async () => {
+    let version = "1";
+    const { service } = await fixture(async (input) =>
+      String(input) === url
+        ? json({ ...manifest, resources: { mcp: { revision: version, url: "mcp" } } })
+        : json({
+            schemaVersion: 1,
+            items: [
+              { id: "docs", type: "http", name: "Docs", url: "https://mcp.example/" + version },
+              { id: "run", type: "stdio", name: "Local", command: "example" },
+            ],
+          }),
+    );
+    expect((await service.connect({ url })).current?.enabledMcpIds).toEqual([]);
+    const expected = { type: "http", source: url, url: "https://mcp.example/1" } as const;
+    await expect(service.setMcpEnabled("run", true, expected)).rejects.toThrow(
+      "enterprise.unsupported",
+    );
+    expect((await service.setMcpEnabled("docs", true, expected)).current?.enabledMcpIds).toEqual([
+      "docs",
+    ]);
+    expect((await service.sync()).current?.enabledMcpIds).toEqual(["docs"]);
+    version = "2";
+    expect((await service.sync()).current?.enabledMcpIds).toEqual([]);
+    await expect(service.setMcpEnabled("docs", true, expected)).rejects.toThrow("enterprise.stale");
+  });
+
+  it("只向本机桌面连接发布管理接口，通用凭据接口不能访问企业键", async () => {
+    const { service } = await fixture(fetch);
+    const services = new ServiceCollection().register(IEnterpriseSyncService, service);
+    const setCredential = vi.fn(async () => true);
+    services.register(IProviderSettingsService, {
+      setEnterpriseProviderCredential: setCredential,
+      getView: async () => "ok",
+    } as unknown as IProviderSettingsService);
+    for (const local of [true, false]) {
+      const registerChannel = vi.fn();
+      exposeWindowHostAttachmentServices({
+        server: { registerChannel },
+        services,
+        attachmentScope: { kind: "local" },
+        clientMode: local ? "desktop-continuous" : "web-remote-replayable",
+      });
+      expect(
+        registerChannel.mock.calls.some(([name]) => name === IEnterpriseSyncService.channelName),
+      ).toBe(local);
+      const providerChannel = registerChannel.mock.calls.find(
+        ([name]) => name === IProviderSettingsService.channelName,
+      )?.[1];
+      expect(await providerChannel.call(null, "getView", [])).toBe("ok");
+      if (local) await providerChannel.call(null, "setEnterpriseProviderCredential", []);
+      else
+        expect(() => providerChannel.call(null, "setEnterpriseProviderCredential", [])).toThrow();
+      expect(setCredential).toHaveBeenCalledTimes(1);
+    }
+    const credentials = createCredentialService();
+    await expect(credentials.load("openzwork:host-private:enterprise:token")).rejects.toThrow(
+      "Host-private",
+    );
+  });
+});

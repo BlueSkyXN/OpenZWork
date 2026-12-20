@@ -27,6 +27,7 @@ import {
   ISourceServerManagementService,
   // OpenZWork(OZ-F014): 本机桌面 attachment 的配置包描述符。
   IConfigPackageService,
+  IEnterpriseSyncService, // OpenZWork(OZ-F017)
   // OpenZWork：data-sync 域保留（本机→远端设备推送）；usage-stats/coding-plan/client-config/
   // 客户端场景/云内容/营销触达/闲时任务/加速卡属官方净化域，不接入。
   IDeviceSyncStateService,
@@ -97,6 +98,7 @@ export class RemoteServiceAccess implements IServiceAccessor {
   readonly sourceServerWorkspaceService: ISourceServerWorkspaceService;
   readonly sourceServerManagementService?: ISourceServerManagementService;
   readonly configPackageService?: IConfigPackageService;
+  readonly enterpriseSyncService?: IEnterpriseSyncService; // OpenZWork(OZ-F017)
   // OpenZWork：数据同步页两个 Host-only 服务（同属 data-sync 保留域）；其余官方服务不接入。
   /** 仅 desktop base attachment 注册：数据同步页的设备同步状态。 */
   readonly deviceSyncStateService?: IDeviceSyncStateService;
@@ -248,6 +250,10 @@ export class RemoteServiceAccess implements IServiceAccessor {
       ? ProxyChannel.toService<ISourceServerManagementService>(
           channelClient.getChannel(ISourceServerManagementService.channelName),
         )
+      : undefined;
+    // OpenZWork(OZ-F017): 本机管理入口与设备同步使用同一连接范围。
+    this.enterpriseSyncService = options.deviceSyncStateService
+      ? ProxyChannel.toService<IEnterpriseSyncService>(channelClient.getChannel(IEnterpriseSyncService.channelName))
       : undefined;
     // OpenZWork(OZ-F014): 只有本机 base 连接持有此代理。
     this.configPackageService = options.deviceSyncStateService

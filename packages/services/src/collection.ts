@@ -1,9 +1,12 @@
 import { ProxyChannel, type IChannelServer } from "@zcode/rpc";
+import { ServiceChannels } from "@zcode/shared"; // OpenZWork(OZ-F017)
 import type { ServiceDescriptor } from "./descriptors.js";
 import { ICredentialService, scopeCredentialServiceForRpc } from "./credential/credential.js";
+import { IEnterpriseSyncService } from "./enterprise-sync/index.js"; // OpenZWork(OZ-F017)
 import { IZbotGrantService } from "./zbot-openzwork/contract.js"; // OpenZWork(OZ-F015)
 
 export interface ServiceExposurePolicy {
+  readonly enterpriseManagement?: "local-desktop"; // OpenZWork(OZ-F017)
   readonly zbotGrantManagement?: "local-desktop"; // OpenZWork(OZ-F015)
   readonly allowedChannels?: ReadonlySet<string>;
   /** 仅本机 Desktop MessagePort 的发布点可显式开启；网络/远端发布默认拒绝。 */
@@ -42,6 +45,7 @@ export class ServiceCollection {
     exposurePolicy?: ServiceExposurePolicy,
   ): void {
     for (const [channelName, instance] of this._services) {
+      if (channelName === IEnterpriseSyncService.channelName && exposurePolicy?.enterpriseManagement !== "local-desktop") continue; // OpenZWork(OZ-F017)
       if (channelName === IZbotGrantService.channelName && exposurePolicy?.zbotGrantManagement !== "local-desktop") continue; // OpenZWork(OZ-F015)
       if (exposurePolicy?.allowedChannels && !exposurePolicy.allowedChannels.has(channelName))
         continue;
@@ -52,7 +56,10 @@ export class ServiceCollection {
               selected as ICredentialService,
               exposurePolicy?.credentialStoreRecovery === "local-desktop",
             )
-          : selected;
+          // OpenZWork(OZ-F017): 手机会使用普通模型设置，不能借用该通道修改本机企业凭据。
+          : channelName === ServiceChannels.ProviderSettings && exposurePolicy?.enterpriseManagement !== "local-desktop"
+            ? new Proxy(selected as object, { get: (target, key) => key === "setEnterpriseProviderCredential" ? undefined : Reflect.get(target, key) })
+            : selected;
       server.registerChannel(
         channelName,
         ProxyChannel.fromService(exposed as Record<string, unknown>),
