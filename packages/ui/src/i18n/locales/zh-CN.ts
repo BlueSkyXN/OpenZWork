@@ -24,7 +24,7 @@ const zhCN: Record<string, string> = {
   "enterprise.reportScope": "向企业发送设备标识、客户端版本、同步时间、资源 ID 和处理结果。",
   "enterprise.reportFailure": "同步结果发送失败。",
   "enterprise.disconnect": "断开连接",
-  "enterprise.exitTitle": "断开与{name}的连接？",
+  "enterprise.exitTitle": "断开与「{name}」的连接？",
   "enterprise.exitHint": "停用本机企业资源并清除连接凭据。个人配置和你已安装的插件将保留。",
   "enterprise.cancel": "取消",
   "enterprise.confirm": "确认添加并继续",

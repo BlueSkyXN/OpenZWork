@@ -46,6 +46,11 @@ describe("OZ-F017 企业服务", () => {
       await clickTestIdByDom("enterprise-sync");
       await browser.waitUntil(async () => (await name().getText()) === "E2E Enterprise 2");
       await clickTestIdByDom("enterprise-disconnect");
+      const confirmation = $('[role="dialog"]:has([data-testid="enterprise-confirm-disconnect"])');
+      await confirmation.waitForDisplayed();
+      const { width } = await confirmation.getSize();
+      const viewport = await browser.execute(() => window.innerWidth);
+      if (viewport >= 800) expect(width).toBeLessThan(viewport * 0.8);
       await clickTestIdByDom("enterprise-confirm-disconnect");
       await source().waitForDisplayed();
     } finally {

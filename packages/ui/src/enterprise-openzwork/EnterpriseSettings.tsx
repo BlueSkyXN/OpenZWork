@@ -151,7 +151,7 @@ export function EnterpriseSettings({ service }: EnterpriseSettingsProps) {
               if (!open) setExitTarget(undefined);
             }}
           >
-            <DialogContent>
+            <DialogContent className="sm:max-w-md">
               <DialogHeader>
                 <DialogTitle>{t("exitTitle", { name: current.name })}</DialogTitle>
                 <DialogDescription>{t("exitHint")}</DialogDescription>
