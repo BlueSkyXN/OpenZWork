@@ -293,6 +293,8 @@ export function computeRetryAt(now: number, attempts: number): number {
  * 用 cron 库算好后传入，仓库不感知 cron 语义。
  */
 export class AutomationRepo {
+  // OW-P080：只用于轮询分页，重启后可从头扫描。是否已结算仍以数据库为准。
+  private recoveryCursor = 0;
   migrationBackupSkipped = false;
   private db: DatabaseSyncInstance | null = null;
   private dbPath: string | null = null;
@@ -848,22 +850,15 @@ export class AutomationRepo {
       this.renewPendingClaims(pending, now);
       // OW-P080：暂停、截止或改期后原槽位不再进入认领。只结算已证实执行的历史，
       // 正常到期项仍走原槽位恢复，避免误改另一代计划。计数和历史继续由同一事务提交。
-      const detached = db.prepare(`SELECT run_id FROM automation_runs
-        WHERE trigger = 'schedule' AND dispatch_status <> 'dispatched' AND ${executedRun}
+      // 首批长期不能写入时也要继续扫描后续记录，最后一页完成后再回到开头。
+      const batchSize = 64;
+      const detached = db.prepare(`SELECT rowid AS cursor, run_id FROM automation_runs
+        WHERE rowid > ? AND trigger = 'schedule' AND dispatch_status <> 'dispatched' AND ${executedRun}
           AND NOT EXISTS (SELECT 1 FROM automations a WHERE a.automation_id = automation_runs.automation_id
             AND a.enabled = 1 AND a.next_run_at = automation_runs.scheduled_at)
-        LIMIT 64`).all();
-      for (const row of detached) {
-        // OW-P080：隔离单条计数写入故障，不能回滚同批的续租或挡住其他计划。
-        db.exec("SAVEPOINT recover_dispatch");
-        try {
-          this.recoverExecutedRun(String(row.run_id), now);
-        } catch (error) {
-          db.exec("ROLLBACK TO recover_dispatch");
-          createServiceLogger("automation-repo").warn(undefined, "定时运行待补结算", error);
-        }
-        db.exec("RELEASE recover_dispatch");
-      }
+        ORDER BY rowid LIMIT ?`).all(this.recoveryCursor, batchSize);
+      const recover = this.createPollRecovery(now);
+      for (const row of detached) recover(String(row.run_id));
       // 先回收僵尸认领（持有者崩溃，running=1 但 claimed_at 过期）。
       db.prepare(
         `UPDATE automations
@@ -910,6 +905,7 @@ export class AutomationRepo {
         }
       }
       db.exec("COMMIT");
+      this.recoveryCursor = detached.length === batchSize ? Number(detached.at(-1)?.cursor) : 0;
       return claimed;
     } catch (error) {
       db.exec("ROLLBACK");
@@ -1012,12 +1008,13 @@ export class AutomationRepo {
         WHERE run_id = @run_id AND trigger = 'manual' AND dispatch_status = 'claimed'`,
       );
 
+      const recover = this.createPollRecovery(now);
       for (const row of rows) {
         const automationId = row["a_automation_id"] as string;
         const runId = row["r_run_id"] as string;
         if (pending.has(runId)) continue; // OW-P073：回执等待落库期间不能重复派发。
         // OW-P080：旧 Host 可能只写回了执行结果，恢复时补齐这一轮的统计，不能再次提交。
-        if (row["r_outcome"] && this.recoverExecutedRun(runId, now)) continue;
+        if (row["r_outcome"] && recover(runId)) continue;
         const res = claimAutomation.run({ id: automationId, now, run_id: runId });
         if (res.changes !== 1) continue;
         claimRun.run({ run_id: runId, now });
@@ -1229,6 +1226,26 @@ export class AutomationRepo {
     }
   }
 
+  // OW-P080：轮询已持有写事务。单条计数失败时回滚该条并留待重试，
+  // 不能让其他手动运行、定时运行或本轮续租一起回滚，更不能把失败项再次派发。
+  private createPollRecovery(now: number): (runId: string) => boolean {
+    const db = this.getDatabase();
+    let warned = false;
+    return (runId) => {
+      db.exec("SAVEPOINT recover_dispatch");
+      try {
+        return this.recoverExecutedRun(runId, now);
+      } catch (error) {
+        db.exec("ROLLBACK TO recover_dispatch");
+        if (!warned) createServiceLogger("automation-repo").warn(undefined, "部分运行待补结算", error);
+        warned = true;
+        return true;
+      } finally {
+        db.exec("RELEASE recover_dispatch");
+      }
+    };
+  }
+
   /** OW-P073：同一 runId 的回执可能重放。认领状态、历史和排期计数在同一事务内结算。 */
   async settleScheduledRun(runId: string, receipt: ScheduledReceipt): Promise<void> {
     await this.ensureReady();
@@ -1243,6 +1260,7 @@ export class AutomationRepo {
     const run = db.prepare(
       `UPDATE automation_runs
        SET dispatch_status = ?, session_id = COALESCE(session_id, ?),
+           outcome = CASE WHEN ? AND outcome = 'running' THEN NULL ELSE outcome END,
            error = CASE WHEN outcome = 'failed' AND session_id IS NOT NULL THEN error ELSE ? END, updated_at = ?
        WHERE run_id = ? AND trigger = 'schedule' AND dispatch_status <> 'dispatched'
          AND (dispatch_status = 'claimed' OR ?)
@@ -1250,6 +1268,7 @@ export class AutomationRepo {
     ).get(
       receipt.ok ? "dispatched" : "failed_to_dispatch",
       receipt.ok ? receipt.sessionId : null,
+      receipt.ok ? 0 : 1, // OW-P080：未获接纳时清除发送前写入的 running，保留真实终态。
       receipt.ok ? null : receipt.error,
       receipt.at,
       runId,
@@ -1366,7 +1385,8 @@ export class AutomationRepo {
           dispatch_status, error, attempts, created_at, updated_at
         ) VALUES (@run_id, @automation_id, @workspace_key, @scheduled_at, 'schedule', 'skipped', @reason, 0, @now, @now)
         ON CONFLICT(run_id) DO UPDATE SET
-          dispatch_status = 'skipped', error = excluded.error, updated_at = excluded.updated_at`,
+          dispatch_status = 'skipped', outcome = CASE WHEN outcome = 'running' THEN NULL ELSE outcome END,
+          error = excluded.error, updated_at = excluded.updated_at`,
       ).run({
         run_id: params.runId,
         automation_id: params.automationId,
@@ -1555,6 +1575,8 @@ export class AutomationRepo {
         `UPDATE automation_runs
         SET dispatch_status = @dispatch_status,
             session_id = COALESCE(@session_id, session_id),
+            outcome = CASE WHEN @dispatch_status IN ('skipped','failed_to_dispatch') AND outcome = 'running'
+                           THEN NULL ELSE outcome END,
             error = @error,
             updated_at = @now
         WHERE run_id = @run_id AND dispatch_status <> 'dispatched' AND NOT COALESCE(${executedRun}, 0)`, // OW-P080：迟到的派发失败不能撤销执行证据。
@@ -1650,7 +1672,8 @@ export class AutomationRepo {
           dispatch_status, error, attempts, created_at, updated_at
         ) VALUES (@run_id, @automation_id, @workspace_key, @scheduled_at, @trigger, 'skipped', @reason, 0, @now, @now)
         ON CONFLICT(run_id) DO UPDATE SET
-          dispatch_status = 'skipped', error = excluded.error, updated_at = excluded.updated_at
+          dispatch_status = 'skipped', outcome = CASE WHEN outcome = 'running' THEN NULL ELSE outcome END,
+          error = excluded.error, updated_at = excluded.updated_at
         WHERE dispatch_status <> 'dispatched' AND NOT COALESCE(${executedRun}, 0)`,
       )
       .run({

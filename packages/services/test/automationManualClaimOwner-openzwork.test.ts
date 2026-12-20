@@ -1365,3 +1365,114 @@ it("OW-P080 暂停后仍能恢复已执行但计数失败的定时运行，不�
     repo.close();
   }
 });
+
+it.each(["schedule", "manual"] as const)(
+  "OW-P080 %s 派发失败不会留下提前写入的 running 或被迟到通知复活",
+  async (trigger) => {
+    const repo = new AutomationRepo(join(root, "dispatch-failed.sqlite"));
+    const now = Date.now();
+    try {
+      const a = await plan(repo, now);
+      const id =
+        trigger === "schedule"
+          ? await recordDue(repo, now)
+          : (await repo.runNow(a.automationId, { now }))!.run.runId;
+      await repo.markRunOutcome(id, "running");
+      if (trigger === "schedule")
+        await repo.settleScheduledRun(id, {
+          ok: false,
+          kind: "transient",
+          error: "rejected",
+          at: now + 1,
+        });
+      else
+        await repo.markRunDispatch({
+          runId: id,
+          dispatchStatus: "failed_to_dispatch",
+          error: "rejected",
+        });
+      await repo.markRunOutcome(id, "running");
+      const run = await repo.getRun(id);
+      expect(run).toMatchObject({ dispatchStatus: "failed_to_dispatch", error: "rejected" });
+      expect(run?.outcome).not.toBe("running");
+    } finally {
+      repo.close();
+    }
+  },
+);
+
+it("OW-P080 单条手动运行计数失败时同批的另一项仍可认领", async () => {
+  const file = join(root, "manual-batch.sqlite");
+  const repo = new AutomationRepo(file);
+  const at = Date.now();
+  try {
+    const blocked = await plan(repo, at + 3600000);
+    const ready = await plan(repo, at + 3600000);
+    const id = (await repo.runNow(blocked.automationId, { now: at }))!.run.runId;
+    const other = (await repo.runNow(ready.automationId, { now: at + 1 }))!.run.runId;
+    const db = new DatabaseSync(file);
+    try {
+      db.exec(
+        "CREATE TRIGGER no_count BEFORE UPDATE OF run_count ON automations BEGIN SELECT RAISE(ABORT,'count unavailable'); END",
+      );
+      await expect(repo.markRunOutcome(id, "succeeded", undefined, "worker")).rejects.toThrow(
+        "count unavailable",
+      );
+      const wake = (await repo.getRun(id))!.updatedAt + CLAIM_STALE_MS + 5;
+      const claimed = await repo.claimManualRuns(wake);
+      expect(claimed.map((item) => item.run.runId)).toEqual([other]);
+      expect((await repo.getRun(id))?.dispatchStatus).toBe("claimed");
+      db.exec("DROP TRIGGER no_count");
+      expect(await repo.claimManualRuns(wake + 1)).toEqual([]);
+      expect((await repo.get(blocked.automationId))?.runCount).toBe(1);
+    } finally {
+      db.close();
+    }
+  } finally {
+    repo.close();
+  }
+});
+
+it("OW-P080 首批定时回执持续写入失败时，下一批仍可恢复", async () => {
+  const file = join(root, "scheduled-batches.sqlite");
+  const repo = new AutomationRepo(file);
+  const at = Date.now();
+  try {
+    const blocked = await plan(repo, at);
+    const ready = await plan(repo, at);
+    await repo.pause(blocked.automationId);
+    await repo.pause(ready.automationId);
+    const db = new DatabaseSync(file);
+    try {
+      const insert = db.prepare(`INSERT INTO automation_runs
+        (run_id, automation_id, workspace_key, scheduled_at, trigger, dispatch_status, outcome, created_at, updated_at)
+        VALUES (?, ?, ?, ?, 'schedule', 'claimed', 'succeeded', ?, ?)`);
+      for (let i = 0; i <= 64; i++) {
+        const owner = i === 64 ? ready : blocked;
+        const slot = at - 1000 + i;
+        insert.run(
+          owner.automationId + ":" + slot,
+          owner.automationId,
+          owner.workspaceKey,
+          slot,
+          slot,
+          slot,
+        );
+      }
+      db.exec(`CREATE TRIGGER reject_first BEFORE UPDATE OF run_count ON automations
+        WHEN (SELECT COUNT(*) FROM automation_runs WHERE automation_id=NEW.automation_id)>1
+        BEGIN SELECT RAISE(ABORT,'unavailable'); END`);
+      expect(await repo.claimDue(at)).toEqual([]);
+      expect(await repo.claimDue(at + 1)).toEqual([]);
+      expect((await repo.get(ready.automationId))?.runCount).toBe(1);
+      expect((await repo.get(blocked.automationId))?.runCount).toBe(0);
+      db.exec("DROP TRIGGER reject_first");
+      await repo.claimDue(at + 2);
+      expect((await repo.get(blocked.automationId))?.runCount).toBe(64);
+    } finally {
+      db.close();
+    }
+  } finally {
+    repo.close();
+  }
+});
