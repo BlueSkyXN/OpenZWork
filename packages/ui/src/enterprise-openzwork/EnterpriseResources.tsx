@@ -12,7 +12,7 @@ import { useServices } from "@/hooks/useServices.js";
 import { useProviderSettingsServiceView } from "@/hooks/useProviderSettingsView.js";
 import type { ActionProps, Current, EnterpriseSyncState, Operation } from "./contract.js";
 import { errorText, useEnterpriseMessage } from "./useEnterpriseSync.js";
-import { availableUpdates } from "./updates.js";
+import { availableUpdates, isUpdateChannel } from "./updates.js";
 
 type SectionProps = ActionProps & { current: Current; state: EnterpriseSyncState };
 function Row({
@@ -427,25 +427,43 @@ function Items({
       );
     }
     case "features":
-      return resources.features?.items.map((item) => (
-        <Row
-          key={item.id}
-          title={item.id}
-          detail={
-            item.minClientVersion
-              ? t("requiresVersion", { version: item.minClientVersion })
-              : undefined
-          }
-        >
-          <span>{t(item.enabled ? "defaultOn" : "defaultOff")}</span>
-        </Row>
-      ));
+      return resources.features?.items.map((item) => {
+        const workflow = item.id === "dynamicWorkflow";
+        const version =
+          item.minClientVersion && t("requiresVersion", { version: item.minClientVersion });
+        return (
+          <Row
+            key={item.id}
+            title={workflow ? t("workflow") : item.id}
+            detail={
+              workflow ? (
+                version
+              ) : (
+                <>
+                  <span>{t("viewOnly")}</span> {version}
+                </>
+              )
+            }
+          >
+            <span>
+              {workflow ? t(item.enabled ? "defaultOn" : "defaultOff") : String(item.enabled)}
+            </span>
+          </Row>
+        );
+      });
     case "settings":
-      return resources.settings?.items.map((item) => (
-        <Row key={item.id} title={item.id}>
-          <span className="max-w-full break-words">{String(item.value)}</span>
-        </Row>
-      ));
+      return resources.settings?.items.map((item) => {
+        const channel = isUpdateChannel(item);
+        return (
+          <Row
+            key={item.id}
+            title={channel ? t("updateChannel") : item.id}
+            detail={channel ? undefined : t("viewOnly")}
+          >
+            <span className="max-w-full break-words">{String(item.value)}</span>
+          </Row>
+        );
+      });
   }
 }
 

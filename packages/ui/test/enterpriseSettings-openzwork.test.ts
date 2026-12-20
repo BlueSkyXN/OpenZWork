@@ -123,6 +123,12 @@ it("只选择同一渠道和本机架构的更高版本，按数字比较 OpenZW
       settings: { revision: "1", items: [{ id: "updates.channel", value: "beta" }] },
     }).map((item) => item.id),
   ).toEqual(["beta"]);
+  expect(
+    availableUpdates(initial, {
+      ...resources,
+      settings: { revision: "1", items: [{ id: "updates.channel", value: false }] },
+    }).map((item) => item.id),
+  ).toEqual(["mac"]);
   expect(availableUpdates({ ...initial, appVersion: update.version }, resources)).toEqual([]);
 });
 
@@ -147,6 +153,50 @@ function show(resources: Directory = {}) {
   render(createElement(EnterpriseSettings, { service }));
   return { service, state };
 }
+
+it("仅对已接入的设置显示推荐值和渠道，保留其他键的原值与最低版本", async () => {
+  show({
+    features: {
+      revision: "1",
+      items: [
+        { id: "dynamicWorkflow", enabled: false, minClientVersion: "4.2.0" },
+        { id: "legacy.feature", enabled: true },
+      ],
+    },
+    settings: {
+      revision: "1",
+      items: [
+        { id: "updates.channel", value: "beta" },
+        { id: "legacy.zero", value: 0 },
+      ],
+    },
+  });
+  expect(await screen.findByText("enterprise.workflow")).toBeTruthy();
+  for (const label of [
+    "enterprise.defaultOff",
+    "enterprise.requiresVersion",
+    "enterprise.updateChannel",
+    "beta",
+    "legacy.feature",
+    "true",
+    "legacy.zero",
+    "0",
+  ]) {
+    expect(screen.getByText(label)).toBeTruthy();
+  }
+  expect(screen.getAllByText("enterprise.viewOnly")).toHaveLength(2);
+  expect(screen.queryByText("enterprise.defaultOn")).toBeNull();
+});
+
+it("错误类型的更新渠道仅供查看", async () => {
+  show({
+    settings: { revision: "1", items: [{ id: "updates.channel", value: false }] },
+  });
+  expect(await screen.findByText("enterprise.viewOnly")).toBeTruthy();
+  expect(screen.getByText("updates.channel")).toBeTruthy();
+  expect(screen.getByText("false")).toBeTruthy();
+  expect(screen.queryByText("enterprise.updateChannel")).toBeNull();
+});
 
 it("回报开关只作用于看到的连接，技能用当前代次安装，MCP 需确认目标", async () => {
   const { service } = show({

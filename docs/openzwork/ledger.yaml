@@ -690,7 +690,7 @@ entries:
     kind: feature
     status: active
     title: 可选企业服务 v1
-    summary: 本机按清单同步企业资源，独立管理模型与技能，经用户确认采用 MCP、插件、子智能体和命令，支持更新提示、结果回报与文本投稿。
+    summary: 本机按清单同步企业资源，独立管理模型与技能，经用户确认采用 MCP、插件、子智能体和命令，显示动态工作流推荐值与更新渠道，其他设置仅供查看，支持更新提示、结果回报与文本投稿。
     spec:
       - docs/specs/enterprise-openzwork.md
       - apps/zcode-cli/docs/design/v2/enterprise-mcp-openzwork.md

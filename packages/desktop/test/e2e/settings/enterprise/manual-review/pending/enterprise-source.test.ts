@@ -14,16 +14,35 @@ describe("OZ-F017 企业服务", () => {
     this.timeout(150_000);
     let revision = 1;
     let requests = 0;
-    const server = createServer((_req, res) => {
+    const server = createServer((req, res) => {
       requests++;
       res.writeHead(200, { "content-type": "application/json" });
+      const items =
+        req.url === "/features"
+          ? [
+              { id: "dynamicWorkflow", enabled: false },
+              { id: "legacy.feature", enabled: true },
+            ]
+          : req.url === "/settings"
+            ? [
+                { id: "updates.channel", value: "beta" },
+                { id: "legacy.setting", value: 0 },
+              ]
+            : undefined;
+      if (items) {
+        res.end(JSON.stringify({ schemaVersion: 1, items }));
+        return;
+      }
       res.end(
         JSON.stringify({
           schemaVersion: 1,
           id: "demo",
           name: "E2E Enterprise " + revision,
           revision: String(revision),
-          resources: {},
+          resources: {
+            features: { revision: "1", url: "./features" },
+            settings: { revision: "1", url: "./settings" },
+          },
         }),
       );
     });
@@ -42,6 +61,19 @@ describe("OZ-F017 企业服务", () => {
       await clickTestIdByDom("enterprise-connect");
       const name = () => $('[data-testid="enterprise-source-name"]');
       await browser.waitUntil(async () => (await name().getText()) === "E2E Enterprise 1");
+      const sections = await browser.execute(() => {
+        const rows = [...document.querySelectorAll("details")].filter((element) =>
+          element.textContent?.includes("legacy."),
+        );
+        return rows.map((element) => {
+          if (!element.open) element.querySelector("summary")?.click();
+          return element.innerText;
+        });
+      });
+      expect(sections).toHaveLength(2);
+      for (const section of sections) expect(section).toMatch(/仅供查看|View only/);
+      expect(sections.join(" ")).toMatch(/推荐关闭|Recommended off/);
+      expect(sections.join(" ")).toContain("beta");
       revision++;
       await clickTestIdByDom("enterprise-sync");
       await browser.waitUntil(async () => (await name().getText()) === "E2E Enterprise 2");

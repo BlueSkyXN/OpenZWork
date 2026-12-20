@@ -19,9 +19,14 @@ function compareVersions(a: string, b: string) {
   return 0;
 }
 
+type Setting = NonNullable<Directory["settings"]>["items"][number];
+
+export function isUpdateChannel(item: Setting): item is Setting & { value: string } {
+  return item.id === "updates.channel" && typeof item.value === "string" && !!item.value.trim();
+}
+
 export function availableUpdates(state: EnterpriseSyncState, resources: Directory) {
-  const candidate = resources.settings?.items.find((item) => item.id === "updates.channel")?.value;
-  const channel = typeof candidate === "string" && candidate.trim() ? candidate : "stable";
+  const channel = resources.settings?.items.find(isUpdateChannel)?.value ?? "stable";
   return (resources.updates?.items ?? [])
     .filter(
       (item) =>
