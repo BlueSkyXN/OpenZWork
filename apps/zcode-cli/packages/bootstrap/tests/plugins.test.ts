@@ -1555,7 +1555,7 @@ describe("ZCode plugins", () => {
     },
   );
 
-  it("OpenZWork(OZ-F015) 旧版卸载的 Zbot 只在用户显式开启时恢复并使用新版资源", async () => {
+  it.each(["0.5.0", "0.5.1"])("OpenZWork(OZ-F015) 旧版卸载的 Zbot %s 只在用户显式开启时恢复并使用新版资源", async (previous) => {
     const root = await mkdtemp(join(tmpdir(), "zbot-restore-"));
     const plugin = "zbot@zcode-plugins-official";
     const options = {
@@ -1564,9 +1564,9 @@ describe("ZCode plugins", () => {
       workingDirectory: root,
     };
     try {
-      const old = join(options.pluginStorageRoot, "cache", "zcode-plugins-official", "zbot", "0.5.0");
-      await writeTestFile(join(old, ".zcode-plugin-seed.json"), JSON.stringify({ pluginVersion: "0.5.0" }));
-      await writeTestFile(join(old, ".zcode-plugin", "plugin.json"), JSON.stringify({ name: "zbot", version: "0.5.0" }));
+      const old = join(options.pluginStorageRoot, "cache", "zcode-plugins-official", "zbot", previous);
+      await writeTestFile(join(old, ".zcode-plugin-seed.json"), JSON.stringify({ pluginVersion: previous }));
+      await writeTestFile(join(old, ".zcode-plugin", "plugin.json"), JSON.stringify({ name: "zbot", version: previous }));
       for (const file of ["dist/workspace-hook.js", "templates/AGENTS.md", "templates/COMPANION.md"])
         await writeTestFile(join(old, file), "legacy");
       await writeTestFile(join(old, "hooks/hooks.json"), JSON.stringify({ hooks: {} }));
@@ -1574,11 +1574,18 @@ describe("ZCode plugins", () => {
       expect((await resolveZCodePlugins(options)).plugins.some((p) => p.id === plugin)).toBe(false);
       const result = await setZCodePluginEnabled({ ...options, plugin, scope: "user", enabled: true });
       expect(result.plugin.enabled).toBe(true);
-      expect(result.plugin.version).toBe("0.5.1");
+      // OZ-F015：升级时对照独立的随包清单，防止缓存或注册版本仍指向旧 Hook。
+      const bundled = new URL("../../zbot-plugin/", import.meta.url);
+      const version = JSON.parse(await readFile(new URL("package.json", bundled), "utf8")).version;
+      expect(version).not.toBe(previous);
+      expect(JSON.parse(await readFile(new URL(".zcode-plugin/plugin.json", bundled), "utf8")).version).toBe(version);
+      expect(result.plugin.version).toBe(version);
       const current = result.plugin.rootPath;
       expect(JSON.parse(await readFile(join(current, "hooks/hooks.json"), "utf8")).hooks.PreToolUse).toBeDefined();
       expect(await readFile(join(current, "templates/COMPANION.md"), "utf8")).not.toBe("legacy");
-      expect(await readFile(join(current, "dist/workspace-hook.js"), "utf8")).not.toBe("legacy");
+      expect(await readFile(join(current, "dist/workspace-hook.js"), "utf8")).toBe(
+        await readFile(new URL("dist/workspace-hook.js", bundled), "utf8"),
+      );
       expect(JSON.parse(await readFile(options.userConfigPath, "utf8")).plugins.suppressedBuiltins ?? []).not.toContain(plugin);
     } finally {
       await rm(root, { recursive: true, force: true });
