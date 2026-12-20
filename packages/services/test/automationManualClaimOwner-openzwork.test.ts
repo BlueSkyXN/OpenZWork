@@ -1309,6 +1309,79 @@ it.each(["claimDue", "claimManualRuns"] as const)(
   },
 );
 
+// OW-P064：Host 直接派发没有进入调度器的 inFlight。休眠也会暂停 Host 心跳，
+// 因而两处轮询和另一个窗口的用户操作都需要核对实际持有者。
+it.each([false, true])("OW-P064 Host 直派跨休眠保留手动认领（已接纳 %s）", async (accepted) => {
+  const file = join(root, "host-wake.sqlite");
+  const host = new AutomationRepo(file);
+  const peer = new AutomationRepo(file);
+  const now = Date.now(),
+    wake = now + CLAIM_STALE_MS + 5_000;
+  try {
+    const a = await plan(host, wake);
+    const { run } = (await host.runNow(a.automationId, { now }))!;
+    const release = await host.holdManualClaim(
+      a.automationId,
+      a.workspaceKey,
+      run.runId,
+      run.attempts,
+    );
+    try {
+      await host.markRunOutcome(run.runId, "running");
+      if (accepted)
+        await host.markManualRunDispatched({
+          runId: run.runId,
+          sessionId: "queued",
+          dispatchedAt: now + 1,
+        });
+      expect(await peer.claimDue(wake)).toEqual([]);
+      expect(await peer.claimManualRuns(wake)).toEqual([]);
+      expect(await peer.runNow(a.automationId, { now: wake })).toBeNull();
+      await peer.restart(a.automationId, { nextRunAt: wake, now: wake });
+      expect(claimRow(file, a.automationId)).toMatchObject({
+        running: 1,
+        manual_claim_run_id: run.runId,
+      });
+    } finally {
+      await release();
+    }
+    // 持有者消失后允许恢复。已接纳的运行不能再排队，未接纳的沿用原 ID。
+    const recovered = await peer.claimManualRuns(wake + 1);
+    expect(recovered.map((item) => item.run.runId)).toEqual(accepted ? [] : [run.runId]);
+    expect(await peer.claimDue(wake + 1)).toHaveLength(accepted ? 1 : 0);
+    await expect(
+      host.holdManualClaim(a.automationId, a.workspaceKey, run.runId, run.attempts),
+    ).rejects.toThrow();
+  } finally {
+    peer.close();
+    host.close();
+  }
+});
+
+it("OW-P064 迟到的直派不能接管另一工作区或已被调度器重领的同一运行", async () => {
+  const repo = new AutomationRepo(join(root, "manual-attempt.sqlite"));
+  try {
+    const now = Date.now();
+    const a = await plan(repo, now + 3_600_000);
+    const { run } = (await repo.runNow(a.automationId, { now }))!;
+    await expect(repo.holdManualClaim(a.automationId, "other", run.runId)).rejects.toThrow();
+    const [retry] = await repo.claimManualRuns(now + CLAIM_STALE_MS + 1);
+    expect(retry!.run.runId).toBe(run.runId);
+    await expect(
+      repo.holdManualClaim(a.automationId, a.workspaceKey, run.runId, run.attempts),
+    ).rejects.toThrow();
+    const release = await repo.holdManualClaim(
+      a.automationId,
+      a.workspaceKey,
+      run.runId,
+      retry!.run.attempts,
+    );
+    await release();
+  } finally {
+    repo.close();
+  }
+});
+
 it.each([true, false])("OW-P080 跳过时保留原因，不保留或接纳 running（先到 %s）", async (early) => {
   const repo = new AutomationRepo(join(root, "skipped.sqlite"));
   try {

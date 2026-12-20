@@ -605,20 +605,23 @@ function trackCronRunOutcome(params: {
   workspaceKey: string;
   scheduledAt: number | null;
   trigger: "schedule" | "manual";
+  releaseManualOwner?: () => Promise<void>;
 }): void {
   const key = cronRunSubscriptionKey(params.taskId, params.traceId);
   disposeCronRunSubscription(key);
   markCronRunOutcome({ ...params, outcome: "running" });
+  let settling = false;
   const disposable = params.zcodeTaskService.onDynamicTaskTerminalOutcome(params.taskId)(
     (result) => {
-      if (result.inputId !== params.traceId) return;
+      if (result.inputId !== params.traceId || settling) return;
+      settling = true;
       void settleCronRunTerminalOutcome({
         ...params,
         outcome: result.outcome,
         error: result.error,
         repo: cronAutomationRepo,
         logWarn: (message, error) => logger.warn(message, error),
-      });
+      }).finally(params.releaseManualOwner);
       // 定时任务在后台完成后统一置为未读，真正打开 task 时再由导航链路清除。
       void params.zcodeTaskService.setTaskUnread({
         taskId: params.taskId,
@@ -641,6 +644,8 @@ function trackCronRunOutcome(params: {
     dispose() {
       claimHeartbeat?.dispose();
       disposable.dispose();
+      // OW-P064：终态回写期间仍由本 Host 持有。退出或派发失败时没有终态回调接手。
+      if (!settling) void params.releaseManualOwner?.();
     },
   });
 }
@@ -649,7 +654,21 @@ function trackCronRunOutcome(params: {
  * 把一次 cron/manual run 直接提交给当前 host 的 V4 task service。
  * 会话内 automation 可能绑定到未激活 session，必须先恢复再应用保存的运行参数。
  */
-async function dispatchCronRun(request: CronRunDispatchRequest): Promise<{
+async function dispatchCronRun(request: CronRunDispatchRequest, directOwner?: () => Promise<void>) {
+  // OW-P064：调度器恢复的手动运行与直接派发一样，准备任务前就要取得所有权，
+  // 成功后交给终态订阅，不能在 sendPrompt 接纳时释放。
+  const release = directOwner ?? (request.runId.includes(":manual:")
+    ? await cronAutomationRepo.holdManualClaim(request.automationId, resolveWorkspaceKey(request), request.runId)
+    : undefined);
+  try {
+    return await submitCronRun(request, release);
+  } catch (error) {
+    await release?.();
+    throw error;
+  }
+}
+
+async function submitCronRun(request: CronRunDispatchRequest, releaseManualOwner?: () => Promise<void>): Promise<{
   taskId: string;
   sessionId: string;
 }> {
@@ -755,6 +774,7 @@ async function dispatchCronRun(request: CronRunDispatchRequest): Promise<{
       trackedKey = cronRunSubscriptionKey(task.taskId, promptTraceId);
       trackCronRunOutcome({
         zcodeTaskService,
+        releaseManualOwner,
         taskId: task.taskId,
         traceId: promptTraceId,
         workspacePath: request.workspacePath,
@@ -803,6 +823,10 @@ async function dispatchManualAutomationRun(params: {
     `direct manual automation dispatch started automation=${params.automation.automationId} runId=${params.run.runId}`,
   );
   let result: Awaited<ReturnType<typeof dispatchCronRun>>;
+  // OW-P064：若直派已被接管，旧调用不能通过失败结算释放恢复方的同名认领。
+  const release = await cronAutomationRepo.holdManualClaim(
+    params.automation.automationId, params.automation.workspaceKey, params.run.runId, params.run.attempts,
+  );
   try {
     result = await dispatchCronRun({
       automationId: params.automation.automationId,
@@ -816,7 +840,7 @@ async function dispatchManualAutomationRun(params: {
       projectId: params.automation.projectId,
       hostId: params.automation.hostId,
       additionalDirectories: params.automation.additionalDirectories,
-    });
+    }, release);
   } catch (error) {
     if (error instanceof ZbotScheduleSkipped) {
       await cronAutomationRepo.skipClaimedZbotRun(params.run.runId, error.message); // OpenZWork(OZ-F015)

@@ -8,11 +8,13 @@ import {
 import { mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { acquireFileLock } from "@zcode/shared/node";
 import { createServiceLogger } from "#src/logger/serviceLogger.js";
 import {
   AUTOMATION_CREATE_LIMIT,
   AUTOMATION_CREATE_LIMIT_ERROR_CODE,
+  isZCodeFileLockTimeoutError,
   parseAutomationRunId, // OW-P073
   resolveWorkspaceKey,
   zcodeAutomationBotDeliveryTargetSchema,
@@ -680,6 +682,62 @@ export class AutomationRepo {
     return result.changes > 0;
   }
 
+  // OW-P064：直派和已接纳的手动运行不在调度器 inFlight 中。休眠会同时停掉
+  // 轮询和心跳，按运行 ID 持有跨进程锁，Host 退出后沿用已有的失主锁回收规则。
+  private manualClaimPath(runId: string): string {
+    return `${this.resolveDbPath()}.manual-${createHash("sha256").update(runId).digest("hex")}`;
+  }
+
+  async holdManualClaim(automationId: string, workspaceKey: string, runId: string, attempt?: number) {
+    await this.ensureReady();
+    const release = await acquireFileLock(this.manualClaimPath(runId), [10, 25, 50, 100], 100, 8_000);
+    try {
+      // 取得锁前原认领可能已经被回收。恢复派发会复用 runId，旧直派还要核对尝试次数。
+      const owner = this.getDatabase().prepare(`SELECT 1 FROM automations a
+        JOIN automation_runs r ON r.run_id = a.manual_claim_run_id
+        WHERE a.automation_id = ? AND a.workspace_key = ? AND a.running = 1
+          AND r.run_id = ? AND r.trigger = 'manual' AND r.dispatch_status = 'claimed'
+          AND (? IS NULL OR r.attempts = ?)`).get(automationId, workspaceKey, runId, attempt ?? null, attempt ?? null);
+      if (!owner) throw new Error("Manual automation claim is no longer current.");
+      // 派发失败会同时退出订阅和派发作用域，文件锁只交还一次。
+      let released: Promise<void> | undefined;
+      return () => released ??= release();
+    } catch (error) {
+      await release();
+      throw error;
+    }
+  }
+
+  private async reclaimExpiredManualClaims(now: number, pending?: ReadonlySet<string>, automationId?: string, workspaceKey?: string): Promise<void> {
+    const db = this.getDatabase();
+    const expired = db.prepare(`SELECT automation_id, manual_claim_run_id, claimed_at FROM automations
+      WHERE running = 1 AND manual_claim_run_id IS NOT NULL AND claimed_at <= ?
+        AND (? IS NULL OR automation_id = ?) AND (? IS NULL OR workspace_key = ?)`)
+      .all(now - CLAIM_STALE_MS, automationId ?? null, automationId ?? null, workspaceKey ?? null, workspaceKey ?? null) as
+      Array<{ automation_id: string; manual_claim_run_id: string; claimed_at: number }>;
+    for (const row of expired) {
+      const runId = row.manual_claim_run_id;
+      if (pending?.has(runId)) continue;
+      // 不在 SQLite 写事务内等待文件系统。无等待尝试只回收失主锁，仍被持有就留给 Host。
+      let release: () => Promise<void>;
+      try {
+        release = await acquireFileLock(this.manualClaimPath(runId), [], 100, 8_000);
+      } catch (error) {
+        if (!isZCodeFileLockTimeoutError(error))
+          createServiceLogger("automation-repo").warn(undefined, "无法确认手动运行归属，保留认领", error);
+        continue;
+      }
+      try {
+        // 单条条件更新与 Host 使用同一把锁。检查期间有心跳或新认领时不释放。
+        db.prepare(`UPDATE automations SET running = 0, claimed_at = NULL, manual_claim_run_id = NULL
+          WHERE automation_id = ? AND running = 1 AND manual_claim_run_id = ? AND claimed_at = ?`)
+          .run(row.automation_id, runId, row.claimed_at);
+      } finally {
+        await release();
+      }
+    }
+  }
+
   /** 终态任务手动重跑：回 active、清计数与重试态，nextRunAt 由调用方重算传入。 */
   async restart(
     automationId: string,
@@ -688,6 +746,7 @@ export class AutomationRepo {
   ): Promise<void> {
     await this.ensureReady();
     const now = options.now ?? Date.now();
+    await this.reclaimExpiredManualClaims(now, undefined, automationId, workspaceKey);
     this.getDatabase()
       .prepare(
         `UPDATE automations
@@ -699,10 +758,9 @@ export class AutomationRepo {
             dispatch_attempts = 0,
             retry_at = NULL,
             dispatch_status = 'idle',
-            -- OW-P064：重置时清空过期认领；仍在途的手动运行保留其单飞锁，防止重新启用后并发双跑。
-            running = CASE WHEN manual_claim_run_id IS NOT NULL AND claimed_at IS NOT NULL AND claimed_at > @stale THEN running ELSE 0 END,
-            claimed_at = CASE WHEN manual_claim_run_id IS NOT NULL AND claimed_at IS NOT NULL AND claimed_at > @stale THEN claimed_at ELSE NULL END,
-            manual_claim_run_id = CASE WHEN manual_claim_run_id IS NOT NULL AND claimed_at IS NOT NULL AND claimed_at > @stale THEN manual_claim_run_id ELSE NULL END,
+            -- OW-P064：过期手动认领已单独核对。重启计划不能单凭心跳时间释放 Host 仍持有的运行。
+            running = CASE WHEN manual_claim_run_id IS NOT NULL THEN running ELSE 0 END,
+            claimed_at = CASE WHEN manual_claim_run_id IS NOT NULL THEN claimed_at ELSE NULL END,
             next_run_at = @next_run_at,
             last_error = NULL,
             updated_at = @now
@@ -713,7 +771,6 @@ export class AutomationRepo {
         id: automationId,
         next_run_at: options.nextRunAt,
         now,
-        stale: now - CLAIM_STALE_MS,
         workspace_key: workspaceKey ?? null,
       });
   }
@@ -730,6 +787,7 @@ export class AutomationRepo {
     workspaceKey?: string,
   ): Promise<ClaimedManualAutomationRun | null> {
     await this.ensureReady();
+    await this.reclaimExpiredManualClaims(options.now);
     const db = this.getDatabase();
     db.exec("BEGIN IMMEDIATE");
     try {
@@ -737,8 +795,8 @@ export class AutomationRepo {
       db.prepare(
         `UPDATE automations
         SET running = 0, claimed_at = NULL, manual_claim_run_id = NULL
-        WHERE running = 1 AND (manual_claim_run_id IS NOT NULL OR last_scheduled_run_id IS NULL)
-          AND claimed_at IS NOT NULL AND claimed_at <= @stale`, // OW-P064：超时回收一并清空手动认领持有者
+        WHERE running = 1 AND manual_claim_run_id IS NULL AND last_scheduled_run_id IS NULL
+          AND claimed_at IS NOT NULL AND claimed_at <= @stale`,
       ).run({ stale: options.now - CLAIM_STALE_MS });
 
       const row = this.getRow(automationId, workspaceKey);
@@ -834,6 +892,8 @@ export class AutomationRepo {
    */
   async claimDue(now: number, pendingRunIds: Iterable<string> = []): Promise<ClaimedScheduledAutomation[]> {
     await this.ensureReady();
+    const pending = new Set(pendingRunIds);
+    await this.reclaimExpiredManualClaims(now, pending);
     const db = this.getDatabase();
     db.exec("BEGIN IMMEDIATE");
     try {
@@ -846,7 +906,6 @@ export class AutomationRepo {
         WHERE enabled = 1 AND end_at IS NOT NULL AND end_at < @now`, // OW-P064/073：截止结束排期，仍在途的锁由对应运行释放，过期项由下一句回收。
       ).run({ now });
       // OW-P073：休眠时心跳和轮询一起暂停。先按调度器仍在等待的请求续租，不能把已派发的同一轮记成错过或重发。
-      const pending = new Set(pendingRunIds);
       this.renewPendingClaims(pending, now);
       // OW-P080：暂停、截止或改期后原槽位不再进入认领。只结算已证实执行的历史，
       // 正常到期项仍走原槽位恢复，避免误改另一代计划。计数和历史继续由同一事务提交。
@@ -863,7 +922,7 @@ export class AutomationRepo {
       db.prepare(
         `UPDATE automations
         SET running = 0, claimed_at = NULL, manual_claim_run_id = NULL
-        WHERE running = 1 AND claimed_at IS NOT NULL AND claimed_at <= @stale`, // OW-P064：超时回收一并清空手动认领持有者
+        WHERE running = 1 AND manual_claim_run_id IS NULL AND claimed_at IS NOT NULL AND claimed_at <= @stale`,
       ).run({ stale: now - CLAIM_STALE_MS });
       // 认领条件：enabled 且未在途。
       // - 有 retry_at（transient 退避中）：只按 retry_at 到期认领，忽略 next_run_at——
@@ -920,17 +979,18 @@ export class AutomationRepo {
    */
   async claimManualRuns(now: number, pendingRunIds: Iterable<string> = []): Promise<ClaimedManualAutomationRun[]> {
     await this.ensureReady();
+    const pending = new Set(pendingRunIds);
+    await this.reclaimExpiredManualClaims(now, pending);
     const db = this.getDatabase();
     db.exec("BEGIN IMMEDIATE");
     try {
-      const pending = new Set(pendingRunIds);
       this.renewPendingClaims(pending, now);
       // OW-P073：手动入口看不到调度器仍存活的请求，带定时持有者的锁只能交给调度轮询回收。
       db.prepare(
         `UPDATE automations
         SET running = 0, claimed_at = NULL, manual_claim_run_id = NULL
-        WHERE running = 1 AND (manual_claim_run_id IS NOT NULL OR last_scheduled_run_id IS NULL)
-          AND claimed_at IS NOT NULL AND claimed_at <= @stale`, // OW-P064：超时回收一并清空手动认领持有者
+        WHERE running = 1 AND manual_claim_run_id IS NULL AND last_scheduled_run_id IS NULL
+          AND claimed_at IS NOT NULL AND claimed_at <= @stale`,
       ).run({ stale: now - CLAIM_STALE_MS });
 
       const rows = db

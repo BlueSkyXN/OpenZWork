@@ -1334,12 +1334,13 @@ patches:
     upstream:
       since: 4.0.0
       checked: 4.2.0
-    trigger: 手动或定时运行的认领超时，同一计划再次被另一方认领后收到旧运行的回执、结算或心跳。
+    trigger: 手动或定时运行的认领超时，同一计划再次被另一方认领后收到旧运行的回执、结算或心跳。休眠期间心跳暂停，调度器或其他窗口在执行 Host 之前恢复。
     impact: 新一轮仍在执行时，旧运行的回执或迟到定时结算会释放它的锁，同一计划可以被并发再次认领；旧心跳也会给新一轮续租。
-    cause: 认领释放、续租与定时结算只匹配计划、工作区和 running，没有校验持有锁的运行 ID；超时回收也未清除旧的 manual_claim_run_id。
-    evidence: 上游 v4.0.0 的 releaseManualClaim 和 touchManualClaim 按计划 ID、工作区和 running 更新；定时结算 markDispatched / markDispatchFailed / releaseClaim / skipAndReschedule 及 claimDue 截止收口、restart 重置也无条件清空 running。SQLite 回归覆盖超时重领、旧回执与旧心跳、定时超时被手动接管后的迟到结算、手动锁释放前后及调度器释放后收到的同槽位跳过回执、截止收口与重置期间的在途手动锁保护、超时回收清理持有者与升级补回持有者。
-    fix: 认领时把手动运行 ID 写入 automations.manual_claim_run_id，Host 与调度器用同一 ID 续租和释放。定时认领与超时回收清空该列，restart 保留未超时的手动认领。定时回执经 settleScheduledRun 或跳过路径结算，退出释放和截止收口保留在途手动锁。tasks 库迁移 0008 为唯一的在途手动运行补回持有者。
+    cause: 认领释放、续租与定时结算只匹配计划、工作区和 running，没有校验持有锁的运行 ID；休眠后仅根据心跳时间判断失主，也会回收仍由 Host 持有的手动运行。
+    evidence: 上游 v4.0.0 的 releaseManualClaim 和 touchManualClaim 按计划 ID、工作区和 running 更新；定时结算 markDispatched / markDispatchFailed / releaseClaim / skipAndReschedule 及 claimDue 截止收口、restart 重置也无条件清空 running。SQLite 回归覆盖超时重领、旧回执与旧心跳、定时超时被手动接管后的迟到结算、手动锁释放前后及调度器释放后收到的同槽位跳过回执、截止收口与重置期间的在途手动锁保护、超时回收清理持有者与升级补回持有者。双连接回归覆盖未接纳与已接纳的直派、两处轮询、再次立即运行、重启计划和同一运行的迟到尝试。
+    fix: 认领时把手动运行 ID 写入 automations.manual_claim_run_id，Host 与调度器用同一 ID 续租和释放。执行 Host 从准备派发到输入终态持有该运行的进程锁。回收方在写事务外尝试取得同一把锁，核对原运行 ID 和原心跳后才清理。重启计划保留仍有持有者的手动认领。定时回执经 settleScheduledRun 或跳过路径结算，退出释放和截止收口保留在途手动锁。tasks 库迁移 0008 为唯一的在途手动运行补回持有者。
     files:
+      - packages/desktop/src/host/index.ts
       - packages/services/src/session/automationRepo.ts
       - packages/services/src/session/tasksDatabase/automation-manual-claim-owner-openzwork.ts
       - packages/services/src/session/tasksDatabase/migrations.ts
@@ -1349,7 +1350,7 @@ patches:
     regression:
       - packages/services/test/automationManualClaimOwner-openzwork.test.ts
       - packages/services/test/zbotSchedules-openzwork.test.ts
-    retire: 上游能够在超时重领后隔离旧运行的续租与释放操作。
+    retire: 上游在休眠后保护仍有持有者的运行，并能在超时重领后隔离旧运行的续租与释放操作。
   - id: OW-P065
     title: 扩展的单轮选型被发布为会话的常驻模型
     kind: product
@@ -1520,7 +1521,7 @@ patches:
     trigger: 定时回执重复到达，或在改期、暂停及重启失败计划后才到达。
     impact: 迟到回执可能重复计数、遗留旧锁、释放新的定时认领，或提前结束重启后的有限次计划。
     cause: 运行历史与计划曾分别提交。按计划开关和派发状态推测持锁者无法区分新的定时认领，重启清零后也缺少判断回执归属的依据。
-    evidence: 两个连接重放成功回执可重复消费次数。新定时运行被认领后再次改期或暂停，旧回执可放开新锁。有限次计划重启后，旧成功可清空新排期。桌面旧库升级回放核对新增 0009 迁移、v4.2.0 既有 0011 迁移。休眠、改期、截止和跨连接删除回归使用独立任务库。两个数据库连接模拟手动运行中休眠，核对两种唤醒顺序均不释放在途锁。
+    evidence: 两个连接重放成功回执可重复消费次数。新定时运行被认领后再次改期或暂停，旧回执可放开新锁。有限次计划重启后，旧成功可清空新排期。桌面旧库升级回放核对新增 0009 迁移、v4.2.0 既有 0011 迁移。休眠、改期、截止和跨连接删除回归使用独立任务库。两种轮询顺序均覆盖调度器已知的手动运行。上游按时间回收手动认领的逻辑早于下游 2a26fa2d9，后者增加了定时运行续租。Host 直派由 OW-P064 单独保护。
     fix: SQLite 事务按运行 ID 结算一次。认领时记录定时持锁者，重启时递增计数代际。恢复、派发和退出释放使用同一运行身份。迁移 0009 保留原运行 ID，只为可核实的旧定时认领补回持锁者；调度器回收前续租在途派发，Host 退出通知调度器，手动入口不回收仍有定时持有者的锁。派发回执在提交前由调度器保留，写库失败只重试结算。过期、失去持有者且不能恢复的旧定时历史可清理，终态更新不得重建已删历史。两个轮询入口均先按在途运行 ID 续租手动和定时认领。回执结算失败时逐步延长重试间隔，保留原回执。
     files:
       - packages/desktop/src/scheduler/index.ts
@@ -1580,11 +1581,11 @@ patches:
     kind: product
     status: fixed
     upstream: { since: 4.2.0, checked: 4.2.0 }
-    trigger: 取消最后一个指定项目，并发保存不同 Bot，或在配置恢复期间提交旧草稿。
+    trigger: 取消最后一个指定项目，并发保存不同 Bot，在配置恢复期间提交旧草稿，或两个窗口先后清除、重存同一 Bot 的凭据。
     impact: 授权扩大或已保存的修改丢失，错误回调也可能记录私聊标识。
-    cause: 空数组兼容全部授权，整份配置在锁外生成，恢复前的草稿没有失效。
-    evidence: 权限卡渲染、双 Host 交错提交、恢复中迟到写入及错误日志回归。
-    fix: 保留最后一个指定项目，锁内读最新配置并增量合入，恢复期间拦截创建并收窄回调日志。删除 Bot、移除凭据和规范化工作区同样只提交自己的变更。整份替换保留原语义并在持锁后核对恢复代次。
+    cause: 空数组兼容全部授权，整份配置在锁外生成，恢复前的草稿没有失效。上游凭据键按 Bot ID 复用，配置写入和旧键清理之间可插入另一次保存。
+    evidence: 权限卡渲染、双 Host 交错提交、恢复中迟到写入及错误日志回归。清除凭据或删除 Bot 期间重新保存同值、不同值的凭据和 Webhook 密钥，独立 Bot 仍可保存。
+    fix: 保留最后一个指定项目，锁内读最新配置并增量合入，恢复期间拦截创建并收窄回调日志。删除 Bot、移除凭据和规范化工作区同样只提交自己的变更。整份替换保留原语义并在持锁后核对恢复代次。另按 Bot ID 跨 Host 串行执行保存、清除凭据和删除，旧清理完成后才复用相同的键。
     files:
       - packages/services/src/bots/repo.ts
       - packages/services/src/bots/botsService.ts
@@ -1596,7 +1597,7 @@ patches:
     regression:
       - packages/services/test/botBindCode.test.ts
       - packages/ui/test/botLocalBoundaries.test.ts
-    retire: 上游保证显式授权、锁内增量保存与恢复前写入失效。
+    retire: 上游保证显式授权、锁内增量保存与恢复前写入失效，且同一 Bot 的旧清理无法删除新凭据。
   - id: OW-P077
     title: 浏览器扩展认领、导航与连接代次的校验不一致
     kind: product
@@ -1623,17 +1624,17 @@ patches:
     kind: product
     status: fixed
     upstream: { since: 4.2.0, checked: 4.2.0 }
-    trigger: 会话或列表恢复期间在快照确认之前或之后再次收到在线坏帧。
+    trigger: 会话或列表恢复期间在快照或增量确认前后收到在线坏帧，随后同一订阅返回恢复帧。
     impact: 仍有机会成功的恢复被提前终止，列表清空。
-    cause: 在线错误被当成恢复快照自身失败。
-    evidence: 同代在线错误连续到达，随后成功快照或恢复错误分别进入预期状态。
-    fix: 普通与强制恢复都区分在线帧和恢复帧。合并当前快照可覆盖的错误，较晚的缺口另行恢复，只有恢复内容本身出错才终止本次内容恢复。
+    cause: 上游把在线错误当成恢复内容失败。下游 55d43234 只保护了强制快照。普通恢复若在 resume 确认时抢先升级，原增量错误也会被误判为新快照失败。
+    evidence: 列表与会话均覆盖增量错误早于或晚于确认、有效增量、增量超时以及强制快照自身失败。
+    fix: 普通与强制恢复都区分在线帧和恢复帧。合并当前快照可覆盖的错误，较晚的缺口另行恢复，收到 resume 确认后等待本轮增量、错误或超时再升级到强制快照。
     files:
       - packages/ui/src/v4/sessionsIndexStore.ts
       - packages/ui/src/v4/conversationProjectionStore.ts
     regression:
       - packages/ui/test/subscriptionRecovery-openzwork.test.ts
-    retire: 上游区分在线和恢复内容错误并通过连续错误场景。
+    retire: 上游区分在线和恢复内容错误，快照与增量恢复均通过两种确认顺序的回归。
   - id: OW-P079
     title: 模型面板与项目菜单交错关闭后页面无法点击
     kind: product
@@ -1664,7 +1665,7 @@ patches:
     upstream: { since: 4.2.0, checked: 4.2.0 }
     trigger: 会话已写回执行结果，派发状态未写入，或同批计划中的一项写运行历史失败。
     impact: 手动运行被重复提交，定时历史同时显示成功和跳过，或同批其他任务错过执行。
-    cause: 恢复只判断派发状态，没有核对已执行的证据。同批认领后按顺序在同一段异常处理内提交。
+    cause: 上游恢复只判断派发状态，没有核对已执行的证据。同批认领后按顺序在同一段异常处理内提交。下游 24ecfb113 将保留原错误的更新改成直接赋值，又引入了迟到的 running 清空跳过原因的问题。
     evidence: 修复前两个 SQLite 连接复现已执行的手动运行被重领，过期窗口覆盖成功历史。模拟同批第一条历史写入失败时，第二条未派发。修复后另用触发器拒绝计数写入，重开任务库能补结算且不重发。额外覆盖跳过前后迟到的运行中状态、暂停后恢复失败的计数事务。手动和定时派发失败、同批手动计数失败和首批 64 条定时记录持续失败均有回归。
     files:
       - packages/desktop/src/host/index.ts

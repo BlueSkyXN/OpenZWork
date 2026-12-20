@@ -507,7 +507,7 @@ entries:
     kind: feature
     status: active
     title: Zbot 个人工作助理
-    summary: Zbot 是原生的个人 agent，默认开启，开关在「设置 → Zbot」；查资料、整理、写文档自己做，改项目代码交给项目里的会话。Host 按已执行的运行身份补齐丢失的派发回执，管理核心与小 bot 的普通会话、模型、SOUL.md、委托、派工授权、定时放行和结果回流（委托有结果时唤醒发起的助理），两类自动运行共用每日上限。桌面与配对远控共用主区对话和工作台，可以直接预览专属目录和完成委托引用的文件，工作台在右栏和抽屉间切换时保留编辑内容。跨窗口同时首发只创建一条主会话。项目会话可请教、汇总或引用，收件人随草稿恢复，迟到回执按发起会话隔离。随包插件携带岗位模板和资料 Hook，不进插件市场。
+    summary: Zbot 是原生的个人 agent，默认开启，开关在「设置 → Zbot」；查资料、整理、写文档自己做，改项目代码交给项目里的会话。Host 按运行 ID 保护排队和执行中的手动认领，依据执行结果补齐丢失的派发回执，管理核心与小 bot 的普通会话、模型、SOUL.md、委托、派工授权、定时放行和结果回流（委托有结果时唤醒发起的助理），两类自动运行共用每日上限。桌面与配对远控共用主区对话和工作台，可以直接预览专属目录和完成委托引用的文件，工作台在右栏和抽屉间切换时保留编辑内容。跨窗口同时首发只创建一条主会话。项目会话可请教、汇总或引用，收件人随草稿恢复，迟到回执按发起会话隔离。随包插件携带岗位模板和资料 Hook，不进插件市场。
     spec:
       - docs/specs/zbot-openzwork.md
       - docs/specs/zbot-workspace-openzwork.md
@@ -695,7 +695,7 @@ entries:
     kind: change
     status: active
     title: 产品身份与用户级数据根
-    summary: 用户级数据根为 .openzwork，独立 CLI 只提供 openzwork。恢复旧会话、导入资源和控制服务时核对实际路径，防止共用原版数据或端点。保留上游来源、共享扩展名和内部技术标识。
+    summary: 用户级数据根为 .openzwork，独立 CLI 只提供 openzwork。安装、恢复旧会话、导入资源和控制服务时，按实际目录和链接目标核对尚未创建的位置，防止共用原版数据或端点。保留上游来源、共享扩展名和内部技术标识。
     modules: [legacy-session-restore]
     spec:
       - docs/specs/identity-and-data-isolation-openzwork.md
@@ -905,7 +905,7 @@ entries:
     kind: change
     status: active
     title: 本地引导与 Bot 数据边界
-    summary: 本地首次偏好、混合来源 Bot 凭据迁移、跨窗口绑定码撤销与 Telegram 菜单清理。
+    summary: 本地首次偏好、混合来源 Bot 凭据迁移、同一 Bot 的跨窗口凭据保存与清理、绑定码撤销和 Telegram 菜单清理。
     spec: docs/specs/onboarding-local-settings-openzwork.md
     paths:
       - packages/ui/src/onboarding/onboardingVisibility.ts
