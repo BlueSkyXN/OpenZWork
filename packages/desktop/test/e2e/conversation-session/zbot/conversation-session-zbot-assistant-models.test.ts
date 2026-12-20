@@ -958,6 +958,10 @@ describe("Zbot 助理模型 E2E", () => {
         });
       if (size.width === 844) {
         await page.screenshot({ path: join(artifacts, "zb38-landscape.png") });
+        // OW-P081：模拟地址栏只改变高度。等现有 resize 防抖完成再确认正文仍在。
+        await page.setViewportSize({ width: 844, height: 345 });
+        await page.waitForTimeout(450);
+        expect(await page.getByTestId(TID_PREVIEW_PANE).isVisible()).toBe(true);
       } else {
         await waitForMobilePreview();
       }
