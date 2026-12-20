@@ -21,6 +21,7 @@ interface Ports {
   host: string;
   generation: number;
   store: ZbotStore;
+  verifyCore(): Promise<void>;
   client(write: boolean): Promise<{ handle: AppControlServiceHandle; context: AppTrustedContext }>;
   startCore(input: ZbotStartInput): Promise<ZbotStartResult & { commandId?: string }>;
   readCommandReply: ZbotTrackerPorts["readCommandReply"];
@@ -116,6 +117,8 @@ async function listTargets(p: Ports, source: ZbotDiscussionSource, query: string
   const from = origin(p, source);
   if (isAssistant(p, from)) return [];
   await verify(p, from);
+  await p.verifyCore();
+  p.current();
   const { handle, context } = await p.client(false);
   const term = query.trim().slice(0, 200);
   const targets: ZbotDiscussionTarget[] = [
@@ -208,11 +211,11 @@ async function observe(p: Ports, r: ZbotDiscussionReply, wait: boolean) {
       p.current();
       r.status = answer ? "completed" : "unknown";
       if (answer) r.answer = answer;
-      return;
+      return !!answer;
     }
     if (snap?.status === "failed" || snap?.status === "interrupted") {
       r.status = "failed";
-      return;
+      return true;
     }
     if (
       !snap ||
@@ -239,13 +242,14 @@ async function discussionHistory(
   // 窗口重新打开时只核对已提交命令，不因读历史重新发问或触发汇总。
   for (const d of history) {
     if (live.get(d.requestId) === p.generation) continue;
-    for (const r of d.replies) {
+    for (const [index, r] of d.replies.entries()) {
       if (r.status === "pending" && !r.commandId) r.status = "unknown";
       if (r.commandId && (r.status === "unknown" || r.status === "sent")) {
-        await observe(p, r, false).catch(() => {
+        const confirmed = await observe(p, r, false).catch(() => {
           r.status = "unknown";
         });
         p.current();
+        if (confirmed) p.store.discussions.saveReply(d.requestId, index, r);
       }
     }
   }
@@ -290,9 +294,9 @@ async function beginDiscussion(p: Ports, input: ZbotDiscussionInput, live: Map<s
   };
   if (!db.claim(key(from), fingerprint, record)) return db.find(input.requestId, fingerprint)!;
   live.set(record.requestId, p.generation);
-  const notify = () => {
+  const notify = (reply: ZbotDiscussionReply) => {
     p.current();
-    db.save(record);
+    db.saveReply(record.requestId, record.replies.indexOf(reply), reply);
     p.changed(input.source);
   };
   async function send(r: ZbotDiscussionReply, index: number, body: string) {
@@ -347,12 +351,12 @@ async function beginDiscussion(p: Ports, input: ZbotDiscussionInput, live: Map<s
         r.commandId = result.operation.commandId;
       }
       r.status = "sent";
-      notify();
+      notify(r);
       await observe(p, r, true);
     } catch {
       r.status = r.commandId ? "unknown" : "failed";
     } finally {
-      notify();
+      notify(r);
     }
   }
   async function run() {
@@ -363,7 +367,7 @@ async function beginDiscussion(p: Ports, input: ZbotDiscussionInput, live: Map<s
     if (!core) return;
     if (members.some((r) => r.status !== "completed")) {
       core.status = "skipped";
-      notify();
+      notify(core);
       return;
     }
     await send(

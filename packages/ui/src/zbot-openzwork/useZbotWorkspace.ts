@@ -7,6 +7,7 @@ import { useZbot } from "./useZbot.js";
 
 type Target = ZbotEntryProps & {
   activeTaskId?: string | null;
+  draftFocusVersion?: number;
   mobile?: boolean;
   inChat?: boolean;
   showChat?: () => void;
@@ -51,7 +52,7 @@ export function useZbotWorkspace(target: Target) {
   }, []);
   useLayoutEffect(() => {
     dismiss();
-  }, [currentKey, target.activeTaskId, service, dismiss]);
+  }, [currentKey, target.activeTaskId, target.draftFocusVersion, service, dismiss]);
   useLayoutEffect(() => {
     if (target.inChat === false || !enabled) dismiss();
   }, [target.inChat, enabled, dismiss]);
@@ -87,7 +88,7 @@ export function useZbotWorkspace(target: Target) {
     if (!destination || composing.current) return;
     const submitted = draft.current;
     const page = visit.current;
-    if (copy) {
+    if (copy && submitted.text.trim()) {
       try {
         await navigator.clipboard.writeText(submitted.text);
       } catch {
@@ -117,7 +118,19 @@ export function useZbotWorkspace(target: Target) {
       if (result.creation === "created") draft.current = { text: "", id: "" };
       else if (result.creation === "existing") setExisting(result.session);
       // 仅创建成功且用户仍停留在首发页时跳转。已有会话的回执没有接纳这条消息。
-      if (visit.current === page && result.creation === "created") await open(result.session);
+      if (visit.current === page && result.creation === "created") {
+        // 创建回执早于目录刷新。远控直接交给已有工作区切换器，避免拿旧树否定已接纳的消息。
+        // 导航失败也不能让首发页把已提交的正文当成其他窗口留下的草稿。
+        dismiss();
+        if (target.openRemote) {
+          try {
+            await target.openRemote(result.session);
+            enterMobileChat.current?.();
+          } catch {
+            toast(intl.formatMessage({ id: "zbot.session.unreachable" }), { variant: "warning" });
+          }
+        } else await open(result.session);
+      }
       void refresh();
     } catch {
       if (visit.current === page)

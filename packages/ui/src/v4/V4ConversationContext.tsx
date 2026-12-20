@@ -277,6 +277,8 @@ export function useHasV4Conversation(): boolean {
 }
 
 export interface V4PaneConversationProviderProps {
+  /** OpenZWork(OZ-F015)：本机 Host 已确认的会话不能再按同名远程标签推断。 */
+  forceUnscoped?: boolean;
   /** pane 绑定的 primary workspace（连接路由键，docs/v4-split-pane-workbench.md）。 */
   scope: PaneWorkspaceScope;
   children: ReactNode;
@@ -299,6 +301,7 @@ export interface V4PaneConversationProviderProps {
  */
 export function V4PaneConversationProvider({
   scope,
+  forceUnscoped,
   children,
   sessionId,
   unavailableFallback,
@@ -308,6 +311,8 @@ export function V4PaneConversationProvider({
     scope.workspacePath,
     scope.remoteSessionId ?? null,
     scope.workspaceIdentity ?? null,
+    undefined,
+    forceUnscoped ? { forceUnscoped: true } : undefined,
   );
   const ready = useRetainedReadyResolution(
     `${scope.workspaceIdentity?.trim() || scope.workspacePath}\0${sessionId ?? "__draft__"}`,

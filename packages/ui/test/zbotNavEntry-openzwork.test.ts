@@ -17,7 +17,12 @@ import {
 function ZbotNavEntry({
   wide = false,
   ...props
-}: ComponentProps<typeof Entry> & { wide?: boolean; activeTaskId?: string }) {
+}: ComponentProps<typeof Entry> & {
+  wide?: boolean;
+  activeTaskId?: string;
+  draftFocusVersion?: number;
+  openRemote?: () => Promise<void>;
+}) {
   const value = useZbotWorkspace(props);
   const setWide = value.setWide;
   useLayoutEffect(() => setWide(wide), [setWide, wide]);
@@ -613,4 +618,44 @@ it("ZB-39 主会话的默认工作台缩窄时只保留已开始的返工编辑"
   expect(screen.queryByDisplayValue("补上负责人")).toBe(field);
   fireEvent.click(screen.getByTestId("zbot-workbench-close"));
   expect(screen.queryByTestId("zbot-dialog")).toBeNull();
+});
+
+it("远控首发已接纳而任务树尚未刷新时，按 Host 返回的目标打开，不重复提交", async () => {
+  const startCore = vi.fn(async () => ({ creation: "created" as const, session: coreSession }));
+  host.remote = zbotService(
+    { enabled: true, core: null, delegations: [], attention: [] },
+    { startCore },
+  );
+  const navigateToTask = vi.fn(async () => ({
+    status: "unavailable" as const,
+    reason: "project.task-not-found",
+  }));
+  const openRemote = vi.fn(async () => {});
+  render(
+    createElement(ZbotNavEntry, {
+      navigateToTask,
+      openRemote,
+      isWebRemoteControl: true,
+      workspacePath: "/project",
+    }),
+  );
+  fireEvent.click(await screen.findByTestId("zbot-sidebar-open"));
+  fireEvent.change(await screen.findByTestId("zbot-start-input"), { target: { value: "首发" } });
+  fireEvent.click(screen.getByTestId("zbot-start-send"));
+  await waitFor(() => expect(openRemote).toHaveBeenCalledWith(coreSession));
+  expect(startCore).toHaveBeenCalledOnce();
+  expect(screen.queryByTestId("zbot-welcome")).toBeNull();
+});
+
+it("同一工作区再次新建普通草稿时退出助理首发页", async () => {
+  zbotService({ enabled: true, core: null, delegations: [], attention: [] });
+  const view = render(
+    createElement(ZbotNavEntry, { navigateToTask: host.activeTask, draftFocusVersion: 0 }),
+  );
+  fireEvent.click(await screen.findByTestId("zbot-sidebar-open"));
+  expect(await screen.findByTestId("zbot-welcome")).toBeTruthy();
+  view.rerender(
+    createElement(ZbotNavEntry, { navigateToTask: host.activeTask, draftFocusVersion: 1 }),
+  );
+  expect(screen.queryByTestId("zbot-welcome")).toBeNull();
 });

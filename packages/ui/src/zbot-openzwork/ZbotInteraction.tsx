@@ -30,6 +30,7 @@ export function ZbotInteraction({ session, isWebRemoteControl, onSettled }: Zbot
   const { intl } = useZCodeIntl();
   return (
     <V4PaneConversationProvider
+      forceUnscoped={!isWebRemoteControl && !session.workspaceIdentity?.trim()}
       scope={{
         workspacePath: session.workspacePath,
         ...(session.workspaceIdentity ? { workspaceIdentity: session.workspaceIdentity } : {}),

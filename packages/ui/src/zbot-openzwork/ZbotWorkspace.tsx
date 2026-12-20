@@ -231,7 +231,11 @@ export function ZbotStage({ children }: { children: ReactNode }) {
       if (entry) setWide(entry.contentRect.width >= 810);
     });
     observe.observe(node);
-    return () => observe.disconnect();
+    return () => {
+      observe.disconnect();
+      // 工作树创建页不挂载分栏，卸载时让面板回到抽屉。
+      setWide(false);
+    };
   }, [setWide]);
   return (
     <div ref={box} className="flex h-full min-h-0 min-w-0 flex-1">

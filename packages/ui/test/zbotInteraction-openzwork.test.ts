@@ -27,6 +27,7 @@ const host = vi.hoisted(() => {
     release: vi.fn(),
     recover: store.recoverFromStaleAuthority,
     scopes: [] as unknown[],
+    local: vi.fn(),
     dialogs: vi.fn(),
     sendCommand: vi.fn(async () => ({
       commandId: "cmd-1",
@@ -42,7 +43,12 @@ const host = vi.hoisted(() => {
 });
 
 vi.mock("@/v4/V4ConversationContext.js", () => ({
-  V4PaneConversationProvider: (props: { scope: unknown; children: ReactNode }) => {
+  V4PaneConversationProvider: (props: {
+    scope: unknown;
+    children: ReactNode;
+    forceUnscoped?: boolean;
+  }) => {
+    host.local(props.forceUnscoped);
     host.scopes.push(props.scope);
     return props.children;
   },
@@ -272,4 +278,14 @@ it.each(["error", "closed"])("订阅状态为 %s 时显示不可用，不把断�
   act(() => host.setSnapshot(null, status));
   expect(screen.getByText("zbot.interaction.unavailable")).toBeTruthy();
   expect(onSettled).not.toHaveBeenCalled();
+});
+
+it("本机待办与同路径的远程标签页隔离", () => {
+  render(
+    createElement(ZbotInteraction, {
+      session: { sourceServerId: "local", workspacePath: "/work/app", sessionId: "task-1" },
+      onSettled: vi.fn(),
+    }),
+  );
+  expect(host.local).toHaveBeenCalledWith(true);
 });

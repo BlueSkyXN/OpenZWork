@@ -2058,3 +2058,95 @@ it("ZB-37 按修改时间取最近 24 份，目录达到扫描上限时返回部
   for (let i = 0; i < 25; i++) await mkdir(join(root, "目录" + i));
   expect((await h.service.listDeliveryFiles()).partial).toBe(true);
 });
+
+it("ZB-28 小 bot 自身会话可以接收消息，但不产生自指委托和结果回流", async () => {
+  const { service, control } = harness();
+  await service.openCore();
+  const path = join(root, "worker");
+  const worker = addWorker(path);
+  const observed = observeZbotCommands(
+    { control, bind: vi.fn(), bindClient: vi.fn() } as unknown as AppControlService,
+    () => service,
+    (error) => {
+      throw error;
+    },
+  ).control;
+  const reply = await observed.sendToSession(sessionCaller(worker.sessionId, path), {
+    session: worker,
+    prompt: "整理",
+    requestId: "own",
+  } as never);
+  expect(reply.admission).toBe("accepted");
+  expect(store.openDelegations()).toEqual([]);
+});
+
+it("请教恢复只写回已确认的命令答复，目标离线后仍可读取", async () => {
+  const { service, source, control } = discussionHarness();
+  const session = ref("other");
+  store.discussions.claim(
+    JSON.stringify([HOST, source.workspacePath, source.sessionId]),
+    "fingerprint",
+    {
+      requestId: "saved",
+      question: "问题",
+      createdAt: 1,
+      replies: [
+        {
+          kind: "session",
+          name: "会话",
+          session: { ...session, sourceServerId: HOST },
+          commandId: "answer",
+          status: "sent",
+        },
+      ],
+    },
+  );
+  const first = await service.getDiscussions(source);
+  expect(first?.[0]?.replies[0]).toMatchObject({ status: "completed", answer: "交付：已修复" });
+  // 另一窗口先前读取的在途状态不能撤销已经保存的终态。
+  store.discussions.saveReply("saved", 0, {
+    ...first![0]!.replies[0]!,
+    status: "unknown",
+    answer: undefined,
+  });
+  control.waitSessions.mockRejectedValue(new Error("offline"));
+  expect(await service.getDiscussions(source)).toEqual(first);
+  expect(control.waitSessions).toHaveBeenCalledTimes(1);
+});
+
+it("停用 Zbot 中止在途请教，重开后可重新核对原命令", async () => {
+  const { service, source, input, control } = discussionHarness();
+  const entered = Promise.withResolvers<AbortSignal>();
+  const release = Promise.withResolvers<void>();
+  control.waitSessions.mockImplementationOnce(async (ctx) => {
+    entered.resolve(ctx.signal!);
+    await release.promise;
+    return { status: "completed", operations: [] };
+  });
+  await service.startDiscussion({ ...input, targets: [input.targets[2]!] });
+  const signal = await entered.promise;
+  try {
+    await service.setEnabled(false);
+    expect(signal.aborted).toBe(true);
+    expect(await service.getDiscussions(source)).toBeNull();
+    await service.setEnabled(true);
+    expect((await service.getDiscussions(source))?.[0]?.replies[0]?.status).toBe("completed");
+  } finally {
+    release.resolve();
+  }
+});
+
+it("已删核心会话不会作为请教目标返回，也不创建空会话", async () => {
+  const { service, source, control } = discussionHarness();
+  await service.openCore();
+  await service.startCore({ prompt: "开始", requestId: "first" });
+  const read = control.readSession.getMockImplementation()!;
+  control.readSession.mockImplementation(async (...args: unknown[]) => {
+    if ((args[1] as { session: AppSessionRef }).session.sessionId === "core-first")
+      throw new SessionControlError("forbidden", "deleted");
+    return Reflect.apply(read, undefined, args);
+  });
+  const choices = await service.listDiscussionTargets(source, "Zbot");
+  expect(choices.find((t) => t.kind === "core")?.session).toBeUndefined();
+  expect(control.createSession).toHaveBeenCalledTimes(1);
+});

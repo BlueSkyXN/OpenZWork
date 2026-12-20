@@ -142,6 +142,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
   const discussionChanged = new Emitter<ZbotDiscussionSource>();
   const scheduleChanges = deps.scheduleUsageChanged?.(() => changed.fire());
   const lifetime = new AbortController();
+  let discussionLifetime = new AbortController();
   const assistantRoot = dirname(deps.coreWorkspacePath);
   let generation = 0;
 
@@ -186,6 +187,8 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       // 停用与重新开启之间的回执属于旧代际；先撤销它的查询、休眠和回流提交资格。
       generation++;
       prepared = undefined;
+      discussionLifetime.abort();
+      discussionLifetime = new AbortController();
       tracker.dispose();
       reports.dispose();
       reports = createReports();
@@ -480,15 +483,18 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     const store = await activeStore(gen, fresh);
     const host = deps.appControl()?.sourceServerId;
     if (!host) throw new Error("zbot.discuss.unavailable");
+    // 停用中止当前代的等待，重开后新的请求使用独立信号。
+    const signal = discussionLifetime.signal;
     return {
       host,
       generation: gen,
       store,
-      client,
+      client: (write: boolean) => client(write, signal),
+      verifyCore: () => verifyCore(store, gen),
       now,
       enabled: () => enabled(true),
       startCore: (input: ZbotStartInput) => startCore(input, true),
-      signal: lifetime.signal,
+      signal,
       current: () => assertCurrent(gen),
       readCommandReply: deps.readCommandReply,
       changed: (source: ZbotDiscussionSource) => discussionChanged.fire(source),
@@ -755,6 +761,12 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       const store = await deps.store();
       if (gen !== generation) return;
       const assistant = store.findAssistantBySession(root.sourceServerId ?? hostId, root.sessionId);
+      // ZB-28：允许助理操作本会话，但不要把自己的输入登记为跨会话委托。
+      if (
+        operation.session.sessionId === root.sessionId &&
+        (operation.session.sourceServerId ?? hostId) === (root.sourceServerId ?? hostId)
+      )
+        return;
       if (
         !assistant?.session ||
         resolveWorkspaceKey(assistant.session) !== resolveWorkspaceKey(root)
@@ -781,6 +793,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     dispose() {
       generation++;
       lifetime.abort();
+      discussionLifetime.abort();
       pluginReads.clear(false);
       overviewProbes.clear();
       reports.dispose();
