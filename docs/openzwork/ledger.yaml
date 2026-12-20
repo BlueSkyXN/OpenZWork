@@ -707,6 +707,7 @@ entries:
       - cli-enterprise-text
       - enterprise-settings-ui
     paths:
+      - apps/zcode-cli/packages/adapters/src/watch/enterprise-source.ts
       - docs/openzwork/enterprise/**
       - packages/desktop/test/e2e/settings/enterprise/**
     hooks:
@@ -718,6 +719,7 @@ entries:
       - apps/zcode-cli/packages/adapters/src/plugins/marketplace.ts
       - apps/zcode-cli/packages/adapters/src/skills/catalog.ts
       - apps/zcode-cli/packages/adapters/src/skills/roots.ts
+      - apps/zcode-cli/packages/adapters/src/watch/module.ts
       - apps/zcode-cli/packages/bootstrap/src/app/create-app.ts
       - apps/zcode-cli/packages/bootstrap/src/app/process-provider-registry-runtime.ts
       - apps/zcode-cli/packages/bootstrap/src/app/provider-registry-model-runtime.ts
@@ -729,6 +731,7 @@ entries:
       - apps/zcode-cli/packages/contracts/src/interfaces/mcp.port.ts
       - apps/zcode-cli/packages/contracts/src/model/invocation-context.ts
       - apps/zcode-cli/packages/core/src/mcp/runtime/module.ts
+      - apps/zcode-cli/packages/core/src/mcp/runtime/session.ts
       - packages/client/src/remoteServiceAccess.ts
       - packages/desktop/src/host/windowHostAttachmentRpcPolicy.ts
       - packages/provider-node/src/provider-config-runtime.ts
@@ -762,6 +765,8 @@ entries:
       - packages/ui/src/settings/settingsPageConfig.ts
       - scripts/zcode-distribution/runner.mjs
     tests:
+      - apps/zcode-cli/packages/adapters/tests/commands.test.ts
+      - apps/zcode-cli/packages/bootstrap/tests/protocol-slash-commands.test.ts
       - apps/zcode-cli/packages/adapters/tests/enterprise-mcp.test.ts
       - apps/zcode-cli/packages/adapters/tests/skill-catalog.test.ts
       - apps/zcode-cli/packages/bootstrap/tests/enterprise-provider.test.ts
