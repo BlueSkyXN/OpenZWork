@@ -14,8 +14,7 @@ const MAX_ENTRIES = 2048;
 const MAX_ARCHIVE = 32 * 1024 * 1024;
 const MAX_EXPANDED = 64 * 1024 * 1024;
 const MAX_MARKDOWN = 1024 * 1024;
-const INVALID_SEGMENT =
-  /[\x00-\x1f<>:"\\|?*]|[. ]$|^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
+const INVALID_SEGMENT = /[<>:"\\|?*]|[. ]$|^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
 
 function openArchive(bytes: Uint8Array): Promise<ZipFile> {
   return new Promise((resolve, reject) => {
@@ -54,7 +53,14 @@ async function listFiles(zip: ZipFile) {
       entry.isEncrypted() ||
       (mode && mode !== (directory ? 0o040000 : 0o100000)) ||
       seen.has(canonical) ||
-      path.split("/").some((segment) => !segment || INVALID_SEGMENT.test(segment))
+      path
+        .split("/")
+        .some(
+          (segment) =>
+            !segment ||
+            Array.from(segment).some((char) => char.charCodeAt(0) < 32) ||
+            INVALID_SEGMENT.test(segment),
+        )
     ) {
       throw new Error("企业技能压缩包包含不安全或重复的文件");
     }

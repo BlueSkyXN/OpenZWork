@@ -106,11 +106,11 @@ export function assertEnterpriseSkillDependencies(
 
 export async function readEnterpriseSkillRoots(
   root: string,
-): Promise<{ path: string; namespace: string }[]> {
+): Promise<{ path: string; namespace: string; id: string; version: string }[]> {
   const current = await readEnterpriseResources(root);
   if (!current?.installedSkills.length) return [];
   const installed = new Set(current.installedSkills);
-  const roots: { path: string; namespace: string }[] = [];
+  const roots: { path: string; namespace: string; id: string; version: string }[] = [];
   try {
     assertEnterpriseSkillDependencies(current.skills, current.installedSkills);
     for (const skill of current.skills) {
@@ -118,7 +118,12 @@ export async function readEnterpriseSkillRoots(
       const path = enterpriseSkillDirectory(root, skill);
       if (!(await lstat(path)).isDirectory() || !(await lstat(join(path, "SKILL.md"))).isFile())
         return [];
-      roots.push({ path, namespace: "enterprise-" + skill.id });
+      roots.push({
+        path,
+        namespace: "enterprise-" + skill.id,
+        id: skill.id,
+        version: skill.version,
+      });
     }
   } catch {
     // 磁盘缺项时无法证明依赖完整，保留所有个人和项目技能。

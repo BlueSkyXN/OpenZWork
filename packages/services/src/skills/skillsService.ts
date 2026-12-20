@@ -603,6 +603,7 @@ async function writeSkillEnabledMap(next: Record<string, boolean>): Promise<void
 
 interface SkillRootDescriptor {
   enterpriseNamespace?: string;
+  enterprise?: SkillSummary["enterprise"];
   scope: SkillScope;
   rootPath: string;
   pluginName?: string;
@@ -883,7 +884,10 @@ async function discoverSkills(params: {
   }
   if (params.includeUserSkills) {
     for (const item of await readEnterpriseSkillRoots(getAppConfigDir())) {
-      roots.push({ scope: "user", rootPath: item.path, enterpriseNamespace: item.namespace });
+      roots.push({
+        scope: "user", rootPath: item.path, enterpriseNamespace: item.namespace,
+        enterprise: { id: item.id, version: item.version },
+      });
     }
   }
   roots.push(...(await resolvePluginSkillRootDescriptors()));
@@ -1004,6 +1008,7 @@ async function discoverSkills(params: {
         sourcePath: skillPath,
         scope: root.scope,
         enabled: true,
+        ...(root.enterprise ? { enterprise: root.enterprise } : {}),
         ...(root.pluginName ? { pluginName: root.pluginName } : {}),
         ...(root.pluginId ? { pluginId: root.pluginId } : {}),
         ...(metadata ? { metadata } : {}),
@@ -1169,6 +1174,7 @@ export function createSkillsService(options?: SkillsServiceOptions): ISkillsServ
         workspaceIdentity: params.workspaceIdentity,
       });
       const skill = skills.find((s) => s.id === params.skillId);
+      if (skill?.enterprise) throw new Error("企业技能由企业服务管理");
       if (!skill) {
         throw new Error(`Skill not found: ${params.skillId}`);
       }
@@ -1198,6 +1204,7 @@ export function createSkillsService(options?: SkillsServiceOptions): ISkillsServ
         workspaceIdentity: params.workspaceIdentity,
       });
       const skill = skills.find((s) => s.id === params.skillId);
+      if (skill?.enterprise) throw new Error("企业技能由企业服务管理");
       if (!skill) {
         throw new Error(`Skill not found: ${params.skillId}`);
       }
@@ -1224,6 +1231,7 @@ export function createSkillsService(options?: SkillsServiceOptions): ISkillsServ
         workspaceIdentity: params.workspaceIdentity,
       });
       const skill = skills.find((s) => s.id === params.skillId);
+      if (skill?.enterprise) throw new Error("企业技能由企业服务管理");
       if (!skill) {
         throw new Error(`Skill not found: ${params.skillId}`);
       }

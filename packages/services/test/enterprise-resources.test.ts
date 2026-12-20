@@ -74,6 +74,13 @@ it("设置和 Agent 共用已安装快照，支持同名、升级、回滚与退
   for (const pack of [first, second, first]) {
     await publish({ skills: { items: [pack.skill] } }, ["demo"]);
     expect((await list()).map((item) => item.name)).toEqual(["demo", "enterprise-demo/demo"]);
+    const managed = (await list()).find((item) => item.enterprise);
+    expect(managed?.enterprise).toEqual({ id: "demo", version: pack.skill.version });
+    for (const method of ["copyToCommon", "removeFromCommon", "deleteSkill"] as const) {
+      await expect(service[method]({ workspacePath: home, skillId: managed!.id })).rejects.toThrow(
+        "企业技能",
+      );
+    }
     expect((await load("enterprise-demo/demo")).content.trim()).toBe(pack.skill.version);
     expect((await load("demo")).content.trim()).toBe("personal");
   }
