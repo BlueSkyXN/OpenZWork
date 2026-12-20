@@ -4,7 +4,8 @@ import { createTestAgentRuntime } from "./test-agent-runtime.js";
 import { createTestModelFactory } from "./test-runtime-model.js";
 import { createTestSessionEventStore } from "./test-event-store.js";
 
-const CODING_PLAN_PROVIDER = "account:bigmodel-individual-coding-plan";
+// OpenZWork(OZ-D002)：默认继承个人模型，用户显式覆盖时才更换子会话选型。
+const PROVIDER = "personal:fixture";
 const FLASH = "GLM-5.3-Flash";
 
 /** 通过 Agent tool 起真实 child，返回 child 请求实际使用的模型与工具面。 */
@@ -95,58 +96,12 @@ const flashResolved = (
       ? { effectiveSelection: { ...selection, options: { reasoningLevel: "max" } } }
       : { effectiveSelection: selection, selectionIssue: "reasoning-level-missing" as const };
 
-describe("内置子智能体默认模型规则（Coding Plan + GLM-5.4/5.3 → GLM-5.3-Flash）", () => {
-  const providers = [
-    "account:zai-individual-coding-plan",
-    "account:zai-team-coding-plan",
-    "account:bigmodel-individual-coding-plan",
-    "account:bigmodel-team-coding-plan",
-  ];
-  const cases = providers.flatMap((providerId) =>
-    ["GLM-5.4", "GLM-5.3"].flatMap((modelId) =>
-      (["Explore", "general-purpose"] as const).map(
-        (subagentType) => [providerId, modelId, subagentType] as const,
-      ),
-    ),
-  );
-
-  it.each(cases)(
-    "%s + %s + %s：用同 Provider 的 Flash，档位由解析器补",
-    async (providerId, modelId, subagentType) => {
-      const parent = { providerId, modelId, options: { reasoningLevel: "high" } };
-      const { child, resolveEffectiveModelSelection } = await runChild({
-        parent,
-        subagentType,
-        resolve: flashResolved,
-      });
-      // 请求不带档位并声明由解析器补；档位完全来自解析结果，不沿用父会话的 high。
-      expect(resolveEffectiveModelSelection).toHaveBeenCalledTimes(1);
-      expect(resolveEffectiveModelSelection).toHaveBeenCalledWith(
-        { providerId, modelId: FLASH },
-        { completeMissingReasoningLevel: true },
-      );
-      expect(child.model).toEqual({
-        providerId,
-        modelId: FLASH,
-        options: { reasoningLevel: "max" },
-      });
-    },
-  );
-
-  it("modelId 大小写不同也命中（按官方规范 ID 比较）", async () => {
-    const { child } = await runChild({
-      parent: { providerId: CODING_PLAN_PROVIDER, modelId: "glm-5.4" },
-      subagentType: "general-purpose",
-      resolve: flashResolved,
-    });
-    expect(child.model?.modelId).toBe(FLASH);
-  });
-
+describe("内置子智能体继承用户配置", () => {
   it.each([
     ["三方 API", { providerId: "custom:third-party", modelId: "GLM-5.4" }],
-    ["Start Plan", { providerId: "account:bigmodel-start-plan", modelId: "GLM-5.4" }],
-    ["其他 GLM 模型", { providerId: CODING_PLAN_PROVIDER, modelId: "GLM-5.2" }],
-    ["Flash 自身", { providerId: CODING_PLAN_PROVIDER, modelId: FLASH }],
+    ["个人模型", { providerId: PROVIDER, modelId: "GLM-5.4" }],
+    ["其他 GLM 模型", { providerId: PROVIDER, modelId: "GLM-5.2" }],
+    ["Flash 自身", { providerId: PROVIDER, modelId: FLASH }],
   ])("%s：照旧继承主模型，且不触发解析", async (_name, base) => {
     const parent = { ...base, options: { reasoningLevel: "high" } };
     const { child, resolveEffectiveModelSelection } = await runChild({
@@ -160,7 +115,7 @@ describe("内置子智能体默认模型规则（Coding Plan + GLM-5.4/5.3 → G
 
   it("设置页选「跟随主模型」：用主模型及其档位，不套用默认规则", async () => {
     const parent = {
-      providerId: CODING_PLAN_PROVIDER,
+      providerId: PROVIDER,
       modelId: "GLM-5.4",
       options: { reasoningLevel: "high" },
     };
@@ -176,12 +131,12 @@ describe("内置子智能体默认模型规则（Coding Plan + GLM-5.4/5.3 → G
 
   it("显式覆盖优先于默认规则", async () => {
     const explicit = {
-      providerId: CODING_PLAN_PROVIDER,
+      providerId: PROVIDER,
       modelId: "GLM-5.1",
       options: { reasoningLevel: "high" },
     };
     const { child, resolveEffectiveModelSelection } = await runChild({
-      parent: { providerId: CODING_PLAN_PROVIDER, modelId: "GLM-5.4" },
+      parent: { providerId: PROVIDER, modelId: "GLM-5.4" },
       subagentType: "Explore",
       explicit,
       resolve: flashResolved,
@@ -192,46 +147,16 @@ describe("内置子智能体默认模型规则（Coding Plan + GLM-5.4/5.3 → G
     expect(child.model?.modelId).toBe("GLM-5.1");
   });
 
-  it("解析器补不出档位（回 reasoning-level-missing）：退回继承主模型，不报错", async () => {
-    const parent = {
-      providerId: CODING_PLAN_PROVIDER,
-      modelId: "GLM-5.4",
-      options: { reasoningLevel: "high" },
-    };
-    const { child, resolveEffectiveModelSelection } = await runChild({
-      parent,
-      subagentType: "general-purpose",
-      resolve: (selection) => ({
-        effectiveSelection: selection,
-        selectionIssue: "reasoning-level-missing",
-      }),
-    });
-    expect(resolveEffectiveModelSelection).toHaveBeenCalledTimes(1);
-    expect(child.model).toEqual(parent);
-  });
-
-  it("模型列表里没有 Flash：退回继承主模型，不报错", async () => {
-    const parent = {
-      providerId: CODING_PLAN_PROVIDER,
-      modelId: "GLM-5.4",
-      options: { reasoningLevel: "high" },
-    };
-    const { child, resolveEffectiveModelSelection } = await runChild({
-      parent,
-      subagentType: "general-purpose",
-      resolve: () => ({ effectiveSelection: null, selectionIssue: "model-not-found" }),
-    });
-    expect(resolveEffectiveModelSelection).toHaveBeenCalledTimes(1);
-    expect(child.model).toEqual(parent);
-  });
-
   it("Explore 工具面按最终 child 模型判断：Flash 与继承主模型的工具面相同", async () => {
     const parent = {
-      providerId: CODING_PLAN_PROVIDER,
+      providerId: PROVIDER,
       modelId: "GLM-5.4",
       options: { reasoningLevel: "high" },
     };
-    const withFlash = await runChild({ parent, subagentType: "Explore", resolve: flashResolved });
+    const withFlash = await runChild({
+      parent, subagentType: "Explore", resolve: flashResolved,
+      explicit: { ...parent, modelId: FLASH },
+    });
     const inherited = await runChild({
       parent,
       subagentType: "Explore",

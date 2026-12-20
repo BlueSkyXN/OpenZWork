@@ -79,7 +79,11 @@ function runtimeWith(
                 code: ModelErrorCode.ModelContextExceeded,
               });
             if (options.trigger === "auto" && steps === 2)
-              return { finishReason: "length", text: "A", usage: { inputTokens: 115, outputTokens: 1, totalTokens: 116 } } as never;
+              return {
+                finishReason: "length",
+                text: "A",
+                usage: { inputTokens: 115, outputTokens: 1, totalTokens: 116 },
+              } as never;
           }
           return {
             text: "summary",
@@ -138,21 +142,24 @@ describe("后台记忆与上下文压缩的模型", () => {
     );
   });
 
-  it.each(["manual", "auto", "reactive"] as const)("AM-03 %s 经真实回合入口选用摘要模型，续写仍用原模型", async (trigger) => {
-    const { runtime, calls } = runtimeWith(
-      { compaction: selection("compaction-model", "low") },
-      trigger === "manual" ? {} : { trigger },
-    );
-    const agent = runtime as unknown as { executeTurn(input: string): Promise<unknown> };
-    await agent.executeTurn("first");
-    await agent.executeTurn("second");
-    if (trigger === "manual") await agent.executeTurn("/compact");
-    if (trigger !== "auto") await agent.executeTurn("continue");
-    expect(calls.filter((call) => call.operation === "context_compaction")).toEqual([
-      { operation: "context_compaction", modelId: "compaction-model", reasoningLevel: "low" },
-    ]);
-    expect(calls.at(-1)).toMatchObject({ modelId: "session-model", reasoningLevel: "high" });
-  });
+  it.each(["manual", "auto", "reactive"] as const)(
+    "AM-03 %s 经真实回合入口选用摘要模型，续写仍用原模型",
+    async (trigger) => {
+      const { runtime, calls } = runtimeWith(
+        { compaction: selection("compaction-model", "low") },
+        trigger === "manual" ? {} : { trigger },
+      );
+      const agent = runtime as unknown as { executeTurn(input: string): Promise<unknown> };
+      await agent.executeTurn("first");
+      await agent.executeTurn("second");
+      if (trigger === "manual") await agent.executeTurn("/compact");
+      if (trigger !== "auto") await agent.executeTurn("continue");
+      expect(calls.filter((call) => call.operation === "context_compaction")).toEqual([
+        { operation: "context_compaction", modelId: "compaction-model", reasoningLevel: "low" },
+      ]);
+      expect(calls.at(-1)).toMatchObject({ modelId: "session-model", reasoningLevel: "high" });
+    },
+  );
 
   it("上下文压缩请求使用指定的模型与思考强度；未指定时用会话模型", async () => {
     for (const [config, expected] of [
