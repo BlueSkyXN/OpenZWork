@@ -12,7 +12,7 @@ describe("protocol slash command surface", () => {
     const workspace = join(tempRoot, "workspace");
     const home = join(tempRoot, "home");
     const projectCommands = join(workspace, ".zcode", "commands");
-    const userCommands = join(home, ".zcode", "commands");
+    const userCommands = join(home, ".openzwork", "commands"); // OpenZWork(OZ-C001)：个人命令从独立用户目录读取。
 
     try {
       await mkdir(projectCommands, { recursive: true });
@@ -250,7 +250,7 @@ describe("protocol slash command surface", () => {
   it("hands session variables to Bash and reports missing skill context without execution", async () => {
     const tempRoot = await mkdtemp(join(tmpdir(), "zcode-command-runtime-context-"));
     const home = join(tempRoot, "home");
-    const commands = join(home, ".zcode", "commands");
+    const commands = join(home, ".openzwork", "commands"); // OpenZWork(OZ-C001)：个人命令从独立用户目录读取。
     try {
       await mkdir(commands, { recursive: true });
       for (const variable of ["CLAUDE_SESSION_ID", "CLAUDE_SKILL_DIR"]) {
