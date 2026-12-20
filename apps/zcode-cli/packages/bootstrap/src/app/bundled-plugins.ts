@@ -315,8 +315,9 @@ async function prepareBundledOfficialPlugins(
           );
           if (!manifestFile)
             throw new Error(`Bundled plugin manifest is missing: ${plugin.definition.name}`);
-          const sourceManifestContents = (
-            await readSeedFileBytes(source, plugin, manifestFile)
+          // OpenZWork(OZ-C001)：重写 MCP 启动参数时仍以投影后的清单为源，缓存命中也不能恢复上游描述。
+          const sourceManifestContents = projectOpenZWorkPluginAsset(
+            plugin.definition.name, manifestFile.path, await readSeedFileBytes(source, plugin, manifestFile),
           ).toString("utf8");
           // 桌面会并发预热多个 workspace Agent；复制插件资源时，
           // 多进程会互删 target 并在 Windows rename 时触发 EPERM。拿锁后必须二次检查，

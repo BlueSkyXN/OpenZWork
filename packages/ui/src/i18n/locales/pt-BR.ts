@@ -3797,7 +3797,7 @@ const ptBR: Record<string, string> = {
   "settings.taskAutoArchiveDays.option.30": "Arquivar após 30 dias",
   "settings.dataBaseDir": "Caminho de armazenamento de dados",
   "settings.dataBaseDirDescription":
-    "Diretório raiz dos dados do app (o padrão é o diretório pessoal do usuário). Os dados existentes serão copiados para o novo local. O sufixo .zcode/v2 não pode ser alterado.",
+    "Diretório raiz dos dados do app (o padrão é o diretório pessoal do usuário). Os dados existentes serão copiados para o novo local. O sufixo .openzwork não pode ser alterado.",
   "settings.dataBaseDirPlaceholder": "Padrão: diretório pessoal do usuário",
   "settings.dataBaseDirBrowse": "Escolher pasta",
   "settings.dataBaseDirSave": "Salvar",
