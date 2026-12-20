@@ -19,6 +19,7 @@ import {
 import { createHttpServer, resolveHttpServerId } from "./http.js";
 
 export { prepareServerEntryCredentials as prepareEntryHttpCredentials } from "./stdioServices.js";
+export { runEnterpriseCli } from "@zcode/services/node"; // OpenZWork(OZ-F017): 发行命令仅加载本机服务，不启动监听。
 
 async function main(): Promise<void> {
   const standalone = process.argv.includes("--prepare-credentials");

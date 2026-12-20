@@ -49,6 +49,7 @@ const channel = "state:enterprise-resources";
 
 interface EnterpriseOptions {
   root: string;
+  automatic?: boolean;
   credentials: Pick<LocalCredentialService, "loadMany" | "updateMany">;
   fetch: typeof globalThis.fetch;
   prepareSkill: PrepareSkill;
@@ -135,6 +136,7 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
   }
 
   async function schedule() {
+    if (options.automatic === false) return;
     const epoch = ++scheduleEpoch;
     clearTimeout(timer);
     if (closed) return;

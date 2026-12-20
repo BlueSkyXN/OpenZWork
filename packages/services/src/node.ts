@@ -273,6 +273,7 @@ export { runStorageScan } from "./storage/adapters/inProcessScanRunner.js";
 export { createSkillsService } from "./skills/skillsService.js";
 // OpenZWork(OZ-F014): 本机窗口连接拥有其预览的释放边界。
 export { attachConfigPackage } from "./config-package/node.js";
+export { runEnterpriseCli } from "./enterprise-sync/cli.js"; // OpenZWork(OZ-F017)
 export { createSkillSyncService } from "./skill-sync/skillSyncService.js";
 export { createDeviceSyncStateService, createUserConfigSyncService } from "./data-sync/node.js";
 export { createHostProviderProvisioningStatus } from "./provider-provisioning-status/node.js";

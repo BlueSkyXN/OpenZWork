@@ -2220,9 +2220,10 @@ modules:
   - id: enterprise-sync-service
     roots: [packages/services/src/enterprise-sync]
     managed: true
-    requires: [enterprise-node, enterprise-protocol, services, shared]
+    requires: [data-directory, enterprise-node, enterprise-protocol, services, shared]
     publicEntrypoints:
       - packages/services/src/enterprise-sync/node.ts
+      - packages/services/src/enterprise-sync/cli.ts
       - packages/services/src/enterprise-sync/index.ts
       - packages/services/src/enterprise-sync/contract.ts
     layers: {adapters: .}
