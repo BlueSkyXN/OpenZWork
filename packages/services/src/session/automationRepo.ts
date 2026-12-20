@@ -9,6 +9,7 @@ import { mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
+import { createServiceLogger } from "#src/logger/serviceLogger.js";
 import {
   AUTOMATION_CREATE_LIMIT,
   AUTOMATION_CREATE_LIMIT_ERROR_CODE,
@@ -149,19 +150,19 @@ const releaseScheduledOwner = `
   running = CASE WHEN manual_claim_run_id IS NULL AND last_scheduled_run_id = @run_id THEN 0 ELSE running END,
   claimed_at = CASE WHEN manual_claim_run_id IS NULL AND last_scheduled_run_id = @run_id THEN NULL ELSE claimed_at END`;
 
+// OW-P080：running 在发送前就会写入。失败也可能来自提交被拒，只有对应会话的结束事件才提供会话 ID。
+const executedRun = "(outcome IN ('succeeded','stopped') OR (outcome = 'failed' AND session_id IS NOT NULL))";
+
 // OW-P073：改期或截止后退出的旧派发没有回执，不能永远禁止清理。
 // 仍有持有者、可以按原槽位恢复或尚在认领时限内的历史继续保留，手动待派发也不清理。
 const deletableRun = `(dispatch_status <> 'claimed' OR (
-  trigger = 'schedule' AND updated_at <= @stale AND NOT EXISTS (
+  trigger = 'schedule' AND NOT COALESCE(${executedRun}, 0) AND updated_at <= @stale AND NOT EXISTS (
     SELECT 1 FROM automations a WHERE a.automation_id = automation_runs.automation_id AND (
       (a.running = 1 AND a.manual_claim_run_id IS NULL AND a.last_scheduled_run_id = automation_runs.run_id)
       OR a.next_run_at = automation_runs.scheduled_at
     )
   )
 ))`;
-
-// OW-P080：running 在发送前就会写入。失败也可能来自提交被拒，只有对应会话的结束事件才提供会话 ID。
-const executedRun = "(outcome IN ('succeeded','stopped') OR (outcome = 'failed' AND session_id IS NOT NULL))";
 
 export interface ClaimedManualAutomationRun {
   automation: ZCodeAutomation;
@@ -811,6 +812,18 @@ export class AutomationRepo {
     }
   }
 
+  // OW-P073：先按持有者续租，再清理过期锁。手动和定时两轮轮询都可能先看到唤醒后的时钟。
+  private renewPendingClaims(pending: Set<string>, now: number): void {
+    if (!pending.size) return;
+    const renew = this.getDatabase().prepare(`UPDATE automations SET claimed_at = @now
+      WHERE automation_id = @id AND running = 1 AND
+        (manual_claim_run_id = @run OR (manual_claim_run_id IS NULL AND last_scheduled_run_id = @run))`);
+    for (const run of pending) {
+      const owner = parseAutomationRunId(run);
+      if (owner) renew.run({ now, id: owner.automationId, run });
+    }
+  }
+
   // ---- 调度状态机 ----
 
   /**
@@ -832,13 +845,24 @@ export class AutomationRepo {
       ).run({ now });
       // OW-P073：休眠时心跳和轮询一起暂停。先按调度器仍在等待的请求续租，不能把已派发的同一轮记成错过或重发。
       const pending = new Set(pendingRunIds);
-      if (pending.size) {
-        const renew = db.prepare(`UPDATE automations SET claimed_at = ?
-          WHERE automation_id = ? AND running = 1 AND manual_claim_run_id IS NULL AND last_scheduled_run_id = ?`);
-        for (const runId of pending) {
-          const owner = parseAutomationRunId(runId);
-          if (owner?.trigger === "schedule") renew.run(now, owner.automationId, runId);
+      this.renewPendingClaims(pending, now);
+      // OW-P080：暂停、截止或改期后原槽位不再进入认领。只结算已证实执行的历史，
+      // 正常到期项仍走原槽位恢复，避免误改另一代计划。计数和历史继续由同一事务提交。
+      const detached = db.prepare(`SELECT run_id FROM automation_runs
+        WHERE trigger = 'schedule' AND dispatch_status <> 'dispatched' AND ${executedRun}
+          AND NOT EXISTS (SELECT 1 FROM automations a WHERE a.automation_id = automation_runs.automation_id
+            AND a.enabled = 1 AND a.next_run_at = automation_runs.scheduled_at)
+        LIMIT 64`).all();
+      for (const row of detached) {
+        // OW-P080：隔离单条计数写入故障，不能回滚同批的续租或挡住其他计划。
+        db.exec("SAVEPOINT recover_dispatch");
+        try {
+          this.recoverExecutedRun(String(row.run_id), now);
+        } catch (error) {
+          db.exec("ROLLBACK TO recover_dispatch");
+          createServiceLogger("automation-repo").warn(undefined, "定时运行待补结算", error);
         }
+        db.exec("RELEASE recover_dispatch");
       }
       // 先回收僵尸认领（持有者崩溃，running=1 但 claimed_at 过期）。
       db.prepare(
@@ -903,6 +927,8 @@ export class AutomationRepo {
     const db = this.getDatabase();
     db.exec("BEGIN IMMEDIATE");
     try {
+      const pending = new Set(pendingRunIds);
+      this.renewPendingClaims(pending, now);
       // OW-P073：手动入口看不到调度器仍存活的请求，带定时持有者的锁只能交给调度轮询回收。
       db.prepare(
         `UPDATE automations
@@ -986,7 +1012,6 @@ export class AutomationRepo {
         WHERE run_id = @run_id AND trigger = 'manual' AND dispatch_status = 'claimed'`,
       );
 
-      const pending = new Set(pendingRunIds);
       for (const row of rows) {
         const automationId = row["a_automation_id"] as string;
         const runId = row["r_run_id"] as string;
@@ -1374,7 +1399,7 @@ export class AutomationRepo {
       }
       const run = db.prepare("SELECT * FROM automation_runs WHERE run_id=? AND dispatch_status='claimed'").get(runId) as unknown as AutomationRunRow | undefined;
       if (run) {
-        db.prepare("UPDATE automation_runs SET dispatch_status='skipped', error=?, updated_at=? WHERE run_id=?").run(reason, now, runId);
+        db.prepare("UPDATE automation_runs SET dispatch_status='skipped', outcome=NULL, error=?, updated_at=? WHERE run_id=?").run(reason, now, runId);
         // OW-P064：手动持有者可能已经释放；按原槽位结算定时回执，手动释放仍按 runId 校验。
         const row = this.getRow(run.automation_id, run.workspace_key);
         if (row && run.trigger === "manual") {
@@ -1597,8 +1622,9 @@ export class AutomationRepo {
     // OW-P080：先独立保存执行证据。即使后面的计数写入失败，恢复时仍可据此阻止再次派发。
     const run = this.getDatabase().prepare(`UPDATE automation_runs
       SET outcome = @outcome, session_id = COALESCE(@session, session_id),
-          error = @error, updated_at = @now
-      WHERE run_id = @run_id AND (outcome IS NULL OR outcome = 'running'
+          error = CASE WHEN @outcome = 'running' THEN error ELSE @error END, updated_at = @now
+      WHERE run_id = @run_id AND (@outcome <> 'running' OR dispatch_status NOT IN ('skipped','failed_to_dispatch'))
+        AND (outcome IS NULL OR outcome = 'running'
         OR (outcome = 'failed' AND session_id IS NULL AND @outcome <> 'running'))
       RETURNING dispatch_status`)
       .get({ run_id: runId, outcome, session: terminalSessionId ?? null, error: error ?? null, now });

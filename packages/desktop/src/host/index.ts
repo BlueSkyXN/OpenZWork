@@ -750,26 +750,29 @@ async function dispatchCronRun(request: CronRunDispatchRequest): Promise<{
         );
       }
     }
-    trackedKey = cronRunSubscriptionKey(task.taskId, promptTraceId);
-    trackCronRunOutcome({
-      zcodeTaskService,
-      taskId: task.taskId,
-      traceId: promptTraceId,
-      workspacePath: request.workspacePath,
-      workspaceIdentity: request.workspaceIdentity,
-      runId: request.runId,
-      automationId: request.automationId,
-      workspaceKey,
-      scheduledAt,
-      trigger,
-    });
-    const send = () => zcodeTaskService.sendPrompt({
-      taskId: task.taskId,
-      traceId: promptTraceId,
-      content: request.prompt,
-      clientMode: "desktop-continuous",
-      automationId: request.automationId,
-    });
+    // OpenZWork(OZ-F015)：额度检查可能直接跳过，真正发送前再订阅终态，避免留下虚假的运行中记录。
+    const send = () => {
+      trackedKey = cronRunSubscriptionKey(task.taskId, promptTraceId);
+      trackCronRunOutcome({
+        zcodeTaskService,
+        taskId: task.taskId,
+        traceId: promptTraceId,
+        workspacePath: request.workspacePath,
+        workspaceIdentity: request.workspaceIdentity,
+        runId: request.runId,
+        automationId: request.automationId,
+        workspaceKey,
+        scheduledAt,
+        trigger,
+      });
+      return zcodeTaskService.sendPrompt({
+        taskId: task.taskId,
+        traceId: promptTraceId,
+        content: request.prompt,
+        clientMode: "desktop-continuous",
+        automationId: request.automationId,
+      });
+    };
     if (zbotSchedule) {
       await zbotSchedule.submit(scheduleRun, send);
     } else await send(); // OpenZWork(OZ-F015)：准备会话和模型后才检查额度，远程目标沿用原派发。

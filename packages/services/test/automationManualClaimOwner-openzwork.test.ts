@@ -1285,3 +1285,67 @@ it("OW-P080 另一连接的执行终态和成功回执交错，两种顺序均�
     host.close();
   }
 });
+
+it.each(["claimDue", "claimManualRuns"] as const)("OW-P073 %s 休眠唤醒先续租仍在途的手动运行", async (method) => {
+  const file = join(root, "manual-wake.sqlite");
+  const repo = new AutomationRepo(file);
+  try {
+    const at = Date.now(), wake = at + CLAIM_STALE_MS + 1;
+    const a = await plan(repo, wake);
+    const manual = (await repo.runNow(a.automationId, { now: at }))!;
+    expect(await repo[method](wake, [manual.run.runId])).toEqual([]);
+    expect(claimRow(file, a.automationId)).toMatchObject({ manual_claim_run_id: manual.run.runId, claimed_at: wake });
+    expect(await repo.claimDue(wake + 1)).toEqual([]);
+    expect(await repo.claimDue(wake + CLAIM_STALE_MS + 1)).toHaveLength(1);
+  } finally {
+    repo.close();
+  }
+});
+
+it.each([true, false])("OW-P080 跳过时保留原因，不保留或接纳 running（先到 %s）", async (early) => {
+  const repo = new AutomationRepo(join(root, "skipped.sqlite"));
+  try {
+    const now = Date.now();
+    await plan(repo, now);
+    const id = await recordDue(repo, now);
+    if (early) await repo.markRunOutcome(id, "running");
+    await repo.skipClaimedZbotRun(id, "zbot.schedule.disabled", now + 1);
+    if (!early) await repo.markRunOutcome(id, "running");
+    const run = await repo.getRun(id);
+    expect(run).toMatchObject({ dispatchStatus: "skipped", error: "zbot.schedule.disabled" });
+    expect(run?.outcome).not.toBe("running");
+  } finally {
+    repo.close();
+  }
+});
+
+it("OW-P080 暂停后仍能恢复已执行但计数失败的定时运行，不复活原排期", async () => {
+  const file = join(root, "paused.sqlite");
+  const repo = new AutomationRepo(file);
+  const at = Date.now();
+  try {
+    const a = await plan(repo, at);
+    const id = await recordDue(repo, at);
+    const db = new DatabaseSync(file);
+    try {
+      db.exec("CREATE TRIGGER no_count BEFORE UPDATE OF run_count ON automations BEGIN SELECT RAISE(ABORT,'count unavailable'); END");
+      await expect(repo.markRunOutcome(id, "succeeded", undefined, "worker")).rejects.toThrow("count unavailable");
+      await repo.pause(a.automationId);
+      const other = await plan(repo, at + 1);
+      expect((await repo.claimDue(at + 1)).map(row => row.automationId)).toEqual([other.automationId]);
+      await repo.pause(other.automationId);
+      expect((await repo.getRun(id))?.dispatchStatus).toBe("claimed");
+      db.exec("DROP TRIGGER no_count");
+    } finally {
+      db.close();
+    }
+    await repo.pause(a.automationId);
+    for (const when of [at + CLAIM_STALE_MS + 1, at + CLAIM_STALE_MS + 2]) {
+      expect(await repo.claimDue(when)).toEqual([]);
+      expect(await repo.getRun(id)).toMatchObject({ outcome: "succeeded", dispatchStatus: "dispatched" });
+      expect(await repo.get(a.automationId)).toMatchObject({ enabled: false, runCount: 1 });
+    }
+  } finally {
+    repo.close();
+  }
+});
