@@ -31,6 +31,12 @@
 
 单元组不再按包拆成独立作业：核心套件在 Linux 上约 1.5 分钟，拆开后每个作业多出约 3 分钟的安装和构建，更慢。
 
+## 第三方许可材料
+
+OpenZWork 以 [third-party/inventory.json](../../../third-party/inventory.json) 中的 `reviewRequired` 为当前待核验清单。npm 包缺少原文时，只有发布方提供了适用于目标版本的材料，才能补录原文、固定来源与核验依据，再运行 `node scripts/licenses.mjs notices` 生成清单和发行声明。引用另一版本的原文需要保留发布方明确说明适用范围的链接。
+
+`tests/ci/license-declarations.test.mjs` 核对发布方授权、原文字节和发行声明中的版本归属。基础检查仍验证许可标识与材料新鲜度，`node scripts/licenses.mjs check --strict` 仍要求全部待核验事项关闭。
+
 ## 作业与平台
 
 | 作业                        | PR 层                               | 完整层                                       |
