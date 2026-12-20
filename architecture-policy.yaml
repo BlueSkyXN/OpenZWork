@@ -133,6 +133,14 @@ modules:
   - id: rpc
     roots: [packages/rpc/src]
     managed: false
+  # OpenZWork(OZ-F017): 企业资源协议仅依赖 Zod
+  - id: enterprise-protocol
+    roots: [packages/shared/src/enterprise-protocol]
+    managed: true
+    requires: []
+    publicEntrypoints: [packages/shared/src/enterprise-protocol/index.ts, packages/shared/src/enterprise-protocol/contract.ts]
+    layers: {domain: .}
+    owner: enterprise
   - id: shared
     roots: [packages/shared/src]
     managed: false
