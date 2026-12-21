@@ -392,6 +392,9 @@ it.each(["invalid", "write", "second-key", "success"])(
   },
 );
 
+// 新键沿用原命名空间，后缀隔离同一 Bot 的不同保存。历史固定键仍可读。
+const versionedKey = (base: string) => expect.stringMatching(new RegExp(`^${base}:[0-9a-f-]{36}$`));
+
 // OpenZWork(OZ-C005)：在第一次读取和迁移之间让另一 Host 保存，旧凭据可能仅本端可读。
 it.each(["replace", "delete", "edit"])("启动迁移不能覆盖另一 Host 的修改（%s）", async (action) => {
   const legacyKey = `bot:${bot.id}:credential`;
@@ -422,11 +425,11 @@ it.each(["replace", "delete", "edit"])("启动迁移不能覆盖另一 Host 的�
     } else {
       expect(result[0]).toMatchObject({ name: "Updated", allowedWorkspaces: ["B"] });
       if (action === "edit") {
-        expect(result[0]?.credentialRef).toBe(buildBotCredentialKey(bot.id));
+        expect(result[0]?.credentialRef).toEqual(versionedKey(buildBotCredentialKey(bot.id)));
         expect(secrets.get(result[0]!.credentialRef!)).toBe("earlier");
       } else {
         expect(peerSecrets.get(result[0]!.credentialRef!)).toBe("new");
-        expect(secrets.has(buildBotCredentialKey(bot.id))).toBe(false);
+        expect([...secrets.keys()]).toEqual([legacyKey]);
       }
     }
   } finally {
@@ -454,7 +457,11 @@ it("启动迁移提交凭据引用时保留另一 Host 刚添加的 Bot 和授�
     });
     const result = await migrating.listBots();
     expect(result).toEqual([
-      { ...legacy, allowedWorkspaces: ["B"], credentialRef: buildBotCredentialKey(bot.id) },
+      {
+        ...legacy,
+        allowedWorkspaces: ["B"],
+        credentialRef: versionedKey(buildBotCredentialKey(bot.id)),
+      },
       { ...bot, id: "peer" },
     ]);
   } finally {
@@ -471,12 +478,15 @@ it("迁移复制后引用被整份配置替换，保留现有引用和旧键供�
   try {
     const update = repo.updateConfig.bind(repo);
     vi.spyOn(repo, "updateConfig").mockImplementationOnce(async (...args) => {
-      expect(secrets.get(buildBotWebhookSecretKey(bot.id))).toBe("earlier");
+      expect([...secrets]).toContainEqual([
+        versionedKey(buildBotWebhookSecretKey(bot.id)),
+        "earlier",
+      ]);
       await new BotsRepo().writeConfig({ version: 3, bots: [replacement] });
       return update(...args);
     });
     await expect(migrating.listBots()).rejects.toThrow(/changed/i);
-    expect(secrets.get(legacyKey)).toBe("earlier");
+    expect([...secrets]).toEqual([[legacyKey, "earlier"]]);
     expect(await migrating.listBots()).toEqual([replacement]);
   } finally {
     await migrating.disposeAllAndWait();
@@ -654,8 +664,8 @@ for (const action of ["removeBotSecret", "deleteBot"] as const) {
         resume.resolve();
         await Promise.all([clearing, saving]);
         const saved = (await repo.readConfig()).bots.find((item) => item.id === bot.id);
-        expect(saved?.credentialRef).toBe(buildBotCredentialKey(bot.id));
-        expect(saved?.webhookSecretRef).toBe(buildBotWebhookSecretKey(bot.id));
+        expect(saved?.credentialRef).toEqual(versionedKey(buildBotCredentialKey(bot.id)));
+        expect(saved?.webhookSecretRef).toEqual(versionedKey(buildBotWebhookSecretKey(bot.id)));
         expect(secrets.get(saved!.credentialRef!)).toBe(value);
         expect(secrets.get(saved!.webhookSecretRef!)).toBe(value);
       } finally {
@@ -665,3 +675,118 @@ for (const action of ["removeBotSecret", "deleteBot"] as const) {
     },
   );
 }
+
+// OW-P076：旧配置或整份导入可让多个停用的 Bot 引用同一键，删除单项不应影响其他配置。
+it.each(["deleteBot", "removeBotSecret"] as const)(
+  "OW-P076 %s 保留仍在使用的凭据和 Webhook 密钥，最后一个引用移除后才清理",
+  async (action) => {
+    const secrets = new Map<string, string>();
+    const first = createHost(repo, secrets);
+    const peer = createHost(new BotsRepo(), secrets);
+    try {
+      const initial = await first.saveBot({
+        previous: null,
+        bot: {
+          ...bot,
+          id: "primary",
+          provider: "webhook",
+          enabled: false,
+          credentialRef: undefined,
+        },
+        credentialValue: "fixture",
+        webhookSecretValue: "hook",
+      });
+      const sibling = { ...initial, id: "sibling" };
+      await first.saveConfig({ version: 3, bots: [initial, sibling] });
+      await peer[action](initial.id);
+      expect((await first.listBots()).find((item) => item.id === sibling.id)).toEqual(sibling);
+      expect(secrets.get(sibling.credentialRef!)).toBe("fixture");
+      expect(secrets.get(sibling.webhookSecretRef!)).toBe("hook");
+      await first[action](sibling.id);
+      expect(secrets.size).toBe(0);
+    } finally {
+      await Promise.all([first.disposeAllAndWait(), peer.disposeAllAndWait()]);
+    }
+  },
+);
+
+// OpenZWork(OZ-C005)：迁移所用的旧键和目标键都可能仍有其他使用者。
+it("旧键迁移避开已占用的目标，保留其他 Bot 仍在使用的旧键", async () => {
+  const old = {
+    ...bot,
+    enabled: false,
+    credentialRef: `bot:${bot.id}:credential`,
+    webhookSecretRef: `bot:${bot.id}:webhook-secret`,
+  };
+  const shared = { ...old, id: "shared" };
+  const occupied = {
+    ...old,
+    id: "other",
+    credentialRef: buildBotCredentialKey(bot.id),
+    webhookSecretRef: buildBotWebhookSecretKey(bot.id),
+  };
+  const original = new Map([
+    [old.credentialRef, "first"],
+    [old.webhookSecretRef, "hook"],
+    [occupied.credentialRef, "other"],
+    [occupied.webhookSecretRef, "other-hook"],
+  ]);
+  const secrets = new Map(original);
+  const host = createHost(repo, secrets);
+  try {
+    await repo.writeConfig({ version: 3, bots: [old, shared, occupied] });
+    const [updated, second, third] = await host.listBots();
+    expect(second).toEqual(shared);
+    expect(third).toEqual(occupied);
+    for (const [key, value] of original) expect(secrets.get(key)).toBe(value);
+    expect(updated?.credentialRef).not.toBe(old.credentialRef);
+    expect(updated?.webhookSecretRef).not.toBe(old.webhookSecretRef);
+    expect(secrets.get(updated!.credentialRef!)).toBe("first");
+    expect(secrets.get(updated!.webhookSecretRef!)).toBe("hook");
+  } finally {
+    await host.disposeAllAndWait();
+  }
+});
+
+// OW-P076：最后一位使用旧键的 Bot 清理期间，原 Bot 可以独立重存，不能复用待删键。
+it("删除最后一个共享引用时，另一 Host 刚重存的凭据仍可使用", async () => {
+  const original = {
+    ...bot,
+    enabled: false,
+    provider: "webhook" as const,
+    credentialRef: buildBotCredentialKey(bot.id),
+    webhookSecretRef: buildBotWebhookSecretKey(bot.id),
+  };
+  const secrets = new Map([
+    [original.credentialRef, "before"],
+    [original.webhookSecretRef, "old-hook"],
+  ]);
+  const peerRepo = new BotsRepo();
+  const first = createHost(repo, secrets);
+  const peer = createHost(peerRepo, secrets);
+  try {
+    await repo.writeConfig({ version: 3, bots: [original, { ...original, id: "sibling" }] });
+    const cleared = await first.removeBotSecret(original.id);
+    const update = peerRepo.updateContext.bind(peerRepo);
+    vi.spyOn(peerRepo, "updateContext").mockImplementationOnce(async (...args) => {
+      await first.saveBot({
+        previous: cleared,
+        bot: cleared,
+        credentialValue: "after",
+        webhookSecretValue: "new-hook",
+      });
+      return update(...args);
+    });
+    await peer.deleteBot("sibling");
+    const [latest] = await first.listBots();
+    expect(secrets.get(latest!.credentialRef!)).toBe("after");
+    expect(secrets.get(latest!.webhookSecretRef!)).toBe("new-hook");
+    expect(secrets.has(original.credentialRef)).toBe(false);
+    expect(secrets.has(original.webhookSecretRef)).toBe(false);
+    await expect(
+      first.saveBot({ previous: original, bot: original, credentialValue: "stale" }),
+    ).rejects.toThrow(/changed/i);
+  } finally {
+    await Promise.all([first.disposeAllAndWait(), peer.disposeAllAndWait()]);
+  }
+});

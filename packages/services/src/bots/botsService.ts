@@ -135,7 +135,12 @@ import {
 import { BOT_MENU_COMMAND_ORDER } from "./commandOrder.js";
 import { parseBotCommand } from "./commandParser.js";
 import { BotsRepo } from "./repo.js";
-import { loadBotRuntimeCredential, migrateStoredBotCredentialKeys } from "./credentialKeyMigration.js";
+import {
+  newBotCredentialKey,
+  loadBotRuntimeCredential,
+  migrateStoredBotCredentialKeys,
+  referencesBotCredential,
+} from "./credentialKeyMigration.js";
 import { createCredentialCipherProvider } from "../credential/providers/credentialCipherProvider.js";
 import type {
   BotProviderAdapter,
@@ -1193,7 +1198,7 @@ export function createBotsService(
   }
   type BotStorageGuard = Awaited<ReturnType<typeof guardBotStorage>>;
 
-  // OW-P076：等待同一 Bot 的旧清理结束后才能复用凭据键。排队期间可能发生存储恢复，
+  // OW-P076：同一 Bot 的清理和保存必须串行。排队期间可能发生存储恢复，
   // 因此在排队前记录代次，取得操作锁后和最终合入配置时都要复核。
   function serializeBotMutation<P, R>(
     botId: (params: P) => string,
@@ -1209,6 +1214,13 @@ export function createBotsService(
         return operation(params, guard);
       });
     };
+  }
+
+  // OW-P076：旧配置中的凭据可能仍被其他 Bot 使用。按提交后的全部引用决定是否清理。
+  async function removeUnusedBotSecrets(bot: BotConfig, saved: BotsConfigFile): Promise<void> {
+    for (const key of new Set([bot.credentialRef, bot.webhookSecretRef])) {
+      if (key && !referencesBotCredential(saved, key)) await deps.credentialService.delete(key);
+    }
   }
 
   async function writeBotConfig(
@@ -8465,8 +8477,7 @@ export function createBotsService(
       const stage = async (field: "credentialRef" | "webhookSecretRef", value: string | undefined, base: string) => {
         if (!value?.trim()) return;
         const old = original?.[field];
-        const inUse = config.bots.some((item) => item.credentialRef === base || item.webhookSecretRef === base);
-        const key = old || inUse ? `${base}:${randomUUID()}` : base;
+        const key = newBotCredentialKey(base);
         prepared.push(key);
         await deps.credentialService.save(key, value.trim());
         bot[field] = key;
@@ -8524,7 +8535,7 @@ export function createBotsService(
         return bot;
       } finally {
         for (const key of published ? obsolete : prepared) {
-          if (published?.bots.some((item) => item.credentialRef === key || item.webhookSecretRef === key)) continue;
+          if (published && referencesBotCredential(published, key)) continue;
           await deps.credentialService.delete(key).catch(() => {
             botsLogger.warn(undefined, "Bot 凭据清理失败，仍保留已提交的配置");
           });
@@ -8565,12 +8576,7 @@ export function createBotsService(
       telegramRuntime.scheduleRefresh(savedConfig);
       weixinRuntime.scheduleRefresh(savedConfig);
       feishuRuntime.scheduleRefresh(savedConfig);
-      if (bot.credentialRef) {
-        await deps.credentialService.delete(bot.credentialRef);
-      }
-      if (bot.webhookSecretRef) {
-        await deps.credentialService.delete(bot.webhookSecretRef);
-      }
+      await removeUnusedBotSecrets(bot, savedConfig);
       return nextBot;
     }),
     deleteBot: serializeBotMutation((id: string) => id, async (botId, guard) => {
@@ -8595,12 +8601,7 @@ export function createBotsService(
       feishuRuntime.scheduleRefresh(saved);
       await repo.updateContext(botId, () => undefined, guard.epoch);
       guard.check();
-      if (bot?.credentialRef) {
-        await deps.credentialService.delete(bot.credentialRef);
-      }
-      if (bot?.webhookSecretRef) {
-        await deps.credentialService.delete(bot.webhookSecretRef);
-      }
+      await removeUnusedBotSecrets(bot, saved);
     }),
     async testBot(botId: string): Promise<BotTestResult> {
       await ensureBotStorageMigrated();

@@ -905,7 +905,7 @@ entries:
     kind: change
     status: active
     title: 本地引导与 Bot 数据边界
-    summary: 本地首次偏好、跨窗口按 Bot 迁移旧凭据、按字段保存配置、凭据引用切换、恢复代次核对、绑定码撤销和 Telegram 菜单清理。
+    summary: 本地首次偏好、跨窗口按 Bot 迁移旧凭据并保护共用引用、按字段保存配置、凭据引用切换、恢复代次核对、绑定码撤销和 Telegram 菜单清理。
     spec: docs/specs/onboarding-local-settings-openzwork.md
     paths:
       - packages/ui/src/onboarding/onboardingVisibility.ts

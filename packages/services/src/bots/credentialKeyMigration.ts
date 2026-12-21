@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   isCredentialDecryptError,
   isCredentialSourceMismatch,
@@ -14,6 +15,19 @@ export interface BotCredentialKeyMigrationBot {
 
 export interface BotCredentialKeyMigrationConfig<Bot extends BotCredentialKeyMigrationBot> {
   bots: Bot[];
+}
+
+// OpenZWork(OZ-C005)：导入的旧配置可能共用一个键。两类凭据必须一起检查。
+export function referencesBotCredential(
+  config: BotCredentialKeyMigrationConfig<BotCredentialKeyMigrationBot>,
+  key: string,
+): boolean {
+  return config.bots.some((bot) => bot.credentialRef === key || bot.webhookSecretRef === key);
+}
+
+// 同一个旧键可能由最后一位使用它的其他 Bot 异步清理，不能仅凭当前无引用就复用。
+export function newBotCredentialKey(base: string): string {
+  return `${base}:${randomUUID()}`;
 }
 
 export interface BotCredentialKeyStore {
@@ -58,8 +72,16 @@ export async function migrateStoredBotCredentialKeys(
     await repo.withBotMutation(id, async () => {
       const source = (await repo.readConfig()).bots.find((item) => item.id === id);
       if (!source) return;
+      const prepared: string[] = [];
+      const prepare = (base: string) => {
+        const key = newBotCredentialKey(base);
+        prepared.push(key);
+        return key;
+      };
       const result = await migrateBotCredentialKeys<BotConfig, BotsConfigFile>({
         ...options,
+        buildCredentialKey: (id) => prepare(options.buildCredentialKey(id)),
+        buildWebhookSecretKey: (id) => prepare(options.buildWebhookSecretKey(id)),
         config: { version: 3, bots: [source] },
         async writeConfig({ bots: [migrated] }) {
           const { saved } = await repo.updateConfig((current) => {
@@ -86,8 +108,16 @@ export async function migrateStoredBotCredentialKeys(
               ),
             };
           }, epoch);
+          prepared.length = 0;
           return saved;
         },
+      }).catch(async (error: unknown) => {
+        // 复制第二把密钥或提交配置失败时，只撤销本次尚未发布的副本。
+        for (const key of prepared)
+          await options.credentialStore
+            .delete(key)
+            .catch((cause) => options.warn("Bot migration cleanup failed", cause));
+        throw error;
       });
       changed ||= result.changed;
     });
@@ -168,6 +198,7 @@ export async function migrateBotCredentialKeys<
   // 配置引用先原子提交后再删旧 key，避免升级中断后新旧两边都不可用。
   const config = await params.writeConfig({ ...params.config, bots } as Config);
   for (const oldKey of obsoleteCredentialKeys) {
+    if (referencesBotCredential(config, oldKey)) continue;
     try {
       await params.credentialStore.delete(oldKey);
     } catch (error) {
