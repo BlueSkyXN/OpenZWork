@@ -307,21 +307,33 @@ export class BotsRepo {
     );
   }
 
+  // OW-P076：配置提交后的失效操作不能回写预检时的整份状态。恢复也持有状态锁，
+  // 在这里复核代次并更新当前内容，避免旧清理影响恢复后新建的上下文。
+  async updateState(update: (current: BotsStateFile) => boolean, generation?: string) {
+    const path = join(this.configDir, BOTS_STATE_FILE);
+    return withFileLock(path, async () => {
+      if (generation !== undefined && generation !== await this.recoveryGeneration()) return;
+      const state = await this.readStateUnlocked(path);
+      if (!update(state)) return;
+      const parsed = botsStateFileSchema.parse(state);
+      await writeJson(path, parsed);
+      return parsed;
+    });
+  }
+
   /** 锁覆盖完整读改写，避免两个 Bot 或 provider cursor 覆盖其他 context。 */
   async updateContext(
     botId: string,
     update: (current: BotContextState | undefined) => BotContextState | undefined,
+    generation?: string,
   ): Promise<BotContextState | undefined> {
-    const path = join(this.configDir, BOTS_STATE_FILE);
-    return withFileLock(path, async () => {
-      const state = await this.readStateUnlocked(path);
+    const saved = await this.updateState((state) => {
       const next = update(state.bots[botId]);
       if (next) state.bots[botId] = next;
       else delete state.bots[botId];
-      const parsed = botsStateFileSchema.parse(state);
-      await writeJson(path, parsed);
-      return parsed.bots[botId];
-    });
+      return true;
+    }, generation);
+    return saved?.bots[botId];
   }
 
   async writeState(state: BotsStateFile): Promise<BotsStateFile> {

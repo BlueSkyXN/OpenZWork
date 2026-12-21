@@ -135,7 +135,7 @@ import {
 import { BOT_MENU_COMMAND_ORDER } from "./commandOrder.js";
 import { parseBotCommand } from "./commandParser.js";
 import { BotsRepo } from "./repo.js";
-import { loadBotRuntimeCredential, migrateBotCredentialKeys } from "./credentialKeyMigration.js";
+import { loadBotRuntimeCredential, migrateStoredBotCredentialKeys } from "./credentialKeyMigration.js";
 import { createCredentialCipherProvider } from "../credential/providers/credentialCipherProvider.js";
 import type {
   BotProviderAdapter,
@@ -1235,7 +1235,8 @@ export function createBotsService(
       .then(async () => {
         // 原因：旧流程先写配置再读状态，状态损坏时提示保存失败却已新增 Bot。
         // 沿用状态队列先完成读取校验，避免校验与已有状态写入交错。
-        const state = await repo.readState();
+        const epoch = await repo.recoveryGeneration();
+        const checked = await repo.readState();
         const change = await commit();
         if (!change) return { change, changedBindings: new Set<string>() };
         const { previous, saved } = change;
@@ -1253,60 +1254,70 @@ export function createBotsService(
             })
             .map((bot) => bot.id),
         );
-        let changed = false;
-        for (const [key, context] of Object.entries(state.bots)) {
-          const group = context.group;
-          if (!group) {
-            const before = previous.bots.find((item) => item.id === context.botId);
-            const after = saved.bots.find((item) => item.id === context.botId);
-            if (changedBindings.has(context.botId) || before?.enabled !== after?.enabled) {
-              if (
-                changedBindings.has(context.botId) &&
-                before?.provider === "weixin" &&
-                context.privateRecipientId
-              )
-                await deps.credentialService.delete(
-                  weixinContextKey(before, context.privateRecipientId),
-                );
-              state.bots[key] = {
-                ...context,
-                privateBindingId: randomUUID(),
-                ...(changedBindings.has(context.botId) ? { privateRecipientId: undefined } : {}),
-              };
-              changed = true;
+        // OW-P076：预检和配置提交之间，另一 Host 可能已经推进了消息游标或重建状态。
+        // 在状态锁内合并本次变更，凭据 IO 放在锁外。
+        const obsoleteKeys: string[] = [];
+        await repo.updateState((state) => {
+          let changed = false;
+          for (const [key, context] of Object.entries(state.bots)) {
+            // 只撤销预检时存在的那一代授权。新授权可能已经由另一 Host 建立。
+            const existing = checked.bots[key];
+            if (!existing || existing.botId !== context.botId) continue;
+            const group = context.group;
+            if (!group) {
+              if (existing.group || existing.privateBindingId !== context.privateBindingId) continue;
+              const before = previous.bots.find((item) => item.id === context.botId);
+              const after = saved.bots.find((item) => item.id === context.botId);
+              if (changedBindings.has(context.botId) || before?.enabled !== after?.enabled) {
+                if (
+                  changedBindings.has(context.botId) &&
+                  before?.provider === "weixin" &&
+                  context.privateRecipientId
+                )
+                  obsoleteKeys.push(weixinContextKey(before, context.privateRecipientId));
+                state.bots[key] = {
+                  ...context,
+                  privateBindingId: randomUUID(),
+                  ...(changedBindings.has(context.botId) ? { privateRecipientId: undefined } : {}),
+                };
+                changed = true;
+              }
+              continue;
             }
-            continue;
+            if (existing.group?.authorizationId !== group.authorizationId ||
+                existing.group?.ownerId !== group.ownerId) continue;
+            const current = saved.bots.find((bot) => bot.id === context.botId);
+            if (!changedBindings.has(context.botId) && current?.providerUserId === group.ownerId)
+              continue;
+            const originalBot = previous.bots.find((bot) => bot.id === context.botId);
+            if (group.threadId && originalBot)
+              invalidatedTopics.push({
+                botId: context.botId,
+                provider: originalBot.provider,
+                chatType: "group",
+                chatId: group.chatId,
+                threadId: group.threadId,
+                providerUserId: group.ownerId,
+              });
+            state.bots[key] = {
+              ...context,
+              group: {
+                ...group,
+                enabled: false,
+                authorizationId: randomUUID(),
+                deliveries: Object.fromEntries(
+                  Object.entries(group.deliveries ?? {}).map(([id, result]) => [
+                    id,
+                    result.status === "sent" ? result : { ...result, status: "invalidated" as const },
+                  ]),
+                ),
+              },
+            };
+            changed = true;
           }
-          const current = saved.bots.find((bot) => bot.id === context.botId);
-          if (!changedBindings.has(context.botId) && current?.providerUserId === group.ownerId)
-            continue;
-          const originalBot = previous.bots.find((bot) => bot.id === context.botId);
-          if (group.threadId && originalBot)
-            invalidatedTopics.push({
-              botId: context.botId,
-              provider: originalBot.provider,
-              chatType: "group",
-              chatId: group.chatId,
-              threadId: group.threadId,
-              providerUserId: group.ownerId,
-            });
-          state.bots[key] = {
-            ...context,
-            group: {
-              ...group,
-              enabled: false,
-              authorizationId: randomUUID(),
-              deliveries: Object.fromEntries(
-                Object.entries(group.deliveries ?? {}).map(([id, result]) => [
-                  id,
-                  result.status === "sent" ? result : { ...result, status: "invalidated" as const },
-                ]),
-              ),
-            },
-          };
-          changed = true;
-        }
-        if (changed) await repo.writeState(state);
+          return changed;
+        }, epoch);
+        for (const key of obsoleteKeys) await deps.credentialService.delete(key);
         return { change, changedBindings };
       });
     stateWriteTail = operation.then(
@@ -2339,10 +2350,8 @@ export function createBotsService(
       botStorageMigrationPromise = (async () => {
         const epoch = await repo.recoveryGeneration();
         const [config] = await Promise.all([repo.readConfig(), repo.readState()]);
-        const migration = await migrateBotCredentialKeys({
-          config,
+        const migrated = await migrateStoredBotCredentialKeys(repo, config, epoch, {
           credentialStore: deps.credentialService,
-          writeConfig: (nextConfig) => repo.writeConfig(nextConfig, epoch),
           resolveCredentialValue: (_key, value) =>
             value.startsWith("enc:v1:") ? credentialCipher.decrypt(value) : value,
           buildCredentialKey: buildBotCredentialKey,
@@ -2357,11 +2366,9 @@ export function createBotsService(
             });
           },
         });
-        if (!migration.changed) return;
-
-        // 配置原子写成功后才进入 disabled Telegram 清理和运行时刷新。
-        const savedConfig = migration.config;
-        if (runStartupBackgroundTasks) {
+        // OpenZWork(OZ-C005)：分项迁移结束后按最新配置刷新，不能继续使用启动快照。
+        if (migrated && runStartupBackgroundTasks) {
+          const savedConfig = await repo.readConfig();
           telegramRuntime.scheduleRefresh(savedConfig);
           weixinRuntime.scheduleRefresh(savedConfig);
           feishuRuntime.scheduleRefresh(savedConfig);
@@ -8553,7 +8560,7 @@ export function createBotsService(
       if (bot.provider === "weixin") {
         weixinRuntime.stopPolling(bot.id);
       }
-      await repo.updateContext(bot.id, () => undefined);
+      await repo.updateContext(bot.id, () => undefined, guard.epoch);
       guard.check();
       telegramRuntime.scheduleRefresh(savedConfig);
       weixinRuntime.scheduleRefresh(savedConfig);
@@ -8586,7 +8593,7 @@ export function createBotsService(
       telegramRuntime.scheduleRefresh(saved);
       weixinRuntime.scheduleRefresh(saved);
       feishuRuntime.scheduleRefresh(saved);
-      await repo.updateContext(botId, () => undefined);
+      await repo.updateContext(botId, () => undefined, guard.epoch);
       guard.check();
       if (bot?.credentialRef) {
         await deps.credentialService.delete(bot.credentialRef);

@@ -1,4 +1,10 @@
-import { isCredentialDecryptError, isCredentialSourceMismatch } from "@zcode/shared";
+import {
+  isCredentialDecryptError,
+  isCredentialSourceMismatch,
+  type BotConfig,
+  type BotsConfigFile,
+} from "@zcode/shared";
+import type { BotsRepo } from "./repo.js";
 
 export interface BotCredentialKeyMigrationBot {
   id: string;
@@ -29,20 +35,77 @@ export async function loadBotRuntimeCredential(
   }
 }
 
+interface MigrationOptions {
+  credentialStore: BotCredentialKeyStore;
+  resolveCredentialValue?(key: string, value: string): Promise<string> | string;
+  buildCredentialKey(botId: string): string;
+  buildWebhookSecretKey(botId: string): string;
+  warn(message: string, error?: unknown): void;
+}
+
+// OpenZWork(OZ-C005)：旧引用只在能读取它的 Host 上迁移。启动时读到的配置可能已被
+// 另一窗口修改，只用它找到候选 ID，不能在复制凭据后整份写回。
+export async function migrateStoredBotCredentialKeys(
+  repo: BotsRepo,
+  config: BotsConfigFile,
+  epoch: string,
+  options: MigrationOptions,
+): Promise<boolean> {
+  let changed = false;
+  for (const { id, credentialRef, webhookSecretRef } of config.bots) {
+    if (credentialRef !== `bot:${id}:credential` && webhookSecretRef !== `bot:${id}:webhook-secret`)
+      continue;
+    await repo.withBotMutation(id, async () => {
+      const source = (await repo.readConfig()).bots.find((item) => item.id === id);
+      if (!source) return;
+      const result = await migrateBotCredentialKeys<BotConfig, BotsConfigFile>({
+        ...options,
+        config: { version: 3, bots: [source] },
+        async writeConfig({ bots: [migrated] }) {
+          const { saved } = await repo.updateConfig((current) => {
+            const target = current.bots.find((item) => item.id === id);
+            // 绑定和整份导入也会写配置，提交时仍须核对引用。失败时保留旧键供重试。
+            if (
+              !target ||
+              !migrated ||
+              target.provider !== source.provider ||
+              target.credentialRef !== source.credentialRef ||
+              target.webhookSecretRef !== source.webhookSecretRef
+            )
+              throw new Error("Bot settings changed. Refresh bot settings and try again.");
+            return {
+              ...current,
+              bots: current.bots.map((item) =>
+                item === target
+                  ? {
+                      ...item,
+                      credentialRef: migrated.credentialRef,
+                      webhookSecretRef: migrated.webhookSecretRef,
+                    }
+                  : item,
+              ),
+            };
+          }, epoch);
+          return saved;
+        },
+      });
+      changed ||= result.changed;
+    });
+  }
+  return changed;
+}
+
 // 本地 v3 bot-config 只在首次读取时导入；secret refs 随配置迁移，绝不联网获取或上报。
 /** Copy legacy Bot keys before persisting references; delete old keys only after config commit. */
 export async function migrateBotCredentialKeys<
   Bot extends BotCredentialKeyMigrationBot,
   Config extends BotCredentialKeyMigrationConfig<Bot>,
->(params: {
-  config: Config;
-  credentialStore: BotCredentialKeyStore;
-  writeConfig(config: Config): Promise<Config>;
-  resolveCredentialValue?(key: string, value: string): Promise<string> | string;
-  buildCredentialKey(botId: string): string;
-  buildWebhookSecretKey(botId: string): string;
-  warn(message: string, error?: unknown): void;
-}): Promise<{ config: Config; changed: boolean }> {
+>(
+  params: MigrationOptions & {
+    config: Config;
+    writeConfig(config: Config): Promise<Config>;
+  },
+): Promise<{ config: Config; changed: boolean }> {
   let changed = false;
   const obsoleteCredentialKeys: string[] = [];
   const bots: Bot[] = [];

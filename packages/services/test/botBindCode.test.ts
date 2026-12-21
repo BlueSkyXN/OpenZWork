@@ -392,6 +392,131 @@ it.each(["invalid", "write", "second-key", "success"])(
   },
 );
 
+// OpenZWork(OZ-C005)：在第一次读取和迁移之间让另一 Host 保存，旧凭据可能仅本端可读。
+it.each(["replace", "delete", "edit"])("启动迁移不能覆盖另一 Host 的修改（%s）", async (action) => {
+  const legacyKey = `bot:${bot.id}:credential`;
+  const legacy = { ...bot, enabled: false, provider: "webhook" as const, credentialRef: legacyKey };
+  const secrets = new Map([[legacyKey, "earlier"]]);
+  await repo.writeConfig({ version: 3, bots: [legacy] });
+  const peerSecrets = new Map<string, string>();
+  const peer = createHost(new BotsRepo(), peerSecrets);
+  const migrating = createHost(repo, secrets);
+  try {
+    // 另一端无法读取这个来源的旧凭据，仍可编辑或删除该条目。
+    await peer.listBots();
+    const read = repo.readConfig.bind(repo);
+    vi.spyOn(repo, "readConfig").mockImplementationOnce(async () => {
+      const snapshot = await read();
+      if (action === "delete") await peer.deleteBot(bot.id);
+      else
+        await peer.saveBot({
+          previous: legacy,
+          bot: { ...legacy, name: "Updated", allowedWorkspaces: ["B"] },
+          credentialValue: action === "replace" ? "new" : undefined,
+        });
+      return snapshot;
+    });
+    const result = await migrating.listBots();
+    if (action === "delete") {
+      expect(result).toEqual([]);
+    } else {
+      expect(result[0]).toMatchObject({ name: "Updated", allowedWorkspaces: ["B"] });
+      if (action === "edit") {
+        expect(result[0]?.credentialRef).toBe(buildBotCredentialKey(bot.id));
+        expect(secrets.get(result[0]!.credentialRef!)).toBe("earlier");
+      } else {
+        expect(peerSecrets.get(result[0]!.credentialRef!)).toBe("new");
+        expect(secrets.has(buildBotCredentialKey(bot.id))).toBe(false);
+      }
+    }
+  } finally {
+    await Promise.all([peer.disposeAllAndWait(), migrating.disposeAllAndWait()]);
+  }
+});
+
+it("启动迁移提交凭据引用时保留另一 Host 刚添加的 Bot 和授权", async () => {
+  const legacyKey = `bot:${bot.id}:credential`;
+  const legacy = { ...bot, credentialRef: legacyKey };
+  await repo.writeConfig({ version: 3, bots: [legacy] });
+  const migrating = createHost(repo, new Map([[legacyKey, "earlier"]]));
+  const peer = new BotsRepo();
+  try {
+    const update = repo.updateConfig.bind(repo);
+    vi.spyOn(repo, "updateConfig").mockImplementationOnce(async (...args) => {
+      await peer.updateConfig((current) => ({
+        ...current,
+        bots: [
+          { ...legacy, allowedWorkspaces: ["B"] },
+          { ...bot, id: "peer" },
+        ],
+      }));
+      return update(...args);
+    });
+    const result = await migrating.listBots();
+    expect(result).toEqual([
+      { ...legacy, allowedWorkspaces: ["B"], credentialRef: buildBotCredentialKey(bot.id) },
+      { ...bot, id: "peer" },
+    ]);
+  } finally {
+    await migrating.disposeAllAndWait();
+  }
+});
+
+it("迁移复制后引用被整份配置替换，保留现有引用和旧键供重试", async () => {
+  const legacyKey = `bot:${bot.id}:webhook-secret`;
+  const secrets = new Map([[legacyKey, "earlier"]]);
+  await repo.writeConfig({ version: 3, bots: [{ ...bot, webhookSecretRef: legacyKey }] });
+  const migrating = createHost(repo, secrets);
+  const replacement = { ...bot, webhookSecretRef: "replacement" };
+  try {
+    const update = repo.updateConfig.bind(repo);
+    vi.spyOn(repo, "updateConfig").mockImplementationOnce(async (...args) => {
+      expect(secrets.get(buildBotWebhookSecretKey(bot.id))).toBe("earlier");
+      await new BotsRepo().writeConfig({ version: 3, bots: [replacement] });
+      return update(...args);
+    });
+    await expect(migrating.listBots()).rejects.toThrow(/changed/i);
+    expect(secrets.get(legacyKey)).toBe("earlier");
+    expect(await migrating.listBots()).toEqual([replacement]);
+  } finally {
+    await migrating.disposeAllAndWait();
+  }
+});
+
+// OW-P076：配置已提交，上下文还未失效时，另一 Host 可先更新游标或完成损坏恢复。
+it.each(["progress", "recovery"])("更新绑定时保留另一 Host 的状态（%s）", async (action) => {
+  const peer = new BotsRepo();
+  const context = {
+    botId: bot.id,
+    workspacePath: "/fixture",
+    mode: "draft" as const,
+    activeTaskId: null,
+    privateBindingId: "before",
+    updatedAt: 1,
+  };
+  await repo.writeState({ version: 3, bots: { [bot.id]: context } });
+  const update = repo.updateConfig.bind(repo);
+  vi.spyOn(repo, "updateConfig").mockImplementationOnce(async (...args) => {
+    const change = await update(...args);
+    if (action === "recovery") {
+      await writeFile(join(getAppConfigDir(), "bot-state.v3.json"), "{invalid");
+      await peer.recoverStorage(await peer.getStorageIssues());
+    } else {
+      await peer.updateContext(bot.id, () => ({ ...context, telegramOffset: 42 }));
+    }
+    await peer.updateContext("peer", () => ({ ...context, botId: "peer", telegramOffset: 100 }));
+    return change;
+  });
+  await service.saveBot({ previous: bot, bot: { ...bot, enabled: false } });
+  const { bots } = await peer.readState();
+  if (action === "recovery") expect(bots[bot.id]).toBeUndefined();
+  else {
+    expect(bots[bot.id]?.privateBindingId).not.toBe("before");
+    expect(bots[bot.id]?.telegramOffset).toBe(42);
+  }
+  expect(bots.peer?.telegramOffset).toBe(100);
+});
+
 it.each(["bot-config.v3.json", "bot-state.v3.json"])(
   "OW-P076 另一 Host 重建 %s 后拒绝旧保存",
   async (file) => {
@@ -423,6 +548,68 @@ it.each(["bot-config.v3.json", "bot-state.v3.json"])(
       resume.resolve();
       await peer.disposeAllAndWait();
     }
+  },
+);
+
+it("OW-P076 保留已更新的群授权，同时撤销仍属于旧用户的群授权", async () => {
+  const peer = new BotsRepo();
+  const context = {
+    botId: bot.id,
+    workspacePath: "/fixture",
+    mode: "draft" as const,
+    activeTaskId: null,
+    updatedAt: 1,
+    group: {
+      chatId: "old",
+      name: "Fixture",
+      enabled: true,
+      ownerId: "former",
+      authorizationId: "previous",
+      taskIds: [],
+      currentOptions: {},
+    },
+  };
+  const bound = { ...bot, providerUserId: "current" };
+  await repo.writeConfig({ version: 3, bots: [bound] });
+  await repo.writeState({
+    version: 3,
+    bots: { old: context, renewed: { ...context, group: { ...context.group, chatId: "renewed" } } },
+  });
+  const update = repo.updateConfig.bind(repo);
+  vi.spyOn(repo, "updateConfig").mockImplementationOnce(async (...args) => {
+    const change = await update(...args);
+    await peer.updateContext("renewed", (latest) => ({
+      ...latest!,
+      group: { ...latest!.group!, ownerId: "current", authorizationId: "new" },
+    }));
+    return change;
+  });
+  await service.saveBot({ previous: bound, bot: { ...bound, name: "renamed" } });
+  const { bots } = await peer.readState();
+  expect(bots.old?.group?.enabled).toBe(false);
+  expect(bots.renewed?.group).toMatchObject({ enabled: true, authorizationId: "new" });
+});
+
+it.each(["deleteBot", "removeBotSecret"] as const)(
+  "OW-P076 %s 的迟到清理不删除另一 Host 重建后的上下文",
+  async (action) => {
+    const peer = new BotsRepo();
+    const update = repo.updateContext.bind(repo);
+    vi.spyOn(repo, "updateContext").mockImplementationOnce(async (...args) => {
+      await writeFile(join(getAppConfigDir(), "bot-state.v3.json"), "{invalid");
+      await peer.recoverStorage(await peer.getStorageIssues());
+      await peer.updateContext(bot.id, () => ({
+        botId: bot.id,
+        workspacePath: "/fixture",
+        mode: "draft",
+        activeTaskId: null,
+        privateBindingId: "new",
+        updatedAt: 2,
+      }));
+      return update(...args);
+    });
+    await service[action](bot.id);
+    expect((await peer.readState()).bots[bot.id]?.privateBindingId).toBe("new");
   },
 );
 
