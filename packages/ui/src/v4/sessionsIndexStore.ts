@@ -281,13 +281,8 @@ export class SessionsIndexStore {
         message.includes("fault.subscription.initialFrameStagingOverflow") &&
         !options.initialOverflowRetry
       ) {
-        await this.connect(transport, {
-          forceSnapshot: true,
-          initialOverflowRetry: true,
-          ...(options.errorRecoveryRetryAttempt !== undefined
-            ? { errorRecoveryRetryAttempt: options.errorRecoveryRetryAttempt }
-            : {}),
-        });
+        // OW-P078：仍在为同一轮恢复取首帧。两类订阅失败交替时，不能互相重置重试次数。
+        await this.connect(transport, { ...options, forceSnapshot: true, initialOverflowRetry: true });
         return;
       }
       const retryAttempt = options.subscribeRetryAttempt ?? 0;
@@ -301,13 +296,7 @@ export class SessionsIndexStore {
         this.subscribeRetryTimer = setTimeout(() => {
           this.subscribeRetryTimer = null;
           if (this.closed || generation !== this.generation) return;
-          void this.connect(transport, {
-            ...(options.forceSnapshot ? { forceSnapshot: true } : {}),
-            subscribeRetryAttempt: retryAttempt + 1,
-            ...(options.errorRecoveryRetryAttempt !== undefined
-              ? { errorRecoveryRetryAttempt: options.errorRecoveryRetryAttempt }
-              : {}),
-          });
+          void this.connect(transport, { ...options, subscribeRetryAttempt: retryAttempt + 1 });
         }, retryDelay);
         this.emit();
         return;

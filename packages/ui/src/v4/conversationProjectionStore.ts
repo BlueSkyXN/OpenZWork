@@ -86,6 +86,13 @@ type RecoveryReason =
   | "assemblyFault"
   | "acceptedInputSilent";
 
+// OW-P078：自动重试只延续本轮取快照的约束，不重放一次性的初始化请求或计时。
+interface SubscriptionRetryOptions {
+  forceSnapshot?: boolean;
+  afterRecoveryTimeout?: boolean;
+  initialOverflowRetry?: boolean;
+}
+
 function monotonicNow(): number {
   return typeof performance !== "undefined" ? performance.now() : Date.now();
 }
@@ -643,11 +650,8 @@ export class ConversationProjectionStore {
   }
 
   async connect(
-    options: {
-      forceSnapshot?: boolean;
-      afterRecoveryTimeout?: boolean;
+    options: SubscriptionRetryOptions & {
       retryInitialization?: string;
-      initialOverflowRetry?: boolean;
       rendererPrepareStartedAt?: number;
     } = {},
   ): Promise<void> {
@@ -754,10 +758,14 @@ export class ConversationProjectionStore {
       ) {
         // ACK 前 physical batch 已残缺，active same-sub 尚不存在；只能 fresh
         // subscribe 强制 snapshot。最多自动一次，避免异常 peer 造成重试风暴。
-        await this.connect({ forceSnapshot: true, initialOverflowRetry: true });
+        await this.connect({
+          forceSnapshot: true,
+          initialOverflowRetry: true,
+          afterRecoveryTimeout: options.afterRecoveryTimeout,
+        });
         return;
       }
-      if (this.scheduleRuntimeRecycleRetry(error, generation)) {
+      if (this.scheduleRuntimeRecycleRetry(error, generation, options)) {
         logger.lifecycle.warn("v4 conversation store connect retry scheduled", {
           durationMs: roundedDuration(subscribeStartedAt, monotonicNow()),
           errorMessage: message,
@@ -806,9 +814,12 @@ export class ConversationProjectionStore {
    * runtime 换代导致的 subscribe 失败：保持 connecting 并有界退避重连。
    * 返回 true 表示已接管本次失败，调用方不应再落 error。
    */
-  private scheduleRuntimeRecycleRetry(error: unknown, generation: number): boolean {
+  private scheduleRuntimeRecycleRetry(
+    error: unknown, generation: number, options: SubscriptionRetryOptions,
+  ): boolean {
     if (!isRuntimeRecycleError(error)) return false;
-    return this.scheduleRuntimeRecycleReconnect(generation);
+    const { forceSnapshot, afterRecoveryTimeout, initialOverflowRetry } = options;
+    return this.scheduleRuntimeRecycleReconnect(generation, { forceSnapshot, afterRecoveryTimeout, initialOverflowRetry });
   }
 
   /**
@@ -816,7 +827,7 @@ export class ConversationProjectionStore {
    * 自身即可把懒启动的 runtime 拉起来——这是 available 永不到达时唯一的自愈路径。
    * 返回 true 表示已接管，调用方不应再落 error。
    */
-  private scheduleRuntimeRecycleReconnect(generation: number): boolean {
+  private scheduleRuntimeRecycleReconnect(generation: number, options: SubscriptionRetryOptions = {}): boolean {
     if (this.closed) return false;
     const delayMs = RUNTIME_RECYCLE_RETRY_DELAYS_MS[this.runtimeRecycleRetryAttempt];
     if (delayMs === undefined) return false;
@@ -827,7 +838,7 @@ export class ConversationProjectionStore {
     this.runtimeRecycleRetryTimer = setTimeout(() => {
       this.runtimeRecycleRetryTimer = null;
       if (this.closed || generation !== this.generation) return;
-      void this.connect();
+      void this.connect(options);
     }, delayMs);
     return true;
   }
