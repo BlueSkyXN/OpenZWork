@@ -989,7 +989,7 @@ entries:
     kind: change
     status: active
     title: 业务数据目录完整迁移
-    summary: 保存迁移计划，在重启前置阶段复制并转换 CLI/Host 数据，完成发布后切换数据根。
+    summary: 重启时复制并转换 CLI/Host 数据，拒绝缺少主库的恢复日志，重试切换数据根前复核已发布副本。
     spec: docs/desktop/configurable-data-directory-openzwork.md
     modules:
       - data-directory

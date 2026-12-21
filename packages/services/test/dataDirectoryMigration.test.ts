@@ -1,6 +1,7 @@
 import {
   mkdtemp,
   readlink,
+  rename,
   mkdir,
   readFile,
   readdir,
@@ -11,7 +12,7 @@ import {
 } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -441,6 +442,116 @@ describe("data directory migration", () => {
       code: "DATA_DIRECTORY_DATABASE_INVALID",
     });
     await expect(readdir(join(target, ".openzwork"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it.each(["v2/tasks-index.sqlite-wal", "v2/zbot.sqlite-journal", "cli/db/db.sqlite-wal"])(
+    "OZ-C009 缺少日志对应的主库时保留迁移计划（%s）",
+    async (relativePath) => {
+      const context = await runtime();
+      const target = await temp();
+      const service = context.createSettingService();
+      await service.update({ dataBaseDir: context.home });
+      await service.updateDataBaseDir(target);
+      const pending = (await service.get()).pendingDataBaseDirMigration;
+      await fixture(context.home, relativePath, "recovery data");
+      await expect(context.applyPendingDataBaseDirMigration(async () => {})).rejects.toMatchObject({
+        code: "DATA_DIRECTORY_DATABASE_INVALID",
+      });
+      expect(await service.get()).toMatchObject({
+        dataBaseDir: context.home,
+        pendingDataBaseDirMigration: pending,
+      });
+      expect(await readFile(join(context.home, ".openzwork", relativePath), "utf8")).toBe(
+        "recovery data",
+      );
+      await expect(readdir(join(target, ".openzwork"))).rejects.toMatchObject({ code: "ENOENT" });
+    },
+  );
+
+  it("OZ-C009 未建应用库时，工作区的同名日志仍按普通文件迁移", async () => {
+    const context = await runtime();
+    const target = await temp();
+    const relativePath = "workspace/demo/tasks-index.sqlite-wal";
+    await fixture(context.home, relativePath, "user file");
+    await context.copyDataDirectory(context.home, target);
+    expect(await readFile(join(target, ".openzwork", relativePath), "utf8")).toBe("user file");
+  });
+
+  it.each([
+    "missing",
+    "empty",
+    "corrupt",
+    ...(process.platform === "win32" ? [] : ["link"]),
+    "root-link",
+    "dir-link",
+    "unsealed",
+    "wrong-target",
+    "cli",
+    "cli-empty",
+    "intact",
+  ])("OZ-C009 目标已发布但指针提交失败，重试前重新核对数据库和封存记录（%s）", async (damage) => {
+    const context = await runtime();
+    const target = await temp();
+    const service = context.createSettingService();
+    const cli = damage.startsWith("cli");
+    const relativePath = cli ? "cli/db/db.sqlite" : "v2/tasks-index.sqlite";
+    const source = join(context.home, ".openzwork", relativePath);
+    const destination = join(target, ".openzwork", relativePath);
+    await mkdir(dirname(source), { recursive: true });
+    const db = new DatabaseSync(source);
+    db.exec("CREATE TABLE items(body TEXT); INSERT INTO items VALUES ('keep');");
+    db.close();
+    await service.update({ dataBaseDir: context.home });
+    await service.updateDataBaseDir(target);
+    const pending = (await service.get()).pendingDataBaseDirMigration!;
+    const relocate = vi.fn(async () => {});
+    await expect(
+      context.applyPendingDataBaseDirMigration(relocate, {
+        shareCredentialKeyWithDataRoot: async () => {
+          throw new Error("synthetic pointer failure");
+        },
+      }),
+    ).rejects.toThrow("synthetic pointer failure");
+    const marker = join(target, ".openzwork/.data-directory-migration.json");
+    const share = vi.fn(async () => {});
+    if (damage === "missing" || damage === "cli" || damage === "link") await rm(destination);
+    if (damage === "link") await symlink(source, destination, "file");
+    if (damage === "empty" || damage === "cli-empty" || damage === "corrupt")
+      await writeFile(destination, damage === "corrupt" ? "bad database" : "");
+    if (damage === "root-link" || damage === "dir-link") {
+      const dir = damage === "root-link" ? join(target, ".openzwork") : dirname(destination);
+      await rename(dir, dir + ".moved");
+      await symlink(dir + ".moved", dir, process.platform === "win32" ? "junction" : "dir");
+    }
+    if (damage === "unsealed")
+      await rm(join(context.home, ".openzwork", DATA_ROOT_RELOCATED_MARKER));
+    if (damage === "wrong-target") {
+      const published = JSON.parse(await readFile(marker, "utf8"));
+      await writeFile(marker, JSON.stringify({ ...published, targetRoot: context.home }));
+    }
+    const retry = context.applyPendingDataBaseDirMigration(relocate, {
+      shareCredentialKeyWithDataRoot: share,
+    });
+    if (damage === "intact") {
+      await retry;
+      expect(share).toHaveBeenCalledOnce();
+      expect((await service.get()).dataBaseDir).toBe(target);
+    } else {
+      await expect(retry).rejects.toThrow();
+      expect(share).not.toHaveBeenCalled();
+      expect(await service.get()).toMatchObject({
+        dataBaseDir: context.home,
+        pendingDataBaseDirMigration: pending,
+      });
+      expect(JSON.parse(await readFile(marker, "utf8")).id).toBe(pending.id);
+    }
+    expect(relocate).toHaveBeenCalledTimes(cli ? 1 : 0);
+    const original = new DatabaseSync(source, { readOnly: true });
+    try {
+      expect(original.prepare("SELECT body FROM items").get()?.body).toBe("keep");
+    } finally {
+      original.close();
+    }
   });
 
   it("does not switch to an empty store when a database path is a directory", async () => {

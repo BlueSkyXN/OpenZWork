@@ -309,9 +309,63 @@ const MIGRATION_CONTENTS = BUSINESS_DATA_ENTRIES;
 const MIGRATION_MARKER = ".data-directory-migration.json";
 // 只对产品拥有的会话/索引库做快照；工作区的同名文件和外部数据库属于用户文件。
 const MIGRATION_DATABASE_PATTERN = /^(?:v2\/[^/]+\.sqlite|cli\/db\/db\.sqlite)$/;
+const MIGRATION_SIDECAR_SUFFIX = /-(?:wal|shm|journal)$/;
 
 function migrationError(code: string, message: string): Error {
   return Object.assign(new Error(message), { code });
+}
+
+// OZ-C009：按数据库主文件做快照，不能把失去主库的 WAL 或回滚日志当作可丢弃的缓存。
+// 只枚举应用的库目录，工作区里的同名文件仍由普通复制处理。
+async function migrationDatabases(root: string, kind: "source" | "published"): Promise<Set<string>> {
+  const databases = new Set<string>();
+  for (const dir of ["v2", "cli", "cli/db"]) {
+    const path = join(root, dir);
+    const info = await migrationEntry(path);
+    if (!info) continue;
+    if (!info.isDirectory())
+      throw migrationError("DATA_DIRECTORY_SOURCE_LINK", "Expected a real database directory");
+    if (dir === "cli") continue;
+    const entries = await readdir(path, { withFileTypes: true });
+    const names = new Set(entries.map((entry) => entry.name));
+    for (const entry of entries) {
+      const main = entry.name.replace(MIGRATION_SIDECAR_SUFFIX, "");
+      const rel = `${dir}/${main}`;
+      if (!MIGRATION_DATABASE_PATTERN.test(rel)) continue;
+      const sidecar = main !== entry.name;
+      const linkedSource = kind === "source" && !sidecar && entry.isSymbolicLink();
+      if ((!entry.isFile() && !linkedSource) ||
+          (sidecar && !entry.name.endsWith("-shm") && !names.has(main)))
+        throw migrationError("DATA_DIRECTORY_DATABASE_INVALID", "Expected an application database file");
+      if (!sidecar) databases.add(rel);
+    }
+  }
+  return databases;
+}
+
+async function migrationEntry(path: string) {
+  return lstat(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+    return undefined;
+  });
+}
+
+function verifyMigrationDatabase(destination: string, taskIndex: boolean) {
+  const copiedDb = new DatabaseSync(destination, { readOnly: true });
+  try {
+    // quick_check 不验证二级索引条目，任务库不能带着缺项切换数据根。
+    const check = copiedDb.prepare(taskIndex ? "PRAGMA integrity_check(1)" : "PRAGMA quick_check").all();
+    // SQLite 可以将零字节文件视为新库并返回 ok，但 backup 生成的副本至少有一页。
+    if (!copiedDb.prepare("PRAGMA main.page_count").get()?.page_count ||
+        check.length !== 1 || Object.values(check[0] ?? {})[0] !== "ok") {
+      throw migrationError(
+        "DATA_DIRECTORY_DATABASE_INVALID",
+        "Copied database failed integrity validation",
+      );
+    }
+  } finally {
+    copiedDb.close();
+  }
 }
 
 async function directoryEntries(path: string): Promise<string[]> {
@@ -410,6 +464,9 @@ export async function copyDataDirectory(
       "DATA_DIRECTORY_OVERLAP",
       "Source and target data directories must be separate",
     );
+  // OZ-C009：失败重试时目标可能已被换成指回源根的链接，不能对同一目录重复取锁。
+  if ((await migrationEntry(targetRoot))?.isSymbolicLink())
+    throw migrationError("DATA_DIRECTORY_NOT_EMPTY", "Expected a real target data directory");
   // 两根按稳定顺序锁定，避免 A→B 与 B→A 的并发准入互等。
   const roots = [sourceRoot, targetRoot].sort();
   await dataDirectory.exclusive(roots[0]!, () =>
@@ -447,28 +504,30 @@ async function copyExclusiveDataDirectory(
     stageRoot,
     sourceAliases: [join(oldBaseDir, OPENZWORK_DATA_DIR_NAME)],
   });
-  try {
-    const retired = JSON.parse(await readFile(sourceMarker, "utf8"));
-    if (retired.id !== migrationId || retired.targetRoot !== targetRoot)
-      throw migrationError(
-        "DATA_DIRECTORY_RELOCATED",
-        "The source data directory belongs to another relocation plan",
-      );
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-  }
-  try {
-    const published = JSON.parse(await readFile(join(targetRoot, MIGRATION_MARKER), "utf8"));
-    if (
-      published.version === marker.version &&
-      published.id === marker.id &&
-      published.sourceRoot === sourceRoot
-    ) {
-      await options.commit?.(plan(targetRoot));
-      return;
+  // OZ-C009：中断后只有同一计划封存的源和已发布的目标能配对。取消后失去封存的
+  // 原根可能已接收新写入，不能再用旧副本提交指针。
+  const matchesMarker = async (path: string) => {
+    const info = await migrationEntry(path);
+    if (!info) return false;
+    if (info.isFile()) {
+      const value = JSON.parse(await readFile(path, "utf8"));
+      if (value.version === marker.version && value.id === marker.id &&
+          value.sourceRoot === sourceRoot && value.targetRoot === targetRoot) return true;
     }
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    throw migrationError("DATA_DIRECTORY_RELOCATED", "The data directory belongs to another relocation plan");
+  };
+  const sealed = await matchesMarker(sourceMarker);
+  if (await matchesMarker(join(targetRoot, MIGRATION_MARKER))) {
+    if (!sealed) throw migrationError("DATA_DIRECTORY_RELOCATED", "The original snapshot is no longer sealed");
+    // 完成标记只证明曾经发布成功。提交指针前复核数据库，不能重跑路径转换或覆盖副本。
+    const original = await migrationDatabases(sourceRoot, "source");
+    const published = await migrationDatabases(targetRoot, "published");
+    if (original.size !== published.size || [...original].some((rel) => !published.has(rel)))
+      throw migrationError("DATA_DIRECTORY_DATABASE_INVALID", "Published database list changed before retry");
+    for (const rel of published)
+      verifyMigrationDatabase(join(targetRoot, rel), rel === "v2/tasks-index.sqlite");
+    await options.commit?.(plan(targetRoot));
+    return;
   }
   await validateDataDirectoryMigration(oldBaseDir, newBaseDir);
   try {
@@ -490,7 +549,7 @@ async function copyExclusiveDataDirectory(
     // 先封住源根重入；进程崩溃后只允许相同计划重试或显式取消。
     // 封存记录参与下次启动的重试判断，写到一半退出时不能留下不可解析的正式文件。
     await atomicWritePrivateTextFile(sourceMarker, JSON.stringify(marker));
-    const databases: string[] = [];
+    const databases = await migrationDatabases(sourceRoot, "source");
     for (const entry of MIGRATION_CONTENTS) {
       const source = join(sourceRoot, entry);
       try {
@@ -508,17 +567,8 @@ async function copyExclusiveDataDirectory(
           const rel = relative(sourceRoot, path).split(sep).join("/");
           if (rel === "v2/setting.json" || rel.startsWith("v2/setting.json.")) return false;
           if (rel === "cli/config.json" || rel.startsWith("cli/config.json.")) return false;
+          if (MIGRATION_DATABASE_PATTERN.test(rel.replace(MIGRATION_SIDECAR_SUFFIX, ""))) return false;
           const info = await lstat(path);
-          if (MIGRATION_DATABASE_PATTERN.test(rel)) {
-            if (!info.isFile() && !info.isSymbolicLink()) {
-              throw migrationError(
-                "DATA_DIRECTORY_DATABASE_INVALID",
-                "Expected an application database file",
-              );
-            }
-            databases.push(rel);
-            return false;
-          }
           // 历史 agent-config 共享链接由运行时重建；真实工作区链接必须保留或明确失败。
           if (info.isSymbolicLink()) {
             if (rel.startsWith("v2/agent-config/")) return false;
@@ -539,7 +589,7 @@ async function copyExclusiveDataDirectory(
               );
             return true;
           }
-          return !MIGRATION_DATABASE_PATTERN.test(rel.replace(/-(?:wal|shm|journal)$/, ""));
+          return true;
         },
       });
     }
@@ -558,20 +608,7 @@ async function copyExclusiveDataDirectory(
       } finally {
         sourceDb.close();
       }
-      const copiedDb = new DatabaseSync(destination, { readOnly: true });
-      try {
-        // quick_check 不验证二级索引条目，任务库不能带着缺项切换数据根。
-        const check = copiedDb.prepare(taskIndex ? "PRAGMA integrity_check(1)" : "PRAGMA quick_check").all();
-        if ((taskIndex && !copiedDb.prepare("PRAGMA main.page_count").get()?.page_count) ||
-            check.length !== 1 || Object.values(check[0] ?? {})[0] !== "ok") {
-          throw migrationError(
-            "DATA_DIRECTORY_DATABASE_INVALID",
-            "Copied database failed integrity validation",
-          );
-        }
-      } finally {
-        copiedDb.close();
-      }
+      verifyMigrationDatabase(destination, taskIndex);
     }
     const relocation = plan(stage);
     await relocateHostStorage(relocation);
