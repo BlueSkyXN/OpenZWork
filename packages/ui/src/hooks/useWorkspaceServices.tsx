@@ -1,6 +1,6 @@
 import type { IServiceAccessor } from "@zcode/services";
 import { Event, ProxyChannel, type IChannel } from "@zcode/rpc";
-import { useMemo } from "react";
+import { createContext, useContext, useMemo } from "react";
 import { useOptionalServices, useServices } from "@/hooks/useServices.js";
 import {
   useRemoteWorkspaceSessionStore,
@@ -126,9 +126,18 @@ export function resolveWorkspaceServiceIsRemoteTarget(params: {
   return matchingTabs.length === 1 && hasRemoteWorkspaceMetadata(matchingTabs[0]);
 }
 
+// OW-P085：远控每次切换 bridge 都重挂 Root。首次渲染时旧登记可能还没清理，
+// 内层工作区也可能尚未就绪；目录只能使用当前页面传入的根服务。
+export const WebRemoteRootServices = createContext<IServiceAccessor | null>(null);
+
+function useRegisteredBaseServices() {
+  const root = useContext(WebRemoteRootServices);
+  return useRemoteWorkspaceSessionStore((state) => root ?? state.baseServices);
+}
+
 export function useBaseWorkspaceServices(): IServiceAccessor {
   const contextServices = useServices();
-  const registeredBaseServices = useRemoteWorkspaceSessionStore((state) => state.baseServices);
+  const registeredBaseServices = useRegisteredBaseServices();
 
   // App 会在当前激活 workspace 外层再套一层 ServiceProvider。
   // 激活远端 tab 后，useServices() 读到的是远端 host；但 timeline/search/workspace
@@ -139,7 +148,7 @@ export function useBaseWorkspaceServices(): IServiceAccessor {
 
 export function useOptionalBaseWorkspaceServices(): IServiceAccessor | null {
   const contextServices = useOptionalServices();
-  const registeredBaseServices = useRemoteWorkspaceSessionStore((state) => state.baseServices);
+  const registeredBaseServices = useRegisteredBaseServices();
 
   // usage entitlement 等 app-global 能力曾从当前 workspace ServiceProvider
   // 取服务；远端 tab 在 attachment ready 前会得到断连代理并产生无效 RPC。base host 才是
@@ -163,6 +172,7 @@ export function useWorkspaceServicesResolution(
   options?: { unscopedServices?: IServiceAccessor; forceUnscoped?: boolean },
 ): WorkspaceServicesResolution {
   const currentContextServices = useServices();
+  const root = useContext(WebRemoteRootServices);
   const resolvedRemoteSessionId = useResolvedRemoteWorkspaceSessionId(
     workspacePath,
     preferredRemoteSessionId,
@@ -192,7 +202,7 @@ export function useWorkspaceServicesResolution(
     resolveWorkspaceServicesForTarget({
       currentContextServices,
       resolvedRemoteSessionId: effectiveRemoteSessionId,
-      baseServices: state.baseServices,
+      baseServices: root ?? state.baseServices,
       sessionsById: state.sessionsById,
       isRemoteTarget,
       unscopedServices: options?.unscopedServices,

@@ -296,6 +296,7 @@ entries:
       - packages/shared/test/webRemoteControlConnection.test.ts
       - packages/ui/test/remoteControlSettingsSection.test.ts
       - packages/web/test/webRemoteControlScanPage.test.ts
+      - packages/ui/test/remoteBridgeLifetime-openzwork.test.ts
       - packages/shared/test/browserCrypto.test.ts
       - packages/desktop/test/localPairingRelay.test.ts
       - packages/desktop/test/windowHostTerminalOwners.test.ts

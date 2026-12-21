@@ -259,6 +259,7 @@
         "packages/desktop/test/webRemoteControlSharedHostAttachments.test.ts",
         "packages/desktop/test/windowHostTerminalOwners.test.ts",
         "packages/ui/test/remoteControlSettingsSection.test.ts",
+        "packages/ui/test/remoteBridgeLifetime-openzwork.test.ts",
         "packages/web/test/webRemoteControlScanPage.test.ts"
       ]
     },

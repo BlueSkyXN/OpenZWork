@@ -1752,3 +1752,29 @@ patches:
     regression:
       - packages/ui/test/worktreeTaskNavigation-openzwork.test.ts
     retire: 上游设置页导航能够同步工作台会话并隔离同路径的不同设备。
+
+  - id: OW-P085
+    title: 远控切换项目或重连时仍调用已释放的客户端
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 远控浏览器切换项目、刷新页面，或后台连接失效后恢复原任务。
+    impact: 新侧栏先用旧代理订阅并读取目录，旧组件销毁时仍向结束的连接退订。任务即使最终显示也会出现连接错误。
+    cause: 根服务由父级 effect 登记，子组件首次读取可能取得上一代代理或工作区断连代理。控制器、目录及会话清理不知道原连接已经结束。
+    evidence: 实例追踪复现旧连接结束后的订阅、分组和目录读取、退订。跨本机与远程项目往返、页面刷新另覆盖 MCP 读取。短后台与长后台回放核对原任务及已关闭连接诊断。
+    fix: 远控根服务随页面上下文提供，relay 的结束信号只撤销匹配的登记。分步读取复核连接，退订保留本地清理，只有连接仍有效时发送 RPC。
+    files:
+      - packages/web/src/web-remote-control/app/webRemoteControlWorkspaceBridgeSession.ts
+      - packages/ui/src/Root.tsx
+      - packages/ui/src/hooks/useWorkspaceServices.tsx
+      - packages/ui/src/store/remoteWorkspaceSessionStore.ts
+      - packages/ui/src/store/mcpStore.ts
+      - packages/ui/src/project-sidebar/useProjectTree.ts
+      - packages/ui/src/project-sidebar/project-tree-reader.ts
+      - packages/ui/src/v4/windowControllerTaskListRegistry.ts
+      - packages/ui/src/v4/agentConversationTransport.ts
+      - packages/ui/src/v4/agentSessionsIndexTransport.ts
+      - packages/desktop/test/e2e/conversation-session/remote/mobile/conversation-session-web-remote-recovery.test.ts
+    regression:
+      - packages/ui/test/remoteBridgeLifetime-openzwork.test.ts
+    retire: 上游在项目切换及连接失效后不再使用旧客户端，保留活动连接的真实退订、错误处理和本机与远程目录隔离。
