@@ -311,6 +311,12 @@ const MIGRATION_MARKER = ".data-directory-migration.json";
 const MIGRATION_DATABASE_PATTERN = /^(?:v2\/[^/]+\.sqlite|cli\/db\/db\.sqlite)$/;
 const MIGRATION_SIDECAR_SUFFIX = /-(?:wal|shm|journal)$/;
 
+// OZ-C009：快照清单和普通复制共用固定 HOME 的排除规则，避免将设置临时文件误认成库。
+function isFixedHomeConfig(rel: string): boolean {
+  return rel === "v2/setting.json" || rel.startsWith("v2/setting.json.") ||
+    rel === "cli/config.json" || rel.startsWith("cli/config.json.");
+}
+
 function migrationError(code: string, message: string): Error {
   return Object.assign(new Error(message), { code });
 }
@@ -331,7 +337,7 @@ async function migrationDatabases(root: string, kind: "source" | "published"): P
     for (const entry of entries) {
       const main = entry.name.replace(MIGRATION_SIDECAR_SUFFIX, "");
       const rel = `${dir}/${main}`;
-      if (!MIGRATION_DATABASE_PATTERN.test(rel)) continue;
+      if (isFixedHomeConfig(rel) || !MIGRATION_DATABASE_PATTERN.test(rel)) continue;
       const sidecar = main !== entry.name;
       const linkedSource = kind === "source" && !sidecar && entry.isSymbolicLink();
       if ((!entry.isFile() && !linkedSource) ||
@@ -565,8 +571,7 @@ async function copyExclusiveDataDirectory(
         verbatimSymlinks: true,
         filter: async (path) => {
           const rel = relative(sourceRoot, path).split(sep).join("/");
-          if (rel === "v2/setting.json" || rel.startsWith("v2/setting.json.")) return false;
-          if (rel === "cli/config.json" || rel.startsWith("cli/config.json.")) return false;
+          if (isFixedHomeConfig(rel)) return false;
           if (MIGRATION_DATABASE_PATTERN.test(rel.replace(MIGRATION_SIDECAR_SUFFIX, ""))) return false;
           const info = await lstat(path);
           // 历史 agent-config 共享链接由运行时重建；真实工作区链接必须保留或明确失败。

@@ -468,6 +468,25 @@ describe("data directory migration", () => {
     },
   );
 
+  it("OZ-C009 固定 HOME 的设置临时文件不参与数据库快照或重试检查", async () => {
+    const context = await runtime();
+    const target = await temp();
+    const relativePath = "v2/setting.json.tmp.sqlite";
+    await fixture(context.home, relativePath, "settings backup");
+    const service = context.createSettingService();
+    await service.updateDataBaseDir(target);
+    const plan = (await service.get()).pendingDataBaseDirMigration!;
+    await context.copyDataDirectory(context.home, target, plan.id);
+    await context.applyPendingDataBaseDirMigration();
+    expect((await service.get()).dataBaseDir).toBe(target);
+    expect(await readFile(join(context.home, ".openzwork", relativePath), "utf8")).toBe(
+      "settings backup",
+    );
+    await expect(readFile(join(target, ".openzwork", relativePath))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+
   it("OZ-C009 未建应用库时，工作区的同名日志仍按普通文件迁移", async () => {
     const context = await runtime();
     const target = await temp();
