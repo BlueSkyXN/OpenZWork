@@ -444,29 +444,31 @@ describe("data directory migration", () => {
     await expect(readdir(join(target, ".openzwork"))).rejects.toMatchObject({ code: "ENOENT" });
   });
 
-  it.each(["v2/tasks-index.sqlite-wal", "v2/zbot.sqlite-journal", "cli/db/db.sqlite-wal"])(
-    "OZ-C009 缺少日志对应的主库时保留迁移计划（%s）",
-    async (relativePath) => {
-      const context = await runtime();
-      const target = await temp();
-      const service = context.createSettingService();
-      await service.update({ dataBaseDir: context.home });
-      await service.updateDataBaseDir(target);
-      const pending = (await service.get()).pendingDataBaseDirMigration;
-      await fixture(context.home, relativePath, "recovery data");
-      await expect(context.applyPendingDataBaseDirMigration(async () => {})).rejects.toMatchObject({
-        code: "DATA_DIRECTORY_DATABASE_INVALID",
-      });
-      expect(await service.get()).toMatchObject({
-        dataBaseDir: context.home,
-        pendingDataBaseDirMigration: pending,
-      });
-      expect(await readFile(join(context.home, ".openzwork", relativePath), "utf8")).toBe(
-        "recovery data",
-      );
-      await expect(readdir(join(target, ".openzwork"))).rejects.toMatchObject({ code: "ENOENT" });
-    },
-  );
+  it.each([
+    "v2/tasks-index.sqlite-wal",
+    "v2/tasks-index.sqlite-shm",
+    "v2/zbot.sqlite-journal",
+    "cli/db/db.sqlite-wal",
+  ])("OZ-C009 配套文件缺少主库时保留迁移计划（%s）", async (relativePath) => {
+    const context = await runtime();
+    const target = await temp();
+    const service = context.createSettingService();
+    await service.update({ dataBaseDir: context.home });
+    await service.updateDataBaseDir(target);
+    const pending = (await service.get()).pendingDataBaseDirMigration;
+    await fixture(context.home, relativePath, "recovery data");
+    await expect(context.applyPendingDataBaseDirMigration(async () => {})).rejects.toMatchObject({
+      code: "DATA_DIRECTORY_DATABASE_INVALID",
+    });
+    expect(await service.get()).toMatchObject({
+      dataBaseDir: context.home,
+      pendingDataBaseDirMigration: pending,
+    });
+    expect(await readFile(join(context.home, ".openzwork", relativePath), "utf8")).toBe(
+      "recovery data",
+    );
+    await expect(readdir(join(target, ".openzwork"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
 
   it("OZ-C009 固定 HOME 的设置临时文件不参与数据库快照或重试检查", async () => {
     const context = await runtime();

@@ -321,7 +321,7 @@ function migrationError(code: string, message: string): Error {
   return Object.assign(new Error(message), { code });
 }
 
-// OZ-C009：按数据库主文件做快照，不能把失去主库的 WAL 或回滚日志当作可丢弃的缓存。
+// OZ-C009：WAL、SHM 或回滚日志独自存在时无法确认主库完整，不能按从未建库处理。
 // 只枚举应用的库目录，工作区里的同名文件仍由普通复制处理。
 async function migrationDatabases(root: string, kind: "source" | "published"): Promise<Set<string>> {
   const databases = new Set<string>();
@@ -340,8 +340,9 @@ async function migrationDatabases(root: string, kind: "source" | "published"): P
       if (isFixedHomeConfig(rel) || !MIGRATION_DATABASE_PATTERN.test(rel)) continue;
       const sidecar = main !== entry.name;
       const linkedSource = kind === "source" && !sidecar && entry.isSymbolicLink();
-      if ((!entry.isFile() && !linkedSource) ||
-          (sidecar && !entry.name.endsWith("-shm") && !names.has(main)))
+      if (sidecar && !names.has(main))
+        throw migrationError("DATA_DIRECTORY_DATABASE_INVALID", `Restore the missing database ${rel} before retrying migration.`);
+      if (!entry.isFile() && !linkedSource)
         throw migrationError("DATA_DIRECTORY_DATABASE_INVALID", "Expected an application database file");
       if (!sidecar) databases.add(rel);
     }
