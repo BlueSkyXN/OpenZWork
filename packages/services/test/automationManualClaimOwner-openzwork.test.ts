@@ -1584,3 +1584,75 @@ it("OW-P080 首批定时回执持续写入失败时，下一批仍可恢复", as
     repo.close();
   }
 });
+
+// OW-P080：派发回执先记为失败或跳过，匹配到实际执行终态后，统计可能仍写入失败。
+for (const trigger of ["manual", "schedule"] as const) {
+  it.each(["failed_to_dispatch", "skipped"] as const)(
+    `OW-P080 ${trigger} 迟到的执行证据在计数恢复前禁止清理（%s）`,
+    async (initial) => {
+      const file = join(root, "late-outcome.sqlite");
+      const host = new AutomationRepo(file);
+      const at = Date.now() - 2_000;
+      const a = await plan(host, trigger === "manual" ? at + 3_600_000 : at);
+      const id =
+        trigger === "manual"
+          ? (await host.runNow(a.automationId, { now: at }))!.run.runId
+          : await recordDue(host, at);
+      const db = new DatabaseSync(file);
+      try {
+        if (initial === "skipped") await host.skipClaimedZbotRun(id, "skipped", at + 1);
+        else if (trigger === "manual") {
+          await host.markRunDispatch({ runId: id, dispatchStatus: initial, error: "unavailable" });
+          await host.releaseManualClaim(a.automationId, a.workspaceKey, id);
+        } else {
+          await host.settleScheduledRun(id, {
+            ok: false,
+            kind: "transient",
+            error: "unavailable",
+            at: at + 1,
+          });
+        }
+        if (trigger === "schedule") await host.pause(a.automationId);
+        expect((await host.listRuns(a.automationId))[0]?.canDelete).toBe(true);
+        db.exec(
+          "CREATE TRIGGER no_count BEFORE UPDATE OF run_count ON automations BEGIN SELECT RAISE(ABORT,'count unavailable'); END",
+        );
+        await expect(host.markRunOutcome(id, "failed", "实际执行失败", "worker")).rejects.toThrow(
+          "count unavailable",
+        );
+        expect((await host.listRuns(a.automationId))[0]?.canDelete).toBe(false);
+        await host.deleteRun(id, a.workspaceKey);
+        expect(await host.getRun(id)).toMatchObject({
+          dispatchStatus: initial,
+          sessionId: "worker",
+        });
+        expect(await host.pruneRuns(0)).toBe(0);
+        db.exec("DROP TRIGGER no_count");
+      } finally {
+        db.close();
+        host.close();
+      }
+      const scheduler = new AutomationRepo(file);
+      try {
+        for (const poll of [at + 3000, at + CLAIM_STALE_MS + 3000]) {
+          expect(await scheduler.claimDue(poll)).toEqual([]);
+          expect(await scheduler.claimManualRuns(poll)).toEqual([]);
+          expect((await scheduler.get(a.automationId))?.runCount).toBe(1);
+          expect(await scheduler.getScheduledRunCount(a.automationId)).toBe(
+            trigger === "manual" ? 0 : 1,
+          );
+        }
+        expect((await scheduler.listRuns(a.automationId))[0]).toMatchObject({
+          dispatchStatus: "dispatched",
+          outcome: "failed",
+          error: "实际执行失败",
+          canDelete: true,
+        });
+        await scheduler.deleteRun(id, a.workspaceKey);
+        expect(await scheduler.getRun(id)).toBeNull();
+      } finally {
+        scheduler.close();
+      }
+    },
+  );
+}

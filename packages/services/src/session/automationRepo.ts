@@ -157,14 +157,17 @@ const executedRun = "(outcome IN ('succeeded','stopped') OR (outcome = 'failed' 
 
 // OW-P073：改期或截止后退出的旧派发没有回执，不能永远禁止清理。
 // 仍有持有者、可以按原槽位恢复或尚在认领时限内的历史继续保留，手动待派发也不清理。
-const deletableRun = `(dispatch_status <> 'claimed' OR (
-  trigger = 'schedule' AND NOT COALESCE(${executedRun}, 0) AND updated_at <= @stale AND NOT EXISTS (
+// OW-P080：执行终态可能晚于失败或跳过。计数尚未提交时，它是唯一的补结算依据。
+const deletableRun = `(CASE
+  WHEN ${executedRun} THEN dispatch_status = 'dispatched'
+  WHEN dispatch_status <> 'claimed' THEN 1
+  ELSE trigger = 'schedule' AND updated_at <= @stale AND NOT EXISTS (
     SELECT 1 FROM automations a WHERE a.automation_id = automation_runs.automation_id AND (
       (a.running = 1 AND a.manual_claim_run_id IS NULL AND a.last_scheduled_run_id = automation_runs.run_id)
       OR a.next_run_at = automation_runs.scheduled_at
     )
   )
-))`;
+END)`;
 
 export interface ClaimedManualAutomationRun {
   automation: ZCodeAutomation;
@@ -935,12 +938,15 @@ export class AutomationRepo {
       this.renewPendingClaims(pending, now);
       // OW-P080：暂停、截止或改期后原槽位不再进入认领。只结算已证实执行的历史，
       // 正常到期项仍走原槽位恢复，避免误改另一代计划。计数和历史继续由同一事务提交。
+      // 手动运行先记为派发失败或跳过后也不再进入待派发队列。迟到的真实终态只补计数。
       // 首批长期不能写入时也要继续扫描后续记录，最后一页完成后再回到开头。
       const batchSize = 64;
       const detached = db.prepare(`SELECT rowid AS cursor, run_id FROM automation_runs
-        WHERE rowid > ? AND trigger = 'schedule' AND dispatch_status <> 'dispatched' AND ${executedRun}
-          AND NOT EXISTS (SELECT 1 FROM automations a WHERE a.automation_id = automation_runs.automation_id
-            AND a.enabled = 1 AND a.next_run_at = automation_runs.scheduled_at)
+        WHERE rowid > ? AND dispatch_status <> 'dispatched' AND ${executedRun}
+          AND ((trigger = 'manual' AND dispatch_status IN ('failed_to_dispatch', 'skipped'))
+            OR (trigger = 'schedule' AND NOT EXISTS (
+              SELECT 1 FROM automations a WHERE a.automation_id = automation_runs.automation_id
+                AND a.enabled = 1 AND a.next_run_at = automation_runs.scheduled_at)))
         ORDER BY rowid LIMIT ?`).all(this.recoveryCursor, batchSize);
       const recover = this.createPollRecovery(now);
       for (const row of detached) recover(String(row.run_id));
