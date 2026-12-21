@@ -231,6 +231,21 @@ async function observe(p: Ports, r: ZbotDiscussionReply, wait: boolean) {
   } while (!p.signal.aborted);
 }
 
+// OZ-F015：另一个 Host 可能先确认了答复。迟到的查询即使没有覆盖数据库，
+// 也不能用内存中的旧状态展示历史或决定跳过汇总。
+function confirmedReply(local: ZbotDiscussionReply, saved?: ZbotDiscussionReply) {
+  if (
+    !local.commandId ||
+    saved?.commandId !== local.commandId ||
+    saved.kind !== local.kind ||
+    !saved.session ||
+    !local.session ||
+    !same(saved.session, local.session)
+  )
+    return;
+  if (saved.status === "completed" || saved.status === "failed") return saved;
+}
+
 async function discussionHistory(
   p: Ports,
   source: ZbotDiscussionSource,
@@ -239,18 +254,27 @@ async function discussionHistory(
   const from = origin(p, source);
   if (isAssistant(p, from)) return null;
   const history = p.store.discussions.history(key(from));
+  let queried = false;
   // 窗口重新打开时只核对已提交命令，不因读历史重新发问或触发汇总。
   for (const d of history) {
     if (live.get(d.requestId) === p.generation) continue;
     for (const [index, r] of d.replies.entries()) {
       if (r.status === "pending" && !r.commandId) r.status = "unknown";
       if (r.commandId && (r.status === "unknown" || r.status === "sent")) {
+        queried = true;
         const confirmed = await observe(p, r, false).catch(() => {
           r.status = "unknown";
         });
         p.current();
         if (confirmed) p.store.discussions.saveReply(d.requestId, index, r);
       }
+    }
+  }
+  if (queried) {
+    const saved = new Map(p.store.discussions.history(key(from)).map((d) => [d.requestId, d]));
+    for (const d of history) {
+      const replies = saved.get(d.requestId)?.replies;
+      d.replies = d.replies.map((r, i) => confirmedReply(r, replies?.[i]) ?? r);
     }
   }
   return history;
@@ -365,7 +389,15 @@ async function beginDiscussion(p: Ports, input: ZbotDiscussionInput, live: Map<s
     p.current();
     const core = record.replies.find((r) => r.kind === "core");
     if (!core) return;
-    if (members.some((r) => r.status !== "completed")) {
+    // 同一请求可能已不在最近 12 轮里。只有发起方能按请求指纹取齐全部正文并提交一次汇总。
+    const saved = db.find(record.requestId, fingerprint);
+    const answers = members.flatMap((member, i) => {
+      const reply = confirmedReply(member, saved?.replies[i]);
+      return reply?.status === "completed" && reply.answer
+        ? [{ name: reply.name, answer: reply.answer }]
+        : [];
+    });
+    if (answers.length !== members.length) {
       core.status = "skipped";
       notify(core);
       return;
@@ -378,7 +410,7 @@ async function beginDiscussion(p: Ports, input: ZbotDiscussionInput, live: Map<s
         ...(members.length
           ? {
               task: "汇总以下答复，标明分歧并给出建议。",
-              replies: members.map((r) => ({ name: r.name, answer: r.answer })),
+              replies: answers,
             }
           : {}),
       }),

@@ -2114,6 +2114,103 @@ it("请教恢复只写回已确认的命令答复，目标离线后仍可读取"
   expect(control.waitSessions).toHaveBeenCalledTimes(1);
 });
 
+// OZ-F015：发起方等回执期间，另一窗口先恢复同一命令。两个 Host 共用文件，各自打开 SQLite。
+it.each(["完整答复", "执行失败", "其他命令"] as const)(
+  "ZB-29 跨窗口恢复后仅由原请求核对并汇总（%s）",
+  async (result) => {
+    const first = discussionHarness();
+    const other = await ZbotStore.open(join(root, "zbot.sqlite"), join(root, "backup"));
+    const peer = harness({ openStore: async () => other });
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    first.control.waitSessions.mockImplementationOnce(async () => {
+      entered.resolve();
+      await release.promise;
+      throw new Error("original window offline");
+    });
+    try {
+      const { input, source } = first;
+      await first.service.startDiscussion({
+        ...input,
+        targets: [input.targets[2]!, input.targets[0]!],
+      });
+      await entered.promise;
+      peer.waitResults.push([
+        snapshot(
+          "other",
+          result === "其他命令" ? "other-command" : "cmd-revision",
+          result === "执行失败" ? "failed" : "completed",
+        ),
+      ]);
+      const recovered = await peer.service.getDiscussions(source);
+      expect(recovered?.[0]?.replies[0]?.status).toBe(
+        result === "完整答复" ? "completed" : result === "执行失败" ? "failed" : "unknown",
+      );
+      expect(peer.control.sendToSession).not.toHaveBeenCalled();
+      expect(peer.control.createSession).not.toHaveBeenCalled();
+      expect(first.control.createSession).not.toHaveBeenCalled();
+      release.resolve();
+      const requests = () =>
+        other.discussions.history(JSON.stringify([HOST, source.workspacePath, source.sessionId]));
+      await vi.waitFor(() =>
+        expect(["completed", "skipped"]).toContain(requests()[0]?.replies[1]?.status),
+      );
+      expect(requests()[0]?.replies[1]?.status).toBe(
+        result === "完整答复" ? "completed" : "skipped",
+      );
+      expect(first.control.sendToSession).toHaveBeenCalledTimes(1);
+      expect(first.control.createSession).toHaveBeenCalledTimes(result === "完整答复" ? 1 : 0);
+      if (result === "完整答复")
+        expect(first.control.createSession.mock.calls[0]?.[1]).toMatchObject({
+          textOnly: true,
+          prompt: expect.stringContaining("交付：已修复"),
+        });
+    } finally {
+      release.resolve();
+      first.service.dispose();
+      peer.service.dispose();
+      other.close();
+    }
+  },
+);
+
+it("ZB-30 历史查询迟到时返回另一窗口已确认的同命令结果", async () => {
+  const { service, source, control } = discussionHarness();
+  const origin = JSON.stringify([HOST, source.workspacePath, source.sessionId]);
+  const reply = {
+    kind: "session" as const,
+    name: "会话",
+    session: { ...ref("other"), sourceServerId: HOST },
+    commandId: "answer",
+    status: "sent" as const,
+  };
+  store.discussions.claim(origin, "fingerprint", {
+    requestId: "reading",
+    createdAt: 1,
+    question: "问题",
+    replies: [reply],
+  });
+  const other = await ZbotStore.open(join(root, "zbot.sqlite"), join(root, "backup"));
+  try {
+    control.waitSessions.mockImplementationOnce(async () => {
+      other.discussions.saveReply("reading", 0, {
+        ...reply,
+        status: "completed",
+        answer: "另一窗口已确认",
+      });
+      throw new Error("late query unavailable");
+    });
+    expect((await service.getDiscussions(source))?.[0]?.replies[0]).toMatchObject({
+      status: "completed",
+      answer: "另一窗口已确认",
+    });
+    expect(control.createSession).not.toHaveBeenCalled();
+    expect(control.sendToSession).not.toHaveBeenCalled();
+  } finally {
+    other.close();
+  }
+});
+
 it("停用 Zbot 中止在途请教，重开后可重新核对原命令", async () => {
   const { service, source, input, control } = discussionHarness();
   const entered = Promise.withResolvers<AbortSignal>();
