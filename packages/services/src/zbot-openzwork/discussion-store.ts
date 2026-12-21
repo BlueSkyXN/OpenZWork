@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { ZbotDiscussion } from "./contract.js";
+import type { ZbotDiscussion, ZbotDiscussionReply } from "./contract.js";
 
 export const DISCUSSION_SQL = `
   CREATE TABLE zbot_discussions (
@@ -54,9 +54,19 @@ export class ZbotDiscussionStore {
     );
   }
 
-  save(record: ZbotDiscussion): void {
+  /** 其他窗口可能刚恢复同轮答复。按命令合并单项，迟到的在途状态不能撤销终态。 */
+  saveReply(requestId: string, index: number, reply: ZbotDiscussionReply): void {
     this.db
-      .prepare("UPDATE zbot_discussions SET record=? WHERE request_id=?")
-      .run(JSON.stringify(record), record.requestId);
+      .prepare(`UPDATE zbot_discussions SET record = json_set(record, @path, json(@reply))
+      WHERE request_id = @request
+        AND json_extract(record, @path || '.status') IN ('pending','sent','unknown')
+        AND (json_extract(record, @path || '.commandId') IS NULL
+          OR json_extract(record, @path || '.commandId') = @command)`)
+      .run({
+        request: requestId,
+        path: `$.replies[${index}]`,
+        command: reply.commandId ?? null,
+        reply: JSON.stringify(reply),
+      });
   }
 }

@@ -37,6 +37,20 @@ import { createWebRemoteVisibilityBrowser } from "#e2e/helpers/web-remote-visibi
 const CASE = "E2E_MRO04";
 const CASE_NAME = "conversation-session-web-remote-recovery";
 
+// OW-P085：原任务可以正常完成，但切换时新侧栏可能仍在向已释放的客户端发起订阅。
+// 只保留失败类型，避免把控制台原文、配对信息或用户目录写入断言。
+function observeClosedBridgeCalls(page: Page) {
+  const failures: string[] = [];
+  page.on("console", (message) => {
+    const text = message.text();
+    if (!text.includes("ChannelClient is disposed")) return;
+    if (text.includes("Controller subscribe")) failures.push("controller-subscribe");
+    if (text.includes("unsubscribe")) failures.push("unsubscribe");
+    if (text.includes("读取项目树失败")) failures.push("project-tree");
+  });
+  return failures;
+}
+
 interface RecoveryEvidence {
   scenario: "lost-invalidation" | "native-background";
   faultStartedAt?: number;
@@ -157,6 +171,7 @@ describe(`${CASE}: 失效通知补发与长后台恢复原项目任务`, () => {
         caseMarker: `MRO04-${width}`,
       });
       const { page } = native;
+      const closedBridgeCalls = observeClosedBridgeCalls(page);
       const evidence: RecoveryEvidence = {
         scenario: loseInvalidation ? "lost-invalidation" : "native-background",
         droppedRawFrames: 0,
@@ -318,6 +333,7 @@ describe(`${CASE}: 失效通知补发与长后台恢复原项目任务`, () => {
           expect(evidence.recoveryOpens).toHaveLength(1);
           expect(evidence.recoveryOpens[0]).toMatchObject({ workspaceKey: workspacePath, taskId });
         }
+        expect(closedBridgeCalls).toEqual([]);
         await native.screenshot(`MRO04-${width}-restored.png`);
       } catch (error) {
         evidence.failure = redactMobileDiagnosticText(String(error), pairingUrl);
@@ -342,6 +358,7 @@ describe(`${CASE}: 失效通知补发与长后台恢复原项目任务`, () => {
       caseMarker: marker,
     });
     const { page } = native;
+    const closedBridgeCalls = observeClosedBridgeCalls(page);
     const evidence = {
       sockets: 0,
       socketsAtHide: 0,
@@ -425,6 +442,7 @@ describe(`${CASE}: 失效通知补发与长后台恢复原项目任务`, () => {
       expect(evidence.bridgeOpensAfterHide).toBe(0);
       expect(evidence.sockets).toBe(evidence.socketsAtHide);
       expect(evidence.bridgeAtEnd).toBe(evidence.bridgeAtHide);
+      expect(closedBridgeCalls).toEqual([]);
       const paneText = await page.locator(`[data-session-id="${taskId}"]`).first().textContent();
       for (const part of ["HIDDEN_1", "HIDDEN_4", "VISIBLE", "DONE"])
         expect(paneText).toContain(`MRO04_SHORT_390_${part}`);

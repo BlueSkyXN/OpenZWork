@@ -1562,7 +1562,8 @@ function ConversationComposerImpl({
       const settleSubmittedContent = async () => {
         const result = submissionDraftTransaction.finalize();
         if (!result) return;
-        if (!sendDiscussion && result.applied && result.current) clearNextReply?.();
+        // OpenZWork(OZ-F015)：发送成功即消费这条预选引文，等待期间输入的新草稿单独结算。
+        if (!sendDiscussion && result.current) clearNextReply?.();
         activeSubmissionDraftTransactionRef.current = null;
         if (
           result.applied &&

@@ -2,7 +2,7 @@ import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import { OPENZWORK_DATA_DIR_NAME } from "@zcode/shared";
-import { resolvePhysicalDataPath } from "@zcode/shared/node";
+import { isProtectedDataPath, resolvePhysicalDataPath } from "@zcode/shared/node";
 
 export interface ServerLayout {
   readonly dataBaseDir: string;
@@ -85,8 +85,9 @@ export async function resolveCanonicalServerRoot(
     const protectedPaths = await Promise.all(
       [original, server, ...entries.map((entry) => join(server, entry))].map(resolvePhysicalDataPath),
     );
-    if (isPathWithin(original, requested) ||
-        protectedPaths.some((path) => isPathWithin(path, root) || targets.some((target) => isPathWithin(path, target)))) {
+    const conflicts = await Promise.all(protectedPaths.flatMap((path) =>
+      [root, ...targets].map((target) => isProtectedDataPath(path, target))));
+    if (await isProtectedDataPath(original, requested) || conflicts.some(Boolean)) {
       throw new Error("Choose a separate OpenZWork Server directory outside the ZCode data directory.");
     }
   }
@@ -123,7 +124,7 @@ export function isPathWithin(rootPath: string, candidatePath: string): boolean {
   const root = normalize(resolve(rootPath));
   const candidate = normalize(resolve(candidatePath));
   const diff = relative(root, candidate);
-  return diff === "" || (!isAbsolute(diff) && !diff.startsWith("..") && !diff.split(sep).includes(".."));
+  return !isAbsolute(diff) && diff !== ".." && !diff.startsWith(".." + sep);
 }
 
 export interface UninstallTargetValidation {

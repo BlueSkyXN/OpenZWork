@@ -620,12 +620,18 @@ export function App({
   }, [handleToggleGit, workspaceReadOnlyReason]);
   const handleOpenCodeViewerIfWritable = useCallback(
     (...args: Parameters<typeof handleOpenCodeViewer>) => {
-      if (!workspaceReadOnlyReason) {
+      // OpenZWork(OZ-F015)：其他项目失效不能挡住本机交付预览，按文件所属工作区检查。
+      const source = args[0];
+      const blocked = source.type === "file" && source.serviceScope === "base-local" &&
+        source.workspacePath && !source.workspaceIdentity && !source.workspaceRemoteSessionId
+        ? isWorkspaceReadOnly(tabStoreApi.getState(), source.workspacePath)
+        : workspaceReadOnlyReason;
+      if (!blocked) {
         if (args[0].type === "agent-turn-review") setGitSelectedSourceId("last-turn");
         handleOpenCodeViewer(...args);
       }
     },
-    [handleOpenCodeViewer, workspaceReadOnlyReason],
+    [handleOpenCodeViewer, workspaceReadOnlyReason, tabStoreApi],
   );
   const handleAutoOpenAssistantPptx = useCallback(
     (request: AssistantPreviewCardsAutoOpenRequest) => {

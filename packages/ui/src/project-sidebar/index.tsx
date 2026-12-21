@@ -103,13 +103,13 @@ export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebar
   const zbot = useZbotSurface();
   const assistants = zbot?.overview;
   // OpenZWork(OZ-F015)：只去掉名册已绑定的普通行，不过滤 Host 目录或飞书的工作区选择。
-  const tree = useMemo(() => {
+  const { tree, unreadTree } = useMemo(() => {
     const visible = filterSidebarTree(unfilteredTree, filters);
-    if (!assistants?.enabled) return visible;
+    if (!assistants?.enabled) return { tree: visible, unreadTree: authoritativeTree };
     const members = [assistants.core?.session, ...(assistants.companions ?? []).map(a => a.session)];
     const assistantKeys = new Set(members.flatMap(ref => ref
       ? [JSON.stringify([ref.workspaceIdentity?.trim() || ref.workspacePath, ref.sessionId])] : []));
-    if (!assistantKeys.size) return visible;
+    if (!assistantKeys.size) return { tree: visible, unreadTree: authoritativeTree };
     const isBound = (task: (typeof unfilteredTree.tasks)[number]) =>
       assistantKeys.has(JSON.stringify([task.workspaceIdentity?.trim() || task.workspacePath, task.taskId]));
     const dedicated = new Set<string>();
@@ -122,8 +122,11 @@ export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebar
     }
     const tasks = visible.tasks.filter(task => !isBound(task));
     const projects = visible.projects.filter(p => !dedicated.has(projectKey(p)) || mixed.has(projectKey(p)));
-    return { ...visible, tasks, projects };
-  }, [unfilteredTree, filters, assistants]);
+    // 未读视图忽略普通筛选条件，但仍只保留一份助理入口。
+    return { tree: { ...visible, tasks, projects }, unreadTree: {
+      ...authoritativeTree, tasks: authoritativeTree.tasks.filter(task => !isBound(task)),
+    } };
+  }, [unfilteredTree, filters, assistants, authoritativeTree]);
   const remoteSync = useProjectRemoteSync(directory);
   const diagnostics = useProjectConnectionDiagnostics(directory, props, hostReadErrors);
   const navigateToTask = useProjectTaskNavigation(props, unfilteredTree, remoteService);
@@ -459,7 +462,7 @@ export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebar
                         <ProjectTaskRows
                           key={view}
                           kind={view}
-                          tasks={selectProjectRows(view === "unread" ? authoritativeTree : tree, {
+                          tasks={selectProjectRows(view === "unread" ? unreadTree : tree, {
                             kind: view,
                           })}
                           onSelect={onSelectTask}

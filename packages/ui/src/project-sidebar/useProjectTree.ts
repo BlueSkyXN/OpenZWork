@@ -9,6 +9,7 @@ import type {
 import { readProjectSidebarTree } from "@/project-sidebar/project-tree-reader.js";
 import { stabilizeProjectTree, applyProjectTaskActivities } from "@/project-sidebar/view.js";
 import { useBaseWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
+import { getWorkspaceBridgeSignal } from "@/store/remoteWorkspaceSessionStore.js";
 import { useTabStore } from "@/store/TabStoreProvider.js";
 import { isWorkspaceTab } from "@/store/tabStore.js";
 import { useZCodeSessionStore } from "@/store/zcodeSessionStore.js";
@@ -37,6 +38,8 @@ const zeroRevision = () => 0;
 const EMPTY: ProjectTree = { projects: [], tasks: [] };
 export function useProjectTree(isDesktop = false) {
   const services = useBaseWorkspaceServices();
+  // OW-P085：浏览器回到前台时，旧树可能仍挂载。只允许存活的连接刷新和发布目录。
+  const bridgeSignal = getWorkspaceBridgeSignal(services);
   // 远端 bridge 的 base 服务属于 Source；侧栏读写与失效流必须整组来自窗口目录。
   const directoryServices = services.windowProjectDirectory ?? services;
   const service = directoryServices.projectService;
@@ -101,9 +104,11 @@ export function useProjectTree(isDesktop = false) {
     try {
       if (!service) throw new Error("project.service-unavailable");
       const result = await readProjectSidebarTree({
+        signal: bridgeSignal,
         projectService: service,
         remoteProjectService: remoteService,
       });
+      bridgeSignal?.throwIfAborted();
       if (request === serial.current) {
         const previous = accepted.current;
         if (previous?.service === service) {
@@ -219,6 +224,11 @@ export function useProjectTree(isDesktop = false) {
         else commit();
       }
     } catch (cause) {
+      if (bridgeSignal?.aborted) {
+        if (request === serial.current)
+          for (const pending of pendingCommits.current) pending.finish(cause);
+        return;
+      }
       if (request === serial.current) {
         setError(String(cause));
         for (const pending of pendingCommits.current) pending.finish(cause);
@@ -228,8 +238,8 @@ export function useProjectTree(isDesktop = false) {
       // 侧栏没有任何快照，本地项目也一起为空。没有成功快照时只补读本地树；已有快照时
       // 保持上一次完整树，避免远程项目一轮消失后取消进行中的远程导航、编辑和首发提交。
       if (service && request === serial.current && accepted.current?.service !== service) {
-        const local = await readProjectSidebarTree({ projectService: service }).catch(() => null);
-        if (local && request === serial.current) {
+        const local = await readProjectSidebarTree({ projectService: service, signal: bridgeSignal }).catch(() => null);
+        if (local && request === serial.current && !bridgeSignal?.aborted) {
           // Bug 原因：只读本地树每次返回新的 availability/directory 对象；目录持续失败时每次刷新
           // 都会重新广播整个侧栏。与成功路径用同一等价判断，内容不变就保留原引用。
           setTree((previous) => stabilizeProjectTree(previous, local.tree));
@@ -252,7 +262,7 @@ export function useProjectTree(isDesktop = false) {
       navigation.dispose();
       if (request === serial.current) setLoading(false);
     }
-  }, [service, remoteService, removeTaskState]);
+  }, [service, remoteService, removeTaskState, bridgeSignal]);
   const refresh = useCallback(() => {
     reads.dirty = true;
     if (reads.flight) return reads.flight;
@@ -348,7 +358,7 @@ export function useProjectTree(isDesktop = false) {
     directory.hosts.map((host) => [host.id, host.membershipId, host.connectionStatus]).sort(),
   );
   const observeSources = useCallback(async () => {
-    if (!registry || !scopes.length) return;
+    if (!registry || !scopes.length || bridgeSignal?.aborted) return;
     // 原来活动 revision 反复注册观察并重读目录；观察只随 scope/Source 换代。
     // 返回行不进入项目树，显式刷新仍能重试失败的注册。
     await registry
@@ -367,7 +377,7 @@ export function useProjectTree(isDesktop = false) {
         },
       )
       .catch((cause) => logger.warn("[project-sidebar] Controller 活动订阅失败", cause));
-  }, [registry, scopeKey, sourceRevision, sourceVersion]);
+  }, [registry, scopeKey, scopes.length, sourceRevision, sourceVersion, bridgeSignal]);
   useEffect(() => {
     void observeSources();
   }, [observeSources]);

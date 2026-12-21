@@ -1,4 +1,6 @@
 import { expect, it } from "vitest";
+import { SUPPORTED_LOCALES } from "@zcode/shared";
+import { LOCALE_MESSAGES } from "../src/i18n/localeMessages.js";
 import enUS from "../src/i18n/locales/en-US.js";
 import jaJP from "../src/i18n/locales/ja-JP.js";
 import koKR from "../src/i18n/locales/ko-KR.js";
@@ -33,17 +35,14 @@ it.each(Object.entries({ jaJP, koKR, ruRU, zhCN }))(
   },
 );
 
-it.each(Object.entries({ enUS, jaJP, koKR, ruRU, zhCN }))(
-  "%s 的同步错误指向受管插件目录",
-  (_, messages) => {
-    expect(messages["remoteSync.blocked.externalDirectory"]).toContain("~/.openzwork/plugins");
-  },
-);
-
-it.each(Object.entries({ enUS, jaJP, koKR, ruRU, zhCN }))(
-  "%s 的错误复制和迁移说明使用真实追踪号与活动数据根",
-  (_, messages) => {
-    expect(messages["chat.error.copy.traceId"]).toContain("{traceId}");
-    expect(messages["settings.dataBaseDirDescription"]).toContain(".openzwork");
-  },
-);
+// 部分语言允许英文回退。对全部语言核对实际显示的路径、追踪号和插值参数。
+it.each(SUPPORTED_LOCALES)("%s 的设置页使用活动数据根并保留所有参数", (locale) => {
+  const messages = LOCALE_MESSAGES[locale];
+  for (const id of ids) {
+    expect(messages[id]?.trim(), id).toBeTruthy();
+    expect(parameters(messages[id]!), id).toEqual(parameters(enUS[id]!));
+  }
+  expect(messages["remoteSync.blocked.externalDirectory"]).toContain("~/.openzwork/plugins");
+  expect(messages["chat.error.copy.traceId"]).toContain("{traceId}");
+  expect(messages["settings.dataBaseDirDescription"]).toContain(".openzwork");
+});

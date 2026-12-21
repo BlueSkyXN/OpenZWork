@@ -35,7 +35,7 @@ import {
   useWebRemoteControlRendererActions,
 } from "@/project-sidebar/index.js";
 import { useTabPersistence, type WorkspacePersistenceGate } from "@/hooks/useTabPersistence.js";
-import { useWorkspaceServices } from "@/hooks/useWorkspaceServices.js";
+import { useWorkspaceServices, WebRemoteRootServices } from "@/hooks/useWorkspaceServices.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { SSHDialog } from "@/SSHDialog.js";
 import { SettingsPage } from "@/SettingsPage.js";
@@ -142,7 +142,12 @@ export function Root(props: RootProps) {
 <RemoteConnectionProgressProvider>
                           <DataSyncDialogProvider>
                             <RemoteConnectionProgressProvider>
-                          <RootInner {...props} />
+                              {/* OW-P085：根服务随远控页面切换，不能在旧页面卸载前改写共享登记。 */}
+                              <WebRemoteRootServices.Provider
+                                value={props.webRemoteControlWorkspaceSwitcher ? props.services : null}
+                              >
+                                <RootInner {...props} />
+                              </WebRemoteRootServices.Provider>
                         </RemoteConnectionProgressProvider>
                           </DataSyncDialogProvider>
                         </RemoteConnectionProgressProvider>

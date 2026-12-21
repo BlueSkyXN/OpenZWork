@@ -2771,6 +2771,13 @@ export class ConversationV4Gateway {
       : undefined;
   }
 
+  // OpenZWork(OZ-F015)：旧投影只记录常规权限。读取已有 V4 投影，不为总览订阅或恢复冷会话。
+  pendingReviewIds(sessionId: string): string[] {
+    const items = this.publishers.get(sessionId)?.getSnapshot().pendingInteractions ?? [];
+    return items.filter(item => item.kind === "pluginInstall" || item.kind === "workspaceHookReview")
+      .map(item => item.interactionId);
+  }
+
   getQueueItem(sessionId: string, queueItemId: string): QueueItem | null {
     const snapshot = this.publishers.get(sessionId)?.getSnapshot();
     const item = snapshot?.queue.items.find((candidate) => candidate.queueItemId === queueItemId);

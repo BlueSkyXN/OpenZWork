@@ -20,7 +20,8 @@ export function TaskProjectMoveMenu({ task }: { task: ProjectTask }) {
   const source = allProjects.find(
     (project) => project.hostId === task.hostId && project.id === task.projectId,
   );
-  if (!service || source?.legacySingleRoot) return null;
+  // 受管工作树的会话只能留在所属项目，后端也拒绝移动。
+  if (!service || source?.legacySingleRoot || task.worktreeRoot) return null;
   const candidates = projects.filter(
     (project) =>
       !project.deleted &&

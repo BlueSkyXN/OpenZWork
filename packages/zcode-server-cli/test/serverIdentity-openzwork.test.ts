@@ -33,6 +33,19 @@ it("OZ-C001 · 主目录和配置基目录的原版 Server 根不能由别名、
     for (const root of [home, base]) {
       const original = join(root, ".zcode");
       const peer = join(original, "server");
+      await expect(resolveCanonicalServerLayout(join(original, "..server"))).rejects.toThrow(
+        /OpenZWork/,
+      );
+      let diagnostic = "";
+      await runServerCli(["running-tasks", "--server-root", peer], {
+        stderr: {
+          write: (text) => {
+            diagnostic += text;
+            return true;
+          },
+        },
+      });
+      expect(diagnostic).toMatch(/OpenZWork/);
       const self = join(root, ".openzwork", "server");
       await mkdir(join(peer, "run"), { recursive: true });
       await mkdir(join(root, ".openzwork"));
@@ -85,8 +98,9 @@ it("OZ-C001 · 主目录和配置基目录的原版 Server 根不能由别名、
         await expect(resolveCanonicalServerLayout(self)).rejects.toThrow(/OpenZWork/);
         await rm(ownSocket);
         await rm(peerSocket);
-        await writeFile(ownSocket, "own");
         await symlink(ownSocket, peerSocket);
+        await expect(resolveCanonicalServerLayout(self)).rejects.toThrow(/OpenZWork/);
+        await writeFile(ownSocket, "own");
         await expect(resolveCanonicalServerLayout(self)).rejects.toThrow(/OpenZWork/);
       }
       await rm(peer, { recursive: true });
@@ -246,3 +260,71 @@ it.each([
   expect(code).toBe(1);
   expect(output.trim()).toBe(expected);
 });
+
+it.skipIf(process.platform !== "darwin")("OZ-C001 · 新建原版目录前按卷判定大小写别名", async () => {
+  const home = await realpath(await mkdtemp(join(tmpdir(), "oz-case-")));
+  vi.stubEnv("HOME", home);
+  try {
+    await mkdir(join(home, "probe"));
+    const insensitive = await realpath(join(home, "PROBE")).then(
+      () => true,
+      () => false,
+    );
+    const result = resolveCanonicalServerLayout(join(home, ".Zcode", "server"));
+    if (insensitive) await expect(result).rejects.toThrow(/OpenZWork/);
+    else await expect(result).resolves.toBeDefined();
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+it.skipIf(process.platform === "win32")(
+  "OZ-C001 · 悬空目标先经过目录别名再回退时按真实位置检查 Server",
+  async () => {
+    const home = await realpath(await mkdtemp(join(tmpdir(), "oz-server-alias-")));
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("ZCODE_DATA_BASE_DIR", home);
+    try {
+      const target = join(home, ".openzwork", "server");
+      await mkdir(join(home, ".zcode"));
+      await mkdir(join(home, ".openzwork", "nested"), { recursive: true });
+      await symlink(".openzwork/nested", join(home, "alias"));
+      await symlink("../alias/../server", join(home, ".zcode", "server"));
+      await expect(resolveCanonicalServerLayout(target)).rejects.toThrow(/OpenZWork/);
+      await expect(resolveCanonicalServerLayout(join(home, "server"))).resolves.toBeDefined();
+      await mkdir(target);
+      expect(await realpath(join(home, ".zcode", "server"))).toBe(target);
+      await expect(resolveCanonicalServerLayout(target)).rejects.toThrow(/OpenZWork/);
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(home, { recursive: true, force: true });
+    }
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "OZ-C001 · 原版根是目录链接时按实际父目录解析相对悬空链接",
+  async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "oz-server-nested-")));
+    const home = join(root, "home");
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("ZCODE_DATA_BASE_DIR", home);
+    try {
+      await mkdir(home);
+      const legacy = join(root, "other", "legacy");
+      await mkdir(legacy, { recursive: true });
+      await symlink(legacy, join(home, ".zcode"));
+      await symlink("../future-server", join(legacy, "server"));
+      await expect(
+        resolveCanonicalServerLayout(join(root, "other", "future-server")),
+      ).rejects.toThrow(/OpenZWork/);
+      await expect(
+        resolveCanonicalServerLayout(join(home, "future-server")),
+      ).resolves.toBeDefined();
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);

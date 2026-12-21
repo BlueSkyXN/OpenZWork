@@ -296,6 +296,7 @@ entries:
       - packages/shared/test/webRemoteControlConnection.test.ts
       - packages/ui/test/remoteControlSettingsSection.test.ts
       - packages/web/test/webRemoteControlScanPage.test.ts
+      - packages/ui/test/remoteBridgeLifetime-openzwork.test.ts
       - packages/shared/test/browserCrypto.test.ts
       - packages/desktop/test/localPairingRelay.test.ts
       - packages/desktop/test/windowHostTerminalOwners.test.ts
@@ -362,7 +363,7 @@ entries:
     kind: feature
     status: active
     title: CI 与桌面验证工程
-    summary: Core/Extended 分层与组件分组（PR 只在 Linux 跑受影响的组件，完整层三平台）、分片报告校验、桌面 runner、候选回放材料及按需运行的 Colab Linux E2E。
+    summary: Core/Extended 分层与组件分组（PR 只在 Linux 跑受影响的组件，完整层三平台，随包发布的插件和宿主 README 触发全部组件）、分片报告校验、桌面 runner、候选回放材料及按需运行的 Colab Linux E2E。
     spec:
       - docs/openzwork/ci/colab-e2e.md
       - docs/openzwork/ci/ci-job-orchestration.md
@@ -507,7 +508,7 @@ entries:
     kind: feature
     status: active
     title: Zbot 个人工作助理
-    summary: Zbot 是原生的个人 agent，默认开启，开关在「设置 → Zbot」；查资料、整理、写文档自己做，改项目代码交给项目里的会话。Host 按已执行的运行身份补齐丢失的派发回执，管理核心与小 bot 的普通会话、模型、SOUL.md、委托、派工授权、定时放行和结果回流（委托有结果时唤醒发起的助理），两类自动运行共用每日上限。桌面与配对远控共用主区对话和工作台，可以直接预览专属目录和完成委托引用的文件，工作台在右栏和抽屉间切换时保留编辑内容。跨窗口同时首发只创建一条主会话。项目会话可请教、汇总或引用，收件人随草稿恢复，迟到回执按发起会话隔离。随包插件携带岗位模板和资料 Hook，不进插件市场。
+    summary: Zbot 是原生的个人 agent，默认开启，开关在「设置 → Zbot」；查资料、整理、写文档自己做，改项目代码交给项目里的会话。Host 按运行 ID 保护排队和执行中的手动认领，依据执行结果补齐丢失的派发回执，管理核心与小 bot 的普通会话、模型、SOUL.md、委托、派工授权、定时放行和结果回流（委托有结果时唤醒发起的助理），两类自动运行共用每日上限。桌面与配对远控共用主区对话和工作台，可以直接预览专属目录和完成委托引用的文件，工作台在右栏和抽屉间切换时保留编辑内容。跨窗口同时首发只创建一条主会话。项目会话可请教、汇总或引用，收件人随草稿恢复，跨窗口按命令合并答复，仅由原请求汇总。随包插件携带岗位模板和资料 Hook，不进插件市场。
     spec:
       - docs/specs/zbot-openzwork.md
       - docs/specs/zbot-workspace-openzwork.md
@@ -529,6 +530,8 @@ entries:
       - apps/zcode-cli/docs/design/v2/zbot-openzwork.md
       - docs/testing/zbot-e2e-openzwork.md
     hooks:
+      - apps/zcode-cli/packages/bootstrap/src/zcode-protocol-v4/v4-gateway.ts
+      - packages/ui/src/App.tsx
       - apps/zcode-cli/packages/bootstrap/src/session-control/contract.ts
       - apps/zcode-cli/packages/bootstrap/src/session-control/index.ts
       - apps/zcode-cli/packages/core/src/tool/executor/call-runner.ts
@@ -594,6 +597,7 @@ entries:
       - packages/ui/src/i18n/locales/ru-RU.ts
       - packages/ui/src/i18n/locales/zh-CN.ts
       - packages/ui/src/project-sidebar/ProjectSidebarNavigation.tsx
+      - packages/ui/src/project-sidebar/contract.ts
       - packages/ui/src/project-sidebar/index.tsx
       - packages/ui/src/root/RootWorkspaceContent.tsx
       - packages/ui/src/v4/V4ConversationContext.tsx
@@ -625,6 +629,7 @@ entries:
       - packages/ui/src/project-sidebar/useProjectTaskNavigation.ts
       - packages/ui/src/hooks/useWebRemoteControlTaskOpen.ts
     tests:
+      - apps/zcode-cli/packages/bootstrap/tests/v4-gateway.test.ts
       - apps/zcode-cli/packages/bootstrap/tests/plugins.test.ts
       - packages/services/test/zbotCompanions-openzwork.test.ts
       - packages/services/test/zbotGrants-openzwork.test.ts
@@ -682,6 +687,7 @@ entries:
       - packages/ui/src/i18n/locales/ko-KR.ts
       - packages/ui/src/i18n/locales/ru-RU.ts
     tests:
+      - apps/zcode-cli/packages/core/tests/runtime-output-token-continuation-compact.test.ts
       - apps/zcode-cli/packages/core/tests/auxiliary-models-openzwork.test.ts
       - apps/zcode-cli/packages/bootstrap/tests/auxiliary-models-protocol-openzwork.test.ts
       - packages/ui/test/auxiliaryModelSettings-openzwork.test.ts
@@ -690,7 +696,7 @@ entries:
     kind: change
     status: active
     title: 产品身份与用户级数据根
-    summary: 用户级数据根为 .openzwork，独立 CLI 只提供 openzwork。恢复旧会话、导入资源和控制服务时核对实际路径，防止共用原版数据或端点。保留上游来源、共享扩展名和内部技术标识。
+    summary: 用户级数据根为 .openzwork，独立 CLI 只提供 openzwork。安装、恢复旧会话、导入资源和控制服务时，按实际目录和链接目标核对尚未创建的位置，防止共用原版数据或端点。保留上游来源、共享扩展名和内部技术标识。
     modules: [legacy-session-restore]
     spec:
       - docs/specs/identity-and-data-isolation-openzwork.md
@@ -706,6 +712,15 @@ entries:
       - scripts/zcode-distribution-skills-smoke.mjs
       - apps/zcode-cli/packages/core/src/context/prompt-settings/contract.ts
     hooks:
+      - apps/zcode-cli/packages/cli/scripts/sea-official-plugin-assets.mjs
+      - apps/zcode-cli/packages/cli/tests/cli.unit.test.ts
+      - apps/zcode-cli/packages/cli/tests/plugins-command.test.ts
+      - apps/zcode-cli/packages/cli/tests/skills-command.test.ts
+      - packages/ui/src/i18n/locales/es-ES.ts
+      - packages/ui/src/i18n/locales/hi-IN.ts
+      - packages/ui/src/i18n/locales/id-ID.ts
+      - packages/ui/src/i18n/locales/pt-BR.ts
+      - packages/ui/src/i18n/locales/tr-TR.ts
       - apps/zcode-cli/packages/cli/src/main.ts
       - apps/zcode-cli/packages/cli/src/cli-types.ts
       - apps/zcode-cli/packages/cli/src/run.ts
@@ -808,6 +823,8 @@ entries:
       - packages/zcode-server-cli/src/runtime/updateCommand.ts
     source: "PR #21、PR #69，身份与数据隔离规范的产品命名规则 N1～N8"
     tests:
+      - apps/zcode-cli/packages/cli/tests/build-sea.test.mjs
+      - apps/zcode-cli/packages/cli/tests/sea-official-plugin-assets.test.mjs
       - apps/zcode-cli/packages/adapters/tests/skill-catalog.test.ts
       - scripts/test/openzwork-cli-distribution.test.mjs
       - scripts/test/restore-legacy-sessions-openzwork.test.mjs
@@ -889,7 +906,7 @@ entries:
     kind: change
     status: active
     title: 本地引导与 Bot 数据边界
-    summary: 本地首次偏好、混合来源 Bot 凭据迁移、跨窗口绑定码撤销与 Telegram 菜单清理。
+    summary: 本地首次偏好、跨窗口按 Bot 迁移旧凭据并保护共用引用、按字段保存配置、凭据引用切换、恢复代次核对、绑定码撤销和 Telegram 菜单清理。
     spec: docs/specs/onboarding-local-settings-openzwork.md
     paths:
       - packages/ui/src/onboarding/onboardingVisibility.ts
@@ -906,6 +923,7 @@ entries:
     source: "PR #17；ad4f5b943；onboarding-local-settings-openzwork.md 的 WP-E7 规则"
     hooks:
       - packages/services/src/bots/config.ts
+      - packages/services/src/bots/bots.ts
       - packages/ui/src/BotsDialog.tsx
       - packages/ui/src/BotsDialog/WorkspaceAccessCard.tsx
       - packages/ui/src/BotsDialog/ProviderSettingsCard.tsx
@@ -972,13 +990,14 @@ entries:
     kind: change
     status: active
     title: 业务数据目录完整迁移
-    summary: 保存迁移计划，在重启前置阶段复制并转换 CLI/Host 数据，完成发布后切换数据根。
+    summary: 重启时复制并转换 CLI/Host 数据，发现 SQLite 配套文件缺少主库时停止迁移，重试切换数据根前复核已发布副本。
     spec: docs/desktop/configurable-data-directory-openzwork.md
     modules:
       - data-directory
       - cli-storage-relocation
       - host-storage-relocation
     hooks:
+      - packages/services/src/project-storage/startup-integrity.ts
       - packages/shared/src/settings-errors.ts
       - packages/services/src/storage/domain/storageCatalog.ts
       - packages/services/src/subagents/subagentStorage.ts
@@ -1285,12 +1304,14 @@ entries:
       - packages/shared/src/subagent-state-migration.ts
       - apps/zcode-cli/packages/bootstrap/tests/subagent-state-defaults-revision.test.ts
     tests:
+      - apps/zcode-cli/packages/core/tests/subagent-default-flash-model.test.ts
       - apps/zcode-cli/packages/bootstrap/tests/subagent-state-defaults-revision.test.ts
       - packages/desktop/test/e2e/settings/agent/manual-review/pending/settings-subagent-built-in-defaults-revision.test.ts
       - packages/ui/test/automationKeepAwakeCopy.test.ts
       - packages/ui/test/composerThoughtControl.test.ts
       - packages/desktop/test/e2e/conversation-session/composer/conversation-session-v4-composer-toolbar.test.ts
     paths:
+      - apps/zcode-cli/packages/adapters/tests/project-token-clock-skew.test.ts
       - .agents/skills/guide-coding-plan/SKILL.md
       - docs/plans/2026-12-01-coding-plan-credits-pack.md
       - docs/prototypes/overseas-credits-pack.html

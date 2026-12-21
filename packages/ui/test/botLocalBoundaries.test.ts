@@ -89,6 +89,7 @@ it.each(["feishu", "lark", "weixin"] as const)(
   async (provider) => {
     const view = openBot(provider);
     const scan = await view.findByRole("button", { name: "bots.scanQrCode" });
+    expect(service.saveBot).toHaveBeenCalledWith(expect.objectContaining({ previous: null }));
     expect(bots[0]?.enabled).toBe(false);
     expect(service.beginFeishuRegistration).not.toHaveBeenCalled();
     expect(service.beginWeixinRegistration).not.toHaveBeenCalled();
@@ -192,6 +193,11 @@ it("指定项目至少保留一个，先勾选另一项后才可取消原项", a
   expect(service.saveBot).not.toHaveBeenCalled();
   fireEvent.click(view.getByTitle("b"));
   await waitFor(() => expect(view.getByTitle("a").hasAttribute("disabled")).toBe(false));
+  expect(service.saveBot).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      previous: expect.objectContaining({ allowedWorkspaces: ["a"] }),
+    }),
+  );
   expect(bots[0]?.allowedWorkspaces).toEqual(["a", "b"]);
   fireEvent.click(view.getByTitle("a"));
   await waitFor(() => expect(view.getByTitle("a").hasAttribute("disabled")).toBe(false));

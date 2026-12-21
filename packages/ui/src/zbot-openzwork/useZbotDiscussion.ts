@@ -29,7 +29,7 @@ export { discussionKey } from "./discussionDraft.js";
 interface Scope {
   service: IZbotService;
   source: ZbotDiscussionSource;
-  draftScopeKey?: string;
+  draftScopeToken?: symbol;
 }
 const matches = (a: ZbotDiscussionSource, b: ZbotDiscussionSource) =>
   a.sessionId === b.sessionId && resolveWorkspaceKey(a) === resolveWorkspaceKey(b);
@@ -41,7 +41,7 @@ export function useZbotDiscussion(params: {
   workspaceIdentity?: string;
   remoteSessionId?: string;
   isWebRemoteControl?: boolean;
-  draftScopeKey?: string;
+  draftScopeToken?: symbol;
   hasExplicitQuotes?: boolean;
   intent?: string;
   onIntent: (value?: string) => void;
@@ -53,12 +53,12 @@ export function useZbotDiscussion(params: {
     workspaceIdentity,
     remoteSessionId,
     isWebRemoteControl,
-    draftScopeKey,
+    draftScopeToken,
   } = params;
   const scope = useMemo<Scope | null>(
     () =>
       service && sessionId && (!remoteSessionId || isWebRemoteControl)
-        ? { service, source: { workspacePath, workspaceIdentity, sessionId }, draftScopeKey }
+        ? { service, source: { workspacePath, workspaceIdentity, sessionId }, draftScopeToken }
         : null,
     [
       service,
@@ -67,7 +67,7 @@ export function useZbotDiscussion(params: {
       sessionId,
       remoteSessionId,
       isWebRemoteControl,
-      draftScopeKey,
+      draftScopeToken,
     ],
   );
   const plugins = usePluginManagementStore((s) => s.plugins);

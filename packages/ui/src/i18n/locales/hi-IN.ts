@@ -3651,7 +3651,7 @@ const hiIN: Record<string, string> = {
   "settings.taskAutoArchiveDays.option.30": "30 दिन बाद आर्काइव करें",
   "settings.dataBaseDir": "डेटा स्टोरेज पाथ",
   "settings.dataBaseDirDescription":
-    "ऐप डेटा की रूट डायरेक्टरी (डिफ़ॉल्ट रूप से यूज़र की होम डायरेक्टरी)। मौजूदा डेटा नई जगह पर कॉपी किया जाएगा। पाथ के अंत में .zcode/v2 को बदला नहीं जा सकता।",
+    "ऐप डेटा की रूट डायरेक्टरी (डिफ़ॉल्ट रूप से यूज़र की होम डायरेक्टरी)। मौजूदा डेटा नई जगह पर कॉपी किया जाएगा। पाथ के अंत में .openzwork को बदला नहीं जा सकता।",
   "settings.dataBaseDirPlaceholder": "डिफ़ॉल्ट: यूज़र की होम डायरेक्टरी",
   "settings.dataBaseDirBrowse": "फ़ोल्डर चुनें",
   "settings.dataBaseDirSave": "सहेजें",

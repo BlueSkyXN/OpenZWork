@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   TID_SETTINGS_DATA_BASE_DIR_BROWSE,
@@ -55,6 +55,7 @@ describe(CASE_MARKER, () => {
     expect(await readFile(join(legacyDirectory, "legacy.md"), "utf8")).toBe("legacy-memory-canary");
     await rm(target, { recursive: true, force: true });
     await mkdir(target, { recursive: true });
+    const canonicalTarget = await realpath(target);
     const before = await readSettings();
     await writeFile(join(paths.appDataDir, canary), "before-save");
     await clickTestIdByDom(TID_TASK_SETTINGS_BUTTON, { timeout: 15_000 });
@@ -89,7 +90,8 @@ describe(CASE_MARKER, () => {
     await waitForTestIdByDom(TID_TASK_SETTINGS_BUTTON, { timeout: 60_000 });
     expect(await browser.electron.execute(() => process.pid)).not.toBe(oldPid);
     const completed = await readSettings();
-    expect(completed.dataBaseDir).toBe(target);
+    // OZ-C009：计划保留用户选取的路径，重启提交的指针须与凭据登记使用同一真实目录。
+    expect(completed.dataBaseDir).toBe(canonicalTarget);
     expect(completed.pendingDataBaseDirMigration).toBeUndefined();
     expect(await readFile(join(target, ".openzwork/v2", canary), "utf8")).toBe("after-save");
     expect(await readFile(join(paths.appDataDir, canary), "utf8")).toBe("after-save");

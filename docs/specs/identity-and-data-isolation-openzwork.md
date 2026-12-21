@@ -94,6 +94,7 @@ OpenZWork 不读取、写入或复用官方用户目录 `~/.zcode`，不隐式�
   共用服务根或运行目录时，拒绝操作。POSIX 还需检查实际控制套接字，单独链接该文件
   也不能连接原版服务。Windows 保留按物理根派生的命名管道。独立自定义根和指向它的正常别名仍然可用。
   保留安装标记、服务注册名与控制协议。启动器的错误提示和 Linux 服务说明使用 OpenZWork Server。
+- `running-tasks` 等所有控制请求在连接前执行相同的隔离检查。原版资源或控制端点即使链接到尚未创建的目标，创建前也要排除共用。按路径段区分上级目录与名称以两个点开头的子目录，大小写别名按所在卷处理。安装器遇到无法判断归属的路径时中止并提示检查目录链接。
 - 发行安装脚本（`scripts/zcode-distribution/installer.mjs`）：`INSTALL_DIR` 默认
   `$HOME/.openzwork/runtime`，`OPENZWORK_DIST_HOME` 可显式覆盖，旧选项 `ZCODE_DIST_HOME` 仍可用。
 - 全局 saved workflows：`{home}/.openzwork/workflows`（contracts 的
@@ -378,6 +379,7 @@ E2E_PROVIDER_REPLAY_FIXTURE_PATH=packages/desktop/test/e2e/fixtures/upstream/com
 独立包的产品名使用 `OPENZWORK_APP_NAME`。发布启动器提供包内发行号，帮助和宽屏侧栏展示产品身份。独立包的 `--version` 输出发行号，`version` 和诊断中的 Agent 版本使用 CLI 构建号。中英文帮助均说明 TUI、单次 prompt、Web 和 stdio 服务的入口。命令示例使用 `openzwork`。`openzwork --web --help` 显示包内产品名、Web 入口与发行号，`openzwork --web --version` 仅输出发行号。
 
 - 安装脚本只在选定命令目录创建 `openzwork`。压缩包保留内部目录 `zcode/`、`bin/zcode.mjs` 及原有下载布局，根启动器为 `openzwork` 和 `openzwork.cmd`。用户在 Shell 脚本中调用本产品时须更新旧命令名。`doctor --json` 的 CLI 标识、`zcode-cli` 进程名和远端 `server/bin/zcode` 不变。
+- 原版目录本身是链接时，内部的相对链接以实际所在目录为准。链接目标中途再经过目录链接时，先进入真实目录，再处理后面的 `..`。即使目标末段还未创建，安装器、Server 和设置导入也要按同一个真实位置判定归属。无法确定回退位置时停止操作。冲突时不创建安装目录、控制端点或导入文件，独立项目仍可导入。
 - 自托管安装器优先读取 `OPENZWORK_DIST_HOME` 和 `OPENZWORK_DIST_BIN_DIR`，未设置时兼容 `ZCODE_DIST_HOME` 和 `ZCODE_DIST_BIN_DIR`。这两个专用选项仅隔离并存产品的安装位置。相对目录按安装时的工作目录解析。拒绝指入 `~/.zcode` 的目录（包括符号链接）、越界的版本目录和归属不明的 `current`。在下载前检查入口与安装根，切换前再次核对。
 - 发行包须包含匹配产品与版本的清单、启动文件、Agent、Web 和服务端入口。先在隔离环境验证 CLI 和 Web 帮助，执行 `--json skills list` 确认插件缓存能初始化且内置技能可用，再切换 `current` 并从命令目录实测入口。重复安装同一版本也须保留可用版本直到验证通过。激活失败恢复原指向，只清理本次创建的文件。
 - 升级先校验新命令的归属，再安装运行时并建立新入口。新入口可用后，只移除同目录中指向本安装根、内容完整匹配旧版的 OpenZWork 启动脚本。无标记旧脚本仅认默认的 `~/.openzwork/runtime`，自定义目录中的无标记文件保持原样。外部文件、目录、符号链接以及用户改写的脚本均不得移除。安装失败不得提前移除旧入口。

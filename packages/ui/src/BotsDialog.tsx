@@ -126,7 +126,7 @@ export function BotsDialog({
   const [secretSaving, setSecretSaving] = useState(false);
   const [workspaceAccessSaving, setWorkspaceAccessSaving] = useState(false);
   const [botNameDraft, setBotNameDraft] = useState<{
-    botId: string;
+    previous: BotConfig;
     value: string;
   } | null>(null);
   const [renamingBotId, setRenamingBotId] = useState<string | null>(null);
@@ -137,7 +137,7 @@ export function BotsDialog({
   const selectedBot = config.bots.find((bot) => bot.id === selectedBotId) ?? null;
   const selectedBotState = botStates.find((state) => state.botId === selectedBotId) ?? null;
   const selectedBotName =
-    selectedBot && botNameDraft?.botId === selectedBot.id
+    selectedBot && botNameDraft?.previous.id === selectedBot.id
       ? botNameDraft.value
       : (selectedBot?.name ?? "");
   const fallbackBotName = intl.formatMessage({
@@ -331,11 +331,16 @@ export function BotsDialog({
     handledEntryProviderRef.current = null;
   }, [entryProvider, open]);
 
+  // OW-P076：创建与编辑分开。把编辑前的配置一同交给 Host，避免旧表单覆盖别处的凭据或授权。
   const saveBot = useCallback(
-    async (bot: BotConfig, secrets?: { credentialValue?: string }) => {
+    async (bot: BotConfig, previous: BotConfig | null, secrets?: { credentialValue?: string }) => {
       const saved = await botsService.saveBot({
         bot,
+        previous,
         credentialValue: secrets?.credentialValue,
+      }).catch((error: unknown) => {
+        void refresh();
+        throw error;
       });
       setConfig((previous) => ({
         ...previous,
@@ -349,6 +354,10 @@ export function BotsDialog({
     },
     [botsService, refresh],
   );
+
+  const showSaveFailure = useCallback((error: unknown) => {
+    toast(intl.formatMessage({ id: "bots.saveFailed" }, { error: error instanceof Error ? error.message : String(error) }));
+  }, [intl]);
 
   const requestBindCode = useCallback(async () => {
     if (!selectedBot || !bindScope || pendingBindRequest.current) return;
@@ -436,6 +445,7 @@ export function BotsDialog({
               name: result.appName?.trim() || selectedBot.name,
               feishuAppId: result.appId,
             },
+            selectedBot,
             { credentialValue: result.appSecret },
           );
           if (!cancelled) {
@@ -542,6 +552,7 @@ export function BotsDialog({
               displayName: result.botId ?? selectedBot.displayName,
               name: selectedBot.name,
             },
+            selectedBot,
             { credentialValue: result.botToken },
           );
           if (!cancelled) {
@@ -593,28 +604,30 @@ export function BotsDialog({
   const patchSelectedBot = useCallback(
     (patch: Partial<BotConfig>) => {
       if (!selectedBot) return;
-      void saveBot({ ...selectedBot, ...patch });
+      void saveBot({ ...selectedBot, ...patch }, selectedBot).catch(showSaveFailure);
     },
-    [saveBot, selectedBot],
+    [saveBot, selectedBot, showSaveFailure],
   );
 
   const startBotNameRename = useCallback(() => {
     if (!selectedBot) return;
     setRenamingBotId(selectedBot.id);
-    setBotNameDraft({ botId: selectedBot.id, value: selectedBot.name });
+    setBotNameDraft({ previous: selectedBot, value: selectedBot.name });
   }, [selectedBot]);
 
   const commitBotNameDraft = useCallback(() => {
-    if (!selectedBot) return;
-    const nextName = selectedBotName.trim();
+    // OW-P076：编辑期间渠道状态可能刷新，改名仍以开始编辑时的配置为准。
+    if (!selectedBot || botNameDraft?.previous.id !== selectedBot.id) return;
+    const previous = botNameDraft.previous;
+    const nextName = botNameDraft.value.trim();
     setBotNameDraft(null);
     setRenamingBotId(null);
-    if (nextName === selectedBot.name) return;
+    if (nextName === previous.name) return;
     // Bugfix: Bot 名称输入过程中如果立即保存，服务层 trim 后的回写会吃掉刚输入的尾部空格，
     // 导致用户无法继续输入包含空格的名称；改为提交时保存，保留输入过程中的本地草稿。
     // 同时空名称是合法的未命名状态，展示层统一用多语言 fallback 名称兜底。
-    void saveBot({ ...selectedBot, name: nextName });
-  }, [saveBot, selectedBot, selectedBotName]);
+    void saveBot({ ...previous, name: nextName }, previous).catch(showSaveFailure);
+  }, [botNameDraft, saveBot, selectedBot, showSaveFailure]);
 
   const handleBotNameKeyDown = useCallback(
     (event: KeyboardEvent<HTMLInputElement>) => {
@@ -673,7 +686,7 @@ export function BotsDialog({
         bots: previous.bots.map((bot) => (bot.id === optimisticBot.id ? optimisticBot : bot)),
       }));
       try {
-        await saveBot(optimisticBot);
+        await saveBot(optimisticBot, previousBot);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         logger.error("[BotsDialog] 保存工作区访问范围失败", message);
@@ -724,7 +737,7 @@ export function BotsDialog({
           ...bot,
           name: "",
           ...(provider === "webhook" ? { webhookAuthHeaderName: "x-zcode-bot-secret" } : {}),
-        });
+        }, null);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         logger.error("[BotsDialog] 创建 Bot 失败", message);
@@ -768,7 +781,7 @@ export function BotsDialog({
     if (!selectedBot || secretSaving) return;
     setSecretSaving(true);
     try {
-      await saveBot(selectedBot, { credentialValue });
+      await saveBot(selectedBot, selectedBot, { credentialValue });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       logger.error("[BotsDialog] 保存 Bot secret 失败", message);
@@ -881,7 +894,7 @@ export function BotsDialog({
       ...selectedBot,
       providerUserId: undefined,
       displayName: undefined,
-    });
+    }, selectedBot);
     await botsService.resetBotState(selectedBot.id);
   };
 
@@ -1199,7 +1212,7 @@ export function BotsDialog({
                 renaming={renamingBotId === selectedBot.id}
                 onStartRename={startBotNameRename}
                 onCommitNameDraft={commitBotNameDraft}
-                onNameDraftChange={(value) => setBotNameDraft({ botId: selectedBot.id, value })}
+                onNameDraftChange={(value) => setBotNameDraft((draft) => draft && { ...draft, value })}
                 onNameCompositionEnd={() => {
                   botNameCompositionActiveRef.current = false;
                 }}
@@ -1231,7 +1244,7 @@ export function BotsDialog({
                 onStartWeixinRegistration={() => void handleStartWeixinRegistration()}
                 onStartFeishuRegistration={() => void handleStartFeishuRegistration()}
                 onCreateBindCode={() => void requestBindCode()}
-                onUnbind={() => void handleUnbind()}
+                onUnbind={() => void handleUnbind().catch(showSaveFailure)}
                 onCopyBindCommand={() => void copyBindCommand()}
               />
 

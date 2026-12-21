@@ -179,6 +179,12 @@ export const officialSeaPlugins = [
     marketplace: "zcode-plugins-official",
     name: "restore-legacy-sessions",
     packageName: "@zcode/restore-legacy-sessions-plugin",
+    // OZ-C001：与运行时播种要求一致，避免发布缺少目标库检查的恢复工具。
+    requiredSeedPaths: [
+      "skills/restore-legacy-sessions/scripts/scan-legacy-sessions.mjs",
+      "skills/restore-legacy-sessions/scripts/restore-conversation.mjs",
+      "skills/restore-legacy-sessions/scripts/restore-paths-openzwork.mjs",
+    ],
     requiresRuntime: false,
     rootPath: join("packages", "restore-legacy-sessions-plugin"),
     version: "0.1.0",

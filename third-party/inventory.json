@@ -614,7 +614,7 @@
     "apps/zcode-cli/packages/swift-bridge/package.json": "958674fcd44c789564ee672b0e6c687f1f900f4286174280700ddfb442d23906",
     "apps/zcode-cli/packages/tui/package.json": "303b8c2f0eb3f8ea0476935f452dd0d2c620ac52587ebb08b24a193f3e3658e0",
     "apps/zcode-cli/packages/visualize-plugin/package.json": "32b89b852c2e0dd9d83cde0f56da71252d1e74df942cd83dbbc28f840e4b1b33",
-    "apps/zcode-cli/packages/zbot-plugin/package.json": "bfd3bd7b6423ac57d6afe3ae540fa5a7c12dcb025c9173d0a38fbd4956c37dd5",
+    "apps/zcode-cli/packages/zbot-plugin/package.json": "b18c330428592028cc50c55ebf6a5a33572480c3e9dc5dadd5c2c7228efe0159",
     "apps/zcode-cli/packages/zcode-guide-plugin/package.json": "b6b6c4a0097496f5bf8848ad4fecea1c2e9f8a94d4a3b962217a74a6253deacf",
     "apps/zcode-cli/tools/prompt-trajectory/package.json": "a8374fef7b1f1814d91dfe5ef5f3d369de8d12f73601dbed6e026f2b12bcca0d",
     "apps/zcode-cli/tools/provider-regression/package.json": "65065e1cba48ffbac435ae7490623b2ccb79f664e813892592de3fca4fce099c",
@@ -2071,7 +2071,7 @@
     "packages/ui/src/components/ui/progress.tsx": "1b97568a3bae8fd4d272c18556517b3fcfe219b0aa0ec16dc0361a16936d365c",
     "packages/ui/src/components/ui/radio-group.tsx": "9f8cb93cfeade262cc6270547ad90adf5237b4750bd2e70c62116d336a55295c",
     "packages/ui/src/components/ui/README.md": "5b5d554e2ad0c8e095258d70e5c3f35f58b9340a850c767f7b76bbe19c3b42d0",
-    "packages/ui/src/components/ui/resizable.tsx": "2a9f1a616d57095a6375ae002315151227d34c26074950519d3b0ddc537a72a1",
+    "packages/ui/src/components/ui/resizable.tsx": "f9f38a3127b368048aae20f449d0c71f82148321de4ebe08b7879ba7baca0f63",
     "packages/ui/src/components/ui/scroll-area.tsx": "83999d597a4a417aea402e833884826539b9aa1bd1ec966aa2f6dab9a97afb3c",
     "packages/ui/src/components/ui/scroll-fade-viewport.tsx": "50e5984232b6a7d59e872aab4ebb36ae837e2865e3a770adbc234b61c2531da1",
     "packages/ui/src/components/ui/select.tsx": "718c222c5acdfa149f4a61da3d6756a4ca5ef1ba14b2ebafb7a5306c3a616beb",
@@ -2085,7 +2085,7 @@
     "packages/ui/src/components/ui/tooltip.tsx": "b385da0f882ef4a44c101051107a670c42f7b347b86ef8ca0dba40369ed34d3b",
     "packages/ui/src/components/ui/usePdfZoomOverlay.ts": "c8c91b003ce2fded32c7a2369dc6eac43aa4b9dc9c830a0f5ceccb21d366b610",
     "packages/ui/src/components/ui/ZCodeAboutLogo.tsx": "1e5b7c2e8a9dc98a3c597cbe34122521319eaeb89825e4c41641e77715d1407a",
-    "packages/ui/src/lib/builtinSkillI18n.ts": "0101a53399a2d3e50f93ec7356b62c95eddf42cb009efd61e0cd95f7eded76f6",
+    "packages/ui/src/lib/builtinSkillI18n.ts": "7eb03b4c6c46a3ea4d4e78f9b833f31b8776cf876358f83943b9b700651879ad",
     "packages/ui/src/styles.css": "d277cfdbf8352deb8075d22d1285ece4541125368b6076ae7d1894386bf62f2a",
     "packages/web/package.json": "c70390c0404808451a621a15a2489821883e2511d60a0b73ba298e10c583d1af",
     "packages/web/public/material-icons/3d.svg": "9527b849f0fba57ca7640e2717b3a19cb5f5e046712cbbd8b75d73af338c68fb",
@@ -19407,7 +19407,7 @@
         },
         {
           "file": "packages/ui/src/components/ui/resizable.tsx",
-          "sha256": "2a9f1a616d57095a6375ae002315151227d34c26074950519d3b0ddc537a72a1"
+          "sha256": "f9f38a3127b368048aae20f449d0c71f82148321de4ebe08b7879ba7baca0f63"
         },
         {
           "file": "packages/ui/src/components/ui/scroll-area.tsx",
@@ -29778,7 +29778,7 @@
       "files": [
         {
           "file": "packages/ui/src/lib/builtinSkillI18n.ts",
-          "sha256": "0101a53399a2d3e50f93ec7356b62c95eddf42cb009efd61e0cd95f7eded76f6"
+          "sha256": "7eb03b4c6c46a3ea4d4e78f9b833f31b8776cf876358f83943b9b700651879ad"
         }
       ]
     },

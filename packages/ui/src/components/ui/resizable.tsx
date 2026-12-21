@@ -64,7 +64,8 @@ function ResizablePanelGroup({
       // 窗口 resize 时 PanelGroup 会连续产生成百上千次 layout 更新，必须走库内置
       // debounce 的 onLayoutChange，避免同步持久化放大主线程压力。
       onLayoutChange={(layout) => {
-        if (isUsableLayout(layout)) onLayoutChange(layout);
+        // OW-P082：禁用拖动的单栏预览也会收到布局回调，不能用临时 0/100 覆盖用户分栏。
+        if (!props.disabled && isUsableLayout(layout)) onLayoutChange(layout);
       }}
       {...props}
     />

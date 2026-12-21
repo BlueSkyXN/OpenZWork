@@ -4838,7 +4838,8 @@ export function SessionPane({
                 <ZbotDiscussionProvider sessionId={readOnly || composerEditScopeId ? null : sessionId}
                   workspacePath={workspacePath} workspaceIdentity={workspaceIdentity}
                   remoteSessionId={remoteSessionId ?? undefined} isWebRemoteControl={compactForRemoteControl}
-                  draftScopeKey={composerScopeKey(newTaskComposerScope)}
+                  // OpenZWork(OZ-F015)：同一会话的请教跟随输入框代次，不跟随新任务默认项目。
+                  draftScopeToken={composerDraftScopeToken}
                   intent={composerDraft.zbotIntent} onIntent={setZbotIntent} focusLatest={focusTimelineToLatest}>
                 <ConversationTimeline
                   compactForRemoteControl={compactForRemoteControl}

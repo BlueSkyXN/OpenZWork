@@ -13,6 +13,7 @@ import {
 } from "@zcode/shared/zcode-protocol-v4";
 import { sessionsIndexTopic } from "@zcode/shared/zcode-protocol-v4";
 import { logger } from "@/logger.js";
+import { getWorkspaceBridgeSignal } from "@/store/remoteWorkspaceSessionStore.js";
 import { ensureAgentV4ConnectionHandshake } from "@/v4/agentV4ConnectionHandshake.js";
 import { createAckActivationBarrier } from "@/v4/ackActivationBarrier.js";
 import { createTopicWireDecoder } from "@/v4/topicWireDecoder.js";
@@ -68,6 +69,8 @@ export function createAgentSessionsIndexTransport(
   agentService: SessionsIndexV4AgentService,
   target: AgentSessionsIndexTransportTarget,
 ): SessionsIndexTransport {
+  // OW-P085：退订先撤销本地归属。bridge 可能在等待握手期间结束，不能再调用旧客户端。
+  const bridgeSignal = getWorkspaceBridgeSignal(agentService);
   const workspace = {
     workspacePath: target.workspacePath,
     ...(target.workspaceIdentity ? { workspaceIdentity: target.workspaceIdentity } : {}),
@@ -137,6 +140,7 @@ export function createAgentSessionsIndexTransport(
           barrier.bind(pending, result.ack.subscriptionId);
         } catch (error) {
           // ACK 前 physical batch 越界后不能用残缺初始态激活 store。
+          if (bridgeSignal?.aborted) throw error;
           try {
             await agentService.unsubscribeSessionsIndexV4({
               ...workspace,
@@ -180,7 +184,9 @@ export function createAgentSessionsIndexTransport(
       barrier.forget(subscriptionId);
       if (activeSubscriptionId === subscriptionId) activeSubscriptionId = null;
       decoder.discard(topic, subscriptionId);
+      if (bridgeSignal?.aborted) return;
       await ensureHandshake();
+      if (bridgeSignal?.aborted) return;
       return agentService.unsubscribeSessionsIndexV4({
         ...workspace,
         subscriptionId,

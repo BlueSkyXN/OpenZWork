@@ -85,6 +85,7 @@ export function useWorkspaceTaskNavigation({
       taskId: string,
       targetWorkspaceIdentityHint?: string,
       selectedRowUnreadAt?: number,
+      placeInWorkbench = false,
     ) => {
       const targetWorkspaceState = useZCodeSessionStore
         .getState()
@@ -214,10 +215,18 @@ export function useWorkspaceTaskNavigation({
       // 选择已有 task 时先清空的话，随后却只有 conversation projection 恢复，
       // composer 读取的 workspace 目录永远得不到回填。这里保留同一 identity 桶；
       // 冷恢复确实为空时由 workspace catalog 水合独立补齐。
+      // OW-P084：仅在工作区导航已接纳后切换设置页请求对应的分屏。
+      if (placeInWorkbench && !isWebRemoteControl) {
+        const origin = useZCodeSessionStore.getState().getWorkspaceState(workspaceAbsPath, workspaceIdentity);
+        selectWorkbenchSession(
+          origin.activeTaskId ? { sessionId: origin.activeTaskId, workspaceScope: { workspacePath: workspaceAbsPath, workspaceIdentity } } : null,
+          { workspacePath: targetWorkspacePath, workspaceIdentity: targetWorkspaceIdentity, remoteSessionId: resolvedRemoteSessionId, sessionId: taskId },
+        );
+      }
       setActiveTaskId(targetWorkspacePath, taskId, targetWorkspaceIdentity);
       onNavigateToTask?.();
     },
-    [activateTabByPath, intl, onNavigateToTask, baseServices, tabStoreApi, setActiveTaskId],
+    [activateTabByPath, intl, onNavigateToTask, baseServices, tabStoreApi, setActiveTaskId, isWebRemoteControl, workspaceAbsPath, workspaceIdentity],
   );
 
   const handleOpenAutomations = useCallback(
@@ -420,7 +429,7 @@ export function useWorkspaceTaskNavigation({
   });
   useEffect(() => {
     const subscription = onTaskNavigationRequested((request) => {
-      selectTaskRef.current(request.workspacePath, request.taskId, request.workspaceIdentity);
+      selectTaskRef.current(request.workspacePath, request.taskId, request.workspaceIdentity, undefined, true);
     });
     return () => subscription.dispose();
   }, []);

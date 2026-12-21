@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { parseAutomationRunId } from "@zcode/shared";
+import * as sharedNode from "@zcode/shared/node";
 import { AutomationRepo, CLAIM_STALE_MS } from "../src/session/automationRepo.js";
 import { AutomationService } from "../src/session/automationService.js";
 import { runTasksDatabaseMigrations } from "../src/session/tasksDatabase/migrations.js";
@@ -1285,3 +1286,373 @@ it("OW-P080 另一连接的执行终态和成功回执交错，两种顺序均�
     host.close();
   }
 });
+
+it.each(["claimDue", "claimManualRuns"] as const)(
+  "OW-P073 %s 休眠唤醒先续租仍在途的手动运行",
+  async (method) => {
+    const file = join(root, "manual-wake.sqlite");
+    const repo = new AutomationRepo(file);
+    try {
+      const at = Date.now(),
+        wake = at + CLAIM_STALE_MS + 1;
+      const a = await plan(repo, wake);
+      const manual = (await repo.runNow(a.automationId, { now: at }))!;
+      expect(await repo[method](wake, [manual.run.runId])).toEqual([]);
+      expect(claimRow(file, a.automationId)).toMatchObject({
+        manual_claim_run_id: manual.run.runId,
+        claimed_at: wake,
+      });
+      expect(await repo.claimDue(wake + 1)).toEqual([]);
+      expect(await repo.claimDue(wake + CLAIM_STALE_MS + 1)).toHaveLength(1);
+    } finally {
+      repo.close();
+    }
+  },
+);
+
+// OW-P064：Host 直接派发没有进入调度器的 inFlight。休眠也会暂停 Host 心跳，
+// 因而两处轮询和另一个窗口的用户操作都需要核对实际持有者。
+it.each([false, true])("OW-P064 Host 直派跨休眠保留手动认领（已接纳 %s）", async (accepted) => {
+  const file = join(root, "host-wake.sqlite");
+  const host = new AutomationRepo(file);
+  const peer = new AutomationRepo(file);
+  const now = Date.now(),
+    wake = now + CLAIM_STALE_MS + 5_000;
+  try {
+    const a = await plan(host, wake);
+    const { run } = (await host.runNow(a.automationId, { now }))!;
+    const release = await host.holdManualClaim(
+      a.automationId,
+      a.workspaceKey,
+      run.runId,
+      run.attempts,
+    );
+    try {
+      await host.markRunOutcome(run.runId, "running");
+      if (accepted)
+        await host.markManualRunDispatched({
+          runId: run.runId,
+          sessionId: "queued",
+          dispatchedAt: now + 1,
+        });
+      expect(await peer.claimDue(wake)).toEqual([]);
+      expect(await peer.claimManualRuns(wake)).toEqual([]);
+      expect(await peer.runNow(a.automationId, { now: wake })).toBeNull();
+      await peer.restart(a.automationId, { nextRunAt: wake, now: wake });
+      expect(claimRow(file, a.automationId)).toMatchObject({
+        running: 1,
+        manual_claim_run_id: run.runId,
+      });
+    } finally {
+      await release();
+    }
+    // 持有者消失后允许恢复。已接纳的运行不能再排队，未接纳的沿用原 ID。
+    const recovered = await peer.claimManualRuns(wake + 1);
+    expect(recovered.map((item) => item.run.runId)).toEqual(accepted ? [] : [run.runId]);
+    expect(await peer.claimDue(wake + 1)).toHaveLength(accepted ? 1 : 0);
+    await expect(
+      host.holdManualClaim(a.automationId, a.workspaceKey, run.runId, run.attempts),
+    ).rejects.toThrow();
+  } finally {
+    peer.close();
+    host.close();
+  }
+});
+
+it.each([false, true])("OW-P064 直派取锁失败只结算当前尝试（已被接管 %s）", async (takenOver) => {
+  const file = join(root, "manual-lock-failure.sqlite");
+  const host = new AutomationRepo(file);
+  const scheduler = new AutomationRepo(file);
+  const now = Date.now(),
+    wake = now + CLAIM_STALE_MS + 1;
+  try {
+    const a = await plan(host, wake + 3_600_000);
+    const { run } = (await host.runNow(a.automationId, { now }))!;
+    if (takenOver) expect(await scheduler.claimManualRuns(wake)).toHaveLength(1);
+    const error = Object.assign(new Error("fixture lock unavailable"), { code: "EACCES" });
+    const lock = vi.spyOn(sharedNode, "acquireFileLock").mockRejectedValueOnce(error);
+    try {
+      await expect(
+        host.holdManualClaim(a.automationId, a.workspaceKey, run.runId, run.attempts),
+      ).rejects.toBe(error);
+    } finally {
+      lock.mockRestore();
+    }
+    expect(await host.getRun(run.runId)).toMatchObject({
+      attempts: takenOver ? 2 : 1,
+      dispatchStatus: takenOver ? "claimed" : "failed_to_dispatch",
+    });
+    expect(claimRow(file, a.automationId).manual_claim_run_id).toBe(takenOver ? run.runId : null);
+    expect(await scheduler.claimManualRuns(wake + 1)).toEqual([]);
+    const retry = await host.runNow(a.automationId, { now: wake + 2 });
+    if (takenOver) expect(retry).toBeNull();
+    else expect(retry?.run.runId).toBeTruthy();
+  } finally {
+    scheduler.close();
+    host.close();
+  }
+});
+
+it("OW-P064 迟到的直派不能接管另一工作区或已被调度器重领的同一运行", async () => {
+  const repo = new AutomationRepo(join(root, "manual-attempt.sqlite"));
+  try {
+    const now = Date.now();
+    const a = await plan(repo, now + 3_600_000);
+    const { run } = (await repo.runNow(a.automationId, { now }))!;
+    await expect(repo.holdManualClaim(a.automationId, "other", run.runId)).rejects.toThrow();
+    const [retry] = await repo.claimManualRuns(now + CLAIM_STALE_MS + 1);
+    expect(retry!.run.runId).toBe(run.runId);
+    await expect(
+      repo.holdManualClaim(a.automationId, a.workspaceKey, run.runId, run.attempts),
+    ).rejects.toThrow();
+    const release = await repo.holdManualClaim(
+      a.automationId,
+      a.workspaceKey,
+      run.runId,
+      retry!.run.attempts,
+    );
+    await release();
+  } finally {
+    repo.close();
+  }
+});
+
+it.each([true, false])("OW-P080 跳过时保留原因，不保留或接纳 running（先到 %s）", async (early) => {
+  const repo = new AutomationRepo(join(root, "skipped.sqlite"));
+  try {
+    const now = Date.now();
+    await plan(repo, now);
+    const id = await recordDue(repo, now);
+    if (early) await repo.markRunOutcome(id, "running");
+    await repo.skipClaimedZbotRun(id, "zbot.schedule.disabled", now + 1);
+    if (!early) await repo.markRunOutcome(id, "running");
+    const run = await repo.getRun(id);
+    expect(run).toMatchObject({ dispatchStatus: "skipped", error: "zbot.schedule.disabled" });
+    expect(run?.outcome).not.toBe("running");
+  } finally {
+    repo.close();
+  }
+});
+
+it("OW-P080 暂停后仍能恢复已执行但计数失败的定时运行，不复活原排期", async () => {
+  const file = join(root, "paused.sqlite");
+  const repo = new AutomationRepo(file);
+  const at = Date.now();
+  try {
+    const a = await plan(repo, at);
+    const id = await recordDue(repo, at);
+    const db = new DatabaseSync(file);
+    try {
+      db.exec(
+        "CREATE TRIGGER no_count BEFORE UPDATE OF run_count ON automations BEGIN SELECT RAISE(ABORT,'count unavailable'); END",
+      );
+      await expect(repo.markRunOutcome(id, "succeeded", undefined, "worker")).rejects.toThrow(
+        "count unavailable",
+      );
+      await repo.pause(a.automationId);
+      const other = await plan(repo, at + 1);
+      expect((await repo.claimDue(at + 1)).map((row) => row.automationId)).toEqual([
+        other.automationId,
+      ]);
+      await repo.pause(other.automationId);
+      expect((await repo.getRun(id))?.dispatchStatus).toBe("claimed");
+      db.exec("DROP TRIGGER no_count");
+    } finally {
+      db.close();
+    }
+    await repo.pause(a.automationId);
+    for (const when of [at + CLAIM_STALE_MS + 1, at + CLAIM_STALE_MS + 2]) {
+      expect(await repo.claimDue(when)).toEqual([]);
+      expect(await repo.getRun(id)).toMatchObject({
+        outcome: "succeeded",
+        dispatchStatus: "dispatched",
+      });
+      expect(await repo.get(a.automationId)).toMatchObject({ enabled: false, runCount: 1 });
+    }
+  } finally {
+    repo.close();
+  }
+});
+
+it.each(["schedule", "manual"] as const)(
+  "OW-P080 %s 派发失败不会留下提前写入的 running 或被迟到通知复活",
+  async (trigger) => {
+    const repo = new AutomationRepo(join(root, "dispatch-failed.sqlite"));
+    const now = Date.now();
+    try {
+      const a = await plan(repo, now);
+      const id =
+        trigger === "schedule"
+          ? await recordDue(repo, now)
+          : (await repo.runNow(a.automationId, { now }))!.run.runId;
+      await repo.markRunOutcome(id, "running");
+      if (trigger === "schedule")
+        await repo.settleScheduledRun(id, {
+          ok: false,
+          kind: "transient",
+          error: "rejected",
+          at: now + 1,
+        });
+      else
+        await repo.markRunDispatch({
+          runId: id,
+          dispatchStatus: "failed_to_dispatch",
+          error: "rejected",
+        });
+      await repo.markRunOutcome(id, "running");
+      const run = await repo.getRun(id);
+      expect(run).toMatchObject({ dispatchStatus: "failed_to_dispatch", error: "rejected" });
+      expect(run?.outcome).not.toBe("running");
+    } finally {
+      repo.close();
+    }
+  },
+);
+
+it("OW-P080 单条手动运行计数失败时同批的另一项仍可认领", async () => {
+  const file = join(root, "manual-batch.sqlite");
+  const repo = new AutomationRepo(file);
+  const at = Date.now();
+  try {
+    const blocked = await plan(repo, at + 3600000);
+    const ready = await plan(repo, at + 3600000);
+    const id = (await repo.runNow(blocked.automationId, { now: at }))!.run.runId;
+    const other = (await repo.runNow(ready.automationId, { now: at + 1 }))!.run.runId;
+    const db = new DatabaseSync(file);
+    try {
+      db.exec(
+        "CREATE TRIGGER no_count BEFORE UPDATE OF run_count ON automations BEGIN SELECT RAISE(ABORT,'count unavailable'); END",
+      );
+      await expect(repo.markRunOutcome(id, "succeeded", undefined, "worker")).rejects.toThrow(
+        "count unavailable",
+      );
+      const wake = (await repo.getRun(id))!.updatedAt + CLAIM_STALE_MS + 5;
+      const claimed = await repo.claimManualRuns(wake);
+      expect(claimed.map((item) => item.run.runId)).toEqual([other]);
+      expect((await repo.getRun(id))?.dispatchStatus).toBe("claimed");
+      db.exec("DROP TRIGGER no_count");
+      expect(await repo.claimManualRuns(wake + 1)).toEqual([]);
+      expect((await repo.get(blocked.automationId))?.runCount).toBe(1);
+    } finally {
+      db.close();
+    }
+  } finally {
+    repo.close();
+  }
+});
+
+it("OW-P080 首批定时回执持续写入失败时，下一批仍可恢复", async () => {
+  const file = join(root, "scheduled-batches.sqlite");
+  const repo = new AutomationRepo(file);
+  const at = Date.now();
+  try {
+    const blocked = await plan(repo, at);
+    const ready = await plan(repo, at);
+    await repo.pause(blocked.automationId);
+    await repo.pause(ready.automationId);
+    const db = new DatabaseSync(file);
+    try {
+      const insert = db.prepare(`INSERT INTO automation_runs
+        (run_id, automation_id, workspace_key, scheduled_at, trigger, dispatch_status, outcome, created_at, updated_at)
+        VALUES (?, ?, ?, ?, 'schedule', 'claimed', 'succeeded', ?, ?)`);
+      for (let i = 0; i <= 64; i++) {
+        const owner = i === 64 ? ready : blocked;
+        const slot = at - 1000 + i;
+        insert.run(
+          owner.automationId + ":" + slot,
+          owner.automationId,
+          owner.workspaceKey,
+          slot,
+          slot,
+          slot,
+        );
+      }
+      db.exec(`CREATE TRIGGER reject_first BEFORE UPDATE OF run_count ON automations
+        WHEN (SELECT COUNT(*) FROM automation_runs WHERE automation_id=NEW.automation_id)>1
+        BEGIN SELECT RAISE(ABORT,'unavailable'); END`);
+      expect(await repo.claimDue(at)).toEqual([]);
+      expect(await repo.claimDue(at + 1)).toEqual([]);
+      expect((await repo.get(ready.automationId))?.runCount).toBe(1);
+      expect((await repo.get(blocked.automationId))?.runCount).toBe(0);
+      db.exec("DROP TRIGGER reject_first");
+      await repo.claimDue(at + 2);
+      expect((await repo.get(blocked.automationId))?.runCount).toBe(64);
+    } finally {
+      db.close();
+    }
+  } finally {
+    repo.close();
+  }
+});
+
+// OW-P080：派发回执先记为失败或跳过，匹配到实际执行终态后，统计可能仍写入失败。
+for (const trigger of ["manual", "schedule"] as const) {
+  it.each(["failed_to_dispatch", "skipped"] as const)(
+    `OW-P080 ${trigger} 迟到的执行证据在计数恢复前禁止清理（%s）`,
+    async (initial) => {
+      const file = join(root, "late-outcome.sqlite");
+      const host = new AutomationRepo(file);
+      const at = Date.now() - 2_000;
+      const a = await plan(host, trigger === "manual" ? at + 3_600_000 : at);
+      const id =
+        trigger === "manual"
+          ? (await host.runNow(a.automationId, { now: at }))!.run.runId
+          : await recordDue(host, at);
+      const db = new DatabaseSync(file);
+      try {
+        if (initial === "skipped") await host.skipClaimedZbotRun(id, "skipped", at + 1);
+        else if (trigger === "manual") {
+          await host.markRunDispatch({ runId: id, dispatchStatus: initial, error: "unavailable" });
+          await host.releaseManualClaim(a.automationId, a.workspaceKey, id);
+        } else {
+          await host.settleScheduledRun(id, {
+            ok: false,
+            kind: "transient",
+            error: "unavailable",
+            at: at + 1,
+          });
+        }
+        if (trigger === "schedule") await host.pause(a.automationId);
+        expect((await host.listRuns(a.automationId))[0]?.canDelete).toBe(true);
+        db.exec(
+          "CREATE TRIGGER no_count BEFORE UPDATE OF run_count ON automations BEGIN SELECT RAISE(ABORT,'count unavailable'); END",
+        );
+        await expect(host.markRunOutcome(id, "failed", "实际执行失败", "worker")).rejects.toThrow(
+          "count unavailable",
+        );
+        expect((await host.listRuns(a.automationId))[0]?.canDelete).toBe(false);
+        await host.deleteRun(id, a.workspaceKey);
+        expect(await host.getRun(id)).toMatchObject({
+          dispatchStatus: initial,
+          sessionId: "worker",
+        });
+        expect(await host.pruneRuns(0)).toBe(0);
+        db.exec("DROP TRIGGER no_count");
+      } finally {
+        db.close();
+        host.close();
+      }
+      const scheduler = new AutomationRepo(file);
+      try {
+        for (const poll of [at + 3000, at + CLAIM_STALE_MS + 3000]) {
+          expect(await scheduler.claimDue(poll)).toEqual([]);
+          expect(await scheduler.claimManualRuns(poll)).toEqual([]);
+          expect((await scheduler.get(a.automationId))?.runCount).toBe(1);
+          expect(await scheduler.getScheduledRunCount(a.automationId)).toBe(
+            trigger === "manual" ? 0 : 1,
+          );
+        }
+        expect((await scheduler.listRuns(a.automationId))[0]).toMatchObject({
+          dispatchStatus: "dispatched",
+          outcome: "failed",
+          error: "实际执行失败",
+          canDelete: true,
+        });
+        await scheduler.deleteRun(id, a.workspaceKey);
+        expect(await scheduler.getRun(id)).toBeNull();
+      } finally {
+        scheduler.close();
+      }
+    },
+  );
+}

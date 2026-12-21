@@ -165,7 +165,30 @@ export function registerRemoteWorkspaceSession(session: RemoteWorkspaceSession):
   useRemoteWorkspaceSessionStore.getState().registerSession(session);
 }
 
+// OW-P085：新 Root 的子组件先于根登记 effect 运行。旧连接结束时只撤销自己的登记，
+// 让新页面首次读取走本次 context，也避免在旧页面还挂载时提前发布下一代服务。
+const bridgeSignals = new WeakMap<object, AbortSignal>();
+
+export function getWorkspaceBridgeSignal(service: object): AbortSignal | undefined {
+  return bridgeSignals.get(service);
+}
+
+export function bindWorkspaceBridgeLifetime(services: IServiceAccessor, signal: AbortSignal): void {
+  for (const service of [services, services.windowControllerService, services.zcodeAgentService, services.mcpSyncService]) {
+    if (service) bridgeSignals.set(service, signal);
+  }
+  const release = () => {
+    if (getWorkspaceBridgeSignal(services) !== signal) return;
+    useRemoteWorkspaceSessionStore.setState((state) =>
+      state.baseServices === services ? { baseServices: null } : state,
+    );
+  };
+  if (signal.aborted) release();
+  else signal.addEventListener("abort", release, { once: true });
+}
+
 export function registerBaseWorkspaceServices(services: IServiceAccessor): void {
+  if (getWorkspaceBridgeSignal(services)?.aborted) return;
   useRemoteWorkspaceSessionStore.getState().registerBaseServices(services);
 }
 

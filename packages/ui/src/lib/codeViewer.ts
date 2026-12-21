@@ -27,6 +27,7 @@ export { buildUnifiedDiff } from "@/lib/toolDiffPreview.js";
 // MAX_TEXT_READ_BYTES 一致：service 会把 length 硬截到它，UI 调大而 service 不调，读到的仍是旧上限。
 export const FILE_VIEWER_MAX_TEXT_BYTES = 512 * 1024;
 export interface FileCodeViewerSource extends CodeViewerWorkspaceScope {
+  serviceScope?: "base-local"; // OpenZWork(OZ-F015)：已由本机服务核对过来源的助理交付文件。
   type: "file";
   preferPreview?: true; // OpenZWork(OZ-F015)：只控制新打开页签的初始目录显隐。
   title: string;

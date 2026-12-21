@@ -4156,6 +4156,12 @@ async function snapshotWithDiagnostics(
     todos: persistedTodos,
     workspace: record.workspace,
   });
+  // OpenZWork(OZ-F015)：补齐活动会话中的安装和 Hook 待办，不改变审批归属或可执行操作。
+  if (options.contentProfile === "index") {
+    const reviews = context.v4Gateway?.pendingReviewIds(record.app.sessionId);
+    if (reviews?.length)
+      builtSnapshot.runtime.pendingRequestIds = [...new Set([...builtSnapshot.runtime.pendingRequestIds, ...reviews])];
+  }
   phaseDurationsMs.buildSnapshot = Date.now() - buildStartedAt;
   const totalDurationMs = Date.now() - snapshotStartedAt;
   if (totalDurationMs >= SLOW_SNAPSHOT_LOG_THRESHOLD_MS) {

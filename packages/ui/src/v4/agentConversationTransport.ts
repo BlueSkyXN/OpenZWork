@@ -39,6 +39,7 @@ import { createWorkflowRunTransportMethods } from "@/v4/agentConversationTranspo
 import { createAckActivationBarrier } from "@/v4/ackActivationBarrier.js";
 import { createTopicWireDecoder } from "@/v4/topicWireDecoder.js";
 import { logger } from "@/logger.js";
+import { getWorkspaceBridgeSignal } from "@/store/remoteWorkspaceSessionStore.js";
 import {
   uploadAttachmentTransaction,
   type AttachmentUploadOptions,
@@ -93,6 +94,8 @@ export function createAgentConversationTransport(
   agentService: ConversationV4AgentService,
   target: AgentConversationTransportTarget,
 ): ConversationTransport {
+  // OW-P085：退订先撤销本地归属。bridge 可能在等待握手期间结束，不能再调用旧客户端。
+  const bridgeSignal = getWorkspaceBridgeSignal(agentService);
   const workspace = {
     workspacePath: target.workspacePath,
     ...(target.workspaceIdentity ? { workspaceIdentity: target.workspaceIdentity } : {}),
@@ -276,6 +279,7 @@ export function createAgentConversationTransport(
         } catch (error) {
           // ACK 前 physical batch 一旦越界就已经不完整，必须撤销 host
           // subscription 并把明确 fault 交给调用方，不能返回一个可 activate 的 ACK。
+          if (bridgeSignal?.aborted) throw error;
           try {
             await agentService.unsubscribeConversationV4({
               ...workspace,
@@ -352,6 +356,7 @@ export function createAgentConversationTransport(
       const subscriptionTopic = topicBySubscriptionId.get(subscriptionId);
       topicBySubscriptionId.delete(subscriptionId);
       if (subscriptionTopic) decoder.discard(subscriptionTopic, subscriptionId);
+      if (bridgeSignal?.aborted) return;
       logger.lifecycle.info("v4 conversation unsubscription started", {
         ...lifecycleContext,
         event: "v4.conversation.unsubscribe.started",
@@ -363,6 +368,7 @@ export function createAgentConversationTransport(
       });
       try {
         await ensureHandshake();
+        if (bridgeSignal?.aborted) return;
         await agentService.unsubscribeConversationV4({
           ...workspace,
           subscriptionId,

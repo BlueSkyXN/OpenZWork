@@ -23,7 +23,7 @@ import type {
 } from "@zcode/shared";
 import { copyFile, cp, link, lstat, mkdir, readFile, readdir, rm, symlink } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { parse as parseToml } from "smol-toml";
 import { CommandFileParser } from "../commands/commandFileParser.js";
@@ -32,7 +32,7 @@ import type { ISettingService } from "../setting/setting.js";
 import { createServiceLogger } from "../logger/serviceLogger.js";
 import { walkSkillMarkdownPaths } from "../skills/skillDiscoveryWalk.js";
 import { OPENZWORK_DATA_DIR_NAME } from "@zcode/shared";
-import { isUserHomeDirectory, resolvePhysicalDataPath } from "@zcode/shared/node";
+import { isProtectedDataPath, isUserHomeDirectory, resolvePhysicalDataPath } from "@zcode/shared/node";
 import type { ISettingsSyncService } from "./settingsSync.js";
 
 const log = createServiceLogger("settings-sync");
@@ -432,8 +432,7 @@ async function checkImportTarget(path: string, resource: "skills" | "commands" |
     Promise.all(protectedPaths.map(resolvePhysicalDataPath)),
   ]);
   for (const source of sources) {
-    const diff = relative(source, target);
-    if (!isAbsolute(diff) && diff !== ".." && !diff.startsWith(".." + sep)) {
+    if (await isProtectedDataPath(source, target)) {
       throw new Error("导入目标指向原版 ZCode 用户目录，请检查项目目录链接或选择其他导入位置。");
     }
   }

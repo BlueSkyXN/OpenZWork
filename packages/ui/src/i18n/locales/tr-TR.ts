@@ -3774,7 +3774,7 @@ const trTR: Record<string, string> = {
   "settings.taskAutoArchiveDays.option.30": "30 gün sonra arşivle",
   "settings.dataBaseDir": "Veri depolama yolu",
   "settings.dataBaseDirDescription":
-    "Uygulama verilerinin kök dizinidir. Varsayılan olarak kullanıcının ev dizini kullanılır. Mevcut veriler yeni konuma kopyalanır. Yolun sonundaki .zcode/v2 değiştirilemez.",
+    "Uygulama verilerinin kök dizinidir. Varsayılan olarak kullanıcının ev dizini kullanılır. Mevcut veriler yeni konuma kopyalanır. Yolun sonundaki .openzwork değiştirilemez.",
   "settings.dataBaseDirPlaceholder": "Varsayılan: kullanıcının ev dizini",
   "settings.dataBaseDirBrowse": "Klasör seç",
   "settings.dataBaseDirSave": "Kaydet",

@@ -201,7 +201,11 @@ export function createBotsServiceHarness(options: BotsServiceHarnessOptions): Bo
       update: async () => undefined,
       updateDataBaseDir: async () => undefined,
     },
+    // OW-P076：外层的测试替身跳过了依赖检查，单独校验渠道用到的仓库接口。
     repo: {
+      // OW-P076：单 Host 渠道夹具没有损坏恢复，跨 Host 互斥由文件仓库场景覆盖。
+      recoveryGeneration: async () => "",
+      withBotMutation: async (_botId, operation) => operation(),
       readConfig: async () => config,
       writeConfig: async (next: BotsConfigFile) => (config = next),
       // OW-P076：与文件仓库一样，一次更新返回同一笔提交前后的配置。
@@ -210,8 +214,15 @@ export function createBotsServiceHarness(options: BotsServiceHarnessOptions): Bo
         config = update(previous);
         return { previous, saved: config };
       },
-      readState: async () => state,
-      writeState: async (next: BotsStateFile) => (state = next),
+      readState: async () => structuredClone(state),
+      writeState: async (next: BotsStateFile) => (state = structuredClone(next)),
+      updateState: async (update, generation) => {
+        if (generation !== undefined && generation !== "") return;
+        const next = structuredClone(state);
+        if (!update(next)) return;
+        state = next;
+        return structuredClone(state);
+      },
       updateContext: async (
         botId: string,
         update: (
@@ -223,7 +234,10 @@ export function createBotsServiceHarness(options: BotsServiceHarnessOptions): Bo
         else delete state.bots[botId];
         return next;
       },
-    },
+    } satisfies Omit<
+      NonNullable<Parameters<typeof createBotsService>[0]["repo"]>,
+      "prepareBindCode" | "commitBinding" | "getStorageIssues" | "recoverStorage"
+    >,
     modelSelectionService: options.modelSelectionService ?? {
       getView: async () => createBotModelSelectionView(),
     },

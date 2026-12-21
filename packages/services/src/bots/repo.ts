@@ -110,6 +110,13 @@ export class BotsRepo {
   private readonly configDir = getAppConfigDir();
   private readonly configPath = join(this.configDir, BOTS_CONFIG_FILE);
 
+  // OW-P076：同一 Bot 的单次保存或清理跨越多个文件，
+  // 用独立的跨 Host 锁保护该 Bot，不占用其他 Bot 读写配置的锁。
+  withBotMutation<T>(botId: string, operation: () => Promise<T>): Promise<T> {
+    const id = createHash("sha256").update(botId).digest("hex");
+    return withFileLock(`${this.configPath}.${id}`, operation);
+  }
+
   async readConfig(): Promise<BotsConfigFile> {
     return withFileLock(this.configPath, () => this.readConfigLocked());
   }
@@ -132,13 +139,23 @@ export class BotsRepo {
     return join(this.configDir, "bot-bind-generations", name);
   }
 
-  async writeConfig(config: BotsConfigFile): Promise<BotsConfigFile> {
-    return (await this.updateConfig(() => config)).saved;
+  // OW-P076：进程内代次无法感知另一窗口恢复。旧目录在首次恢复前没有代次文件。
+  async recoveryGeneration(): Promise<string> {
+    return readFile(`${this.configPath}.recovery-generation`, "utf8").catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+      return "";
+    });
+  }
+
+  async writeConfig(config: BotsConfigFile, generation?: string): Promise<BotsConfigFile> {
+    return (await this.updateConfig(() => config, generation)).saved;
   }
 
   // OW-P076：锁内读改写，返回同一次提交的前后配置供 Host 判断哪些上下文需要失效。
-  async updateConfig(update: (current: BotsConfigFile) => BotsConfigFile) {
+  async updateConfig(update: (current: BotsConfigFile) => BotsConfigFile, generation?: string) {
     return withFileLock(this.configPath, async () => {
+      if (generation !== undefined && generation !== await this.recoveryGeneration())
+        throw new Error("Bot storage changed during recovery. Refresh bot settings and try again.");
       const previous = await this.readConfigLocked();
       const parsed = botsConfigFileSchema.parse(update(previous));
       const nextById = new Map(parsed.bots.map((bot) => [bot.id, bot]));
@@ -275,6 +292,8 @@ export class BotsRepo {
             throw new Error("Bot backup verification failed. Original data was kept.");
           }
         }
+        // OW-P076：备份核验通过后先使所有 Host 的旧请求失效，再重建配置或状态。
+        await atomicWritePrivateTextFile(`${this.configPath}.recovery-generation`, randomUUID());
         for (const issue of issues) {
           await writeJson(
             join(this.configDir, storageFiles[issue.kind][0]!),
@@ -288,21 +307,33 @@ export class BotsRepo {
     );
   }
 
+  // OW-P076：配置提交后的失效操作不能回写预检时的整份状态。恢复也持有状态锁，
+  // 在这里复核代次并更新当前内容，避免旧清理影响恢复后新建的上下文。
+  async updateState(update: (current: BotsStateFile) => boolean, generation?: string) {
+    const path = join(this.configDir, BOTS_STATE_FILE);
+    return withFileLock(path, async () => {
+      if (generation !== undefined && generation !== await this.recoveryGeneration()) return;
+      const state = await this.readStateUnlocked(path);
+      if (!update(state)) return;
+      const parsed = botsStateFileSchema.parse(state);
+      await writeJson(path, parsed);
+      return parsed;
+    });
+  }
+
   /** 锁覆盖完整读改写，避免两个 Bot 或 provider cursor 覆盖其他 context。 */
   async updateContext(
     botId: string,
     update: (current: BotContextState | undefined) => BotContextState | undefined,
+    generation?: string,
   ): Promise<BotContextState | undefined> {
-    const path = join(this.configDir, BOTS_STATE_FILE);
-    return withFileLock(path, async () => {
-      const state = await this.readStateUnlocked(path);
+    const saved = await this.updateState((state) => {
       const next = update(state.bots[botId]);
       if (next) state.bots[botId] = next;
       else delete state.bots[botId];
-      const parsed = botsStateFileSchema.parse(state);
-      await writeJson(path, parsed);
-      return parsed.bots[botId];
-    });
+      return true;
+    }, generation);
+    return saved?.bots[botId];
   }
 
   async writeState(state: BotsStateFile): Promise<BotsStateFile> {

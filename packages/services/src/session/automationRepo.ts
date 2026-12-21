@@ -8,10 +8,13 @@ import {
 import { mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { acquireFileLock } from "@zcode/shared/node";
+import { createServiceLogger } from "#src/logger/serviceLogger.js";
 import {
   AUTOMATION_CREATE_LIMIT,
   AUTOMATION_CREATE_LIMIT_ERROR_CODE,
+  isZCodeFileLockTimeoutError,
   parseAutomationRunId, // OW-P073
   resolveWorkspaceKey,
   zcodeAutomationBotDeliveryTargetSchema,
@@ -149,19 +152,22 @@ const releaseScheduledOwner = `
   running = CASE WHEN manual_claim_run_id IS NULL AND last_scheduled_run_id = @run_id THEN 0 ELSE running END,
   claimed_at = CASE WHEN manual_claim_run_id IS NULL AND last_scheduled_run_id = @run_id THEN NULL ELSE claimed_at END`;
 
+// OW-P080：running 在发送前就会写入。失败也可能来自提交被拒，只有对应会话的结束事件才提供会话 ID。
+const executedRun = "(outcome IN ('succeeded','stopped') OR (outcome = 'failed' AND session_id IS NOT NULL))";
+
 // OW-P073：改期或截止后退出的旧派发没有回执，不能永远禁止清理。
 // 仍有持有者、可以按原槽位恢复或尚在认领时限内的历史继续保留，手动待派发也不清理。
-const deletableRun = `(dispatch_status <> 'claimed' OR (
-  trigger = 'schedule' AND updated_at <= @stale AND NOT EXISTS (
+// OW-P080：执行终态可能晚于失败或跳过。计数尚未提交时，它是唯一的补结算依据。
+const deletableRun = `(CASE
+  WHEN ${executedRun} THEN dispatch_status = 'dispatched'
+  WHEN dispatch_status <> 'claimed' THEN 1
+  ELSE trigger = 'schedule' AND updated_at <= @stale AND NOT EXISTS (
     SELECT 1 FROM automations a WHERE a.automation_id = automation_runs.automation_id AND (
       (a.running = 1 AND a.manual_claim_run_id IS NULL AND a.last_scheduled_run_id = automation_runs.run_id)
       OR a.next_run_at = automation_runs.scheduled_at
     )
   )
-))`;
-
-// OW-P080：running 在发送前就会写入。失败也可能来自提交被拒，只有对应会话的结束事件才提供会话 ID。
-const executedRun = "(outcome IN ('succeeded','stopped') OR (outcome = 'failed' AND session_id IS NOT NULL))";
+END)`;
 
 export interface ClaimedManualAutomationRun {
   automation: ZCodeAutomation;
@@ -292,6 +298,8 @@ export function computeRetryAt(now: number, attempts: number): number {
  * 用 cron 库算好后传入，仓库不感知 cron 语义。
  */
 export class AutomationRepo {
+  // OW-P080：只用于轮询分页，重启后可从头扫描。是否已结算仍以数据库为准。
+  private recoveryCursor = 0;
   migrationBackupSkipped = false;
   private db: DatabaseSyncInstance | null = null;
   private dbPath: string | null = null;
@@ -677,6 +685,88 @@ export class AutomationRepo {
     return result.changes > 0;
   }
 
+  // OW-P064：直派和已接纳的手动运行不在调度器 inFlight 中。休眠会同时停掉
+  // 轮询和心跳，按运行 ID 持有跨进程锁，Host 退出后沿用已有的失主锁回收规则。
+  private manualClaimPath(runId: string): string {
+    return `${this.resolveDbPath()}.manual-${createHash("sha256").update(runId).digest("hex")}`;
+  }
+
+  async holdManualClaim(automationId: string, workspaceKey: string, runId: string, attempt?: number) {
+    await this.ensureReady();
+    let release: () => Promise<void>;
+    try {
+      release = await acquireFileLock(this.manualClaimPath(runId), [10, 25, 50, 100], 100, 8_000);
+    } catch (error) {
+      // OW-P064：直派取锁失败早于 Host 的发送异常处理。遗留 claimed 会让已提示失败的
+      // 请求在超时后自行执行。竞争中的锁可能已有执行方，调度器的派发则由原回执路径结算。
+      if (attempt !== undefined && !isZCodeFileLockTimeoutError(error)) {
+        this.writeDispatch(() => {
+          const db = this.getDatabase();
+          const now = Date.now();
+          const failed = db.prepare(`UPDATE automation_runs
+            SET dispatch_status = 'failed_to_dispatch', error = ?, updated_at = ?
+            WHERE run_id = ? AND automation_id = ? AND workspace_key = ? AND attempts = ?
+              AND trigger = 'manual' AND dispatch_status = 'claimed' AND outcome IS NULL
+              AND EXISTS (SELECT 1 FROM automations a WHERE a.automation_id = automation_runs.automation_id
+                AND a.workspace_key = automation_runs.workspace_key AND a.running = 1
+                AND a.manual_claim_run_id = automation_runs.run_id)`)
+            .run(error instanceof Error ? error.message : String(error), now, runId, automationId, workspaceKey, attempt);
+          if (failed.changes) {
+            db.prepare(`UPDATE automations SET running = 0, claimed_at = NULL, manual_claim_run_id = NULL, updated_at = ?
+              WHERE automation_id = ? AND workspace_key = ? AND manual_claim_run_id = ?`)
+              .run(now, automationId, workspaceKey, runId);
+          }
+        });
+      }
+      throw error;
+    }
+    try {
+      // 取得锁前原认领可能已经被回收。恢复派发会复用 runId，旧直派还要核对尝试次数。
+      const owner = this.getDatabase().prepare(`SELECT 1 FROM automations a
+        JOIN automation_runs r ON r.run_id = a.manual_claim_run_id
+        WHERE a.automation_id = ? AND a.workspace_key = ? AND a.running = 1
+          AND r.run_id = ? AND r.trigger = 'manual' AND r.dispatch_status = 'claimed'
+          AND (? IS NULL OR r.attempts = ?)`).get(automationId, workspaceKey, runId, attempt ?? null, attempt ?? null);
+      if (!owner) throw new Error("Manual automation claim is no longer current.");
+      // 派发失败会同时退出订阅和派发作用域，文件锁只交还一次。
+      let released: Promise<void> | undefined;
+      return () => released ??= release();
+    } catch (error) {
+      await release();
+      throw error;
+    }
+  }
+
+  private async reclaimExpiredManualClaims(now: number, pending?: ReadonlySet<string>, automationId?: string, workspaceKey?: string): Promise<void> {
+    const db = this.getDatabase();
+    const expired = db.prepare(`SELECT automation_id, manual_claim_run_id, claimed_at FROM automations
+      WHERE running = 1 AND manual_claim_run_id IS NOT NULL AND claimed_at <= ?
+        AND (? IS NULL OR automation_id = ?) AND (? IS NULL OR workspace_key = ?)`)
+      .all(now - CLAIM_STALE_MS, automationId ?? null, automationId ?? null, workspaceKey ?? null, workspaceKey ?? null) as
+      Array<{ automation_id: string; manual_claim_run_id: string; claimed_at: number }>;
+    for (const row of expired) {
+      const runId = row.manual_claim_run_id;
+      if (pending?.has(runId)) continue;
+      // 不在 SQLite 写事务内等待文件系统。无等待尝试只回收失主锁，仍被持有就留给 Host。
+      let release: () => Promise<void>;
+      try {
+        release = await acquireFileLock(this.manualClaimPath(runId), [], 100, 8_000);
+      } catch (error) {
+        if (!isZCodeFileLockTimeoutError(error))
+          createServiceLogger("automation-repo").warn(undefined, "无法确认手动运行归属，保留认领", error);
+        continue;
+      }
+      try {
+        // 单条条件更新与 Host 使用同一把锁。检查期间有心跳或新认领时不释放。
+        db.prepare(`UPDATE automations SET running = 0, claimed_at = NULL, manual_claim_run_id = NULL
+          WHERE automation_id = ? AND running = 1 AND manual_claim_run_id = ? AND claimed_at = ?`)
+          .run(row.automation_id, runId, row.claimed_at);
+      } finally {
+        await release();
+      }
+    }
+  }
+
   /** 终态任务手动重跑：回 active、清计数与重试态，nextRunAt 由调用方重算传入。 */
   async restart(
     automationId: string,
@@ -685,6 +775,7 @@ export class AutomationRepo {
   ): Promise<void> {
     await this.ensureReady();
     const now = options.now ?? Date.now();
+    await this.reclaimExpiredManualClaims(now, undefined, automationId, workspaceKey);
     this.getDatabase()
       .prepare(
         `UPDATE automations
@@ -696,10 +787,9 @@ export class AutomationRepo {
             dispatch_attempts = 0,
             retry_at = NULL,
             dispatch_status = 'idle',
-            -- OW-P064：重置时清空过期认领；仍在途的手动运行保留其单飞锁，防止重新启用后并发双跑。
-            running = CASE WHEN manual_claim_run_id IS NOT NULL AND claimed_at IS NOT NULL AND claimed_at > @stale THEN running ELSE 0 END,
-            claimed_at = CASE WHEN manual_claim_run_id IS NOT NULL AND claimed_at IS NOT NULL AND claimed_at > @stale THEN claimed_at ELSE NULL END,
-            manual_claim_run_id = CASE WHEN manual_claim_run_id IS NOT NULL AND claimed_at IS NOT NULL AND claimed_at > @stale THEN manual_claim_run_id ELSE NULL END,
+            -- OW-P064：过期手动认领已单独核对。重启计划不能单凭心跳时间释放 Host 仍持有的运行。
+            running = CASE WHEN manual_claim_run_id IS NOT NULL THEN running ELSE 0 END,
+            claimed_at = CASE WHEN manual_claim_run_id IS NOT NULL THEN claimed_at ELSE NULL END,
             next_run_at = @next_run_at,
             last_error = NULL,
             updated_at = @now
@@ -710,7 +800,6 @@ export class AutomationRepo {
         id: automationId,
         next_run_at: options.nextRunAt,
         now,
-        stale: now - CLAIM_STALE_MS,
         workspace_key: workspaceKey ?? null,
       });
   }
@@ -727,6 +816,7 @@ export class AutomationRepo {
     workspaceKey?: string,
   ): Promise<ClaimedManualAutomationRun | null> {
     await this.ensureReady();
+    await this.reclaimExpiredManualClaims(options.now);
     const db = this.getDatabase();
     db.exec("BEGIN IMMEDIATE");
     try {
@@ -734,8 +824,8 @@ export class AutomationRepo {
       db.prepare(
         `UPDATE automations
         SET running = 0, claimed_at = NULL, manual_claim_run_id = NULL
-        WHERE running = 1 AND (manual_claim_run_id IS NOT NULL OR last_scheduled_run_id IS NULL)
-          AND claimed_at IS NOT NULL AND claimed_at <= @stale`, // OW-P064：超时回收一并清空手动认领持有者
+        WHERE running = 1 AND manual_claim_run_id IS NULL AND last_scheduled_run_id IS NULL
+          AND claimed_at IS NOT NULL AND claimed_at <= @stale`,
       ).run({ stale: options.now - CLAIM_STALE_MS });
 
       const row = this.getRow(automationId, workspaceKey);
@@ -811,6 +901,18 @@ export class AutomationRepo {
     }
   }
 
+  // OW-P073：先按持有者续租，再清理过期锁。手动和定时两轮轮询都可能先看到唤醒后的时钟。
+  private renewPendingClaims(pending: Set<string>, now: number): void {
+    if (!pending.size) return;
+    const renew = this.getDatabase().prepare(`UPDATE automations SET claimed_at = @now
+      WHERE automation_id = @id AND running = 1 AND
+        (manual_claim_run_id = @run OR (manual_claim_run_id IS NULL AND last_scheduled_run_id = @run))`);
+    for (const run of pending) {
+      const owner = parseAutomationRunId(run);
+      if (owner) renew.run({ now, id: owner.automationId, run });
+    }
+  }
+
   // ---- 调度状态机 ----
 
   /**
@@ -819,6 +921,8 @@ export class AutomationRepo {
    */
   async claimDue(now: number, pendingRunIds: Iterable<string> = []): Promise<ClaimedScheduledAutomation[]> {
     await this.ensureReady();
+    const pending = new Set(pendingRunIds);
+    await this.reclaimExpiredManualClaims(now, pending);
     const db = this.getDatabase();
     db.exec("BEGIN IMMEDIATE");
     try {
@@ -831,20 +935,26 @@ export class AutomationRepo {
         WHERE enabled = 1 AND end_at IS NOT NULL AND end_at < @now`, // OW-P064/073：截止结束排期，仍在途的锁由对应运行释放，过期项由下一句回收。
       ).run({ now });
       // OW-P073：休眠时心跳和轮询一起暂停。先按调度器仍在等待的请求续租，不能把已派发的同一轮记成错过或重发。
-      const pending = new Set(pendingRunIds);
-      if (pending.size) {
-        const renew = db.prepare(`UPDATE automations SET claimed_at = ?
-          WHERE automation_id = ? AND running = 1 AND manual_claim_run_id IS NULL AND last_scheduled_run_id = ?`);
-        for (const runId of pending) {
-          const owner = parseAutomationRunId(runId);
-          if (owner?.trigger === "schedule") renew.run(now, owner.automationId, runId);
-        }
-      }
+      this.renewPendingClaims(pending, now);
+      // OW-P080：暂停、截止或改期后原槽位不再进入认领。只结算已证实执行的历史，
+      // 正常到期项仍走原槽位恢复，避免误改另一代计划。计数和历史继续由同一事务提交。
+      // 手动运行先记为派发失败或跳过后也不再进入待派发队列。迟到的真实终态只补计数。
+      // 首批长期不能写入时也要继续扫描后续记录，最后一页完成后再回到开头。
+      const batchSize = 64;
+      const detached = db.prepare(`SELECT rowid AS cursor, run_id FROM automation_runs
+        WHERE rowid > ? AND dispatch_status <> 'dispatched' AND ${executedRun}
+          AND ((trigger = 'manual' AND dispatch_status IN ('failed_to_dispatch', 'skipped'))
+            OR (trigger = 'schedule' AND NOT EXISTS (
+              SELECT 1 FROM automations a WHERE a.automation_id = automation_runs.automation_id
+                AND a.enabled = 1 AND a.next_run_at = automation_runs.scheduled_at)))
+        ORDER BY rowid LIMIT ?`).all(this.recoveryCursor, batchSize);
+      const recover = this.createPollRecovery(now);
+      for (const row of detached) recover(String(row.run_id));
       // 先回收僵尸认领（持有者崩溃，running=1 但 claimed_at 过期）。
       db.prepare(
         `UPDATE automations
         SET running = 0, claimed_at = NULL, manual_claim_run_id = NULL
-        WHERE running = 1 AND claimed_at IS NOT NULL AND claimed_at <= @stale`, // OW-P064：超时回收一并清空手动认领持有者
+        WHERE running = 1 AND manual_claim_run_id IS NULL AND claimed_at IS NOT NULL AND claimed_at <= @stale`,
       ).run({ stale: now - CLAIM_STALE_MS });
       // 认领条件：enabled 且未在途。
       // - 有 retry_at（transient 退避中）：只按 retry_at 到期认领，忽略 next_run_at——
@@ -886,6 +996,7 @@ export class AutomationRepo {
         }
       }
       db.exec("COMMIT");
+      this.recoveryCursor = detached.length === batchSize ? Number(detached.at(-1)?.cursor) : 0;
       return claimed;
     } catch (error) {
       db.exec("ROLLBACK");
@@ -900,15 +1011,18 @@ export class AutomationRepo {
    */
   async claimManualRuns(now: number, pendingRunIds: Iterable<string> = []): Promise<ClaimedManualAutomationRun[]> {
     await this.ensureReady();
+    const pending = new Set(pendingRunIds);
+    await this.reclaimExpiredManualClaims(now, pending);
     const db = this.getDatabase();
     db.exec("BEGIN IMMEDIATE");
     try {
+      this.renewPendingClaims(pending, now);
       // OW-P073：手动入口看不到调度器仍存活的请求，带定时持有者的锁只能交给调度轮询回收。
       db.prepare(
         `UPDATE automations
         SET running = 0, claimed_at = NULL, manual_claim_run_id = NULL
-        WHERE running = 1 AND (manual_claim_run_id IS NOT NULL OR last_scheduled_run_id IS NULL)
-          AND claimed_at IS NOT NULL AND claimed_at <= @stale`, // OW-P064：超时回收一并清空手动认领持有者
+        WHERE running = 1 AND manual_claim_run_id IS NULL AND last_scheduled_run_id IS NULL
+          AND claimed_at IS NOT NULL AND claimed_at <= @stale`,
       ).run({ stale: now - CLAIM_STALE_MS });
 
       const rows = db
@@ -986,13 +1100,13 @@ export class AutomationRepo {
         WHERE run_id = @run_id AND trigger = 'manual' AND dispatch_status = 'claimed'`,
       );
 
-      const pending = new Set(pendingRunIds);
+      const recover = this.createPollRecovery(now);
       for (const row of rows) {
         const automationId = row["a_automation_id"] as string;
         const runId = row["r_run_id"] as string;
         if (pending.has(runId)) continue; // OW-P073：回执等待落库期间不能重复派发。
         // OW-P080：旧 Host 可能只写回了执行结果，恢复时补齐这一轮的统计，不能再次提交。
-        if (row["r_outcome"] && this.recoverExecutedRun(runId, now)) continue;
+        if (row["r_outcome"] && recover(runId)) continue;
         const res = claimAutomation.run({ id: automationId, now, run_id: runId });
         if (res.changes !== 1) continue;
         claimRun.run({ run_id: runId, now });
@@ -1204,6 +1318,26 @@ export class AutomationRepo {
     }
   }
 
+  // OW-P080：轮询已持有写事务。单条计数失败时回滚该条并留待重试，
+  // 不能让其他手动运行、定时运行或本轮续租一起回滚，更不能把失败项再次派发。
+  private createPollRecovery(now: number): (runId: string) => boolean {
+    const db = this.getDatabase();
+    let warned = false;
+    return (runId) => {
+      db.exec("SAVEPOINT recover_dispatch");
+      try {
+        return this.recoverExecutedRun(runId, now);
+      } catch (error) {
+        db.exec("ROLLBACK TO recover_dispatch");
+        if (!warned) createServiceLogger("automation-repo").warn(undefined, "部分运行待补结算", error);
+        warned = true;
+        return true;
+      } finally {
+        db.exec("RELEASE recover_dispatch");
+      }
+    };
+  }
+
   /** OW-P073：同一 runId 的回执可能重放。认领状态、历史和排期计数在同一事务内结算。 */
   async settleScheduledRun(runId: string, receipt: ScheduledReceipt): Promise<void> {
     await this.ensureReady();
@@ -1218,6 +1352,7 @@ export class AutomationRepo {
     const run = db.prepare(
       `UPDATE automation_runs
        SET dispatch_status = ?, session_id = COALESCE(session_id, ?),
+           outcome = CASE WHEN ? AND outcome = 'running' THEN NULL ELSE outcome END,
            error = CASE WHEN outcome = 'failed' AND session_id IS NOT NULL THEN error ELSE ? END, updated_at = ?
        WHERE run_id = ? AND trigger = 'schedule' AND dispatch_status <> 'dispatched'
          AND (dispatch_status = 'claimed' OR ?)
@@ -1225,6 +1360,7 @@ export class AutomationRepo {
     ).get(
       receipt.ok ? "dispatched" : "failed_to_dispatch",
       receipt.ok ? receipt.sessionId : null,
+      receipt.ok ? 0 : 1, // OW-P080：未获接纳时清除发送前写入的 running，保留真实终态。
       receipt.ok ? null : receipt.error,
       receipt.at,
       runId,
@@ -1341,7 +1477,8 @@ export class AutomationRepo {
           dispatch_status, error, attempts, created_at, updated_at
         ) VALUES (@run_id, @automation_id, @workspace_key, @scheduled_at, 'schedule', 'skipped', @reason, 0, @now, @now)
         ON CONFLICT(run_id) DO UPDATE SET
-          dispatch_status = 'skipped', error = excluded.error, updated_at = excluded.updated_at`,
+          dispatch_status = 'skipped', outcome = CASE WHEN outcome = 'running' THEN NULL ELSE outcome END,
+          error = excluded.error, updated_at = excluded.updated_at`,
       ).run({
         run_id: params.runId,
         automation_id: params.automationId,
@@ -1374,7 +1511,7 @@ export class AutomationRepo {
       }
       const run = db.prepare("SELECT * FROM automation_runs WHERE run_id=? AND dispatch_status='claimed'").get(runId) as unknown as AutomationRunRow | undefined;
       if (run) {
-        db.prepare("UPDATE automation_runs SET dispatch_status='skipped', error=?, updated_at=? WHERE run_id=?").run(reason, now, runId);
+        db.prepare("UPDATE automation_runs SET dispatch_status='skipped', outcome=NULL, error=?, updated_at=? WHERE run_id=?").run(reason, now, runId);
         // OW-P064：手动持有者可能已经释放；按原槽位结算定时回执，手动释放仍按 runId 校验。
         const row = this.getRow(run.automation_id, run.workspace_key);
         if (row && run.trigger === "manual") {
@@ -1530,6 +1667,8 @@ export class AutomationRepo {
         `UPDATE automation_runs
         SET dispatch_status = @dispatch_status,
             session_id = COALESCE(@session_id, session_id),
+            outcome = CASE WHEN @dispatch_status IN ('skipped','failed_to_dispatch') AND outcome = 'running'
+                           THEN NULL ELSE outcome END,
             error = @error,
             updated_at = @now
         WHERE run_id = @run_id AND dispatch_status <> 'dispatched' AND NOT COALESCE(${executedRun}, 0)`, // OW-P080：迟到的派发失败不能撤销执行证据。
@@ -1597,8 +1736,9 @@ export class AutomationRepo {
     // OW-P080：先独立保存执行证据。即使后面的计数写入失败，恢复时仍可据此阻止再次派发。
     const run = this.getDatabase().prepare(`UPDATE automation_runs
       SET outcome = @outcome, session_id = COALESCE(@session, session_id),
-          error = @error, updated_at = @now
-      WHERE run_id = @run_id AND (outcome IS NULL OR outcome = 'running'
+          error = CASE WHEN @outcome = 'running' THEN error ELSE @error END, updated_at = @now
+      WHERE run_id = @run_id AND (@outcome <> 'running' OR dispatch_status NOT IN ('skipped','failed_to_dispatch'))
+        AND (outcome IS NULL OR outcome = 'running'
         OR (outcome = 'failed' AND session_id IS NULL AND @outcome <> 'running'))
       RETURNING dispatch_status`)
       .get({ run_id: runId, outcome, session: terminalSessionId ?? null, error: error ?? null, now });
@@ -1624,7 +1764,8 @@ export class AutomationRepo {
           dispatch_status, error, attempts, created_at, updated_at
         ) VALUES (@run_id, @automation_id, @workspace_key, @scheduled_at, @trigger, 'skipped', @reason, 0, @now, @now)
         ON CONFLICT(run_id) DO UPDATE SET
-          dispatch_status = 'skipped', error = excluded.error, updated_at = excluded.updated_at
+          dispatch_status = 'skipped', outcome = CASE WHEN outcome = 'running' THEN NULL ELSE outcome END,
+          error = excluded.error, updated_at = excluded.updated_at
         WHERE dispatch_status <> 'dispatched' AND NOT COALESCE(${executedRun}, 0)`,
       )
       .run({

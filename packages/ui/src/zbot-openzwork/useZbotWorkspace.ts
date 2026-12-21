@@ -7,6 +7,7 @@ import { useZbot } from "./useZbot.js";
 
 type Target = ZbotEntryProps & {
   activeTaskId?: string | null;
+  draftFocusVersion?: number;
   mobile?: boolean;
   inChat?: boolean;
   showChat?: () => void;
@@ -51,7 +52,7 @@ export function useZbotWorkspace(target: Target) {
   }, []);
   useLayoutEffect(() => {
     dismiss();
-  }, [currentKey, target.activeTaskId, service, dismiss]);
+  }, [currentKey, target.activeTaskId, target.draftFocusVersion, service, dismiss]);
   useLayoutEffect(() => {
     if (target.inChat === false || !enabled) dismiss();
   }, [target.inChat, enabled, dismiss]);
@@ -64,18 +65,19 @@ export function useZbotWorkspace(target: Target) {
   }, [service]);
   const open = async (ref: ZbotSessionRef, onOpened?: () => void) => {
     try {
-      if (nav.current) {
-        const result = await nav.current(ref.workspacePath, ref.sessionId, ref.workspaceIdentity);
-        if (result.status !== "opened") {
-          if (
-            result.reason === "project.navigation-cancelled" ||
-            result.reason === "project.remote-notified"
-          )
-            return;
+      const result = await nav.current?.(ref.workspacePath, ref.sessionId, ref.workspaceIdentity);
+      if (result?.status !== "opened") {
+        if (
+          result?.reason === "project.navigation-cancelled" ||
+          result?.reason === "project.remote-notified"
+        )
+          return;
+        // Host 的会话引用可能早于项目树。只在缺行或首页没有侧栏时使用配对工作区切换器。
+        if (!target.openRemote || (result && result.reason !== "project.task-not-found"))
           throw new Error("zbot.session.unreachable");
-        }
-      } else if (target.openRemote) await target.openRemote(ref);
-      else throw new Error("zbot.session.unreachable");
+        await target.openRemote(ref);
+        if (resolveWorkspaceKey(ref) === currentKey) enterMobileChat.current?.();
+      }
       onOpened?.();
       dismiss();
     } catch {
@@ -87,7 +89,7 @@ export function useZbotWorkspace(target: Target) {
     if (!destination || composing.current) return;
     const submitted = draft.current;
     const page = visit.current;
-    if (copy) {
+    if (copy && submitted.text.trim()) {
       try {
         await navigator.clipboard.writeText(submitted.text);
       } catch {
@@ -117,7 +119,11 @@ export function useZbotWorkspace(target: Target) {
       if (result.creation === "created") draft.current = { text: "", id: "" };
       else if (result.creation === "existing") setExisting(result.session);
       // 仅创建成功且用户仍停留在首发页时跳转。已有会话的回执没有接纳这条消息。
-      if (visit.current === page && result.creation === "created") await open(result.session);
+      if (visit.current === page && result.creation === "created") {
+        // 即使导航失败，已接纳的首发也不能再次提交或覆盖剪贴板。
+        dismiss();
+        await open(result.session);
+      }
       void refresh();
     } catch {
       if (visit.current === page)

@@ -52,6 +52,8 @@ export class ChromeExtensionTabView implements ControlledView {
   #canGoBack = false;
   #canGoForward = false;
   #attached = false;
+  #attachmentVersion = 0;
+  #detaching: Promise<void> | undefined;
   #attaching: Promise<void> | undefined;
   #dialog: BrowserDialog | null = null;
   #unsubscribe: (() => void) | undefined;
@@ -111,36 +113,59 @@ export class ChromeExtensionTabView implements ControlledView {
 
   /** attach 后必须开启 Page 域：导航等待 loadEventFired、弹窗跟踪都依赖 Page 事件。 */
   async ensureAttached(): Promise<void> {
+    if (this.#detaching) await this.#detaching;
+    if (!this.#unsubscribe) throw new Error("Chrome tab is no longer controlled");
     if (this.#attached) return;
+    // OW-P077：Page.enable 也是附加的一部分。交还与初始化交错时先释放旧附件，
+    // 不能让迟到的成功回执把页面重新标为受控。
+    const version = this.#attachmentVersion;
+    const check = () => {
+      if (version !== this.#attachmentVersion) throw new Error("Chrome tab debugger detached");
+    };
     this.#attaching ??= (async () => {
       await this.#connection.request("debugger.attach", { tabId: this.chromeTabId });
-      this.#attached = true;
-      await this.#connection.request("debugger.send", {
-        tabId: this.chromeTabId,
-        method: "Page.enable",
-      });
+      try {
+        check();
+        await this.#connection.request("debugger.send", {
+          tabId: this.chromeTabId,
+          method: "Page.enable",
+        });
+        check();
+        this.#attached = true;
+      } catch (error) {
+        await this.#releaseDebugger();
+        throw error;
+      }
     })().finally(() => {
       this.#attaching = undefined;
     });
     await this.#attaching;
   }
 
+  async #releaseDebugger(): Promise<void> {
+    await this.#connection.request("debugger.detach", { tabId: this.chromeTabId }).catch(() => undefined);
+  }
+
   async detach(): Promise<void> {
-    if (!this.#attached) return;
-    this.#attached = false;
-    this.#rejectLoadWaiters(new Error("Chrome tab debugger detached"));
-    await this.#connection
-      .request("debugger.detach", { tabId: this.chromeTabId })
-      .catch(() => undefined);
+    if (this.#detaching) return this.#detaching;
+    const attached = this.#attached;
+    this.markDetached();
+    const release = attached ? this.#releaseDebugger() : this.#attaching?.catch(() => undefined);
+    if (!release) return;
+    this.#detaching = release.finally(() => { this.#detaching = undefined; });
+    await this.#detaching;
   }
 
   /** 由 backend 在扩展上报 debugger.detached 时调用；不再发请求，只同步本地状态。 */
   markDetached(): void {
+    this.#attachmentVersion++;
     this.#attached = false;
     this.#rejectLoadWaiters(new Error("Chrome tab debugger detached"));
   }
 
   dispose(): void {
+    this.#attachmentVersion++;
+    this.#attached = false;
     this.#unsubscribe?.();
     this.#unsubscribe = undefined;
     this.#rejectLoadWaiters(new Error("Chrome tab is no longer controlled"));

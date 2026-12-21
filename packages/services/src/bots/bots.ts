@@ -24,6 +24,8 @@ export interface BotCreateBindCodeParams {
 
 export interface BotSaveBotParams {
   bot: BotConfig;
+  /** OW-P076：创建传 null，编辑传用户改动前的快照。兼容旧客户端省略该字段。 */
+  previous?: BotConfig | null;
   credentialValue?: string;
   webhookSecretValue?: string;
 }
