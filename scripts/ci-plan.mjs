@@ -79,8 +79,9 @@ export function classifyFiles(files) {
   const groups = new Set();
   const reasons = [];
   for (const file of files) {
-    // 内置插件的 README.md 会随 CLI 打包进 SEA。
-    const pluginReadme = /^apps\/zcode-cli\/packages\/[^/]+-plugin\/README\.md$/.test(file);
+    // SEA 也会打包 node-repl-host 的 README.md，只匹配 -plugin 会漏掉这个宿主。
+    const pluginReadme =
+      /^apps\/zcode-cli\/packages\/(?:[^/]+-plugin|node-repl-host)\/README\.md$/.test(file);
     if (!pluginReadme && DOC_PATHS.some((pattern) => pattern.test(file))) continue;
     if (GLOBAL_PATHS.some((pattern) => pattern.test(file))) {
       ALL_GROUPS.forEach((group) => groups.add(group));

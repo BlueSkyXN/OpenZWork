@@ -21,7 +21,7 @@
 | App server          | `core appserver (<platform>)` | 远程 server bundle 构建、远程链路冒烟、身份与远程路径行为                                                       | `packages/server/**`、`packages/zcode-server-cli/**`、`packages/services/**`、`packages/client/**`、CLI 与共享包                                                              |
 | 桌面 GUI            | `desktop e2e (<platform>)`    | 工作流中枢、项目与插件重启、Zbot 与网页远控三组桌面 E2E                                                         | `packages/desktop/**`、`packages/ui/**`、`packages/web/**`、`packages/services/**`、`packages/server/**`、`packages/e2e-report/**`、CLI 与共享包                              |
 
-全局路径（`.github/**`、`scripts/**`、`tests/ci/**`、根目录的 package、lockfile、workspace、mise、tsconfig、turbo、vitest 配置）触发全部组件。只改文档（`docs/**`、`local/**`、根目录 Markdown、`.agents/**` 和 `.claude/**` 下的 Markdown、`apps/zcode-cli/docs/**`，以及包级 `README`/`AGENTS`/`CLAUDE` 或模块 `CONTRACT.md`）时只跑静态检查；`.agents/` 下的脚本和配置，以及 `apps/`、`packages/` 下的运行时模板、随包发布的 CLI 插件 README、内置技能/命令与测试夹具 Markdown 仍按所属组件或全部组件触发。
+全局路径（`.github/**`、`scripts/**`、`tests/ci/**`、根目录的 package、lockfile、workspace、mise、tsconfig、turbo、vitest 配置）触发全部组件。只改文档（`docs/**`、`local/**`、根目录 Markdown、`.agents/**` 和 `.claude/**` 下的 Markdown、`apps/zcode-cli/docs/**`，以及包级 `README`/`AGENTS`/`CLAUDE` 或模块 `CONTRACT.md`）时只跑静态检查；`.agents/` 下的脚本和配置，以及 `apps/`、`packages/` 下的运行时模板、随包发布的 CLI 插件和运行时宿主 README、内置技能/命令与测试夹具 Markdown 仍按所属组件或全部组件触发。单独修改 `apps/zcode-cli/packages/node-repl-host/README.md` 时，PR 应运行 Linux 上的单元、CLI、App server 和桌面 E2E，普通包级 README 仍只跑静态检查。
 
 静态作业在 PR 上以目标分支提交为 SQLite 兼容基线。推送到 main 时以本次推送前的提交为基线。首次创建分支及没有可比较提交的事件只核对当前快照。只改文档时，静态作业另外核对正式用例矩阵、发布指南和功能图文件引用。CLI 配置导入回归直接依赖服务层。私有域清理测试变更触发单元、CLI 与 App server 组。路径和矩阵由 [CI 计划脚本](../../../scripts/ci-plan.mjs)判定；表中列出主要路径。
 
