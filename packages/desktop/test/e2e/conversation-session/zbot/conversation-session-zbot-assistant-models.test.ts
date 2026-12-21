@@ -423,7 +423,31 @@ async function assertDialogFits(label: string): Promise<void> {
 describe("Zbot 助理模型 E2E", () => {
   let mobile: Browser | undefined;
   const artifacts = process.env.ZCODE_E2E_ARTIFACT_DIR ?? process.cwd();
+  let testWindow: { id: number; throttled: boolean } | undefined;
+  before(async () => {
+    // 窗口被遮挡时 Electron 会暂停动画帧，WebDriver 的 waitForStable 会直接报错。
+    // 仅让当前测试窗口在后台继续绘制，保留抽屉稳定、真实点击和焦点检查。
+    testWindow = await browser.electron.execute(
+      (electron, url) => {
+        const win = electron.BrowserWindow.getAllWindows().find(
+          (candidate) => !candidate.isDestroyed() && candidate.webContents.getURL() === url,
+        );
+        if (!win) throw new Error("未找到 Zbot 测试窗口");
+        const throttled = win.webContents.getBackgroundThrottling();
+        win.webContents.setBackgroundThrottling(false);
+        return { id: win.id, throttled };
+      },
+      await browser.getUrl(),
+    );
+  });
   after(async () => {
+    if (testWindow) {
+      await browser.electron.execute((electron, original) => {
+        electron.BrowserWindow.fromId(original.id)?.webContents.setBackgroundThrottling(
+          original.throttled,
+        );
+      }, testWindow);
+    }
     await mobile?.close();
     await browser.electron.restoreAllMocks();
     await clearAppData();
