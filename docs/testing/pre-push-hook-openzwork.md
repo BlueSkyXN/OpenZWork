@@ -41,7 +41,10 @@ pre-push 直接使用当前 `PATH` 中的 pnpm / Node，不强制依赖 mise。�
 CI 的 `Local bundled plugins and metadata regression` 步骤执行真实文件系统集成：
 `plugins.test.ts` 与 `plugins-protocol.test.ts` 使用 30 秒单例期限，包含冷缓存播种、恢复和清理。
 该步骤保留单 worker、禁止文件并发、`--bail=1` 与全部断言；不增加 retry。
-其他 CLI 回归步骤继续使用默认测试期限；`tests/ci/core-scope.test.mjs` 将此例外限定在上述两份插件测试。
+`tests/ci/core-scope.test.mjs` 检查该步骤的文件清单和命令行时限。以下两处等待由用例单独设置，工作流参数和全局超时保持不变。
+
+- `botLocalBoundaries.test.ts` 新建飞书、Lark 和微信机器人后，最多等 5 秒让扫码按钮出现。仍须验证新建后保持停用、点击前没有注册请求、点击后仅请求一次。
+- `system-prompt-settings.test.ts` 的 `sections` 和 `replace` 两个 SQLite 恢复用例各限 15 秒，覆盖建库、五轮会话、关闭重开和清理。保留历史公告过滤、规则更新和快照兼容性断言。
 
 ### 独立入口
 
