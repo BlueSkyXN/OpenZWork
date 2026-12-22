@@ -1,6 +1,6 @@
 {
   "name": "zcode",
-  "version": "4.2.0+openzwork.4",
+  "version": "4.2.0+openzwork.5",
   "private": true,
   "license": "GPL-3.0",
   "type": "module",
