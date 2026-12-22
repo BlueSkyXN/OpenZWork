@@ -13,14 +13,23 @@ const childScript = `
 const [channel, guardUrl] = process.argv.slice(1);
 const stream = process[channel];
 let reported = false;
-const finish = (message, status) => {
+const finish = (message, status, error) => {
   // Windows 等待致命回执发完时，写入回调安排的 setImmediate 仍可能执行。
   if (reported) return;
   reported = true;
-  process.send(message, () => process.exit(status));
+  // OW-P039：断开的管道也可能报告 ENOTCONN。保留原码和流状态，不记录写入内容。
+  const diagnostic = {
+    code: error?.code ?? null,
+    errno: error?.errno ?? null,
+    syscall: error?.syscall ?? null,
+    destroyed: stream.destroyed,
+    writableEnded: stream.writableEnded,
+    writableFinished: stream.writableFinished,
+  };
+  process.send({ message, diagnostic }, () => process.exit(status));
 };
 process.on("uncaughtException", (error) => {
-  finish({ uncaught: error.code ?? null }, error.code === "EPIPE" ? 42 : 43);
+  finish({ uncaught: error.code ?? null }, error.code === "EPIPE" ? 42 : 43, error);
 });
 if (guardUrl) {
   const { installHostBrokenPipeGuard } = await import(guardUrl);
@@ -29,7 +38,7 @@ if (guardUrl) {
 process.once("message", () => {
   stream.write("x".repeat(256 * 1024), (error) => {
     // 等错误事件先完成分派，再报告子进程是否能继续运行。
-    setImmediate(() => finish({ writeError: error?.code ?? null, survived: true }, 0));
+    setImmediate(() => finish({ writeError: error?.code ?? null, survived: true }, 0, error));
   });
 });
 process.send("ready");
@@ -42,10 +51,18 @@ async function runPipeChild(channel: Channel, guarded: boolean) {
     ["--input-type=module", "-e", childScript, channel, guarded ? guardUrl.href : ""],
     { stdio: ["ignore", "pipe", "pipe", "ipc"] },
   );
-  const readEnd = child[channel];
+  assert.ok(child.stdout && child.stderr, "子进程必须提供两路输出管道");
+  const readEnd = channel === "stdout" ? child.stdout : child.stderr;
   const messages: unknown[] = [];
-  child.on("message", (message) => {
-    if (message !== "ready") messages.push(message);
+  const diagnostics: unknown[] = [];
+  child.on("message", (reply) => {
+    if (reply === "ready") return;
+    if (reply && typeof reply === "object" && "message" in reply && "diagnostic" in reply) {
+      messages.push(reply.message);
+      diagnostics.push(reply.diagnostic);
+    } else {
+      messages.push(reply);
+    }
   });
   child.stdout.resume();
   child.stderr.resume();
@@ -53,7 +70,11 @@ async function runPipeChild(channel: Channel, guarded: boolean) {
   const timeout = setTimeout(() => child.kill(), 5_000);
   try {
     const state = await Promise.race([once(child, "message"), closed]);
-    assert.equal(state[0], "ready", "子进程必须进入写入前的等待状态");
+    assert.equal(
+      state[0],
+      "ready",
+      `${channel} guarded=${guarded} 子进程未就绪：${JSON.stringify(state)}`,
+    );
     const readerClosed = once(readEnd, "close");
     readEnd.destroy();
     await readerClosed;
@@ -61,7 +82,7 @@ async function runPipeChild(channel: Channel, guarded: boolean) {
       child.send("write", (error) => (error ? reject(error) : resolve()));
     });
     const [code, signal] = await closed;
-    return { code, signal, messages };
+    return { code, signal, messages, diagnostics };
   } finally {
     clearTimeout(timeout);
     if (child.exitCode === null && child.signalCode === null) child.kill();
@@ -72,38 +93,44 @@ async function runPipeChild(channel: Channel, guarded: boolean) {
 for (const channel of channels) {
   // OW-P039：不能只断言退出码；装护栏前后都必须实际写到已断开的管道。
   test(`${channel} 读端退出时，仅有护栏的进程在 EPIPE 后存活`, async () => {
-    assert.deepEqual(await runPipeChild(channel, false), {
-      code: 42,
-      signal: null,
-      messages: [{ uncaught: "EPIPE" }],
-    });
-    assert.deepEqual(await runPipeChild(channel, true), {
-      code: 0,
-      signal: null,
-      messages: [{ writeError: "EPIPE", survived: true }],
-    });
+    for (const guarded of [false, true]) {
+      const { diagnostics, ...actual } = await runPipeChild(channel, guarded);
+      assert.deepEqual(
+        actual,
+        {
+          code: guarded ? 0 : 42,
+          signal: null,
+          messages: guarded ? [{ writeError: "EPIPE", survived: true }] : [{ uncaught: "EPIPE" }],
+        },
+        JSON.stringify({ channel, guarded, ...actual, diagnostics }),
+      );
+    }
   });
 }
 
-test("两路非 EPIPE 流错误都把原对象交给 Host 的致命异常分派", () => {
+test("两路都只忽略 EPIPE，其他错误把原对象交给 Host 的致命异常分派", () => {
   const streams = [new EventEmitter(), new EventEmitter()];
   installHostBrokenPipeGuard(streams);
   for (const stream of streams) {
-    const foreign = Object.assign(new Error("unrelated failure mentioning EPIPE"), {
-      code: "ECONNRESET",
-    });
-    let fatalError: Error | undefined;
-    const dispatch = createHostUncaughtExceptionHandler({
-      onRecovered: () => assert.fail("非 EPIPE 流错误不应被恢复"),
-      onFatal: (error) => (fatalError = error),
-    });
-    assert.throws(
-      () => stream.emit("error", foreign),
-      (error: Error) => {
-        dispatch(error, "uncaughtException");
-        return error === foreign;
-      },
+    assert.equal(
+      stream.emit("error", Object.assign(new Error("broken pipe"), { code: "EPIPE" })),
+      true,
     );
-    assert.equal(fatalError, foreign);
+    for (const code of ["ENOTCONN", "ECONNRESET"]) {
+      const foreign = Object.assign(new Error("unrelated failure mentioning EPIPE"), { code });
+      let fatalError: Error | undefined;
+      const dispatch = createHostUncaughtExceptionHandler({
+        onRecovered: () => assert.fail("非 EPIPE 流错误不应被恢复"),
+        onFatal: (error) => (fatalError = error),
+      });
+      assert.throws(
+        () => stream.emit("error", foreign),
+        (error: Error) => {
+          dispatch(error, "uncaughtException");
+          return error === foreign;
+        },
+      );
+      assert.equal(fatalError, foreign);
+    }
   }
 });

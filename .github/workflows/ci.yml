@@ -81,6 +81,9 @@ jobs:
       - name: Workflow configuration regression tests
         run: node --test tests/ci/*.test.mjs
 
+      - name: Report test waiting budgets
+        run: pnpm test:timing:check
+
       # 以下三项为 WP-02 双树错误基线中全绿的门禁（两树均 rc=0）。
       # NODE_OPTIONS：v3.15.1 同步后 tsc -b 全量构建在 macOS arm64（7GB runner）上
       # 触发 V8 "Ineffective mark-compacts near heap limit" OOM（run 39174059794），
@@ -592,6 +595,15 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+            {
+              echo "### CI 第 ${GITHUB_RUN_ATTEMPT} 次运行"
+              echo "$NEEDS" | jq -r 'to_entries[] | "- \(.key): \(.value.result)"'
+              if (( GITHUB_RUN_ATTEMPT > 1 )); then
+                echo "[查看首次运行](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/1)"
+              fi
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
           echo "$NEEDS" | jq -e '
             def matches_plan($planned; $result):
               ($planned == "true" and $result == "success") or
