@@ -360,7 +360,7 @@ test("Core lanes retain independent prerequisites and a fail-closed CI result", 
     ];
     for (const [overrides, ok, plan] of cases) {
       const run = exec("bash", ["-e", "-o", "pipefail", "-c", step.run], {
-        env: { ...process.env, NEEDS: needs(overrides, plan) },
+        env: { ...process.env, GITHUB_STEP_SUMMARY: "", NEEDS: needs(overrides, plan) },
       });
       if (ok) await run;
       else await assert.rejects(run, JSON.stringify(overrides));

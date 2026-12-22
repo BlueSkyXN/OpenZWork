@@ -378,6 +378,7 @@ entries:
       - tests/ci/desktop-restart-cases.json
       - tests/ci/desktop-zbot-cases.json
       - scripts/ci-plan.mjs
+      - scripts/check-test-timing.mjs
       - scripts/check-third-party-review.mjs
       - tests/ci/ci-plan.test.mjs
       - scripts/colab-e2e/**
@@ -407,6 +408,7 @@ entries:
       - scripts/test/verify-agent-node-dist.test.mjs
       - scripts/test/verify-e2e-summary.test.mjs
       - tests/ci/core-scope.test.mjs
+      - tests/ci/test-timing.test.mjs
       - tests/ci/extended-parallel.test.mjs
       - tests/ci/gen-ui-vendor-checkout.test.mjs
       - tests/ci/typecheck-scope.test.mjs
@@ -448,6 +450,7 @@ entries:
       - packages/desktop/test/e2e/conversation-session/remote/installation/manual-review/pending/conversation-session-model-menu-selection.test.ts
       - packages/desktop/test/e2e/workspace-file-tree/manual-review/pending/workspace-file-tree-shared-search.test.ts
     hooks:
+      - package.json
       # WT04 direct probe 接线点（上游文件，只加行为必需行）：
       # Host 在 exposeServicesOnMessagePort 内以 registry attach 事实包装 agent service；
       # SessionPane/V4ConversationContext 暴露 pane-local 查询所需的已解析 scope；
