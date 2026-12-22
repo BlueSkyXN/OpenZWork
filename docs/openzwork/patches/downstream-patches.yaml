@@ -212,7 +212,7 @@ patches:
     trigger: Windows Git Bash 编码回归的准备与执行合计超过默认 5 秒，或后台输出回归中真实 Node 子进程的首段写入晚于 1 秒。
     impact: 命令执行或输出文件写入尚在进行，Vitest 已中止编码测试，或将空文件判为缺少首段输出。
     cause: 编码用例的外层 5 秒短于命令的 10 秒期限；部分后台用例继承 vi.waitFor 的 1 秒默认值。
-    fix: 四种编码执行方式使用 20 秒外层预算。后台读取与取消用例沿用同组 5 秒首段就绪预算，持续检查实际文件内容；命令期限、退出与完整输出断言独立执行。
+    fix: 编码、后台输出与取消、文件写入及进度、父请求中断、后代写入和临时文件复用用例各限 20 秒。首段输出、进度和后代写入各自仍限 5 秒，命令期限、退出与完整输出断言独立执行。
     evidence: 主分支 Windows CI 在 Git Bash foreground 用例报告 5000ms 超时；上游 3.16.2 的测试源码同时保留 10000ms 执行请求。外层预算修复后继续用真实 shell 回归，超时转后台、取消和失败退出仍会被断言拒绝。 v3.17.2 复核：相关上游文件较 v3.17.1 未变，继续保留现有修复与回归。 v3.18.0 复核：bash-direct-execution.test.ts 较 v3.17.2 未变；编码用例回归通过，继续保留现有修复与回归。CI run 44350954775 在 Linux 后台首段写入前失败，在定向测试中延后真实 writer 启动 1.3 秒可复现。
     files:
       - apps/zcode-cli/packages/adapters/tests/bash-direct-execution.test.ts
@@ -222,6 +222,7 @@ patches:
     refs:
       - docs/testing/pre-push-hook.md
       - https://github.com/BlueSkyXN/OpenZWork/actions/runs/40314941762/job/121545062554
+      - https://github.com/BlueSkyXN/OpenZWork/actions/runs/50966629645/job/157343391055
 
   - id: OW-P011
     title: 录屏编码超时单测将真实帧准备时间计入竞争期限
@@ -1778,3 +1779,19 @@ patches:
     regression:
       - packages/ui/test/remoteBridgeLifetime-openzwork.test.ts
     retire: 上游在项目切换及连接失效后不再使用旧客户端，保留活动连接的真实退订、错误处理和本机与远程目录隔离。
+
+  - id: OW-P086
+    title: Skill 目录监听用例的整例期限只够等待一次快照
+    kind: test
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 工作区和用户目录依次新增技能，再从工作区删除技能。
+    impact: 三次快照都可能按时到达，但 Vitest 在完成全部断言前中止用例。
+    cause: 目录操作和三次最长 5 秒的等待共用默认 5 秒用例期限。
+    evidence: 上游 4.2.0 的 skill-catalog.test.ts 串行执行三次 vi.waitFor，CI 独立执行该文件时未指定外层期限。
+    fix: 该用例单独使用 20 秒期限，保留三次独立等待、真实文件变更和监听器回收。
+    files:
+      - apps/zcode-cli/packages/adapters/tests/skill-catalog.test.ts
+    regression:
+      - apps/zcode-cli/packages/adapters/tests/skill-catalog.test.ts
+    retire: 上游为整例预留足够的文件操作和三次快照等待时间，或提供等效的独立场景回归。

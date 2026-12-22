@@ -41,10 +41,13 @@ pre-push 直接使用当前 `PATH` 中的 pnpm / Node，不强制依赖 mise。�
 CI 的 `Local bundled plugins and metadata regression` 步骤执行真实文件系统集成：
 `plugins.test.ts` 与 `plugins-protocol.test.ts` 使用 30 秒单例期限，包含冷缓存播种、恢复和清理。
 该步骤保留单 worker、禁止文件并发、`--bail=1` 与全部断言；不增加 retry。
-`tests/ci/core-scope.test.mjs` 检查该步骤的文件清单和命令行时限。以下两处等待由用例单独设置，工作流参数和全局超时保持不变。
+`tests/ci/core-scope.test.mjs` 检查该步骤的文件清单和命令行时限。以下时限由用例单独设置，工作流参数和全局超时保持不变。
 
 - `botLocalBoundaries.test.ts` 新建飞书、Lark 和微信机器人后，最多等 5 秒让扫码按钮出现。仍须验证新建后保持停用、点击前没有注册请求、点击后仅请求一次。
 - `system-prompt-settings.test.ts` 的 `sections` 和 `replace` 两个 SQLite 恢复用例各限 15 秒，覆盖建库、五轮会话、关闭重开和清理。保留历史公告过滤、规则更新和快照兼容性断言。
+- `bash-direct-execution.test.ts` 中等待真实子进程输出的用例各限 20 秒，覆盖启动、读取和退出。首段输出、进度、后代写入仍各自限 5 秒，命令的执行、取消和转后台期限不变。
+- `skill-catalog.test.ts` 的连续目录变更用例限 20 秒。分别等待工作区新增、用户目录新增和工作区删除的快照，每次仍限 5 秒。
+- `memory-isolation.test.ts` 的四种目录和既有记忆组合各限 15 秒。每例连续两次启动并关闭真实 App，逐次核对旧文件、目标文件和迁移标记，最后清理临时目录。
 
 ### 独立入口
 

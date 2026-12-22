@@ -35,9 +35,9 @@ const shells: ExecutionShellSelection[] =
       ]
     : [{ dialect: "posix", path: "/bin/bash", display: { name: "bash" }, source: "user-config" }];
 const cleanup: Array<() => Promise<void>> = [];
-// OW-P010：编码用例执行真实 shell，命令允许 10 秒；外层 5 秒会先中止 Windows Git Bash。
-// 20 秒仅覆盖夹具与结果读取，命令自己的 10 秒期限和成功完成断言保持独立。
-const encodingTestTimeoutMs = 20_000;
+// OW-P010：真实 shell 的首段输出就允许等 5 秒，整例还要启动进程、读取结果并等待退出。
+// 仅放宽这些用例的外层期限，命令与各阶段的等待仍独立计时。
+const shellIntegrationTimeoutMs = 20_000;
 afterEach(async () => {
   for (const dispose of cleanup.splice(0).reverse()) await dispose();
   vi.restoreAllMocks();
@@ -162,7 +162,7 @@ const timer = setInterval(() => {
       }
       expect(resolveEncoding.mock.calls.length).toBe(1);
     },
-    encodingTestTimeoutMs,
+    shellIntegrationTimeoutMs,
   );
 
   it("does not probe output encoding when cancelled before preparation", async () => {
@@ -225,6 +225,7 @@ const timer = setInterval(() => {
         workId: "other",
       });
     },
+    shellIntegrationTimeoutMs,
   );
 
   it("does not expose cancellation as final while output settlement is still pending", async () => {
@@ -256,7 +257,7 @@ const timer = setInterval(() => {
         status: "cancelled",
       }),
     );
-  });
+  }, shellIntegrationTimeoutMs);
 
   it("rejects generic argv tasks even when the session matches", async () => {
     const { adapter, request } = await fixture(shell, gatedWriter);
@@ -354,7 +355,7 @@ const timer = setInterval(() => {
     expect(append).not.toHaveBeenCalled();
     expect(prepare).toHaveBeenCalledTimes(1);
     expect(events.some((event) => event.type === "stdout" || event.type === "stderr")).toBe(false);
-  });
+  }, shellIntegrationTimeoutMs);
 
   it.each(["explicit", "auto_on_timeout"] as const)(
     "keeps the same file through %s and detaches parent abort",
@@ -382,6 +383,7 @@ const timer = setInterval(() => {
       expect(prepare).toHaveBeenCalledTimes(1);
       expect(watch).toHaveBeenCalledTimes(2);
     },
+    shellIntegrationTimeoutMs,
   );
 
   it("settles at root exit and allows inherited descendants to write afterward", async () => {
@@ -402,7 +404,7 @@ spawn(process.execPath, ['-e', "const fs=require('node:fs');const t=setInterval(
       completed?.result,
     );
     await sleep(20);
-  });
+  }, shellIntegrationTimeoutMs);
 });
 
 describe.each(shells)("temporary Bash output $display.name", (shell) => {
@@ -472,6 +474,7 @@ describe.each(shells)("temporary Bash output $display.name", (shell) => {
       await adapter.close();
       expect(await readFile(actualPath, "utf8")).toContain("last-no-newline");
     },
+    shellIntegrationTimeoutMs,
   );
 
   it.each(["EACCES", "EPERM", "EROFS", "ENOENT", "ENOTDIR", "ENOSPC", "EDQUOT"])(

@@ -282,6 +282,7 @@ it("watches skill roots but not existing skills, plain subdirectories or bundled
   expect([...loaded.files].some((file) => file.startsWith(bundled))).toBe(false);
 });
 
+// OW-P086：三次文件变更顺序发生，每次等待快照最多 5 秒，整例还要完成目录写入与监听器清理。
 it("publishes new and removed skill directories in an open source", async () => {
   await rm(join(fixture.home, OPENZWORK_DATA_DIR_NAME, "skills"), { recursive: true, force: true });
   const source = await createSkillCatalogSource(fixture.options);
@@ -303,7 +304,7 @@ it("publishes new and removed skill directories in an open source", async () => 
   } finally {
     source.close();
   }
-});
+}, 20_000);
 
 it("shares one entry for sessions with the same inputs", async () => {
   const registry = createSkillCatalogSourceRegistry();

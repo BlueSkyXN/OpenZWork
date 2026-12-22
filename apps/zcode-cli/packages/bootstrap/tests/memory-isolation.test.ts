@@ -14,7 +14,8 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-describe("旧 ZCode 记忆与 OpenZWork 启动隔离", () => {
+// 每例包含两次真实启动和关闭，Windows 冷启动时合计曾超过 5 秒。保留每轮文件检查。
+describe("旧 ZCode 记忆与 OpenZWork 启动隔离", { timeout: 15_000 }, () => {
   it.each([
     { custom: false, existing: false },
     { custom: true, existing: false },
