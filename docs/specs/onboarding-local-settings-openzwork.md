@@ -11,6 +11,7 @@
 4. 已有职业设置时不自动重开引导；首次关闭把本地去重位设为 true；完成或跳过均按现有规则保存职业/偏好，并同时设为 true。用户显式从快捷键再次打开时，`requested` 仍优先显示引导，关闭仍只写本机去重位。
 5. 旧 `onboarding-record.json` 是未使用的历史文件：新版不解析、不上传、不同步、不自动迁移或删除它。引导保存和关闭只增量更新 `AppSettings` 关联字段，`settingService` 必须保留无关设置键，不得覆盖整个设置对象。用户此前已保存的有效偏好仍以 AppSettings 为准；不得从旧文件恢复设备或用户身份。
 6. 既有设置同步仅导入显式选定的 providers / skills / commands / plugins / MCP server 资源（`SettingsSyncCategory`）；不上传、导出或同步 AppSettings、onboarding 标志或第三方 Bot secret。
+7. 每次打开引导并取得设置后，按当前职业、偏好和界面模式初始化一次草稿。只要引导仍在展示，刷新设置快照或收到模式广播都保留当前步骤、选择和保存错误。用户主动切换模式仍按原规则更新选项。退出或完成后丢弃草稿，下次打开读取最新已保存值。
 
 ## 单一数据路径与事件顺序
 
@@ -29,9 +30,25 @@ OccupationOnboarding / SettingsPage / WorkspaceSidebarFooter
 
 引导展示只读取当前本地设置，不查询 TaskIndex / task 历史，也不发起 RPC 获取用户或设备身份。远端 Host、relay、conversationTelemetry 不承载该偏好对象。
 
+```mermaid
+sequenceDiagram
+    participant S as 本地设置与模式 store
+    participant U as 引导页
+    S-->>U: 打开且设置已就绪，初始化草稿
+    U->>U: 选择职业、模式和偏好
+    S-->>U: 刷新设置，仍展示时保留草稿
+    U->>S: 提交本次选择
+    alt 保存失败
+        U->>U: 保留选择，在当前步骤提示重试
+    else 保存成功
+        U->>U: 结束本次引导
+    end
+```
+
 ## 失败语义与验收
 
 - 设置写失败：既有设置更新错误路径仍显示/记录失败；引导关闭的本轮 UI 先隐藏，若去重写入失败，下次启动可重新提示，不创建第二持久化状态。
+- 在第二步刷新同值快照或更改回复语言，继续两次跳过后应保留第一步选定的职业，只提交一次。桌面自动化每次点击后确认进入下一步或关闭；回退、停滞和保存错误应指出所在步骤。
 - 本地 AppSettings 有 occupation 或 dismissed=true：首次启动不自动弹引导；两者都缺失：展示引导；显式快捷键请求始终可显示。
 - 保存 Memory 或主动推荐偏好后，只更新 AppSettings。Settings、Onboarding 和推荐关闭入口对同一值的写入结果一致；无独立 onboarding JSON/RPC。
 - 结构扫描确认新逻辑没有 `deviceMid`、`userId`、`uploadState`、`getRecords`、`dismissOnboarding` 或上传/HTTP 客户端依赖。
