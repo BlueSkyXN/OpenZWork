@@ -800,9 +800,12 @@ it("ZB-06 SOUL.md：准备时写入初始内容，按修订号保存，助理刚
   expect(await readFile(soulPath, "utf8")).toBe("# Zbot\n\n- 说话风格：先说结论\n");
 });
 
-it("已结束的委托只保留最近的固定条数", () => {
+it("已结束的委托只保留最近的固定条数", async ({ onTestFinished }) => {
+  // ZB-10 只验证历史裁剪。用内存 SQLite 执行相同的写入，避免 205 条委托的逐笔磁盘提交耗尽用例时限。
+  const historyStore = await ZbotStore.open(":memory:", join(root, "backup"));
+  onTestFinished(() => historyStore.close());
   for (let index = 0; index < SETTLED_DELEGATION_LIMIT + 5; index++) {
-    const { id } = store.insertDelegation({
+    const { id } = historyStore.insertDelegation({
       assistantId: "core",
       target: { sourceServerId: HOST, workspacePath: "/w", sessionId: `s${index}` },
       commandId: `c${index}`,
@@ -810,10 +813,10 @@ it("已结束的委托只保留最近的固定条数", () => {
       title: "",
       createdAt: index,
     });
-    store.updateDelegation(id, { status: "completed", settledAt: index });
+    historyStore.updateDelegation(id, { status: "completed", settledAt: index });
   }
-  store.pruneSettled();
-  const kept = store.recentSettled(1000);
+  historyStore.pruneSettled();
+  const kept = historyStore.recentSettled(1000);
   expect(kept).toHaveLength(SETTLED_DELEGATION_LIMIT);
   expect(kept.at(-1)?.commandId).toBe("c5");
 });
