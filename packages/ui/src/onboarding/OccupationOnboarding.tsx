@@ -7,7 +7,7 @@ import {
   shouldShowOccupationOnboarding,
   shouldWaitForOccupationOnboardingSettings,
 } from "@/onboarding/onboardingVisibility.js";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useSettings } from "@/hooks/useSettingService.js";
 import { useEffectiveShortcutBindings } from "@/shortcuts/useShortcutBindings.js";
 import { matchesShortcutBinding } from "@/shortcuts/bindings.js";
@@ -133,7 +133,10 @@ export function OccupationOnboarding({
     setInterfaceMode,
     mode,
   ]);
-  const resetDraft = useCallback(() => {
+  // OpenZWork(OZ-C005)：设置刷新会返回新对象。只在本次引导就绪时取最新偏好，避免中途退回第一步。
+  const draftVisible = onboardingVisible && settings !== null;
+  const resetDraft = useEffectEvent(() => {
+    suggestionsEditedRef.current = false;
     setStep(0);
     // 手动重开只从唯一 owner AppSettings 恢复已存偏好；首次配置沿用旧的模式默认值。
     const hasSavedPreferences =
@@ -151,13 +154,12 @@ export function OccupationOnboarding({
     setSuggestions(settings?.proactiveSuggestionsEnabled ?? savedInterfaceMode === "office");
     setMigration(false);
     setError(false);
-  }, [savedInterfaceMode, settings]);
+  });
   const markUserEdited = useCallback(() => setLocallyClosed(false), []);
-  useEffect(() => {
-    if (!onboardingVisible) return;
-    suggestionsEditedRef.current = false;
-    resetDraft();
-  }, [onboardingVisible, resetDraft]);
+  useLayoutEffect(() => {
+    // 在首帧可交互前恢复已存值，避免重开时先显示上一轮的选择。
+    if (draftVisible) resetDraft();
+  }, [draftVisible]);
   if (shouldWaitForOccupationOnboardingSettings({ settingsLoaded: settings !== null, requested })) {
     return showChildrenWhileLoading ? <>{children}</> : null;
   }
