@@ -1971,7 +1971,7 @@
     "packages/server/package.json": "b765183aec7623f6859148d14d1a2f719d5805a69d511de29712600d8b5db90c",
     "packages/services/package.json": "b9d505150697d73191a817268cf7741afeb408346bb5a4570e92941a32e6658d",
     "packages/session-control/package.json": "abe4e64b8ceebb9fa9240e6c88d2b9f5bfa55fc15733f70a51b7502294aef8f3",
-    "packages/shared/package.json": "76dbef0cd65888a0d384c45b81e6789c3a4eb4633a2ae809224ea4cfee5bc62a",
+    "packages/shared/package.json": "4a57ead5f7043edb31ee7e7280f120a33c2c374bb6463dd7e4df7e896c9924ce",
     "packages/shared/src/zcode-protocol-v4/wire-codec.ts": "ac2494a3acc795c809c94ee9393f50271a9c2a0fd33813459e5ab93842ceef75",
     "packages/stream-animate/package.json": "31cb25ed87e64dbcd695bbc932729ac30499107d45f747b96a5c3de832afdc28",
     "packages/ui/package.json": "4d54131fcb41b4729a7a5960086f9a2d1743670f0c9061c44d6a73f8093d235d",
