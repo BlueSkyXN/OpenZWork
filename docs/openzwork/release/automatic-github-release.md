@@ -1,5 +1,9 @@
 # 正式 tag 自动发布 GitHub Release
 
+## 4.2.0+openzwork.6 单次人工发布
+
+仅本次人工发布分支允许针对正式标签的 Extended 运行 51308108634 第 9 次尝试处理 macOS 托管机容量不足。限定到指定提交和未获机器的 UI/Web 作业。该作业未执行任何步骤且只有其汇总失败时，读取同一运行的 macOS 其余六组原始报告。Windows、Linux、类型审计、三平台核心 CI、安装包、CLI 和摘要检查全部保留。发行说明和来源清单分别标明未执行的远端分片。本机复测独立记录。若作业已执行、其他作业失败或来源不匹配，拒绝使用这一入口。主线和正式标签继续使用常规规则。
+
 ## 产品规则
 
 推送正式 tag 表示启动该版本发行：无修订号沿用 `vX.Y.Z-openzwork`，带修订号使用 `vX.Y.Z+openzwork.N`。tag 必须与根 `package.json` 完整版本一致，解析与排序遵循 [OpenZWork 发行版本](openzwork-release-version.md)。日常 PR、main 和 wp 分支继续按原规则检查或构建 Preview。

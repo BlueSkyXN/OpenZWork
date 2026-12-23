@@ -21,7 +21,7 @@ import {
   cliRuntimeTargets,
   matchesReleaseWorkflow,
 } from "./release-workflows.mjs";
-import { FULL_SUITE_GROUPS } from "./full-suite-plan.mjs";
+import { FULL_SUITE_GROUPS, FULL_SUITE_SHARDS } from "./full-suite-plan.mjs";
 import { validateSummary, validateTests } from "./test-report-validation.mjs";
 export { validateSummary, validateTests } from "./test-report-validation.mjs";
 
@@ -35,6 +35,59 @@ export function validateRun(run, name, commit, tag) {
   assert.equal(run.status, "completed");
   assert.equal(run.conclusion, "success");
   if (commit) assert.equal(run.head_sha, commit);
+}
+
+// 仅限 .6 的人工发布。GitHub 已确认指定作业未取得 macOS 托管机，不能把执行失败视为容量问题。
+export function verifyCapacityException(run, jobs, commit, tag) {
+  assert.equal(tag, "v4.2.0+openzwork.6");
+  assert.equal(commit, "d68e57a024b7e1f5775e93a68ef4f5696e098fd3");
+  assert.equal(run.head_sha, commit);
+  assert.ok(matchesReleaseWorkflow(run, "Extended checks (non-blocking)", tag, { tagOnly: true }));
+  assert.equal(run.id, 51308108634);
+  assert.equal(run.run_attempt, 9);
+  assert.equal(run.status, "completed");
+  assert.equal(run.conclusion, "failure");
+  assert.equal(jobs.length, 14);
+  const missing = jobs.find((j) => j.id === 158606506016);
+  assert.equal(missing?.name, "checks / full suite shard (macos-arm64, ui-and-web)");
+  assert.equal(missing.conclusion, "cancelled");
+  assert.ok(!missing.runner_name);
+  assert.equal(missing.steps.length, 0);
+  const expected = new Map([
+    ["checks / full suite (macos-arm64)", "failure"],
+    ["checks / windows-repair", "skipped"],
+    ["checks / Desktop Main baseline audit", "success"],
+    ["checks / full suite (windows-amd64)", "success"],
+    ["checks / full suite (linux-amd64)", "success"],
+    ["checks / full suite shard (macos-arm64, services-and-supporting)", "success"],
+  ]);
+  for (const job of jobs) {
+    if (job === missing) continue;
+    assert.equal(job.conclusion, expected.get(job.name) ?? "success", job.name);
+    expected.delete(job.name);
+  }
+  assert.equal(expected.size, 0);
+  return {
+    status: "not-run",
+    platform: "macos-arm64",
+    group: "ui-and-web",
+    reason: "No hosted macOS runner acquired",
+    jobId: missing.id,
+    attempt: run.run_attempt,
+    runConclusion: run.conclusion,
+  };
+}
+
+export function validateMacShard(summary) {
+  const names = FULL_SUITE_SHARDS["services-and-supporting"];
+  assert.equal(summary.anyFailed, false);
+  assert.deepEqual(summary.groups.map((entry) => entry.group).sort(), [...names].sort());
+  for (const entry of summary.groups) {
+    assert.equal(entry.status, "passed");
+    assert.equal(entry.exit, 0);
+    assert.equal(entry.vitestShard, undefined);
+  }
+  return names;
 }
 
 export function shouldMakeLatest(tag, latest) {
@@ -312,7 +365,18 @@ export async function publishRelease(env = process.env) {
   const installerRun = await api(`actions/runs/${env.INSTALLERS_RUN}`);
   validateRun(coreRun, "CI", commit, tag);
   // 固定源码复验允许工作流来自更新提交；实际源码由三平台 source.json 逐份核对。
-  validateRun(extendedRun, "Extended checks (non-blocking)", undefined, tag);
+  let capacityException;
+  if (extendedRun.conclusion === "failure" && !allowCreate) {
+    assert.equal(repo, "BlueSkyXN/OpenZWork");
+    assert.equal(env.GITHUB_EVENT_NAME, "workflow_dispatch");
+    assert.equal(env.CORE_RUN, "51308108700");
+    assert.equal(env.INSTALLERS_RUN, "51308108567");
+    assert.ok(env.RELEASE_NOTES.includes("macOS UI/Web"));
+    const { jobs } = await api(`actions/runs/${extendedRun.id}/jobs?per_page=100`);
+    capacityException = verifyCapacityException(extendedRun, jobs, commit, tag);
+  } else {
+    validateRun(extendedRun, "Extended checks (non-blocking)", undefined, tag);
+  }
   validateRun(installerRun, "Installers", undefined, tag);
   assert.ok(["workflow_dispatch", "push"].includes(installerRun.event));
   if (installerRun.event === "push") {
@@ -335,15 +399,28 @@ export async function publishRelease(env = process.env) {
         1,
         file,
       );
-    const extended = await getArtifact(env.EXTENDED_RUN, `extended-tests-${platform}`);
+    const partial = capacityException?.platform === platform;
+    const extended = await getArtifact(
+      env.EXTENDED_RUN,
+      partial ? "extended-shard-macos-arm64-services-and-supporting" : `extended-tests-${platform}`,
+    );
     const source = await jsonInZip(extended.file, "source.json");
     assert.equal(source.sourceCommit, commit);
     assert.equal(source.sourceTree, tree);
     assert.equal(source.workflowCommit, extendedRun.head_sha);
     assert.equal(source.testPool, platform === "windows-amd64" ? "forks" : "threads");
-    validateSummary(await jsonInZip(extended.file, "summary.json"));
+    const summary = await jsonInZip(extended.file, "summary.json");
+    let verifiedGroups = groups;
+    if (partial) {
+      assert.equal(source.runId, env.EXTENDED_RUN);
+      assert.equal(source.platform, platform);
+      assert.equal(source.shard, "services-and-supporting");
+      verifiedGroups = validateMacShard(summary);
+    } else {
+      validateSummary(summary);
+    }
     const counts = {};
-    for (const group of groups)
+    for (const group of verifiedGroups)
       counts[group] = validateTests(await jsonInZip(extended.file, `${group}.json`));
     validation.push({ platform, core: coreCounts, extended: counts });
     const { artifact, file } = await getArtifact(
@@ -363,7 +440,9 @@ export async function publishRelease(env = process.env) {
     for (const asset of manifest.assets) await stageAsset(file, asset.name, asset);
     manifests.push(manifest);
     archives.push({ id: artifact.id, name: artifact.name, sha256: artifact.digest.slice(7) });
-    console.log(`${platform}: tests, source and installers verified`);
+    console.log(
+      `${platform}: ${verifiedGroups.length} extended groups, core, source and installers verified`,
+    );
   }
   const cli = [];
   for (const { name, platform } of cliAssets) {
@@ -399,6 +478,7 @@ export async function publishRelease(env = process.env) {
     validation: {
       coreRun: coreRun.html_url,
       extendedRun: extendedRun.html_url,
+      ...(capacityException ? { capacityException } : {}),
       platforms: validation,
     },
   };

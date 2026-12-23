@@ -6,6 +6,8 @@ import {
   validateCliDistribution,
   validateExistingAssets,
   validateManifest,
+  verifyCapacityException,
+  validateMacShard,
   validateRun,
   validateSummary,
   validateTests,
@@ -113,6 +115,71 @@ test("发布器接受同一正式标签的动态运行名，并拒绝其它标�
       validateRun({ ...run, display_title: "branch Preview" }, name, expected.sourceCommit, tag),
     );
   }
+});
+
+test("4.2.0+openzwork.6 只允许已核实的 macOS 未分配作业及关联汇总缺失", () => {
+  const commit = "d68e57a024b7e1f5775e93a68ef4f5696e098fd3";
+  const tag = "v4.2.0+openzwork.6";
+  const run = {
+    id: 51308108634,
+    run_attempt: 9,
+    head_sha: commit,
+    head_branch: tag,
+    path: ".github/workflows/release-extended.yml",
+    event: "push",
+    name: `Release ${tag} / Extended checks (non-blocking)`,
+    display_title: `Release ${tag} / Extended checks (non-blocking)`,
+    status: "completed",
+    conclusion: "failure",
+  };
+  const jobs = [
+    {
+      id: 158606506016,
+      name: "checks / full suite shard (macos-arm64, ui-and-web)",
+      conclusion: "cancelled",
+      steps: [],
+    },
+    { name: "checks / full suite (macos-arm64)", conclusion: "failure" },
+    { name: "checks / windows-repair", conclusion: "skipped" },
+    ...[
+      "Desktop Main baseline audit",
+      "full suite (windows-amd64)",
+      "full suite (linux-amd64)",
+      "full suite shard (macos-arm64, services-and-supporting)",
+      ...Array.from({ length: 7 }, (_, i) => `shard ${i}`),
+    ].map((name) => ({ name: "checks / " + name, conclusion: "success" })),
+  ];
+  const check = (changes = {}, list = jobs) =>
+    verifyCapacityException({ ...run, ...changes }, list, commit, tag);
+  assert.equal(check().status, "not-run");
+  for (const patch of [
+    { id: 1 },
+    { run_attempt: 10 },
+    { head_sha: "f".repeat(40) },
+    { status: "queued" },
+  ])
+    assert.throws(() => check(patch));
+  for (const patch of [
+    { steps: [{}] },
+    { id: 1 },
+    { runner_name: "runner" },
+    { conclusion: "failure" },
+  ])
+    assert.throws(() => check({}, [{ ...jobs[0], ...patch }, ...jobs.slice(1)]));
+  assert.throws(() => check({}, jobs.slice(0, -1)));
+  for (const index of [3, 4, 5, 6])
+    assert.throws(() =>
+      check(
+        {},
+        jobs.map((j, i) => (i === index ? { ...j, conclusion: "failure" } : j)),
+      ),
+    );
+  const partial = summary();
+  partial.groups = partial.groups.filter(({ group }) => group !== "ui-and-web");
+  assert.equal(validateMacShard(partial).length, 6);
+  assert.throws(() => validateMacShard(summary()));
+  assert.throws(() => validateMacShard({ ...partial, anyFailed: true }));
+  assert.throws(() => validateMacShard({ ...partial, groups: partial.groups.slice(1) }));
 });
 
 test("publisher rejects wrong installer provenance and Preview identity", () => {
