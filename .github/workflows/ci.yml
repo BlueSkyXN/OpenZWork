@@ -81,6 +81,9 @@ jobs:
       - name: Workflow configuration regression tests
         run: node --test tests/ci/*.test.mjs
 
+      - name: Report test waiting budgets
+        run: pnpm test:timing:check
+
       # 以下三项为 WP-02 双树错误基线中全绿的门禁（两树均 rc=0）。
       # NODE_OPTIONS：v3.15.1 同步后 tsc -b 全量构建在 macOS arm64（7GB runner）上
       # 触发 V8 "Ineffective mark-compacts near heap limit" OOM（run 39174059794），
@@ -99,7 +102,7 @@ jobs:
       # 与本地 verify:pre-push 同口径：schema 契约（根测试 + 内层 SQLite schema 校验）。
       - name: SQLite schema contract
         env:
-          SQLITE_SCHEMA_BASE_REF: ${{ github.event.pull_request.base.sha || 'HEAD' }}
+          SQLITE_SCHEMA_BASE_REF: ${{ github.event.pull_request.base.sha || (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || 'HEAD' }}
         run: pnpm db:schema:check
 
       # 纯文档没有 unit 作业，仍需验证正式用例、发行说明与功能图引用。
@@ -330,11 +333,12 @@ jobs:
           pnpm --filter @openzwork/zbot-plugin exec vitest run --config scripts/vitest.config.ts tests/hook.test.ts
           pnpm --filter @zcode/core exec vitest run tests/zbot-text-only-openzwork.test.ts tests/zbot-dispatch-permission-openzwork.test.ts tests/selection-admission.test.ts tests/session-fork.test.ts
           pnpm --filter @zcode/bootstrap exec vitest run tests/v4-extension-input-source.test.ts tests/assigned-session-model-openzwork.test.ts
+          pnpm --filter @zcode/bootstrap exec vitest run tests/v4-gateway.test.ts -t OZ-F015
 
       - name: Auxiliary model runtime regression
         if: matrix.lane == 'cli'
         run: |
-          pnpm --filter @zcode/core exec vitest run tests/auxiliary-models-openzwork.test.ts
+          pnpm --filter @zcode/core exec vitest run tests/auxiliary-models-openzwork.test.ts tests/subagent-default-flash-model.test.ts tests/runtime-output-token-continuation-compact.test.ts
           pnpm --filter @zcode/bootstrap exec vitest run tests/auxiliary-models-protocol-openzwork.test.ts tests/enterprise-provider.test.ts tests/enterprise-text.test.ts
 
       - name: Local bundled plugins and metadata regression
@@ -591,6 +595,15 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+            {
+              echo "### CI 第 ${GITHUB_RUN_ATTEMPT} 次运行"
+              echo "$NEEDS" | jq -r 'to_entries[] | "- \(.key): \(.value.result)"'
+              if (( GITHUB_RUN_ATTEMPT > 1 )); then
+                echo "[查看首次运行](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/1)"
+              fi
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
           echo "$NEEDS" | jq -e '
             def matches_plan($planned; $result):
               ($planned == "true" and $result == "success") or

@@ -26,6 +26,7 @@ import worker
 from lifecycle import Run, writer
 from plan import freeze, read, resolve, sha, write
 from product import run_electron
+from prepare import prepare
 from run import catalog
 
 
@@ -33,6 +34,33 @@ class EntryContract(unittest.TestCase):
     def cli(self, *args):
         return subprocess.run([sys.executable, "-B", str(TOOL / "run.py"), *map(str, args)],
                               encoding="utf8", capture_output=True, timeout=25)
+
+    @patch("prepare.download", side_effect=AssertionError("offline"))
+    @patch("platform.system", return_value="Linux")
+    @patch("platform.machine", return_value="x86_64")
+    def test_verified_package_launcher(self, *_):
+        node = subprocess.check_output(["node", "-v"], text=True).strip().lstrip("v")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive = root / "packages/candidate.tar.gz"
+            archive.parent.mkdir()
+            for names, expected in [(("zcode",), "zcode"), (("openzwork",), "openzwork"),
+                                    (("zcode", "openzwork"), "openzwork"), (("other",), None)]:
+                with self.subTest(names=names):
+                    with tarfile.open(archive, "w:gz") as tar:
+                        for name in names:
+                            entry = tarfile.TarInfo("zcode/" + name)
+                            entry.mode = 0o755
+                            tar.addfile(entry)
+                    target = {"role": "candidate", "kind": "local-package", "node": node,
+                              "size": archive.stat().st_size, "digest": hashlib.sha256(archive.read_bytes()).hexdigest()}
+                    if expected:
+                        result = prepare(root, target, {"requires": []})
+                        self.assertEqual(Path(result["launcher"]).name, expected)
+                        self.assertTrue(Path(result["launcher"]).is_file())
+                    else:
+                        with self.assertRaisesRegex(ValueError, "zcode/openzwork"):
+                            prepare(root, target, {"requires": []})
 
     def test_list_and_dry_run(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -439,7 +467,7 @@ class TransportContract(unittest.TestCase):
             entry.chmod(0o755)
             package = base / "candidate.tgz"
             with tarfile.open(package, "w:gz") as tar:
-                tar.add(entry, arcname="zcode/zcode")
+                tar.add(entry, arcname="zcode/openzwork")
             case = base / "custom"
             case.mkdir()
             write(case / "case.json", {"schemaVersion": 1, "caseId": "local-example", "caseVersion": 1,

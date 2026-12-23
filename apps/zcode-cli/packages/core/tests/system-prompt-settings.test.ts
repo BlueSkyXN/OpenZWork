@@ -652,6 +652,8 @@ describe("main session prompt customization", () => {
   );
   it.each(["sections", "replace"] as const)(
     "reloads saved %s rules and projects historical skill announcements from SQLite",
+    // 每例跨五轮会话反复关闭并重开真实 SQLite，Windows CI 上整例曾超过默认的 5 秒。
+    { timeout: 15_000 },
     async (mode) => {
       const directory = await mkdtemp(join(tmpdir(), "openzwork-prompt-reload-"));
       const dbPath = join(directory, "session.sqlite");

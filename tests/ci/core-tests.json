@@ -183,6 +183,7 @@
         "packages/ui/test/appUsageServiceAccess.test.ts",
         "packages/ui/test/botLocalBoundaries.test.ts",
         "packages/ui/test/onboardingVisibility.test.ts",
+        "packages/ui/test/onboardingDraft-openzwork.test.ts",
         "packages/ui/test/automationKeepAwakeCopy.test.ts",
         "packages/ui/test/retiredShareSettings.test.ts",
         "packages/ui/test/settingsLocaleCoverage.test.ts",
@@ -270,6 +271,7 @@
         "packages/desktop/test/webRemoteControlSharedHostAttachments.test.ts",
         "packages/desktop/test/windowHostTerminalOwners.test.ts",
         "packages/ui/test/remoteControlSettingsSection.test.ts",
+        "packages/ui/test/remoteBridgeLifetime-openzwork.test.ts",
         "packages/web/test/webRemoteControlScanPage.test.ts"
       ]
     },

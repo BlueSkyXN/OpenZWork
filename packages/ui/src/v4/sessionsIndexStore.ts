@@ -159,7 +159,9 @@ export class SessionsIndexStore {
     upgradePending: boolean;
     ackMode: "snapshot" | "resume" | null;
     forceSnapshot: boolean;
+    replacementInitial: boolean;
     postRecoveryGapPending: boolean;
+    onlineContentFault: "before" | "after" | null;
     frameDeadline: ReturnType<typeof setTimeout> | null;
     /** 本次 flight 是为内容确定性失败发起的：终态用 contentRejected，且不再无限退避重订阅。 */
     contentFault: boolean;
@@ -196,6 +198,7 @@ export class SessionsIndexStore {
     transport: SessionsIndexTransport,
     options: {
       forceSnapshot?: boolean;
+      afterRecoveryTimeout?: boolean;
       initialOverflowRetry?: boolean;
       subscribeRetryAttempt?: number;
       errorRecoveryRetryAttempt?: number;
@@ -258,6 +261,8 @@ export class SessionsIndexStore {
         subscriptionId: result.ack.subscriptionId,
         mode: result.ack.mode,
       };
+      // OW-P078：新订阅的首帧承担最后一次快照恢复。activate 可能同步交付首帧，须先设好期限。
+      if (options.afterRecoveryTimeout) this.requestRecovery(false, { replacementInitial: true });
       // initial 只经 notification 到达；先绑定代际，再 activate 释放 ACK 前早帧。
       transport.activate(result.ack.subscriptionId);
       this.emit();
@@ -276,13 +281,8 @@ export class SessionsIndexStore {
         message.includes("fault.subscription.initialFrameStagingOverflow") &&
         !options.initialOverflowRetry
       ) {
-        await this.connect(transport, {
-          forceSnapshot: true,
-          initialOverflowRetry: true,
-          ...(options.errorRecoveryRetryAttempt !== undefined
-            ? { errorRecoveryRetryAttempt: options.errorRecoveryRetryAttempt }
-            : {}),
-        });
+        // OW-P078：仍在为同一轮恢复取首帧。两类订阅失败交替时，不能互相重置重试次数。
+        await this.connect(transport, { ...options, forceSnapshot: true, initialOverflowRetry: true });
         return;
       }
       const retryAttempt = options.subscribeRetryAttempt ?? 0;
@@ -296,13 +296,7 @@ export class SessionsIndexStore {
         this.subscribeRetryTimer = setTimeout(() => {
           this.subscribeRetryTimer = null;
           if (this.closed || generation !== this.generation) return;
-          void this.connect(transport, {
-            ...(options.forceSnapshot ? { forceSnapshot: true } : {}),
-            subscribeRetryAttempt: retryAttempt + 1,
-            ...(options.errorRecoveryRetryAttempt !== undefined
-              ? { errorRecoveryRetryAttempt: options.errorRecoveryRetryAttempt }
-              : {}),
-          });
+          void this.connect(transport, { ...options, subscribeRetryAttempt: retryAttempt + 1 });
         }, retryDelay);
         this.emit();
         return;
@@ -352,7 +346,8 @@ export class SessionsIndexStore {
     }
     const awaitingInitial =
       this.awaitingInitial?.subscriptionId === frame.subscriptionId ? this.awaitingInitial : null;
-    const deliveryKind = delivery?.deliveryKind ?? "online";
+    const deliveryKind = delivery?.deliveryKind === "initial" && this.recovery?.replacementInitial
+      ? "recovery" : delivery?.deliveryKind ?? "online";
     const initial = deliveryKind === "initial" ? awaitingInitial : null;
     if (initial || (deliveryKind === "recovery" && awaitingInitial)) {
       this.awaitingInitial = null;
@@ -391,6 +386,7 @@ export class SessionsIndexStore {
     reasonCode?: string,
   ): void {
     if (subscriptionId !== this.subscriptionId) return;
+    if (deliveryKind === "initial" && this.recovery?.replacementInitial) deliveryKind = "recovery";
     if (
       this.awaitingInitial?.subscriptionId === subscriptionId &&
       (deliveryKind === "initial" || deliveryKind === "recovery" || deliveryKind === undefined)
@@ -400,17 +396,19 @@ export class SessionsIndexStore {
     // 内容确定性失败不进瞬态阶梯（04-sync 封闭规则 11）：resume 只会重投同一批被拒的内容。
     // 直接跳到唯一可能产出不同字节的强制 snapshot；它再被内容拒绝就停手。本 store 的 fail
     // closed 会清空投影并有界退避重订阅——对确定性失败那就是一个永不收敛的重订阅循环。
-    // OW-P078：强制恢复期间的在线坏帧来自原始流，只有恢复帧自身被拒绝才能终止这次恢复。
-    if (deliveryKind === "online" && this.recovery?.forceSnapshot) {
-      this.recovery.postRecoveryGapPending ||= this.recovery.validFrameSeen;
+    // OW-P078：普通恢复也可能返回完整快照。在线坏帧不能判为恢复内容失败；
+    // 快照之前的缺口可由它补齐，之后的缺口需要下一轮恢复。
+    if (deliveryKind === "online" && this.recovery) {
+      const recovery = this.recovery;
+      recovery.postRecoveryGapPending ||= recovery.validFrameSeen;
+      if (isDeterministicContentFault(reasonCode)) {
+        recovery.onlineContentFault = recovery.validFrameSeen ? "after" : "before";
+        this.settleRecovery(recovery);
+      }
       return;
     }
     if (isDeterministicContentFault(reasonCode)) {
       this.requestRecovery(true, { contentFault: true });
-      return;
-    }
-    if (deliveryKind === "online" && this.recovery) {
-      this.recovery.postRecoveryGapPending ||= this.recovery.validFrameSeen;
       return;
     }
     this.requestRecovery(
@@ -418,7 +416,7 @@ export class SessionsIndexStore {
     );
   }
 
-  private requestRecovery(recoveryEvent = false, options: { contentFault?: boolean } = {}): void {
+  private requestRecovery(recoveryEvent = false, options: { contentFault?: boolean; replacementInitial?: boolean } = {}): void {
     const transport = this.transport;
     const subscriptionId = this.subscriptionId;
     if (this.closed || !transport || !subscriptionId) return;
@@ -440,19 +438,26 @@ export class SessionsIndexStore {
       else this.failRecovery("fault.subscription.recoveryFailed");
       return;
     }
-    const recovery = {
+    const replacementInitial = options.replacementInitial === true;
+    const recovery: NonNullable<SessionsIndexStore["recovery"]> = {
       subscriptionId,
       requestInFlight: false,
-      ackReceived: false,
+      ackReceived: replacementInitial,
       validFrameSeen: false,
       upgradePending: false,
-      ackMode: null as "snapshot" | "resume" | null,
-      forceSnapshot: false,
+      ackMode: replacementInitial ? "snapshot" : null,
+      forceSnapshot: replacementInitial,
+      replacementInitial,
       postRecoveryGapPending: false,
+      onlineContentFault: null,
       frameDeadline: null,
       contentFault,
     };
     this.recovery = recovery;
+    if (replacementInitial) {
+      this.settleRecovery(recovery);
+      return;
+    }
     // 内容失败跳过 resume 档直接强制 snapshot；瞬态失败仍按原阶梯先试 resume。
     this.issueRecovery(recovery, contentFault);
   }
@@ -471,7 +476,9 @@ export class SessionsIndexStore {
     recovery.validFrameSeen = false;
     recovery.upgradePending = false;
     recovery.forceSnapshot = effectiveForceSnapshot;
+    recovery.replacementInitial = false;
     recovery.postRecoveryGapPending = false;
+    recovery.onlineContentFault = null;
     void transport
       .resync({
         subscriptionId: recovery.subscriptionId,
@@ -533,17 +540,34 @@ export class SessionsIndexStore {
     }
     if (recovery.validFrameSeen) {
       this.clearRecoveryDeadline(recovery);
-      if (recovery.postRecoveryGapPending) this.issueRecovery(recovery, false);
-      else this.recovery = null;
+      // OW-P078：resume 的 ACK 先于增量帧到达时，本轮尚未结束。提前升级会
+      // 把随后被拒绝的增量帧误判为强制快照失败。坏帧与超时沿用各自的升级入口。
+      if (recovery.onlineContentFault === "before" && recovery.ackMode === "resume" && !recovery.forceSnapshot) {
+        recovery.contentFault = true;
+        this.issueRecovery(recovery, true);
+      } else if (recovery.postRecoveryGapPending) {
+        recovery.contentFault = recovery.onlineContentFault === "after";
+        this.issueRecovery(recovery, recovery.contentFault);
+      } else {
+        this.recovery = null;
+      }
       return;
     }
     if (recovery.frameDeadline) return;
     recovery.frameDeadline = setTimeout(() => {
       recovery.frameDeadline = null;
       if (this.closed || this.recovery !== recovery || recovery.validFrameSeen) return;
-      if (!recovery.forceSnapshot) this.issueRecovery(recovery, true);
-      else
+      if (!recovery.forceSnapshot && this.transport) {
+        // OW-P078：超时的旧响应可能仍在路上，同一订阅的两次恢复没有独立的请求标识。
+        // 先撤销旧代际，保留现有投影，再用新订阅取得不带水位的完整快照。
+        this.awaitingInitial = null;
+        this.subscriptionHasAppliedBase = false;
+        this.subscriptionId = null;
+        void unsubscribeIgnoringFailure(this.transport, recovery.subscriptionId);
+        void this.connect(this.transport, { forceSnapshot: true, afterRecoveryTimeout: true });
+      } else {
         this.failRecovery("fault.subscription.recoveryFrameTimedOut", { contentEligible: false });
+      }
     }, PROTOCOL_V4_LIMITS.logicalFrameAssemblyTimeoutMs);
   }
 

@@ -23,10 +23,14 @@ export function ZbotSoulForm({
   const [soul, setSoul] = useState<ZbotSoul | null>(null);
   const [draft, setDraft] = useState({ name: "", content: "" });
   const [saving, setSaving] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [attempt, retry] = useState(0);
   const companion = assistantId !== "core";
 
   useEffect(() => {
     let active = true;
+    setLoadFailed(false);
+    setSoul(null);
     service
       .getSoul(assistantId)
       .then((loaded) => {
@@ -34,12 +38,25 @@ export function ZbotSoulForm({
         setSoul(loaded);
         setDraft({ name: loaded.name, content: loaded.content });
       })
-      .catch((error) => logger.warn("[zbot] soul unavailable", error));
+      .catch((error) => {
+        if (!active) return;
+        logger.warn("[zbot] soul unavailable", error);
+        setLoadFailed(true);
+      });
     return () => {
       active = false;
     };
-  }, [service, assistantId]);
+  }, [service, assistantId, attempt]);
 
+  if (loadFailed)
+    return (
+      <div role="alert" className="flex items-center gap-2 text-ui-sm">
+        {intl.formatMessage({ id: "zbot.error.unavailable" })}
+        <Button variant="outline" size="sm" onClick={() => retry((value) => value + 1)}>
+          {intl.formatMessage({ id: "common.retry" })}
+        </Button>
+      </div>
+    );
   if (!soul) return null;
   const save = async () => {
     setSaving(true);

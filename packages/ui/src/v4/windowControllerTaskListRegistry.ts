@@ -14,6 +14,7 @@ import {
   type WindowHostControllerTaskRow,
 } from "@zcode/shared/zcode-protocol-v4";
 import { logger } from "@/logger.js";
+import { getWorkspaceBridgeSignal } from "@/store/remoteWorkspaceSessionStore.js";
 
 export interface WindowControllerTaskListRegistry {
   subscribe(listener: () => void): () => void;
@@ -92,6 +93,8 @@ export function getWindowControllerTaskListRegistry(
   const existing = registries.get(key);
   if (existing) return existing;
 
+  // OW-P085：连接关闭后仍须释放本地监听和缓存，服务端订阅由原 attachment 回收。
+  const signal = getWorkspaceBridgeSignal(controller);
   const listeners = new Set<() => void>();
   const cursors = new Map<string, WindowHostControllerCursor>();
   const subscriptionIds = new Set<string>();
@@ -134,13 +137,14 @@ export function getWindowControllerTaskListRegistry(
     taskRows.clear();
     const ids = Array.from(subscriptionIds);
     subscriptionIds.clear();
+    if (signal?.aborted) return;
     for (const subscriptionId of ids) {
       void controller.unsubscribeControllerV4({ subscriptionId }).catch(() => {});
     }
   };
 
   const start = (): void => {
-    if (started) return;
+    if (started || signal?.aborted) return;
     started = true;
     const startGeneration = ++generation;
     frameDisposable = controller.onDynamicControllerFrame()((frame: WindowHostControllerFrame) => {
@@ -224,6 +228,7 @@ export function getWindowControllerTaskListRegistry(
           topic,
           visibility: "foreground",
         });
+        if (signal?.aborted) return;
         if (!started || generation !== startGeneration) {
           await controller.unsubscribeControllerV4({
             subscriptionId: result.ack.subscriptionId,

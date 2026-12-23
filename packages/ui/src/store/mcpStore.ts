@@ -19,6 +19,7 @@ import type {
 } from "@zcode/shared";
 import { convertToZCodeAgentMcpServer } from "@zcode/shared";
 import { logger } from "@/logger.js";
+import { getWorkspaceBridgeSignal } from "@/store/remoteWorkspaceSessionStore.js";
 import {
   fetchNativeMcpServers,
   migrateLegacyCommonMcpFromDesktop,
@@ -386,16 +387,17 @@ export const useMcpStore = create<McpStoreState>((set, get) => {
       }
       // 等待上一 workspace load 期间可能再次切换；目录服务必须按等待后的
       // 最新 identity 重新选择，不能拿 B 的 remote service 去读取 C 的路径。
-      let _activeDirectoryService: McpDirectoryService | null;
+      // OW-P085：等待旧请求期间网页可能已经重载。先确认调用方仍有效，再用当前绑定发起读取。
+      if (directoryService && getWorkspaceBridgeSignal(directoryService)?.aborted) return false;
+      let activeDirectoryService: McpDirectoryService | null;
       try {
-        _activeDirectoryService = resolveMcpDirectoryService(
-          directoryService,
-          latestWorkspaceIdentity,
-        );
+        activeDirectoryService = resolveMcpDirectoryService();
       } catch (error) {
         logger.warn("[mcpStore] MCP directory unavailable", String(error));
         return false;
       }
+      const bridgeSignal = activeDirectoryService && getWorkspaceBridgeSignal(activeDirectoryService);
+      if (bridgeSignal?.aborted) return false;
       if (loadMcpPromise && loadMcpWorkspaceKey === latestWorkspaceKey) {
         return await loadMcpPromise;
       }
@@ -406,9 +408,6 @@ export const useMcpStore = create<McpStoreState>((set, get) => {
       loadMcpWorkspaceKey = requestWorkspaceKey;
       loadMcpPromise = (async () => {
         try {
-          // 等待上一目标 load 期间可能再次切换；目录服务取等待后的最新绑定，
-          // 与 requestWorkspaceKey 属于同一组目标，不能拿 B 的服务读取 C 的路径。
-          const activeDirectoryService = resolveMcpDirectoryService();
           logger.info(
             `[mcpStore] loadMcpFromUserDirectory workspace=${innerWorkspacePath ?? "<none>"} identity=${get().currentWorkspaceIdentity ?? "<none>"}`,
           );
@@ -426,7 +425,7 @@ export const useMcpStore = create<McpStoreState>((set, get) => {
           }
           const currentState = get();
           const currentWorkspaceKey = `${currentState.currentAuthorityKey?.trim() || "workspace"}\0${currentState.currentWorkspaceIdentity?.trim() || currentState.currentProjectPath}\0${directoryEpoch}`;
-          if (currentWorkspaceKey !== latestWorkspaceKey) {
+          if (bridgeSignal?.aborted || currentWorkspaceKey !== latestWorkspaceKey) {
             // workspace A 的异步目录读取可能晚于切换到 B 才返回；
             // 旧结果包含 env/header/OAuth secret，不能写回共享 store 后被 B 的 Agent 消费。
             return false;
@@ -438,7 +437,7 @@ export const useMcpStore = create<McpStoreState>((set, get) => {
           // 否则会显式下发空 mcpServers 并触发 replace，断开仍在运行的 MCP。
           // remote session attachment 绑定前只能拿到断连代理；这是初始化时序，不是
           // MCP 配置读取失败。只过滤该精确错误码，避免吞掉真实的目录或 RPC 故障。
-          if (!isRemoteWorkspaceDisconnectedError(e)) {
+          if (!bridgeSignal?.aborted && !isRemoteWorkspaceDisconnectedError(e)) {
             logger.warn("[mcpStore] loadMcpFromUserDirectory failed", String(e));
           }
           return false;
@@ -457,6 +456,7 @@ export const useMcpStore = create<McpStoreState>((set, get) => {
       workspaceIdentity,
       authorityKey,
     ) => {
+      if (directoryService && getWorkspaceBridgeSignal(directoryService)?.aborted) return false;
       if (!get().isConfigLoaded) {
         get().loadConfig();
       }

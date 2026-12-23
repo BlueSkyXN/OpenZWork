@@ -21,9 +21,9 @@
 | App server          | `core appserver (<platform>)` | 远程 server bundle 构建、远程链路冒烟、身份与远程路径行为                                                       | `packages/server/**`、`packages/zcode-server-cli/**`、`packages/services/**`、`packages/client/**`、CLI 与共享包                                                              |
 | 桌面 GUI            | `desktop e2e (<platform>)`    | 工作流中枢、项目与插件重启、Zbot 与网页远控三组桌面 E2E                                                         | `packages/desktop/**`、`packages/ui/**`、`packages/web/**`、`packages/services/**`、`packages/server/**`、`packages/e2e-report/**`、CLI 与共享包                              |
 
-全局路径（`.github/**`、`scripts/**`、`tests/ci/**`、根目录的 package、lockfile、workspace、mise、tsconfig、turbo、vitest 配置）触发全部组件。只改文档（`docs/**`、`local/**`、根目录 Markdown、`.agents/**` 和 `.claude/**` 下的 Markdown、`apps/zcode-cli/docs/**`，以及包级 `README`/`AGENTS`/`CLAUDE` 或模块 `CONTRACT.md`）时只跑静态检查；`.agents/` 下的脚本和配置，以及 `apps/`、`packages/` 下的运行时模板、内置技能/命令与测试夹具 Markdown 仍按所属组件或全部组件触发。
+全局路径（`.github/**`、`scripts/**`、`tests/ci/**`、根目录的 package、lockfile、workspace、mise、tsconfig、turbo、vitest 配置）触发全部组件。只改文档（`docs/**`、`local/**`、根目录 Markdown、`.agents/**` 和 `.claude/**` 下的 Markdown、`apps/zcode-cli/docs/**`，以及包级 `README`/`AGENTS`/`CLAUDE` 或模块 `CONTRACT.md`）时只跑静态检查；`.agents/` 下的脚本和配置，以及 `apps/`、`packages/` 下的运行时模板、随包发布的 CLI 插件和运行时宿主 README、内置技能/命令与测试夹具 Markdown 仍按所属组件或全部组件触发。单独修改 `apps/zcode-cli/packages/node-repl-host/README.md` 时，PR 应运行 Linux 上的单元、CLI、App server 和桌面 E2E，普通包级 README 仍只跑静态检查。
 
-静态作业在 PR 上以目标分支提交为 SQLite 兼容基线。只改文档时，静态作业另外核对正式用例矩阵、发布指南和功能图文件引用。CLI 配置导入回归直接依赖服务层。私有域清理测试变更触发单元、CLI 与 App server 组。路径和矩阵由 [CI 计划脚本](../../../scripts/ci-plan.mjs)判定；表中列出主要路径。
+静态作业在 PR 上以目标分支提交为 SQLite 兼容基线。推送到 main 时以本次推送前的提交为基线。首次创建分支及没有可比较提交的事件只核对当前快照。只改文档时，静态作业另外核对正式用例矩阵、发布指南和功能图文件引用。CLI 配置导入回归直接依赖服务层。私有域清理测试变更触发单元、CLI 与 App server 组。路径和矩阵由 [CI 计划脚本](../../../scripts/ci-plan.mjs)判定；表中列出主要路径。
 
 汇总按 plan 输出逐项核对。计划内作业必须成功，计划外作业必须跳过。输出缺失、失败、取消或与计划不符都阻止通过。维护扫描只把核心测试计入保证，按操作系统拆分的同一命令需覆盖互补的平台条件。
 
@@ -67,9 +67,17 @@ OpenZWork 以 [third-party/inventory.json](../../../third-party/inventory.json) 
 - 测试作业时限统一 180 分钟；`plan` 与汇总作业保留短时限。超过时限的作业由我们自己取消，与 GitHub 因排队取消是两回事，后者只能重跑。
 - PR 加 `ci:full` 标签时，这次运行按完整层执行，Extended 全量分片也一起跑。其他标签产生的事件进入独立的并发组，不取消在跑的运行，所有作业跳过。
 
+## 测试时限诊断
+
+`pnpm test:timing:check` 和静态作业使用同一入口。范围是核心清单和 `checks` 中通过 `pnpm --filter` 直接点名的 CLI Vitest 文件。按项目配置、命令行、套件和用例确定整例时限，标出单次显式等待达到或超过整例时限的位置。报告列出文件、用例和等待的行号及两项时限，供定位冷启动和清理阶段缺少余量的用例。命中本身不阻断 CI，不加重试，不调整任何运行时限。
+
+检查识别直接调用及同文件一层辅助函数内的等待。动态时限、禁用超时、模拟时钟、跨文件调用和多段耗时累加不作判定。报告只提示需要复核的代码；配置加载或源码读取失败须明确报错。桌面 E2E 由原有回放与报告校验负责。
+
 ## 汇总门禁
 
 `CI result` 汇总 `plan`、`static`、`checks` 和 `workflows-hub-e2e`。前两项必须成功；后两组按计划执行时须成功，计划不执行时须跳过，计划内失败或取消会令汇总失败。`plan` 失败时由它的结果拦下。另有只在手动触发并选中桌面测试时运行的 `interactive e2e`，不属于这四项。
+
+汇总在判定前记录本次运行序号和各组结果。重跑时附首次运行链接，排查时可以核对首次失败和本次结果；重跑沿用本次作业的门禁判定。
 
 ```mermaid
 flowchart LR

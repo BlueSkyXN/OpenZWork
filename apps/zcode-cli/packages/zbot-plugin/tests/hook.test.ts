@@ -249,8 +249,45 @@ it("只放行写入本助理项目根的 SOUL.md：其他文件、子目录、�
   const { soulWriteAllowed } = await import("../src/workspace-hook.js");
   const { dir, workspace, child } = await fixture();
   const allowed = (root: string, path: string, tool = "Write", session?: string) =>
-    soulWriteAllowed(root, session, tool, { file_path: path, content: "x" });
+    soulWriteAllowed(
+      root,
+      session,
+      tool,
+      tool === "Edit"
+        ? { file_path: path, old_string: "SOUL_FIXTURE", new_string: "x" }
+        : { file_path: path, content: "x" },
+    );
   expect(await allowed(workspace, "SOUL.md")).toBe(true);
+  expect(
+    await soulWriteAllowed(workspace, undefined, "Write", {
+      file_path: "SOUL.md",
+      content: "a".repeat(12001),
+    }),
+  ).toBe(false);
+  expect(
+    await soulWriteAllowed(workspace, undefined, "Edit", {
+      file_path: "SOUL.md",
+      old_string: "SOUL_FIXTURE",
+      new_string: "a".repeat(12000),
+    }),
+  ).toBe(false);
+  expect(await soulWriteAllowed(workspace, undefined, "Edit", { file_path: "SOUL.md" })).toBe(
+    false,
+  );
+  expect(
+    await soulWriteAllowed(workspace, undefined, "Edit", {
+      file_path: "SOUL.md",
+      old_string: "\n",
+      new_string: "x".repeat(6000),
+      replace_all: true,
+    }),
+  ).toBe(false);
+  expect(
+    await soulWriteAllowed(workspace, undefined, "Write", {
+      file_path: "SOUL.md",
+      content: "x".repeat(12000),
+    }),
+  ).toBe(true);
   expect(await allowed(workspace, join(workspace, "SOUL.md"), "Edit")).toBe(true);
   expect(await allowed(workspace, "SOUL.md", "Bash")).toBe(false);
   expect(await allowed(workspace, "notes/SOUL.md")).toBe(false);

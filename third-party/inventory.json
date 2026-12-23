@@ -614,7 +614,7 @@
     "apps/zcode-cli/packages/swift-bridge/package.json": "958674fcd44c789564ee672b0e6c687f1f900f4286174280700ddfb442d23906",
     "apps/zcode-cli/packages/tui/package.json": "303b8c2f0eb3f8ea0476935f452dd0d2c620ac52587ebb08b24a193f3e3658e0",
     "apps/zcode-cli/packages/visualize-plugin/package.json": "32b89b852c2e0dd9d83cde0f56da71252d1e74df942cd83dbbc28f840e4b1b33",
-    "apps/zcode-cli/packages/zbot-plugin/package.json": "bfd3bd7b6423ac57d6afe3ae540fa5a7c12dcb025c9173d0a38fbd4956c37dd5",
+    "apps/zcode-cli/packages/zbot-plugin/package.json": "b18c330428592028cc50c55ebf6a5a33572480c3e9dc5dadd5c2c7228efe0159",
     "apps/zcode-cli/packages/zcode-guide-plugin/package.json": "b6b6c4a0097496f5bf8848ad4fecea1c2e9f8a94d4a3b962217a74a6253deacf",
     "apps/zcode-cli/tools/prompt-trajectory/package.json": "a8374fef7b1f1814d91dfe5ef5f3d369de8d12f73601dbed6e026f2b12bcca0d",
     "apps/zcode-cli/tools/provider-regression/package.json": "65065e1cba48ffbac435ae7490623b2ccb79f664e813892592de3fca4fce099c",
@@ -792,7 +792,7 @@
     "docs/knip/docs/src/styles/theme-light.css": "e2e85900fd43b5b563f56b9ce7e2a09f07d7420a78e80f0133efffeb8fce2aa0",
     "docs/knip/docs/src/util/post.ts": "6d7c45bd29035a73f1b67d24524760c7e317f367d32216de2c9a240dda7a40d1",
     "docs/knip/docs/tsconfig.json": "662b1f10a5e572b49a45669e4be9ee46c22f987dcf277c204948777b367df1cd",
-    "package.json": "3f8afd8ada4671219d5bb615615087d24cfe34f68da6088909c451115f1a0bee",
+    "package.json": "67a760ae4b93ff9a9bdc7be4f1c18ca24ec804c7b17c9eb6904084375b2e7e03",
     "packages/client/package.json": "e76f441549130dc3e5e68072a36b6cb9044e19a6625f1e813f19a4def2b1b689",
     "packages/design-runtime/package.json": "647d36a7bb3b5b13f87ddb8a94811152a1a024f0293eebd0b16032e1c0976d9c",
     "packages/desktop/package.json": "86ec1a2eb19bc24c8cc2a5978b66d70c30f36845aec25959ff9f5334ae0edb2b",
@@ -2071,7 +2071,7 @@
     "packages/ui/src/components/ui/progress.tsx": "1b97568a3bae8fd4d272c18556517b3fcfe219b0aa0ec16dc0361a16936d365c",
     "packages/ui/src/components/ui/radio-group.tsx": "9f8cb93cfeade262cc6270547ad90adf5237b4750bd2e70c62116d336a55295c",
     "packages/ui/src/components/ui/README.md": "5b5d554e2ad0c8e095258d70e5c3f35f58b9340a850c767f7b76bbe19c3b42d0",
-    "packages/ui/src/components/ui/resizable.tsx": "2a9f1a616d57095a6375ae002315151227d34c26074950519d3b0ddc537a72a1",
+    "packages/ui/src/components/ui/resizable.tsx": "f9f38a3127b368048aae20f449d0c71f82148321de4ebe08b7879ba7baca0f63",
     "packages/ui/src/components/ui/scroll-area.tsx": "83999d597a4a417aea402e833884826539b9aa1bd1ec966aa2f6dab9a97afb3c",
     "packages/ui/src/components/ui/scroll-fade-viewport.tsx": "50e5984232b6a7d59e872aab4ebb36ae837e2865e3a770adbc234b61c2531da1",
     "packages/ui/src/components/ui/select.tsx": "718c222c5acdfa149f4a61da3d6756a4ca5ef1ba14b2ebafb7a5306c3a616beb",
@@ -2085,7 +2085,7 @@
     "packages/ui/src/components/ui/tooltip.tsx": "b385da0f882ef4a44c101051107a670c42f7b347b86ef8ca0dba40369ed34d3b",
     "packages/ui/src/components/ui/usePdfZoomOverlay.ts": "c8c91b003ce2fded32c7a2369dc6eac43aa4b9dc9c830a0f5ceccb21d366b610",
     "packages/ui/src/components/ui/ZCodeAboutLogo.tsx": "1e5b7c2e8a9dc98a3c597cbe34122521319eaeb89825e4c41641e77715d1407a",
-    "packages/ui/src/lib/builtinSkillI18n.ts": "0101a53399a2d3e50f93ec7356b62c95eddf42cb009efd61e0cd95f7eded76f6",
+    "packages/ui/src/lib/builtinSkillI18n.ts": "7eb03b4c6c46a3ea4d4e78f9b833f31b8776cf876358f83943b9b700651879ad",
     "packages/ui/src/styles.css": "d277cfdbf8352deb8075d22d1285ece4541125368b6076ae7d1894386bf62f2a",
     "packages/web/package.json": "c70390c0404808451a621a15a2489821883e2511d60a0b73ba298e10c583d1af",
     "packages/web/public/material-icons/3d.svg": "9527b849f0fba57ca7640e2717b3a19cb5f5e046712cbbd8b75d73af338c68fb",
@@ -3356,8 +3356,8 @@
     "third-party/native-search/licenses/f8a6a9a718ca8be13701d706d208dd0d7b4d2b41cb1df3342fc5a6d602bd1dac.txt": "f8a6a9a718ca8be13701d706d208dd0d7b4d2b41cb1df3342fc5a6d602bd1dac",
     "third-party/native-search/licenses/f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af.txt": "f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af",
     "third-party/native-search/licenses/f9c375a1be4a41f7b70301dd83c91cb89e41567478859b77eef375a52d782505.txt": "f9c375a1be4a41f7b70301dd83c91cb89e41567478859b77eef375a52d782505",
-    "third-party/native-search/sources.json": "3ed43433e5a4c684c0d751bc03facc3f020d5077d8ffd299156a54b51a1ec6d9",
-    "third-party/npm-overrides.json": "094d5ce12f6abcea90473a5c837320008c8d403de574850e3197e1486d917c5a",
+    "third-party/native-search/sources.json": "1690e19ac475944afd0c5426a2242f71ffb09e63e7da77077501d2d2973f8b89",
+    "third-party/npm-overrides.json": "072cc1d50536ec6ecf161ddaa88e9a881ab777332de44af1d6c0d6a5e02f15f6",
     "third-party/runtime/node-22.16.0-LICENSE.txt": "1ae62e2015784ba438db7b04ebd33f3c4ff3efdb824c111c4ececd99945fd52d",
     "third-party/runtime/node-24.14.0-LICENSE.txt": "4573185d56580da2b890ba34a85a409257640f1c5632eade4300137266194d18",
     "third-party/runtime/sources.json": "b27bc8d81aeb71108e523602364ffbb6a1b19c2d5d47733fd43094b769006741",
@@ -19407,7 +19407,7 @@
         },
         {
           "file": "packages/ui/src/components/ui/resizable.tsx",
-          "sha256": "2a9f1a616d57095a6375ae002315151227d34c26074950519d3b0ddc537a72a1"
+          "sha256": "f9f38a3127b368048aae20f449d0c71f82148321de4ebe08b7879ba7baca0f63"
         },
         {
           "file": "packages/ui/src/components/ui/scroll-area.tsx",
@@ -29778,7 +29778,7 @@
       "files": [
         {
           "file": "packages/ui/src/lib/builtinSkillI18n.ts",
-          "sha256": "0101a53399a2d3e50f93ec7356b62c95eddf42cb009efd61e0cd95f7eded76f6"
+          "sha256": "7eb03b4c6c46a3ea4d4e78f9b833f31b8776cf876358f83943b9b700651879ad"
         }
       ]
     },
@@ -33221,8 +33221,13 @@
         "npmArchiveSha256": "f4dd386c2e705ffb8692a8afdc1e3b8ff09c6b8ef3aee48d0537ff71d8839cd1",
         "sourceRevision": "quickjs-wasi@2.2.0",
         "sourceTreeUrl": "https://api.github.com/repos/vercel-labs/quickjs-wasi/git/trees/quickjs-wasi@2.2.0?recursive=1",
-        "upstreamLicenseFiles": [],
-        "recheckResult": "GitHub tree API at the version ref lists no LICENSE/COPYING/NOTICE file. No monorepo root license exists for this package."
+        "upstreamLicenseFiles": [
+          "extensions/crypto/mbedtls/LICENSE"
+        ],
+        "sourceRecheckedOn": "2026-12-23",
+        "laterNoticeUrl": "https://github.com/vercel-labs/quickjs-wasi/blob/066475d399936cd40a38cabde6935d5f7b080dec/LICENSE",
+        "scopeDiscussionUrl": "https://github.com/vercel-labs/quickjs-wasi/pull/51#issuecomment-5710526252",
+        "recheckResult": "The only LICENSE at the 2.2.0 tag belongs to Mbed TLS. The later wrapper notice was explicitly confirmed for 3.6.0. Its applicability to 2.2.0 remains unconfirmed."
       }
     },
     {
@@ -33287,7 +33292,9 @@
         "sourceRevision": "v2.2.0",
         "sourceTreeUrl": "https://api.github.com/repos/open-draft/deferred-promise/git/trees/v2.2.0?recursive=1",
         "upstreamLicenseFiles": [],
-        "recheckResult": "GitHub tree API at the version ref lists no LICENSE/COPYING/NOTICE file. No monorepo root license exists for this package."
+        "sourceRecheckedOn": "2026-12-23",
+        "laterNoticeUrl": "https://github.com/open-draft/deferred-promise/blob/21dfbc504dbfbd205f87605b21a089697f328ac0/LICENSE.md",
+        "recheckResult": "The 2.2.0 tag has no LICENSE. The publisher added LICENSE.md during the ESM migration before 3.0.0. The manifest still read 2.2.0 at that commit, but the sources had changed since the 2.2.0 release. Applicability to the published 2.2.0 archive remains unconfirmed."
       }
     },
     {

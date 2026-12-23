@@ -304,7 +304,8 @@ describe("output-token continuation with Compact", () => {
             enabled: true,
             keepRecentToolResults: 1,
             minTokenSavings: 1,
-            thresholdTokens: 3_500,
+            // OpenZWork(OZ-F016)：内置指令也计入请求。给工具结果留出余量，直到 Continue 才跨过阈值。
+            thresholdTokens: 6_000,
           },
           summaryReserveTokens: 0,
         },
@@ -348,7 +349,7 @@ describe("output-token continuation with Compact", () => {
               return {
                 finishReason: "length",
                 // 由回复长度稳定跨过 microcompact 阈值，不依赖默认 prompt 的长度。
-                text: "A ".repeat(4_000),
+                text: "A ".repeat(8_000),
                 usage: { inputTokens: 2_000, outputTokens: 1, totalTokens: 2_001 },
               };
             }

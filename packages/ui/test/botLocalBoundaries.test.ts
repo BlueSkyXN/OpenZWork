@@ -88,7 +88,9 @@ it.each(["feishu", "lark", "weixin"] as const)(
   "%s 新建后保持停用，点击扫码才请求注册",
   async (provider) => {
     const view = openBot(provider);
-    const scan = await view.findByRole("button", { name: "bots.scanQrCode" });
+    // 高负载 CI 上首次渲染可能超过默认的 1 秒，只放宽扫码按钮出现的等待时间。
+    const scan = await view.findByRole("button", { name: "bots.scanQrCode" }, { timeout: 5000 });
+    expect(service.saveBot).toHaveBeenCalledWith(expect.objectContaining({ previous: null }));
     expect(bots[0]?.enabled).toBe(false);
     expect(service.beginFeishuRegistration).not.toHaveBeenCalled();
     expect(service.beginWeixinRegistration).not.toHaveBeenCalled();
@@ -192,6 +194,11 @@ it("指定项目至少保留一个，先勾选另一项后才可取消原项", a
   expect(service.saveBot).not.toHaveBeenCalled();
   fireEvent.click(view.getByTitle("b"));
   await waitFor(() => expect(view.getByTitle("a").hasAttribute("disabled")).toBe(false));
+  expect(service.saveBot).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      previous: expect.objectContaining({ allowedWorkspaces: ["a"] }),
+    }),
+  );
   expect(bots[0]?.allowedWorkspaces).toEqual(["a", "b"]);
   fireEvent.click(view.getByTitle("a"));
   await waitFor(() => expect(view.getByTitle("a").hasAttribute("disabled")).toBe(false));

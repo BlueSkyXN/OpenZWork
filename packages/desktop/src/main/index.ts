@@ -1754,10 +1754,11 @@ app.on("open-file", (event, path) => {
 // Windows / Linux 冷启动：文件关联把路径作为启动参数传进来。
 routeOpenAttachmentPaths(extractOpenAttachmentPathsFromArgs(process.argv));
 
+// OW-P068：目录深链也只能交给会报告 renderer 就绪的业务窗口。
 app.on("open-url", (event, url) => {
   event.preventDefault();
   const workspacePath = extractOpenWorkspacePathFromDeepLinkUrl(url);
-  if (workspacePath && getApplicationWindows().length === 0) {
+  if (workspacePath && getMainApplicationWindows().length === 0) {
     // macOS 冷启动 Finder Service 会先触发 open-url，再创建首窗。
     // 把目标目录按 deep link 来源记录，首窗 bootstrap 前仍要走确认 gate。
     startupOpenWorkspaceRequest = { path: workspacePath, source: "deep-link" };
@@ -1768,7 +1769,7 @@ app.on("open-url", (event, url) => {
   }
   handleDeepLink(url, logger, {
     confirmationCopy: resolveExternalWorkspaceConfirmationCopy(),
-    resolveApplicationWindow: () => getApplicationWindows()[0] ?? null,
+    resolveApplicationWindow: resolveOpenAttachmentTargetWindow,
   });
 });
 const gotTheLock = app.requestSingleInstanceLock(createDeepLinkSingleInstanceData(process.argv));
@@ -1799,9 +1800,9 @@ app.on("second-instance", (_event, argv, _workingDirectory, additionalData) => {
         onValidatedWorkspace,
         resolveApplicationWindow:
           options?.resolveApplicationWindow ??
-          (() => getApplicationWindows()[0] ?? null),
+          resolveOpenAttachmentTargetWindow,
       }),
-    resolveApplicationWindow: () => sourceWindow ?? getApplicationWindows()[0] ?? null,
+    resolveApplicationWindow: () => sourceWindow ?? resolveOpenAttachmentTargetWindow(),
     logger,
     workspaceConfirmationCopy: resolveExternalWorkspaceConfirmationCopy(),
   });
@@ -1812,7 +1813,7 @@ app.on("second-instance", (_event, argv, _workingDirectory, additionalData) => {
   }
   if (handledWorkspaceRequest) return;
 
-  const win = getApplicationWindows()[0];
+  const win = resolveOpenAttachmentTargetWindow();
   if (win) {
     if (win.isMinimized()) {
       win.restore();
@@ -2299,7 +2300,7 @@ app.whenReady().then(async () => {
   if (protocolUrl && startupDeepLinkConsumptionGate.shouldHandleReadyProtocolUrl(protocolUrl)) {
     handleDeepLink(protocolUrl, logger, {
       confirmationCopy: resolveExternalWorkspaceConfirmationCopy(),
-      resolveApplicationWindow: () => getApplicationWindows()[0] ?? null,
+      resolveApplicationWindow: resolveOpenAttachmentTargetWindow,
     });
   }
 });

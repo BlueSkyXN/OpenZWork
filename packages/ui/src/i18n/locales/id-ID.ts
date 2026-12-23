@@ -3764,7 +3764,7 @@ const idID: Record<string, string> = {
   "settings.taskAutoArchiveDays.option.30": "Arsipkan setelah 30 hari",
   "settings.dataBaseDir": "Jalur penyimpanan data",
   "settings.dataBaseDirDescription":
-    "Direktori akar untuk data aplikasi. Secara default, aplikasi menggunakan direktori home pengguna. Data yang ada akan disalin ke lokasi baru. Akhiran jalur .zcode/v2 tidak dapat diubah.",
+    "Direktori akar untuk data aplikasi. Secara default, aplikasi menggunakan direktori home pengguna. Data yang ada akan disalin ke lokasi baru. Akhiran jalur .openzwork tidak dapat diubah.",
   "settings.dataBaseDirPlaceholder": "Default: direktori home pengguna",
   "settings.dataBaseDirBrowse": "Pilih folder",
   "settings.dataBaseDirSave": "Simpan",

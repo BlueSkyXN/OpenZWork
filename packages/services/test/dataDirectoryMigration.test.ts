@@ -1,5 +1,7 @@
 import {
   mkdtemp,
+  readlink,
+  rename,
   mkdir,
   readFile,
   readdir,
@@ -10,8 +12,8 @@ import {
 } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { dirname, join } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
@@ -57,6 +59,39 @@ afterEach(async () => {
     else process.env[key] = original;
   }
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+});
+
+it("OZ-C009 任务表已发布的普通索引缺项时只重建索引，不改任务", async () => {
+  const { checkTasksIndexIntegrity } = await import("../src/project-storage/startup-integrity.js");
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec(
+      await readFile(
+        new URL("../src/project-storage/schema.baseline.sql", import.meta.url),
+        "utf8",
+      ),
+    );
+    const names = db
+      .prepare(`SELECT name FROM pragma_index_list('tasks') WHERE origin = 'c' AND "unique" = 0`)
+      .all()
+      .map((row) => String(row.name));
+    expect(names.length).toBeGreaterThan(0);
+    // 用受控谓词制造每个索引都缺一条的真实 SQLite 诊断，无须改写数据库文件。
+    db.exec(
+      "DROP TABLE tasks; CREATE TABLE tasks(id INTEGER PRIMARY KEY); INSERT INTO tasks VALUES(1);",
+    );
+    let visible = 0;
+    db.function("include_task", { deterministic: true }, (_id) => visible);
+    for (const name of names) db.exec(`CREATE INDEX "${name}" ON tasks(id) WHERE include_task(id)`);
+    visible = 1;
+    db.exec("BEGIN IMMEDIATE");
+    expect(checkTasksIndexIntegrity(db).sort()).toEqual(names.sort());
+    expect(db.prepare("SELECT * FROM tasks").all()).toEqual([{ id: 1 }]);
+    expect(checkTasksIndexIntegrity(db)).toEqual([]);
+    db.exec("COMMIT");
+  } finally {
+    db.close();
+  }
 });
 
 describe("data directory migration", () => {
@@ -374,6 +409,170 @@ describe("data directory migration", () => {
     expect(await readFile(join(context.home, ".openzwork/v2/tasks-index.sqlite"), "utf8")).toBe(
       "invalid database",
     );
+  });
+
+  it.each(["empty", "index"])("refuses to publish invalid task storage (%s)", async (damage) => {
+    const context = await runtime();
+    const target = await temp();
+    const path = join(context.home, ".openzwork/v2/tasks-index.sqlite");
+    const db = new DatabaseSync(path);
+    try {
+      if (damage === "index") {
+        // 仅在建库连接替换内置函数，下一次正常打开时可复现普通索引缺项。
+        db.function("length", { deterministic: true }, (_id) => 0);
+        db.exec(`CREATE TABLE tasks(id INTEGER);
+          INSERT INTO tasks VALUES(1);
+          CREATE INDEX idx_tasks_project ON tasks(id) WHERE length(id)>0;`);
+      }
+    } finally {
+      db.close();
+    }
+    if (damage === "index") {
+      const check = new DatabaseSync(path, { readOnly: true });
+      try {
+        expect(check.prepare("PRAGMA quick_check").get()?.quick_check).toBe("ok");
+        expect(check.prepare("PRAGMA integrity_check(1)").get()?.integrity_check).toContain(
+          "missing from index",
+        );
+      } finally {
+        check.close();
+      }
+    }
+    await expect(context.copyDataDirectory(context.home, target)).rejects.toMatchObject({
+      code: "DATA_DIRECTORY_DATABASE_INVALID",
+    });
+    await expect(readdir(join(target, ".openzwork"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it.each([
+    "v2/tasks-index.sqlite-wal",
+    "v2/tasks-index.sqlite-shm",
+    "v2/zbot.sqlite-journal",
+    "cli/db/db.sqlite-wal",
+  ])("OZ-C009 配套文件缺少主库时保留迁移计划（%s）", async (relativePath) => {
+    const context = await runtime();
+    const target = await temp();
+    const service = context.createSettingService();
+    await service.update({ dataBaseDir: context.home });
+    await service.updateDataBaseDir(target);
+    const pending = (await service.get()).pendingDataBaseDirMigration;
+    await fixture(context.home, relativePath, "recovery data");
+    await expect(context.applyPendingDataBaseDirMigration(async () => {})).rejects.toMatchObject({
+      code: "DATA_DIRECTORY_DATABASE_INVALID",
+    });
+    expect(await service.get()).toMatchObject({
+      dataBaseDir: context.home,
+      pendingDataBaseDirMigration: pending,
+    });
+    expect(await readFile(join(context.home, ".openzwork", relativePath), "utf8")).toBe(
+      "recovery data",
+    );
+    await expect(readdir(join(target, ".openzwork"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("OZ-C009 固定 HOME 的设置临时文件不参与数据库快照或重试检查", async () => {
+    const context = await runtime();
+    const target = await temp();
+    const relativePath = "v2/setting.json.tmp.sqlite";
+    await fixture(context.home, relativePath, "settings backup");
+    const service = context.createSettingService();
+    await service.updateDataBaseDir(target);
+    const plan = (await service.get()).pendingDataBaseDirMigration!;
+    await context.copyDataDirectory(context.home, target, plan.id);
+    await context.applyPendingDataBaseDirMigration();
+    expect((await service.get()).dataBaseDir).toBe(target);
+    expect(await readFile(join(context.home, ".openzwork", relativePath), "utf8")).toBe(
+      "settings backup",
+    );
+    await expect(readFile(join(target, ".openzwork", relativePath))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+
+  it("OZ-C009 未建应用库时，工作区的同名日志仍按普通文件迁移", async () => {
+    const context = await runtime();
+    const target = await temp();
+    const relativePath = "workspace/demo/tasks-index.sqlite-wal";
+    await fixture(context.home, relativePath, "user file");
+    await context.copyDataDirectory(context.home, target);
+    expect(await readFile(join(target, ".openzwork", relativePath), "utf8")).toBe("user file");
+  });
+
+  it.each([
+    "missing",
+    "empty",
+    "corrupt",
+    ...(process.platform === "win32" ? [] : ["link"]),
+    "root-link",
+    "dir-link",
+    "unsealed",
+    "wrong-target",
+    "cli",
+    "cli-empty",
+    "intact",
+  ])("OZ-C009 目标已发布但指针提交失败，重试前重新核对数据库和封存记录（%s）", async (damage) => {
+    const context = await runtime();
+    const target = await temp();
+    const service = context.createSettingService();
+    const cli = damage.startsWith("cli");
+    const relativePath = cli ? "cli/db/db.sqlite" : "v2/tasks-index.sqlite";
+    const source = join(context.home, ".openzwork", relativePath);
+    const destination = join(target, ".openzwork", relativePath);
+    await mkdir(dirname(source), { recursive: true });
+    const db = new DatabaseSync(source);
+    db.exec("CREATE TABLE items(body TEXT); INSERT INTO items VALUES ('keep');");
+    db.close();
+    await service.update({ dataBaseDir: context.home });
+    await service.updateDataBaseDir(target);
+    const pending = (await service.get()).pendingDataBaseDirMigration!;
+    const relocate = vi.fn(async () => {});
+    await expect(
+      context.applyPendingDataBaseDirMigration(relocate, {
+        shareCredentialKeyWithDataRoot: async () => {
+          throw new Error("synthetic pointer failure");
+        },
+      }),
+    ).rejects.toThrow("synthetic pointer failure");
+    const marker = join(target, ".openzwork/.data-directory-migration.json");
+    const share = vi.fn(async () => {});
+    if (damage === "missing" || damage === "cli" || damage === "link") await rm(destination);
+    if (damage === "link") await symlink(source, destination, "file");
+    if (damage === "empty" || damage === "cli-empty" || damage === "corrupt")
+      await writeFile(destination, damage === "corrupt" ? "bad database" : "");
+    if (damage === "root-link" || damage === "dir-link") {
+      const dir = damage === "root-link" ? join(target, ".openzwork") : dirname(destination);
+      await rename(dir, dir + ".moved");
+      await symlink(dir + ".moved", dir, process.platform === "win32" ? "junction" : "dir");
+    }
+    if (damage === "unsealed")
+      await rm(join(context.home, ".openzwork", DATA_ROOT_RELOCATED_MARKER));
+    if (damage === "wrong-target") {
+      const published = JSON.parse(await readFile(marker, "utf8"));
+      await writeFile(marker, JSON.stringify({ ...published, targetRoot: context.home }));
+    }
+    const retry = context.applyPendingDataBaseDirMigration(relocate, {
+      shareCredentialKeyWithDataRoot: share,
+    });
+    if (damage === "intact") {
+      await retry;
+      expect(share).toHaveBeenCalledOnce();
+      expect((await service.get()).dataBaseDir).toBe(target);
+    } else {
+      await expect(retry).rejects.toThrow();
+      expect(share).not.toHaveBeenCalled();
+      expect(await service.get()).toMatchObject({
+        dataBaseDir: context.home,
+        pendingDataBaseDirMigration: pending,
+      });
+      expect(JSON.parse(await readFile(marker, "utf8")).id).toBe(pending.id);
+    }
+    expect(relocate).toHaveBeenCalledTimes(cli ? 1 : 0);
+    const original = new DatabaseSync(source, { readOnly: true });
+    try {
+      expect(original.prepare("SELECT body FROM items").get()?.body).toBe("keep");
+    } finally {
+      original.close();
+    }
   });
 
   it("does not switch to an empty store when a database path is a directory", async () => {
@@ -696,6 +895,70 @@ it("OZ-C009 切根时迁移 Zbot 工作区和本机路径，保留签名原文�
       source_key: workspace,
       signature: "fixture-signature",
     });
+  } finally {
+    copy.close();
+  }
+});
+
+it.skipIf(process.platform === "win32")("OZ-C009 迁移不跟随悬空、循环或相对链接", async () => {
+  const context = await runtime();
+  const target = await temp();
+  const workspace = (base: string) => join(base, ".openzwork", "workspace", "default");
+  const from = workspace(context.home),
+    to = workspace(target);
+  await mkdir(from, { recursive: true });
+  await symlink(join(from, "missing"), join(from, "broken"));
+  await symlink(join(from, "loop"), join(from, "loop"));
+  await symlink("missing", join(from, "relative"));
+  await context.copyDataDirectory(context.home, target);
+  expect(await readlink(join(to, "broken"))).toBe(join(to, "missing"));
+  expect(await readlink(join(to, "loop"))).toBe(join(to, "loop"));
+  expect(await readlink(join(to, "relative"))).toBe("missing");
+});
+
+it("OZ-C009 请教历史随根迁移，保留正文、原请求顺序和远端身份", async () => {
+  const context = await runtime();
+  const target = await temp();
+  const workspace = (base: string) => join(base, ".openzwork", "workspace", "default");
+  const from = workspace(context.home),
+    to = workspace(target);
+  const dbPath = (base: string) => join(base, ".openzwork", "v2", "zbot.sqlite");
+  const db = new DatabaseSync(dbPath(context.home));
+  const key = (path: string, id: string) => JSON.stringify(["host", path, id]);
+  const digest = (path: string) =>
+    createHash("sha256")
+      .update(JSON.stringify([key(path, "q"), from, ["core", key(path, "a")]]))
+      .digest("hex");
+  const ref = (sessionId: string) => ({ sessionId, workspacePath: from, sourceServerId: "host" });
+  const record = {
+    origin: { session: ref("q") },
+    question: from,
+    replies: [
+      { kind: "session", session: ref("a"), answer: from },
+      { kind: "core", session: { ...ref("c"), workspaceIdentity: "remote" } },
+    ],
+  };
+  try {
+    db.exec("CREATE TABLE zbot_discussions (origin TEXT, fingerprint TEXT, record TEXT)");
+    db.prepare("INSERT INTO zbot_discussions VALUES(?,?,?)").run(
+      key(from, "q"),
+      digest(from),
+      JSON.stringify(record),
+    );
+  } finally {
+    db.close();
+  }
+  await context.copyDataDirectory(context.home, target);
+  const copy = new DatabaseSync(dbPath(target), { readOnly: true });
+  try {
+    const row = copy.prepare("SELECT * FROM zbot_discussions").get()!;
+    expect(row.origin).toBe(key(to, "q"));
+    expect(row.fingerprint).toBe(digest(to));
+    const moved = JSON.parse(String(row.record));
+    expect(moved.origin.session.workspacePath).toBe(to);
+    expect(moved.replies[0]).toMatchObject({ session: { workspacePath: to }, answer: from });
+    expect(moved.replies[1]).toEqual(record.replies[1]);
+    expect(moved.question).toBe(from);
   } finally {
     copy.close();
   }

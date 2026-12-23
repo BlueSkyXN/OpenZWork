@@ -69,3 +69,12 @@ it("助理刚改过时载入最新内容并提示，不覆盖；小 bot 的名�
   await waitFor(() => expect(content().value).toBe(latest.content));
   expect(toast).toHaveBeenCalledWith("zbot.soul.conflict", expect.anything());
 });
+
+it("资料读取失败后可以原地重试，不用空正文覆盖旧文件", async () => {
+  const zbot = service({ name: "", content: "旧资料", revision: "r1" }, vi.fn());
+  vi.mocked(zbot.getSoul).mockRejectedValueOnce(new Error("unavailable"));
+  render(createElement(ZbotSoulForm, { service: zbot }));
+  fireEvent.click(await screen.findByRole("button", { name: "common.retry" }));
+  await waitFor(() => expect(content().value).toBe("旧资料"));
+  expect(zbot.saveSoul).not.toHaveBeenCalled();
+});

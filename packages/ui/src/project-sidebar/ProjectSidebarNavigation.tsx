@@ -72,7 +72,9 @@ export const ProjectSidebarNavigation = memo(function ProjectSidebarNavigation({
       ) : null}
       {/* OpenZWork(OZ-F015)：原生 Zbot 入口，桌面与网页远控都显示；未启用时不渲染。 */}
       <ZbotNavEntry
-        navigateToTask={navigateToTask}
+        navigateToTask={(path, taskId, identity) =>
+          navigateToTask(path, taskId, identity, undefined, undefined, { deferMissingRemoteTask: true })
+        }
         {...(props.isWebRemoteControl ? { isWebRemoteControl: true } : {})}
         {...(props.workspacePath ? { workspacePath: props.workspacePath } : {})}
         {...(props.workspaceIdentity ? { workspaceIdentity: props.workspaceIdentity } : {})}

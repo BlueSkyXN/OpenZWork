@@ -1088,8 +1088,23 @@ test("[structural, not runtime] WP-09: off-peak domain fully removed from source
   const capabilityImporter = "scripts/model-capability-rules.mjs";
   const retiredEndpointGuard =
     "return /zcode|\\/zcode-plan\\/|\\/off-peak\\/|\\/highspeed\\//i.test(pattern);";
-  const removeAllowedGuard = (file, text) =>
-    file === capabilityImporter ? text.replaceAll(retiredEndpointGuard, "") : text;
+  // OZ-C009：只允许已发布 tasks 表的这一条索引登记，不豁免文件中的其他逻辑。
+  const integrityFile = "packages/services/src/project-storage/startup-integrity.ts";
+  const legacyIndex = '  ["idx_tasks_off_peak_task", "tasks"],';
+  const removeAllowedGuard = (file, text) => {
+    if (file === integrityFile)
+      return text
+        .split("\n")
+        .filter((line) => line !== legacyIndex)
+        .join("\n");
+    return file === capabilityImporter ? text.replaceAll(retiredEndpointGuard, "") : text;
+  };
+  assert.doesNotMatch(removeAllowedGuard(integrityFile, legacyIndex), bannedPattern);
+  assert.match(
+    removeAllowedGuard(integrityFile, legacyIndex + "\nconst offPeak = true;"),
+    bannedPattern,
+  );
+  assert.match(removeAllowedGuard("unrelated.ts", legacyIndex), bannedPattern);
   assert.doesNotMatch(removeAllowedGuard(capabilityImporter, retiredEndpointGuard), bannedPattern);
   assert.match(removeAllowedGuard("unrelated.mjs", retiredEndpointGuard), bannedPattern);
   assert.match(

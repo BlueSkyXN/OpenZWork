@@ -8,6 +8,7 @@ import {
 } from "@zcode/client";
 import {
   bindRemoteWorkspaceIdentity,
+  bindWorkspaceBridgeLifetime,
   bindRemoteWorkspacePath,
   getRemoteWorkspaceSession,
   registerRemoteWorkspaceSession,
@@ -72,6 +73,8 @@ export async function connectWebRemoteControlWorkspaceBridgeServices(params: {
       : Promise.resolve();
     await Promise.race([capability, interrupted]);
     if (!params.isCurrent() || params.signal?.aborted) throw superseded();
+    // OW-P085：服务只属于这代已就绪的 bridge。请求完成不代表连接结束，沿用 relay 的生命周期。
+    bindWorkspaceBridgeLifetime(services, params.relayProtocol.signal);
     return services;
   } catch (error) {
     releaseTransport();

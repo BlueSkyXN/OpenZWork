@@ -70,6 +70,8 @@ interface ConnectedBrowser {
   generation: number;
   connection: ChromeExtensionConnection;
   sessions: Map<string, SessionState>;
+  // OW-P077：未完成页面校验的认领只用于互斥，不属于可操作或可继承的标签。
+  attaching: Map<number, ChromeExtensionTabView>;
 }
 
 interface PendingRequest {
@@ -129,17 +131,21 @@ export class ChromeExtensionBrowserBackend {
   attachConnection(connection: ChromeExtensionConnection): void {
     const browserId = `${BROWSER_ID_PREFIX}${connection.hello.instanceId}`;
     const previous = this.#browsers.get(browserId);
-    const sessions = previous?.sessions ?? this.#retainedSessions.get(browserId) ?? new Map();
+    // OW-P077：保留标签页归属，但在途请求与旧队列不得拿到新连接的 view。
+    const retained = previous?.sessions ?? this.#retainedSessions.get(browserId);
     this.#retainedSessions.delete(browserId);
-    for (const session of sessions.values()) {
+    const sessions = new Map<string, SessionState>();
+    for (const session of retained?.values() ?? []) {
+      const tabs = new Map<string, ControlledTab>();
       for (const tab of session.tabs.values()) {
         tab.view.dispose();
-        tab.view = this.#createView(connection, tab.view.chromeTabId);
+        tabs.set(tab.tabId, { ...tab, queue: Promise.resolve(), view: this.#createView(connection, tab.view.chromeTabId) });
       }
+      sessions.set(session.key, { ...session, tabs });
     }
     const generation = (this.#generations.get(browserId) ?? 0) + 1;
     this.#generations.set(browserId, generation);
-    const browser: ConnectedBrowser = { browserId, generation, connection, sessions };
+    const browser: ConnectedBrowser = { browserId, generation, connection, sessions, attaching: new Map() };
     this.#browsers.set(browserId, browser);
     previous?.connection.close();
     connection.onEvent((event, params) => this.#onConnectionEvent(browser, event, params));
@@ -499,7 +505,9 @@ export class ChromeExtensionBrowserBackend {
           signal,
         );
         return await this.#enqueue(tab, async () => {
+          this.#assertOwnership(browser, session, tab, signal);
           await tab.view.refresh();
+          this.#assertOwnership(browser, session, tab, signal);
           markDispatched();
           const result = await executeBrowserCommandOnView(tab.view, command, { signal });
           const { elapsedMs: _elapsedMs, ...partial } = result;
@@ -529,6 +537,15 @@ export class ChromeExtensionBrowserBackend {
     return tab;
   }
 
+  // OW-P077：等待队列或查询页面期间，用户可能已经交还标签，不能自动再次附加。
+  #assertOwnership(browser: ConnectedBrowser, session: SessionState, tab: ControlledTab, signal: AbortSignal): void {
+    if (signal.aborted) throw abortError();
+    if (tab.userCancelled)
+      throw new ExtensionCommandError("backend_unavailable", "The user stopped Chrome tab control. Ask the user before trying again.");
+    if (this.#browsers.get(browser.browserId) !== browser || session.tabs.get(tab.tabId) !== tab)
+      throw new ExtensionCommandError("backend_unavailable", "Chrome tab ownership changed. List tabs again.");
+  }
+
   async #tabForCommand(
     browser: ConnectedBrowser,
     session: SessionState,
@@ -541,21 +558,17 @@ export class ChromeExtensionBrowserBackend {
         ? session.tabs.get(session.activeTabId)
         : undefined;
     const target = tab ?? (await this.#createTab(browser, session, signal));
-    if (target.userCancelled) {
-      throw new ExtensionCommandError(
-        "backend_unavailable",
-        "The user stopped ZCode from controlling this Chrome tab (Cancel on Chrome's debugging bar). Ask the user before trying again.",
-      );
-    }
+    this.#assertOwnership(browser, session, target, signal);
     try {
       await this.#checkPage(browser, target.view.chromeTabId, signal);
+      this.#assertOwnership(browser, session, target, signal);
       await target.view.ensureAttached();
     } catch (error) {
       if (
         error instanceof ChromeExtensionRequestError &&
         error.code === CHROME_EXTENSION_ERROR_CODES.tabNotFound
       ) {
-        session.tabs.delete(target.tabId);
+        if (session.tabs.get(target.tabId) === target) session.tabs.delete(target.tabId);
         target.view.dispose();
         throw new ExtensionCommandError(
           "backend_unavailable",
@@ -574,12 +587,15 @@ export class ChromeExtensionBrowserBackend {
   ): Promise<ControlledTab> {
     const info = await browser.connection.request("tabs.create", {}, { signal });
     requireExtensionUrl(info.url);
-    return await this.#attachTab(browser, session, info.tabId, "agent");
+    return await this.#attachTab(browser, session, info.tabId, "agent", signal);
   }
 
   // OW-P077: 标签页可由用户切换页面。已有会话和重新附加都必须依据实时地址授权。
   async #checkPage(browser: ConnectedBrowser, tabId: number, signal: AbortSignal): Promise<void> {
     const info = await browser.connection.request("tabs.get", { tabId }, { signal });
+    if (signal.aborted) throw abortError();
+    if (this.#browsers.get(browser.browserId) !== browser)
+      throw new ExtensionCommandError("backend_unavailable", "Chrome connection changed. List tabs again.");
     requireExtensionUrl(info.url);
   }
 
@@ -604,7 +620,7 @@ export class ChromeExtensionBrowserBackend {
     }
     const existing = session.tabs.get(tabId);
     if (existing) return existing;
-    return await this.#attachTab(browser, session, chromeTabId, "claimed");
+    return await this.#attachTab(browser, session, chromeTabId, "claimed", signal);
   }
 
   // OW-P077: 新建与认领走同一条清理路径，避免附加期间跳转被拒后留下调试器或会话归属。
@@ -613,37 +629,33 @@ export class ChromeExtensionBrowserBackend {
     session: SessionState,
     chromeTabId: number,
     ownership: TabOwnership,
+    signal: AbortSignal,
   ): Promise<ControlledTab> {
-    const tab = this.#register(browser, session, chromeTabId, ownership);
+    if (signal.aborted) throw abortError();
+    if (this.#browsers.get(browser.browserId) !== browser || browser.attaching.has(chromeTabId) || this.#ownerOf(browser, chromeTabId))
+      throw new ExtensionCommandError("backend_unavailable", "Chrome tab is unavailable. List tabs again.");
+    const view = this.#createView(browser.connection, chromeTabId);
+    browser.attaching.set(chromeTabId, view);
     try {
-      await tab.view.ensureAttached();
-      await tab.view.refresh();
+      await view.refresh(); // 第一次读取经 cdp.send 完成 attach 与 Page.enable。
+      if (signal.aborted) throw abortError();
+      if (this.#browsers.get(browser.browserId) !== browser || browser.sessions.get(session.key) !== session || !view.attached)
+        throw new ExtensionCommandError("backend_unavailable", "Chrome tab ownership changed. List tabs again.");
+      const tab: ControlledTab = {
+        tabId: `${TAB_ID_PREFIX}${chromeTabId}`,
+        view, ownership, lifecycle: "active",
+        userCancelled: false, queue: Promise.resolve(),
+      };
+      session.tabs.set(tab.tabId, tab);
+      session.activeTabId = tab.tabId;
+      return tab;
     } catch (error) {
-      session.tabs.delete(tab.tabId);
-      await tab.view.detach();
-      tab.view.dispose();
+      await view.detach();
+      view.dispose();
       throw error;
+    } finally {
+      browser.attaching.delete(chromeTabId);
     }
-    session.activeTabId = tab.tabId;
-    return tab;
-  }
-
-  #register(
-    browser: ConnectedBrowser,
-    session: SessionState,
-    chromeTabId: number,
-    ownership: TabOwnership,
-  ): ControlledTab {
-    const tab: ControlledTab = {
-      tabId: `${TAB_ID_PREFIX}${chromeTabId}`,
-      view: this.#createView(browser.connection, chromeTabId),
-      ownership,
-      lifecycle: "active",
-      userCancelled: false,
-      queue: Promise.resolve(),
-    };
-    session.tabs.set(tab.tabId, tab);
-    return tab;
   }
 
   async #dropTab(
@@ -668,7 +680,7 @@ export class ChromeExtensionBrowserBackend {
   async #userTabs(browser: ConnectedBrowser): Promise<BrowserUserTabInfo[]> {
     const tabs = await browser.connection.request("tabs.list", {});
     return tabs
-      .filter((tab) => !this.#ownerOf(browser, tab.tabId) && isAllowedExtensionUrl(tab.url))
+      .filter((tab) => !browser.attaching.has(tab.tabId) && !this.#ownerOf(browser, tab.tabId) && isAllowedExtensionUrl(tab.url))
       .map((tab) => ({
         id: `${TAB_ID_PREFIX}${tab.tabId}`,
         ...(tab.url ? { url: tab.url } : {}),
@@ -743,9 +755,11 @@ export class ChromeExtensionBrowserBackend {
   }
 
   #onConnectionEvent(browser: ConnectedBrowser, event: string, params: unknown): void {
+    if (this.#browsers.get(browser.browserId) !== browser) return;
     if (event === "debugger.detached") {
       const parsed = chromeExtensionDebuggerDetachedSchema.safeParse(params);
       if (!parsed.success) return;
+      browser.attaching.get(parsed.data.tabId)?.markDetached();
       const owner = this.#ownerOf(browser, parsed.data.tabId);
       const tab = owner?.tabs.get(`${TAB_ID_PREFIX}${parsed.data.tabId}`);
       if (!tab) return;
@@ -759,6 +773,7 @@ export class ChromeExtensionBrowserBackend {
     if (event === "tabs.removed") {
       const parsed = chromeExtensionTabRemovedSchema.safeParse(params);
       if (!parsed.success) return;
+      browser.attaching.get(parsed.data.tabId)?.markDetached();
       const owner = this.#ownerOf(browser, parsed.data.tabId);
       const tabId = `${TAB_ID_PREFIX}${parsed.data.tabId}`;
       const tab = owner?.tabs.get(tabId);

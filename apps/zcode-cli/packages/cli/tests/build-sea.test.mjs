@@ -811,6 +811,7 @@ test("includes bundled official plugin assets", async () => {
       restorePaths.has("skills/restore-legacy-sessions/scripts/restore-conversation.mjs"),
       true,
     );
+    assert.equal(restorePaths.has("skills/restore-legacy-sessions/scripts/restore-paths-openzwork.mjs"), true);
     assert.equal(restorePaths.has("dist/mcp/server.js"), false);
     assert.equal(skillCreatorPaths.has(".zcode-plugin/plugin.json"), true);
     assert.equal(skillCreatorPaths.has("skills/skill-creator/SKILL.md"), true);
@@ -939,6 +940,11 @@ test("allows skill-only official plugins when SEA runtime assets are required", 
       "packages/restore-legacy-sessions-plugin/skills/restore-legacy-sessions/SKILL.md",
       "",
     );
+    // OZ-C001：纯技能插件不依赖 MCP 服务，但恢复脚本和目标目录检查仍是必需资源。
+    const restore = officialSeaPlugins.find((plugin) => plugin.name === "restore-legacy-sessions");
+    assert.ok(restore?.requiredSeedPaths?.length);
+    for (const path of restore.requiredSeedPaths)
+      await writeTestFile(root, join(restore.rootPath, path), "fixture");
     await writeTestFile(root, "packages/skill-creator-plugin/.zcode-plugin/plugin.json", "{}");
     await writeTestFile(root, "packages/skill-creator-plugin/skills/skill-creator/SKILL.md", "");
     // 新增官方内容插件后也要提供 fixture，否则采集会先报 manifest 缺失，无法验证免运行时资源。
@@ -1027,6 +1033,7 @@ test("allows skill-only official plugins when SEA runtime assets are required", 
     // CUA 的文档同理：唯一那份属于 computer-use 插件。
     assert.equal(browserUsePaths.has("docs/computer-use.md"), false);
     assert.equal(restorePaths.has("skills/restore-legacy-sessions/SKILL.md"), true);
+    assert.equal(restorePaths.has("skills/restore-legacy-sessions/scripts/restore-paths-openzwork.mjs"), true);
     assert.equal(restorePaths.has("dist/mcp/server.js"), false);
     assert.equal(skillCreatorPaths.has("skills/skill-creator/SKILL.md"), true);
     assert.equal(skillCreatorPaths.has("hooks/hooks.json"), true);

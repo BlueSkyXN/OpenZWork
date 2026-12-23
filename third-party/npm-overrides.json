@@ -73,8 +73,11 @@
       "npmArchiveSha256": "f4dd386c2e705ffb8692a8afdc1e3b8ff09c6b8ef3aee48d0537ff71d8839cd1",
       "sourceRevision": "quickjs-wasi@2.2.0",
       "sourceTreeUrl": "https://api.github.com/repos/vercel-labs/quickjs-wasi/git/trees/quickjs-wasi@2.2.0?recursive=1",
-      "upstreamLicenseFiles": [],
-      "recheckResult": "GitHub tree API at the version ref lists no LICENSE/COPYING/NOTICE file. No monorepo root license exists for this package."
+      "upstreamLicenseFiles": ["extensions/crypto/mbedtls/LICENSE"],
+      "sourceRecheckedOn": "2026-12-23",
+      "laterNoticeUrl": "https://github.com/vercel-labs/quickjs-wasi/blob/066475d399936cd40a38cabde6935d5f7b080dec/LICENSE",
+      "scopeDiscussionUrl": "https://github.com/vercel-labs/quickjs-wasi/pull/51#issuecomment-5710526252",
+      "recheckResult": "The only LICENSE at the 2.2.0 tag belongs to Mbed TLS. The later wrapper notice was explicitly confirmed for 3.6.0. Its applicability to 2.2.0 remains unconfirmed."
     }
   },
   {
@@ -304,7 +307,9 @@
       "sourceRevision": "v2.2.0",
       "sourceTreeUrl": "https://api.github.com/repos/open-draft/deferred-promise/git/trees/v2.2.0?recursive=1",
       "upstreamLicenseFiles": [],
-      "recheckResult": "GitHub tree API at the version ref lists no LICENSE/COPYING/NOTICE file. No monorepo root license exists for this package."
+      "sourceRecheckedOn": "2026-12-23",
+      "laterNoticeUrl": "https://github.com/open-draft/deferred-promise/blob/21dfbc504dbfbd205f87605b21a089697f328ac0/LICENSE.md",
+      "recheckResult": "The 2.2.0 tag has no LICENSE. The publisher added LICENSE.md during the ESM migration before 3.0.0. The manifest still read 2.2.0 at that commit, but the sources had changed since the 2.2.0 release. Applicability to the published 2.2.0 archive remains unconfirmed."
     }
   },
   {

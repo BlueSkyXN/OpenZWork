@@ -9,8 +9,12 @@ import { mergeProjectTrees, resolveEntryProject } from "@/project-sidebar/view.j
 export async function readProjectSidebarTree(input: {
   projectService: IProjectService;
   remoteProjectService?: IRemoteProjectService;
+  signal?: AbortSignal;
 }) {
+  // OW-P085：目录和项目分步读取，旧连接的迟到响应不能启动下一步 RPC。
+  input.signal?.throwIfAborted();
   const before = (await input.remoteProjectService?.readDirectory()) ?? { hosts: [], entries: [] };
+  input.signal?.throwIfAborted();
   const [local, results] = await Promise.all([
     input.projectService.readTree({ includeDeleted: true, includeDeletedTasks: true }),
     Promise.allSettled(
@@ -35,6 +39,7 @@ export async function readProjectSidebarTree(input: {
     else if (host.connectionStatus === "online") errors.set(host.id, String(result.reason));
   }
   for (const entry of before.entries) {
+    input.signal?.throwIfAborted();
     const tree = remote.get(entry.hostId);
     const project = tree && resolveEntryProject(entry, tree);
     if (project && input.remoteProjectService)
@@ -49,7 +54,9 @@ export async function readProjectSidebarTree(input: {
         },
       });
   }
+  input.signal?.throwIfAborted();
   const directory = (await input.remoteProjectService?.readDirectory()) ?? before;
+  input.signal?.throwIfAborted();
   for (const [hostId] of remote) {
     const original = before.hosts.find((host) => host.id === hostId);
     if (

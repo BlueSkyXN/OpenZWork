@@ -212,7 +212,7 @@ test("prepares beta CLI runtime env with beta storage root", () => {
     ["/usr/bin/node", "/workspace/bin/zcode.js"],
   );
 
-  assert.equal(env.ZCODE_STORAGE_DIR, join(homedir(), ".zcode-beta"));
+  assert.equal(env.ZCODE_STORAGE_DIR, join(homedir(), ".openzwork-beta"));
 });
 
 test("preserves explicit storage root when beta mode is enabled", () => {
@@ -567,49 +567,10 @@ test("disables automatic Memory Extraction for headless prompts", async () => {
   assert.equal(ctx.stdout.output(), "hello Memory\n");
 });
 
-test("injects process provider endpoint routing into headless prompts", async () => {
-  const ctx = createContext(["--prompt", "route me"]);
-  const providerEndpointRoutingPort = {
-    async resolve(url: string) {
-      return { routed: false, url };
-    },
-  };
-  let routingFactoryCalls = 0;
-  const exitCode = await run(ctx, {
-    ...createPromptDeps(),
-    createProviderEndpointRoutingPort: (options) => {
-      routingFactoryCalls += 1;
-      assert.equal(options.workingDirectory, "/tmp/zcode-routing-headless");
-      return providerEndpointRoutingPort;
-    },
-    createZCodeApp: (options) => {
-      assert.equal(options?.providerEndpointRoutingPort, providerEndpointRoutingPort);
-      return {
-        close: async () => {},
-        runtime: {} as never,
-        sessionId: "session-routing-headless",
-        submitPrompt: async (prompt: string) => ({
-          events: [],
-          projection: fakeProjection as never,
-          response: prompt,
-          traceId: "trace-routing-headless" as never,
-          turnId: "turn-routing-headless" as never,
-        }),
-        traceId: "trace-routing-headless",
-      } as never;
-    },
-    cwd: () => "/tmp/zcode-routing-headless",
-  });
-
-  assert.equal(exitCode, 0);
-  assert.equal(routingFactoryCalls, 1);
-  assert.equal(ctx.stdout.output(), "route me\n");
-});
-
+// OpenZWork(OZ-C003)：进程复用用户配置的 Registry，保留旧配置迁移和释放断言。
 test("borrows one process provider registry for a headless prompt and disposes it", async () => {
   const ctx = createContext(["--prompt", "registry me"]);
   const providerRegistry = {} as never;
-  const providerRuntimeHeadersPort = {} as never;
   let runtimeStarts = 0;
   let runtimeDisposals = 0;
   let selectionRepositoryDisposals = 0;
@@ -619,9 +580,6 @@ test("borrows one process provider registry for a headless prompt and disposes i
     userConfigPath: "/tmp/zcode-legacy-cli.json",
     startProcessProviderRegistryRuntime: async (_env, options) => {
       runtimeStarts += 1;
-      // 刷新回调是当前 CLI 装配的一部分，仍验证唯一 Runtime 和旧配置迁移路径。
-      assert.equal(typeof options?.standalone?.onBuiltinRefreshError, "function");
-      assert.equal(typeof options?.standalone?.onBuiltinRefreshResult, "function");
       assert.deepEqual(
         {
           standalone: {
@@ -647,7 +605,6 @@ test("borrows one process provider registry for a headless prompt and disposes i
           },
           read: async () => ({ providerId: "provider-a", modelId: "model-a" }),
         },
-        providerRuntimeHeadersPort,
         snapshot: {} as never,
         runtime: {
           dispose: () => {
@@ -659,7 +616,6 @@ test("borrows one process provider registry for a headless prompt and disposes i
     },
     createZCodeApp: (options) => {
       assert.equal(options?.providerRegistry, providerRegistry);
-      assert.equal(options?.providerRuntimeHeadersPort, providerRuntimeHeadersPort);
       assert.deepEqual(options?.configuredDefaultModelSelection, {
         providerId: "provider-a",
         modelId: "model-a",
@@ -686,19 +642,19 @@ test("borrows one process provider registry for a headless prompt and disposes i
   assert.equal(selectionRepositoryDisposals, 1);
 });
 
-test("shows a non-blocking login notice when no coding plan key is configured", async () => {
+test("starts without a prompt when no configured model is selectable", async () => {
   const ctx = createContext([]);
   const exitCode = await run(ctx, {
     ...createPromptDeps(),
-    // 登录态改由 Registry 的可选模型推导：未配置 Coding Plan 时模型目录只有被禁用的选项。
+    // 不可用的自定义模型不应阻止进入设置。
     createZCodeApp: () =>
       ({
         getLocale: () => "en-US",
         getModel: () => undefined,
         listModels: () => [
           {
-            ...createTestModelOption("zai", "glm-5.1"),
-            disabledReason: "Sign in to Z.AI Coding Plan first.",
+            ...createTestModelOption("personal", "example"),
+            disabledReason: "Model unavailable.",
           },
         ],
         runtime: {} as never,
@@ -719,7 +675,7 @@ test("shows a non-blocking login notice when no coding plan key is configured", 
   assert.equal(exitCode, 0);
 });
 
-test("honors configured locale before app creation when login is required", async () => {
+test("honors configured locale before app creation with no selectable models", async () => {
   const tempRoot = await mkdtemp(join(tmpdir(), "zcode-cli-prelogin-locale-"));
   const configPath = join(tempRoot, "config.json");
   await writeFile(configPath, JSON.stringify({ ui: { locale: "zh-CN" } }));
@@ -767,13 +723,7 @@ test("honors configured locale before app creation when login is required", asyn
         assert.equal(startup.loginRequired, true);
         assert.equal(startup.locale, "zh-CN");
 
-        const pickerResult = await options.submitPrompt("/login", {
-          abortSignal: new AbortController().signal,
-        });
-
-        assert.equal(pickerResult.response, "选择 Coding Plan 提供商的配置方式。");
-        assert.equal(pickerResult.selection?.title, "配置 Coding Plan");
-        assert.equal(pickerResult.selection?.prompt, "选择登录或 API key 配置方式。");
+        assert.equal(startup.initialResult, undefined);
         return 0;
       },
       userConfigPath: configPath,
@@ -1001,202 +951,10 @@ test("zcode commands list prints custom commands", async () => {
   assert.match(ctx.stdout.output(), /\/review \[scope\]/);
 });
 
-test("zcode login runs OAuth flow and prints the authorization URL", async () => {
-  const ctx = createContext(["login", "--no-browser"]);
-  let sawNoBrowser = false;
-  const exitCode = await run(ctx, {
-    ...createPromptDeps(),
-    loginZCodeCli: async (options) => {
-      sawNoBrowser = options?.noBrowser === true;
-      await options?.onAuthorizeUrl?.({
-        expires_at: 1735000000,
-        flow_id: "flow-1",
-        poll_interval_sec: 2,
-        poll_token: "poll-token",
-      });
-      return {
-        configPath: "/home/test/.zcode/v2/model-selection.json",
-        credentialsPath: "/home/test/.zcode/v2/credentials.json",
-        model: "zai/glm-5.1",
-        providerId: "zai",
-        user: {
-          user_id: "u_1",
-          email: "alice@example.com",
-          name: "Alice",
-        },
-      };
-    },
-  });
-
-  assert.equal(exitCode, 0);
-  assert.equal(sawNoBrowser, true);
-  assert.match(ctx.stdout.output(), /Open this URL to sign in/);
-  assert.match(ctx.stdout.output(), /https:\/\/chat\.z\.ai\/oauth\/authorize/);
-  assert.match(ctx.stdout.output(), /Login successful as Alice/);
-  assert.match(
-    ctx.stdout.output(),
-    /Model selection: \/home\/test\/\.zcode\/v2\/model-selection\.json/,
-  );
-});
-
-test("zcode logout clears shared OAuth credentials", async () => {
-  const ctx = createContext(["logout"]);
-  let logoutCalled = false;
-  const exitCode = await run(ctx, {
-    ...createPromptDeps(),
-    logoutZCodeCli: async () => {
-      logoutCalled = true;
-      return {
-        credentialsPath: "/home/test/.zcode/v2/credentials.json",
-      };
-    },
-  });
-
-  assert.equal(exitCode, 0);
-  assert.equal(logoutCalled, true);
-  assert.match(ctx.stdout.output(), /Logged out from Coding Plan accounts/);
-});
-
-test("parses login and logout slash commands", () => {
-  assert.deepEqual(parseSlashCommand("/login"), {
-    args: "",
-    name: "login",
-    rawName: "login",
-    type: "known",
-  });
-  assert.deepEqual(parseSlashCommand("/login zai-coding-plan"), {
-    args: "zai-coding-plan",
-    name: "login",
-    rawName: "login",
-    type: "known",
-  });
-  assert.deepEqual(parseSlashCommand("/logout"), {
-    args: "",
-    name: "logout",
-    rawName: "logout",
-    type: "known",
-  });
-});
-
-test("command center handles login and logout locally", async () => {
-  let loginCalled = false;
-  let loginAbortSignal: AbortSignal | undefined;
-  let apiKeyCalled = false;
-  let logoutCalled = false;
-  const emittedEvents: Array<{
-    payload?: unknown;
-    sessionId?: unknown;
-    traceId?: unknown;
-    type?: string;
-  }> = [];
-  const commandCenter = createCommandCenter({
-    // 授权链接消息归属当前活动会话（TUI 首帧后已创建 App），但登录流程本身不向模型提交 prompt。
-    getApp: async () =>
-      ({
-        sessionId: "session-login",
-        traceId: "trace-login",
-        submitPrompt: async () => {
-          throw new Error("login must not submit a model prompt");
-        },
-      }) as never,
-    login: async (options) => {
-      loginCalled = true;
-      loginAbortSignal = options?.abortSignal;
-      await options?.onAuthorizeUrl?.({
-        expires_at: 1735000000,
-        flow_id: "flow-1",
-        poll_interval_sec: 2,
-      });
-      return {
-        configPath: "/home/test/.zcode/v2/model-selection.json",
-        credentialsPath: "/home/test/.zcode/v2/credentials.json",
-        model: "zai/glm-5.1",
-        providerId: "zai",
-        user: {
-          user_id: "u_1",
-          email: "alice@example.com",
-          name: "Alice",
-        },
-      };
-    },
-    configureApiKey: async (options) => {
-      apiKeyCalled = options.providerId === "bigmodel" && options.apiKey === "manual-key";
-      return {
-        configPath: "/home/test/.zcode/v2/model-selection.json",
-        model: "bigmodel/glm-5.1",
-        providerId: "bigmodel",
-      };
-    },
-    logout: async () => {
-      logoutCalled = true;
-      return {
-        credentialsPath: "/home/test/.zcode/v2/credentials.json",
-      };
-    },
-    resumeApp: async () => {
-      throw new Error("resume should not be called");
-    },
-  });
-
-  const pickerResult = await commandCenter("/login", {});
-  const loginAbort = new AbortController();
-  const loginResult = await commandCenter("/login zai-coding-plan", {
-    abortSignal: loginAbort.signal,
-    onEvent: async (event) => {
-      emittedEvents.push(event);
-    },
-  } as never);
-  const apiKeyResult = await commandCenter("/login bigmodel-coding-plan-api-key manual-key", {});
-  const logoutResult = await commandCenter("/logout", {});
-
-  assert.equal(pickerResult.selection?.items.length, 4);
-  assert.equal(pickerResult.selection?.filterable, false);
-  assert.equal(
-    pickerResult.selection?.items[0]?.pending?.primary,
-    "Waiting for Z.AI authorization",
-  );
-  assert.equal(pickerResult.selection?.items[2]?.input?.primary, "Enter Z.AI Coding Plan API Key");
-  assert.equal(pickerResult.selection?.items[2]?.input?.mask, true);
-  assert.equal(loginAbortSignal, loginAbort.signal);
-  assert.equal(loginCalled, true);
-  assert.equal(apiKeyCalled, true);
-  assert.equal(logoutCalled, true);
-  assert.equal(emittedEvents[0]?.type, "assistant_message");
-  assert.equal(emittedEvents[0]?.sessionId, "session-login");
-  assert.equal(emittedEvents[0]?.traceId, "trace-login");
-  assert.match(
-    String((emittedEvents[0]?.payload as { content?: string } | undefined)?.content),
-    /https:\/\/chat\.z\.ai\/oauth\/authorize/,
-  );
-  assert.match(loginResult.response, /Configured Z\.AI Coding Plan as Alice/);
-  assert.match(
-    loginResult.response,
-    /Model selection: \/home\/test\/\.zcode\/v2\/model-selection\.json/,
-  );
-  assert.match(apiKeyResult.response, /Configured BigModel Coding Plan/);
-  assert.match(logoutResult.response, /Logged out from Coding Plan accounts/);
-});
-
-test("command center localizes the Coding Plan setup picker", async () => {
-  const commandCenter = createCommandCenter({
-    getApp: async () => {
-      throw new Error("app should not be created");
-    },
-    getLocale: () => "zh-CN",
-    resumeApp: async () => {
-      throw new Error("resume should not be called");
-    },
-  });
-
-  const result = await commandCenter("/login", {});
-
-  assert.equal(result.response, "选择 Coding Plan 提供商的配置方式。");
-  assert.equal(result.selection?.title, "配置 Coding Plan");
-  assert.equal(result.selection?.prompt, "选择登录或 API key 配置方式。");
-  assert.equal(result.selection?.filterable, false);
-  assert.match(result.selection?.items[0]?.secondary ?? "", /打开浏览器登录/);
-  assert.equal(result.selection?.items[2]?.input?.primary, "输入 Z.AI Coding Plan API Key");
-  assert.equal(result.selection?.items[2]?.input?.placeholder, "粘贴 API key");
+// OpenZWork(OZ-D003)：保留本地命令，官方登录和退出命令不参与分发。
+test("official account commands are unavailable", () => {
+  for (const command of ["/login", "/logout"])
+    assert.equal(parseSlashCommand(command)?.type, "unknown");
 });
 
 test("command center keeps local commands usable before login", async () => {
@@ -2482,97 +2240,15 @@ test("wires TUI new command into a fresh active app", async () => {
   assert.deepEqual(closedSessionIds, ["sess_new_0", "sess_new_1"]);
 });
 
-test("keeps shared telemetry alive across TUI session replacement and shuts it down once", async () => {
-  const ctx = createContext(["tui"]);
-  let telemetryPrepareCount = 0;
-  let telemetryShutdownCount = 0;
-  const exitCode = await run(ctx, {
-    ...createPromptDeps(),
-    prepareZCodeTelemetryEnv: async (env) => {
-      telemetryPrepareCount += 1;
-      return env;
-    },
-    shutdownZCodeTelemetry: async () => {
-      telemetryShutdownCount += 1;
-    },
-    runTui: async (options) => {
-      await options.submitPrompt("hello first", {
-        abortSignal: new AbortController().signal,
-      });
-      await options.submitPrompt("/new", {
-        abortSignal: new AbortController().signal,
-      });
-      assert.equal(telemetryShutdownCount, 0);
-      return 0;
-    },
-  });
-
-  assert.equal(exitCode, 0);
-  assert.equal(telemetryPrepareCount, 2);
-  assert.equal(telemetryShutdownCount, 1);
-});
-
-test("reuses provider endpoint routing when TUI replaces its active session", async () => {
-  const ctx = createContext(["tui"]);
-  const providerEndpointRoutingPort = {
-    async resolve(url: string) {
-      return { routed: false, url };
-    },
-  };
-  let routingFactoryCalls = 0;
-  let createdApps = 0;
-  const exitCode = await run(ctx, {
-    ...createPromptDeps(),
-    createProviderEndpointRoutingPort: () => {
-      routingFactoryCalls += 1;
-      return providerEndpointRoutingPort;
-    },
-    createZCodeApp: (options) => {
-      assert.equal(options?.providerEndpointRoutingPort, providerEndpointRoutingPort);
-      createdApps += 1;
-      return {
-        close: async () => {},
-        runtime: {} as never,
-        sessionId: `session-routing-tui-${createdApps}`,
-        submitPrompt: async (prompt: string) => ({
-          events: [],
-          projection: fakeProjection as never,
-          response: prompt,
-          traceId: `trace-routing-tui-${createdApps}` as never,
-          turnId: "turn-routing-tui" as never,
-        }),
-        traceId: `trace-routing-tui-${createdApps}`,
-      } as never;
-    },
-    runTui: async (options) => {
-      await options.submitPrompt("first", {
-        abortSignal: new AbortController().signal,
-      });
-      await options.submitPrompt("/new", {
-        abortSignal: new AbortController().signal,
-      });
-      return 0;
-    },
-  });
-
-  assert.equal(exitCode, 0);
-  assert.equal(createdApps, 2);
-  assert.equal(routingFactoryCalls, 1);
-});
-
+// OpenZWork(OZ-D001)：仍验证进程退出及会话关闭，不再等待官方遥测。
 test("closes the active TUI app on process shutdown signals", async () => {
   const ctx = createContext(["tui"]);
   const shutdownProcess = createTestShutdownProcess("darwin");
   const exitDeferred = createDeferred<number>();
   let closeCount = 0;
-  let telemetryShutdownCount = 0;
 
   const exitCode = await run(ctx, {
     ...createPromptDeps(),
-    prepareZCodeTelemetryEnv: async (env) => env,
-    shutdownZCodeTelemetry: async () => {
-      telemetryShutdownCount += 1;
-    },
     createZCodeApp: () =>
       ({
         close: async () => {
@@ -2607,7 +2283,6 @@ test("closes the active TUI app on process shutdown signals", async () => {
 
   assert.equal(exitCode, 0);
   assert.equal(closeCount, 1);
-  assert.equal(telemetryShutdownCount, 1);
 });
 
 test("parses built-in slash commands outside the TUI", () => {
@@ -4969,39 +4644,6 @@ test("closes the app after a headless prompt", async () => {
   assert.equal(ctx.stdout.output(), "hello\n");
 });
 
-test("shuts down prepared telemetry after a headless prompt", async () => {
-  const ctx = createContext(["--prompt", "hello telemetry"]);
-  let telemetryShutdownCount = 0;
-  const exitCode = await run(ctx, {
-    ...createPromptDeps(),
-    prepareZCodeTelemetryEnv: async (env) => env,
-    shutdownZCodeTelemetry: async () => {
-      telemetryShutdownCount += 1;
-    },
-  });
-
-  assert.equal(exitCode, 0);
-  assert.equal(telemetryShutdownCount, 1);
-});
-
-test("shuts down prepared telemetry when headless app creation fails", async () => {
-  const ctx = createContext(["--prompt", "failing telemetry"]);
-  let telemetryShutdownCount = 0;
-  const exitCode = await run(ctx, {
-    ...createPromptDeps(),
-    createZCodeApp: () => {
-      throw new Error("app creation failed");
-    },
-    prepareZCodeTelemetryEnv: async (env) => env,
-    shutdownZCodeTelemetry: async () => {
-      telemetryShutdownCount += 1;
-    },
-  });
-
-  assert.equal(exitCode, 1);
-  assert.equal(telemetryShutdownCount, 1);
-});
-
 test("aborts and closes the headless app on process shutdown signals", async () => {
   const ctx = createContext(["--prompt", "hello"]);
   const shutdownProcess = createTestShutdownProcess("linux");
@@ -6259,7 +5901,6 @@ test("injects one managed CDP runtime into TUI app lifecycle and closes it", asy
 test("reuses one process provider registry across TUI app replacements", async () => {
   const ctx = createContext(["tui"]);
   const providerRegistry = {} as never;
-  const providerRuntimeHeadersPort = {} as never;
   let runtimeStarts = 0;
   let runtimeDisposals = 0;
   let selectionRepositoryDisposals = 0;
@@ -6270,9 +5911,6 @@ test("reuses one process provider registry across TUI app replacements", async (
     userConfigPath: "/tmp/zcode-legacy-tui.json",
     startProcessProviderRegistryRuntime: async (_env, options) => {
       runtimeStarts += 1;
-      // 刷新回调是当前 CLI 装配的一部分，仍验证唯一 Runtime 和旧配置迁移路径。
-      assert.equal(typeof options?.standalone?.onBuiltinRefreshError, "function");
-      assert.equal(typeof options?.standalone?.onBuiltinRefreshResult, "function");
       assert.deepEqual(
         {
           standalone: {
@@ -6298,7 +5936,6 @@ test("reuses one process provider registry across TUI app replacements", async (
           },
           read: async () => ({ providerId: "provider-a", modelId: "model-a" }),
         },
-        providerRuntimeHeadersPort,
         snapshot: {} as never,
         runtime: {
           dispose: () => {
@@ -6311,7 +5948,6 @@ test("reuses one process provider registry across TUI app replacements", async (
     createZCodeApp: (options) => {
       appCreations += 1;
       assert.equal(options?.providerRegistry, providerRegistry);
-      assert.equal(options?.providerRuntimeHeadersPort, providerRuntimeHeadersPort);
       assert.deepEqual(options?.configuredDefaultModelSelection, {
         providerId: "provider-a",
         modelId: "model-a",

@@ -701,6 +701,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
     // OW-P081：手机远控从覆盖式布局转成分栏时，左右面板会同时挤压对话。
     // 此次扩宽应让左栏让位，不能把正在阅读的预览当成桌面缩窗时的右栏关掉。
     let wasMobileOverlay = isWebRemoteControlShell && getIsWebRemoteControlMobileViewport();
+    let lastWidth = window.innerWidth;
     const readConversationWidthPx = () =>
       conversationPanelElementRef.current?.getBoundingClientRect().width ?? null;
 
@@ -776,6 +777,9 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
     };
 
     const handleWindowResize = () => {
+      // OW-P081：软键盘和地址栏只改变高度时，横屏阅读宽度没有变化。
+      if (isWebRemoteControlShell && window.innerWidth === lastWidth) return;
+      lastWidth = window.innerWidth;
       if (isWebRemoteControlShell && getIsWebRemoteControlMobileViewport()) {
         wasMobileOverlay = true;
       }
@@ -1882,6 +1886,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
             title: getPathLeaf(target.path),
             path: target.path,
             ...(target.preferPreview ? { preferPreview: true as const } : {}), // OpenZWork(OZ-F015)
+            ...(target.serviceScope === "base-local" ? { serviceScope: "base-local" as const } : {}),
             // Bugfix：这里曾只传 path，链接里的行号被丢弃，预览总停在第 1 行。
             // 每次点击带上新的 focusRequestId，复用已打开的同文件 tab 时也能重新定位。
             ...buildFileLinkLineFocus(target.lineRanges),
@@ -2135,6 +2140,7 @@ const WorkspaceShellLayoutContent = memo(function WorkspaceShellLayoutComponent(
   );
   const sidePanePanel = renderSidePanePanel();
   const zbot = useZbotWorkspace({
+    draftFocusVersion: workspaceShellZCodeState.draftFocusVersion,
     workspacePath: workspaceAbsPath, workspaceIdentity, workspaceRemoteSessionId, activeTaskId,
     isWebRemoteControl: isWebRemoteControlShell, mobile: isWebRemoteControlShell && isWebRemoteControlMobileViewport,
     inChat: workspaceMainView === "chat", showChat: showChatMainView,

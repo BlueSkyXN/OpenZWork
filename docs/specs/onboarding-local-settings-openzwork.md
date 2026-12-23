@@ -11,6 +11,7 @@
 4. 已有职业设置时不自动重开引导；首次关闭把本地去重位设为 true；完成或跳过均按现有规则保存职业/偏好，并同时设为 true。用户显式从快捷键再次打开时，`requested` 仍优先显示引导，关闭仍只写本机去重位。
 5. 旧 `onboarding-record.json` 是未使用的历史文件：新版不解析、不上传、不同步、不自动迁移或删除它。引导保存和关闭只增量更新 `AppSettings` 关联字段，`settingService` 必须保留无关设置键，不得覆盖整个设置对象。用户此前已保存的有效偏好仍以 AppSettings 为准；不得从旧文件恢复设备或用户身份。
 6. 既有设置同步仅导入显式选定的 providers / skills / commands / plugins / MCP server 资源（`SettingsSyncCategory`）；不上传、导出或同步 AppSettings、onboarding 标志或第三方 Bot secret。
+7. 每次打开引导并取得设置后，按当前职业、偏好和界面模式初始化一次草稿。只要引导仍在展示，刷新设置快照或收到模式广播都保留当前步骤、选择和保存错误。用户主动切换模式仍按原规则更新选项。退出或完成后丢弃草稿，下次打开读取最新已保存值。
 
 ## 单一数据路径与事件顺序
 
@@ -29,9 +30,25 @@ OccupationOnboarding / SettingsPage / WorkspaceSidebarFooter
 
 引导展示只读取当前本地设置，不查询 TaskIndex / task 历史，也不发起 RPC 获取用户或设备身份。远端 Host、relay、conversationTelemetry 不承载该偏好对象。
 
+```mermaid
+sequenceDiagram
+    participant S as 本地设置与模式 store
+    participant U as 引导页
+    S-->>U: 打开且设置已就绪，初始化草稿
+    U->>U: 选择职业、模式和偏好
+    S-->>U: 刷新设置，仍展示时保留草稿
+    U->>S: 提交本次选择
+    alt 保存失败
+        U->>U: 保留选择，在当前步骤提示重试
+    else 保存成功
+        U->>U: 结束本次引导
+    end
+```
+
 ## 失败语义与验收
 
 - 设置写失败：既有设置更新错误路径仍显示/记录失败；引导关闭的本轮 UI 先隐藏，若去重写入失败，下次启动可重新提示，不创建第二持久化状态。
+- 在第二步刷新同值快照或更改回复语言，继续两次跳过后应保留第一步选定的职业，只提交一次。桌面自动化每次点击后确认进入下一步或关闭；回退、停滞和保存错误应指出所在步骤。
 - 本地 AppSettings 有 occupation 或 dismissed=true：首次启动不自动弹引导；两者都缺失：展示引导；显式快捷键请求始终可显示。
 - 保存 Memory 或主动推荐偏好后，只更新 AppSettings。Settings、Onboarding 和推荐关闭入口对同一值的写入结果一致；无独立 onboarding JSON/RPC。
 - 结构扫描确认新逻辑没有 `deviceMid`、`userId`、`uploadState`、`getRecords`、`dismissOnboarding` 或上传/HTTP 客户端依赖。
@@ -53,6 +70,37 @@ OccupationOnboarding / SettingsPage / WorkspaceSidebarFooter
   → Bot JSON 保存 credentialRef、disabled 状态
   → 用户显式启用 → 本地 provider runtime 连接渠道 API
   （device-code 注册结果仅在显式流程中暂存于 Bot UI 当前内存，随后由 UI 调用 host `saveBot` / `ICredentialService` 加密写入本机；Bot JSON 只存 credentialRef，secret 不进 settings-sync、遥测或 relay）
+```
+
+- Host 在配置锁内基于最新版本执行 Bot 单项修改、删除和凭据清除。其他窗口的独立修改必须保留。存储恢复前的异步操作不能重新写回旧配置。显式整份保存仍覆盖完整配置，并检查恢复代次。
+- 同一 Bot 的单项保存、清除凭据和删除按 Bot ID 跨 Host 串行执行。不同 Bot 可独立准备，配置合并沿用原锁。创建显式传空基线，编辑带上编辑前的 Bot。只合并用户改过的字段，同一字段发生冲突或目标已删除时拒绝旧编辑并刷新。改名、调整回复模式或授权不能带回旧凭据与绑定。
+- 凭据引用由服务管理。替换凭据时先检查配置，向凭据库写入与现用键分离的新值，再在配置锁内复核并切换引用。提交失败保留原配置和原凭据，清理本次未发布的键。引用已提交后才清理不再使用的旧键。历史配置或整份导入可能让多个 Bot 引用同一键。移除凭据、删除 Bot 和迁移旧键时，保留提交后仍有引用的键。新保存或迁移的凭据使用带唯一后缀的键。另一 Bot 的清理操作即便延迟执行，也只能清理原键。已有的 `openzwork-bot:` 固定键继续按原引用读取，无需批量迁移。
+- 启动时迁移旧凭据，先按 Bot ID 取得与保存、清除和删除共用的操作锁，再核对当前引用。只合并本次迁移成功的引用，保留其他窗口已提交的名称、授权和其他 Bot。已经删除或换过凭据的目标沿用当前结果。
+- 配置提交触发绑定失效时，Host 在状态锁内读取当前上下文，只更新受影响的绑定，保留其他窗口的消息进度。若提交后另一窗口已重建存储，旧操作不得把原来的会话写回或删除新上下文。
+- 各 Host 开始保存时读取共享的存储恢复代次。恢复方在同一配置锁内完成损坏核对和备份，更新代次后重建存储。其他 Host 的旧请求必须在写入前被拒绝，包括在恢复前开始、恢复后才完成的渠道查询。代次文件只记录随机标识。
+
+```mermaid
+sequenceDiagram
+    participant A as 窗口 A
+    participant R as BotsRepo
+    participant B as 窗口 B
+    opt 启动时检测到旧凭据
+        A->>R: 取得目标 Bot 的操作锁，重新读取凭据引用
+        B->>R: 修改另一 Bot 的配置
+        A->>R: 在配置锁内复核原引用和恢复代次，仅切换已复制的引用
+        A->>R: 提交成功后清理旧键，释放操作锁
+    end
+    A->>R: 取得该 Bot 的操作锁并清除配置引用
+    B->>R: 等待保存同一 Bot
+    A->>R: 在状态锁内复核恢复代次，保留更新的授权和消息进度
+    A->>R: 清理原上下文与旧凭据，释放操作锁
+    B->>R: 对照编辑基线，校验配置，准备新凭据
+    R->>R: 配置锁内复核恢复代次和当前条目
+    alt 提交成功
+        R-->>B: 使用已提交的引用，清理旧键
+    else 冲突或写入失败
+        R-->>B: 旧配置继续有效，清理未发布的键
+    end
 ```
 
 ### 停用、绑定与旧凭据
@@ -83,7 +131,7 @@ sequenceDiagram
     participant IM as 渠道
     UI->>Host: 保存凭据或启用状态
     Host->>Host: 校验状态文件，锁内读取最新配置并更新目标机器人
-    Host->>Host: 按锁内保存前后的差异使旧绑定上下文失效
+    Host->>Host: 在状态锁内检查恢复代次和绑定身份，按配置差异撤销原有授权
     Host-->>UI: 已保存的 BotConfig
     alt 已启用且凭据就绪
         Host->>IM: 启动接收

@@ -3831,7 +3831,7 @@ const esES: Record<string, string> = {
   "settings.taskAutoArchiveDays.option.30": "Archivar tras 30 días",
   "settings.dataBaseDir": "Ruta de almacenamiento de datos",
   "settings.dataBaseDirDescription":
-    "Directorio raíz de los datos de la app (por defecto, el directorio personal del usuario). Los datos existentes se copiarán a la nueva ubicación. El sufijo .zcode/v2 no se puede cambiar.",
+    "Directorio raíz de los datos de la app (por defecto, el directorio personal del usuario). Los datos existentes se copiarán a la nueva ubicación. El sufijo .openzwork no se puede cambiar.",
   "settings.dataBaseDirPlaceholder": "Predeterminado: directorio personal del usuario",
   "settings.dataBaseDirBrowse": "Elegir carpeta",
   "settings.dataBaseDirSave": "Guardar",

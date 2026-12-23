@@ -212,7 +212,7 @@ patches:
     trigger: Windows Git Bash 编码回归的准备与执行合计超过默认 5 秒，或后台输出回归中真实 Node 子进程的首段写入晚于 1 秒。
     impact: 命令执行或输出文件写入尚在进行，Vitest 已中止编码测试，或将空文件判为缺少首段输出。
     cause: 编码用例的外层 5 秒短于命令的 10 秒期限；部分后台用例继承 vi.waitFor 的 1 秒默认值。
-    fix: 四种编码执行方式使用 20 秒外层预算。后台读取与取消用例沿用同组 5 秒首段就绪预算，持续检查实际文件内容；命令期限、退出与完整输出断言独立执行。
+    fix: 编码、后台输出与取消、文件写入及进度、父请求中断、后代写入和临时文件复用用例各限 20 秒。首段输出、进度和后代写入各自仍限 5 秒，命令期限、退出与完整输出断言独立执行。
     evidence: 主分支 Windows CI 在 Git Bash foreground 用例报告 5000ms 超时；上游 3.16.2 的测试源码同时保留 10000ms 执行请求。外层预算修复后继续用真实 shell 回归，超时转后台、取消和失败退出仍会被断言拒绝。 v3.17.2 复核：相关上游文件较 v3.17.1 未变，继续保留现有修复与回归。 v3.18.0 复核：bash-direct-execution.test.ts 较 v3.17.2 未变；编码用例回归通过，继续保留现有修复与回归。CI run 44350954775 在 Linux 后台首段写入前失败，在定向测试中延后真实 writer 启动 1.3 秒可复现。
     files:
       - apps/zcode-cli/packages/adapters/tests/bash-direct-execution.test.ts
@@ -222,6 +222,7 @@ patches:
     refs:
       - docs/testing/pre-push-hook.md
       - https://github.com/BlueSkyXN/OpenZWork/actions/runs/40314941762/job/121545062554
+      - https://github.com/BlueSkyXN/OpenZWork/actions/runs/50966629645/job/157343391055
 
   - id: OW-P011
     title: 录屏编码超时单测将真实帧准备时间计入竞争期限
@@ -1334,12 +1335,13 @@ patches:
     upstream:
       since: 4.0.0
       checked: 4.2.0
-    trigger: 手动或定时运行的认领超时，同一计划再次被另一方认领后收到旧运行的回执、结算或心跳。
+    trigger: 手动或定时运行的认领超时，同一计划再次被另一方认领后收到旧运行的回执、结算或心跳。休眠期间心跳暂停，调度器或其他窗口在执行 Host 之前恢复。
     impact: 新一轮仍在执行时，旧运行的回执或迟到定时结算会释放它的锁，同一计划可以被并发再次认领；旧心跳也会给新一轮续租。
-    cause: 认领释放、续租与定时结算只匹配计划、工作区和 running，没有校验持有锁的运行 ID；超时回收也未清除旧的 manual_claim_run_id。
-    evidence: 上游 v4.0.0 的 releaseManualClaim 和 touchManualClaim 按计划 ID、工作区和 running 更新；定时结算 markDispatched / markDispatchFailed / releaseClaim / skipAndReschedule 及 claimDue 截止收口、restart 重置也无条件清空 running。SQLite 回归覆盖超时重领、旧回执与旧心跳、定时超时被手动接管后的迟到结算、手动锁释放前后及调度器释放后收到的同槽位跳过回执、截止收口与重置期间的在途手动锁保护、超时回收清理持有者与升级补回持有者。
-    fix: 认领时把手动运行 ID 写入 automations.manual_claim_run_id，Host 与调度器用同一 ID 续租和释放。定时认领与超时回收清空该列，restart 保留未超时的手动认领。定时回执经 settleScheduledRun 或跳过路径结算，退出释放和截止收口保留在途手动锁。tasks 库迁移 0008 为唯一的在途手动运行补回持有者。
+    cause: 认领释放、续租与定时结算只匹配计划、工作区和 running，没有校验持有锁的运行 ID；休眠后仅根据心跳时间判断失主，也会回收仍由 Host 持有的手动运行。
+    evidence: 上游 v4.0.0 的 releaseManualClaim 和 touchManualClaim 按计划 ID、工作区和 running 更新；定时结算 markDispatched / markDispatchFailed / releaseClaim / skipAndReschedule 及 claimDue 截止收口、restart 重置也无条件清空 running。SQLite 回归覆盖超时重领、旧回执与旧心跳、定时超时被手动接管后的迟到结算、手动锁释放前后及调度器释放后收到的同槽位跳过回执、截止收口与重置期间的在途手动锁保护、超时回收清理持有者与升级补回持有者。双连接回归覆盖未接纳与已接纳的直派、两处轮询、再次立即运行、重启计划和同一运行的迟到尝试。下游 165f8dff8 的直派取锁异常发生在发送失败处理之前，原尝试仍可被重新派发。新增回归覆盖取锁拒绝和已被接管两种结果。
+    fix: 认领时把手动运行 ID 写入 automations.manual_claim_run_id，Host 与调度器用同一 ID 续租和释放。执行 Host 从准备派发到输入终态持有该运行的进程锁。回收方在写事务外尝试取得同一把锁，核对原运行 ID 和原心跳后才清理。重启计划保留仍有持有者的手动认领。直派取锁发生 IO 错误时，用同一事务校验工作区、运行 ID、尝试次数和未派发状态，标记失败并释放本次认领。定时回执经 settleScheduledRun 或跳过路径结算，退出释放和截止收口保留在途手动锁。tasks 库迁移 0008 为唯一的在途手动运行补回持有者。
     files:
+      - packages/desktop/src/host/index.ts
       - packages/services/src/session/automationRepo.ts
       - packages/services/src/session/tasksDatabase/automation-manual-claim-owner-openzwork.ts
       - packages/services/src/session/tasksDatabase/migrations.ts
@@ -1349,7 +1351,7 @@ patches:
     regression:
       - packages/services/test/automationManualClaimOwner-openzwork.test.ts
       - packages/services/test/zbotSchedules-openzwork.test.ts
-    retire: 上游能够在超时重领后隔离旧运行的续租与释放操作。
+    retire: 上游在休眠后保护仍有持有者的运行，并能在超时重领后隔离旧运行的续租与释放操作。
   - id: OW-P065
     title: 扩展的单轮选型被发布为会话的常驻模型
     kind: product
@@ -1424,7 +1426,7 @@ patches:
     impact: 窗口打开了项目，新草稿却没有该文件。
     cause: 分开发送时旧输入框会提前消费文件。文件校验期间目标关窗时，缓存还可能错过其他窗口已发送的就绪通知。
     evidence: 原桌面回放复现旧输入框提前收件。新增四项时序回归在修复前失败，上游同版在目标丢失时也仅等待下次就绪。OFA06 验证关窗后剩余窗口实际收件。
-    fix: Main 固定来源窗口，授权完成后复核目录归属，窗口就绪或关闭时重新投递等待中的请求。Root 按工作区和草稿代次接收同批文件。
+    fix: Main 固定来源窗口，授权完成后复核目录归属，窗口就绪或关闭时重新投递等待中的请求。Root 按工作区和草稿代次接收同批文件。目录深链、二次启动和冷启动共用主窗口选择，不向资源管理器等辅助窗口投递。
     files:
       - packages/desktop/src/main/index.ts
       - packages/desktop/src/main/desktopOAuthDeepLink.ts
@@ -1520,8 +1522,8 @@ patches:
     trigger: 定时回执重复到达，或在改期、暂停及重启失败计划后才到达。
     impact: 迟到回执可能重复计数、遗留旧锁、释放新的定时认领，或提前结束重启后的有限次计划。
     cause: 运行历史与计划曾分别提交。按计划开关和派发状态推测持锁者无法区分新的定时认领，重启清零后也缺少判断回执归属的依据。
-    evidence: 两个连接重放成功回执可重复消费次数。新定时运行被认领后再次改期或暂停，旧回执可放开新锁。有限次计划重启后，旧成功可清空新排期。桌面旧库升级回放核对新增 0009 迁移、v4.2.0 既有 0011 迁移。休眠、改期、截止和跨连接删除回归使用独立任务库。
-    fix: SQLite 事务按运行 ID 结算一次。认领时记录定时持锁者，重启时递增计数代际。恢复、派发和退出释放使用同一运行身份。迁移 0009 保留原运行 ID，只为可核实的旧定时认领补回持锁者；调度器回收前续租在途派发，Host 退出通知调度器，手动入口不回收仍有定时持有者的锁。派发回执在提交前由调度器保留，写库失败只重试结算。过期、失去持有者且不能恢复的旧定时历史可清理，终态更新不得重建已删历史。
+    evidence: 两个连接重放成功回执可重复消费次数。新定时运行被认领后再次改期或暂停，旧回执可放开新锁。有限次计划重启后，旧成功可清空新排期。桌面旧库升级回放核对新增 0009 迁移、v4.2.0 既有 0011 迁移。休眠、改期、截止和跨连接删除回归使用独立任务库。两种轮询顺序均覆盖调度器已知的手动运行。上游按时间回收手动认领的逻辑早于下游 2a26fa2d9，后者增加了定时运行续租。Host 直派由 OW-P064 单独保护。
+    fix: SQLite 事务按运行 ID 结算一次。认领时记录定时持锁者，重启时递增计数代际。恢复、派发和退出释放使用同一运行身份。迁移 0009 保留原运行 ID，只为可核实的旧定时认领补回持锁者；调度器回收前续租在途派发，Host 退出通知调度器，手动入口不回收仍有定时持有者的锁。派发回执在提交前由调度器保留，写库失败只重试结算。过期、失去持有者且不能恢复的旧定时历史可清理，终态更新不得重建已删历史。两个轮询入口均先按在途运行 ID 续租手动和定时认领。回执结算失败时逐步延长重试间隔，保留原回执。
     files:
       - packages/desktop/src/scheduler/index.ts
       - packages/desktop/src/main/desktopCronScheduler.ts
@@ -1580,13 +1582,14 @@ patches:
     kind: product
     status: fixed
     upstream: { since: 4.2.0, checked: 4.2.0 }
-    trigger: 取消最后一个指定项目，并发保存不同 Bot，或在配置恢复期间提交旧草稿。
+    trigger: 取消最后一个指定项目，并发保存不同 Bot，在配置恢复期间提交旧草稿，或两个窗口先后清除、重存同一 Bot 的凭据。
     impact: 授权扩大或已保存的修改丢失，错误回调也可能记录私聊标识。
-    cause: 空数组兼容全部授权，整份配置在锁外生成，恢复前的草稿没有失效。
-    evidence: 权限卡渲染、双 Host 交错提交、恢复中迟到写入及错误日志回归。
-    fix: 保留最后一个指定项目，锁内读最新配置并增量合入，恢复期间拦截创建并收窄回调日志。
+    cause: 空数组兼容全部授权，整份配置在锁外生成，恢复前的草稿没有失效。上游先覆盖固定凭据键再校验配置，恢复代次只在单个 Host 内生效，撤销绑定时还会写回配置提交前读到的整份状态。删除和清除直接删除凭据，未核对其他 Bot 是否仍在引用。下游 40d69867c 将同一 Bot 的操作串行化后，排队的旧表单仍会整项覆盖当前配置，甚至复活已删除条目。
+    evidence: 权限卡渲染、双 Host 交错提交、恢复中迟到写入及错误日志回归。清除凭据或删除 Bot 期间重新保存同值、不同值的凭据和 Webhook 密钥，独立 Bot 仍可保存。另覆盖旧表单改名、授权冲突、配置拒绝、第二把密钥写入失败和另一 Host 恢复配置或状态。配置提交后让另一窗口推进游标、更新群授权或重建状态，验证旧清理不覆盖新上下文，仍撤销原有的失效授权。两个停用 Bot 共用凭据和 Webhook 密钥时，分别核对移除第一项和最后一项的结果，以及最后一个引用清理时在另一 Host 重存的结果。
+    fix: 保留最后一个指定项目，锁内读最新配置并增量合入，恢复期间拦截创建并收窄回调日志。删除 Bot、移除凭据和规范化工作区同样只提交自己的变更。整份替换保留原语义并在持锁后核对恢复代次。按 Bot ID 跨 Host 串行操作。编辑对照表单基线合并变更字段，在配置锁内复核共享恢复代次。替换凭据先写新键，配置提交后才清理旧键，失败时清理尚未发布的键。失效绑定和清除上下文时，在状态锁内核对恢复代次并合并到最新状态。删除或清除时仅清理已无引用的凭据。新保存使用独立键，防止跨 Bot 迟到的清理删除新值。
     files:
       - packages/services/src/bots/repo.ts
+      - packages/services/src/bots/bots.ts
       - packages/services/src/bots/botsService.ts
       - packages/ui/src/BotsDialog.tsx
       - packages/ui/src/BotsDialog/WorkspaceAccessCard.tsx
@@ -1596,7 +1599,7 @@ patches:
     regression:
       - packages/services/test/botBindCode.test.ts
       - packages/ui/test/botLocalBoundaries.test.ts
-    retire: 上游保证显式授权、锁内增量保存与恢复前写入失效。
+    retire: 上游保证显式授权、锁内增量保存与恢复前写入失效，同一 Bot 的旧操作不能覆盖新授权或新凭据，提交失败后仍可使用原凭据。
   - id: OW-P077
     title: 浏览器扩展认领、导航与连接代次的校验不一致
     kind: product
@@ -1605,10 +1608,11 @@ patches:
     trigger: 连接未完成握手、连接已换代，或受控标签切换到受限页面。
     impact: 旧请求可能继续操作标签，不同入口对同一页面的处理不一致。
     cause: 部分入口未复核有效连接和当前页面。
-    evidence: 桌面后端和随包服务脚本联合验证认领、重连、导航和清理。
-    fix: 保留原有连接协议，握手完成后才接收请求，按连接和页面复核并清理失效附件。
+    evidence: 桌面后端和随包服务脚本联合验证认领、重连、导航和清理。另以受控延迟交错附加、交还、初始化失败和同一标签页上的旧命令。
+    fix: 保留原有连接协议，握手完成后才接收请求，按连接和页面复核并清理失效附件。重连时丢弃旧命令队列，延迟返回的附加请求按代次清理。初始化失败可重试，握手错误由当前连接处理。首次认领只在该连接内预留位置，附加和页面校验完成后才发布归属。
     files:
       - packages/desktop/src/main/browserView/chromeExtension/chromeExtensionBrowserBackend.ts
+      - packages/desktop/src/main/browserView/chromeExtension/chromeExtensionBridgeServer.ts
       - packages/desktop/src/main/browserView/chromeExtension/chromeExtensionTabView.ts
       - packages/desktop/resources/chrome-extension/service-worker.js
     regression:
@@ -1618,21 +1622,21 @@ patches:
       - docs/specs/chrome-bridge-security-openzwork.md
     retire: 上游全路径校验页面，拒绝未就绪或失效连接的请求。
   - id: OW-P078
-    title: 重复在线内容错误会误终止强制快照恢复
+    title: 在线内容错误会误终止订阅恢复
     kind: product
     status: fixed
     upstream: { since: 4.2.0, checked: 4.2.0 }
-    trigger: 会话或列表发出强制快照请求后再次收到在线坏帧。
+    trigger: 会话或列表恢复期间在快照或增量确认前后收到在线坏帧，随后同一订阅返回恢复帧。
     impact: 仍有机会成功的恢复被提前终止，列表清空。
-    cause: 在线错误被当成恢复快照自身失败。
-    evidence: 同代在线错误连续到达，随后成功快照或恢复错误分别进入预期状态。
-    fix: 强制恢复期间合并在线错误，并保留针对恢复帧的终态处理。
+    cause: 上游把在线错误当成恢复内容失败。下游 55d43234 只保护了强制快照。收到 resume 确认时抢先升级，或超时后在同一订阅内升级，都会把迟到的增量错误误判为新快照失败。下游 f888ddf74 切换到新订阅后，原有重试路径丢失了强制快照的首帧期限，正文还可能携带旧水位重连。
+    evidence: 列表与会话均覆盖增量错误早于或晚于确认、有效增量、增量超时、新确认前后的旧帧与错误、新快照损坏和超时。桌面和远控传输回放另核对新快照先于确认到达。重复验证暂存溢出、瞬态失败后首帧到达、损坏或缺失，以及两类错误交替发生。
+    fix: 区分在线帧和恢复帧。正常增量到达或被拒绝后按需在同一订阅内升级。普通恢复超时后作废旧订阅，保留投影，以新订阅请求完整快照。新订阅首帧沿用强制恢复的超时和失败规则，自动重试保留完整快照要求和各自已用的重试次数。
     files:
       - packages/ui/src/v4/sessionsIndexStore.ts
       - packages/ui/src/v4/conversationProjectionStore.ts
     regression:
       - packages/ui/test/subscriptionRecovery-openzwork.test.ts
-    retire: 上游区分在线和恢复内容错误并通过连续错误场景。
+    retire: 上游区分在线和恢复内容错误，快照与增量恢复均通过两种确认顺序的回归，且超时后的旧响应不影响新快照。
   - id: OW-P079
     title: 模型面板与项目菜单交错关闭后页面无法点击
     kind: product
@@ -1663,14 +1667,15 @@ patches:
     upstream: { since: 4.2.0, checked: 4.2.0 }
     trigger: 会话已写回执行结果，派发状态未写入，或同批计划中的一项写运行历史失败。
     impact: 手动运行被重复提交，定时历史同时显示成功和跳过，或同批其他任务错过执行。
-    cause: 恢复只判断派发状态，没有核对已执行的证据。同批认领后按顺序在同一段异常处理内提交。
-    evidence: 修复前两个 SQLite 连接复现已执行的手动运行被重领，过期窗口覆盖成功历史。模拟同批第一条历史写入失败时，第二条未派发。修复后另用触发器拒绝计数写入，重开任务库能补结算且不重发。
+    cause: 上游恢复只判断派发状态，没有核对已执行的证据。同批认领后按顺序在同一段异常处理内提交。下游 24ecfb113 将保留原错误的更新改成直接赋值，又引入了迟到的 running 清空跳过原因的问题。下游的补结算和清理保护遗漏了先记录失败或跳过、再收到执行证据的手动运行，定时运行的此类证据也可能被提前清除。
+    evidence: 修复前两个 SQLite 连接复现已执行的手动运行被重领，过期窗口覆盖成功历史。模拟同批第一条历史写入失败时，第二条未派发。修复后另用触发器拒绝计数写入，重开任务库能补结算且不重发。额外覆盖跳过前后迟到的运行中状态、暂停后恢复失败的计数事务。手动和定时派发失败、同批手动计数失败和首批 64 条定时记录持续失败均有回归。另在失败或跳过后写入执行终态，验证计数失败期间的手动删除与定期清理、重启后的唯一计数。
     files:
+      - packages/desktop/src/host/index.ts
       - packages/services/src/session/automationRepo.ts
       - packages/desktop/src/host/cronRunLifecycle.ts
       - packages/desktop/src/scheduler/index.ts
       - packages/desktop/test/e2e/automations/schedule/automations-run-now-host-mismatch.test.ts
-    fix: Host 通过已匹配输入的终态交付会话身份。按运行 ID 恢复已有执行证据时复用正常的计数事务。提交前单项异常只交还它自己的锁，同批其他计划继续。
+    fix: Host 通过已匹配输入的终态交付会话身份。按运行 ID 恢复已有执行证据时复用正常的计数事务。提交前单项异常只交还它自己的锁，同批其他计划继续。额度放行后再开始追踪。跳过和派发失败不接纳迟到的运行中状态。轮询独立补结算暂停、改期后已执行的运行，不覆盖新排期。单条计数失败只回滚本项，按行号分批轮询并按批记录告警。迟到的执行证据在结算前禁止清理，已退出手动队列的运行由同一轮询补结算。
     regression:
       - packages/services/test/automationManualClaimOwner-openzwork.test.ts
       - packages/desktop/test/cronRunLifecycle-openzwork.test.ts
@@ -1687,10 +1692,10 @@ patches:
     trigger: 手机远控预览文件时从竖屏切到跨过 767px 断点的横屏。
     impact: 用户丢失正在查看的预览，切回竖屏后仍要重新打开。
     cause: 远控从覆盖式布局进入分栏，首次测得的窄对话列触发了桌面缩窗的右侧面板收起规则。
-    evidence: 配对网页从 390 × 844 切换为 844 × 390 后对话仅宽 114px，窗口尺寸变化结束时命中 480px 阈值，预览宽度从 456px 降到零。
+    evidence: 配对网页从 390 × 844 切换为 844 × 390 后对话仅宽 114px，窗口尺寸变化结束时命中 480px 阈值，预览宽度从 456px 降到零。配对网页回放进一步在横屏固定宽度下缩短和恢复视口高度，校验预览保持可见。
     files:
       - packages/ui/src/app-shell/WorkspaceShellLayout.tsx
-    fix: 区分远控覆盖式布局与普通分栏。离开覆盖式布局时保留当前预览，对话过窄则收起左栏并恢复正常的分栏比例。
+    fix: 区分远控覆盖式布局与普通分栏。离开覆盖式布局时保留当前预览，对话过窄则收起左栏并恢复正常的分栏比例。手机键盘或地址栏只改变视口高度时，不触发桌面缩窗规则。
     regression:
       - packages/desktop/test/e2e/conversation-session/zbot/conversation-session-zbot-assistant-models.test.ts
     refs:
@@ -1706,10 +1711,11 @@ patches:
     trigger: 右侧文件面板从零宽打开，首次布局时目录偏好是收起。
     impact: 按钮与实际阅读区不一致，窄栏里的文档和幻灯片难以阅读。
     cause: 在侧栏还没有可用宽度时仅通过引用收起目录，分栏取得宽度后会重新应用默认 192px 或历史布局。
-    evidence: 隔离桌面打开 Markdown 和 Word 时按钮的 aria-expanded 都为 false，实测面板宽约 450px，目录占 192px，正文只有 258px。
+    evidence: 隔离桌面打开 Markdown 和 Word 时按钮的 aria-expanded 都为 false，实测面板宽约 450px，目录占 192px，正文只有 258px。另在 Electron 中预设 40/60，首次打开交付文件后读到 0/100。
     files:
       - packages/ui/src/WorkspaceFileTree.tsx
-    fix: 文件分栏直接以目录显隐状态约束可用宽度。隐藏时不给目录留空间，用户展开后恢复原有可调宽度。
+      - packages/ui/src/components/ui/resizable.tsx
+    fix: 文件分栏直接以目录显隐状态约束可用宽度。隐藏时不给目录留空间，用户展开后恢复原有可调宽度。禁用拖动时不持久化自动产生的单栏比例，保留原有显隐偏好与存储键。
     regression:
       - packages/desktop/test/e2e/conversation-session/zbot/conversation-session-zbot-assistant-models.test.ts
     refs:
@@ -1731,3 +1737,61 @@ patches:
     regression:
       - apps/zcode-cli/packages/adapters/tests/dwf-journal-store.test.ts
     retire: 上游对基线建库使用单次事务或等效的批量初始化，并保留新库与升级库的索引和数据校验。
+
+  - id: OW-P084
+    title: 从工作树设置打开任务后分屏仍显示原会话
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 工作台分屏已激活，从设置的工作树列表打开任务。
+    impact: 工作区已切换，但活动分屏未选中目标会话。
+    cause: 设置事件只更新任务状态，未经过工作台的会话选择入口。
+    evidence: 导航回归核对同一路径的本机与远程目标。未连接的远程目标保留设置页，已连接目标以工作区身份和远程会话定位分屏。
+    fix: 仅在工作区已接纳设置页导航后选择工作台会话，远控网页保持原路由。
+    files:
+      - packages/ui/src/app-shell/useWorkspaceTaskNavigation.ts
+    regression:
+      - packages/ui/test/worktreeTaskNavigation-openzwork.test.ts
+    retire: 上游设置页导航能够同步工作台会话并隔离同路径的不同设备。
+
+  - id: OW-P085
+    title: 远控切换项目或重连时仍调用已释放的客户端
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 远控浏览器切换项目、刷新页面，或后台连接失效后恢复原任务。
+    impact: 新侧栏先用旧代理订阅并读取目录，旧组件销毁时仍向结束的连接退订。任务即使最终显示也会出现连接错误。
+    cause: 根服务由父级 effect 登记，子组件首次读取可能取得上一代代理或工作区断连代理。控制器、目录及会话清理不知道原连接已经结束。
+    evidence: 实例追踪复现旧连接结束后的订阅、分组和目录读取、退订。跨本机与远程项目往返、页面刷新另覆盖 MCP 读取。短后台与长后台回放核对原任务及已关闭连接诊断。
+    fix: 远控根服务随页面上下文提供，relay 的结束信号只撤销匹配的登记。分步读取复核连接，退订保留本地清理，只有连接仍有效时发送 RPC。
+    files:
+      - packages/web/src/web-remote-control/app/webRemoteControlWorkspaceBridgeSession.ts
+      - packages/ui/src/Root.tsx
+      - packages/ui/src/hooks/useWorkspaceServices.tsx
+      - packages/ui/src/store/remoteWorkspaceSessionStore.ts
+      - packages/ui/src/store/mcpStore.ts
+      - packages/ui/src/project-sidebar/useProjectTree.ts
+      - packages/ui/src/project-sidebar/project-tree-reader.ts
+      - packages/ui/src/v4/windowControllerTaskListRegistry.ts
+      - packages/ui/src/v4/agentConversationTransport.ts
+      - packages/ui/src/v4/agentSessionsIndexTransport.ts
+      - packages/desktop/test/e2e/conversation-session/remote/mobile/conversation-session-web-remote-recovery.test.ts
+    regression:
+      - packages/ui/test/remoteBridgeLifetime-openzwork.test.ts
+    retire: 上游在项目切换及连接失效后不再使用旧客户端，保留活动连接的真实退订、错误处理和本机与远程目录隔离。
+
+  - id: OW-P086
+    title: Skill 目录监听用例的整例期限只够等待一次快照
+    kind: test
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 工作区和用户目录依次新增技能，再从工作区删除技能。
+    impact: 三次快照都可能按时到达，但 Vitest 在完成全部断言前中止用例。
+    cause: 目录操作和三次最长 5 秒的等待共用默认 5 秒用例期限。
+    evidence: 上游 4.2.0 的 skill-catalog.test.ts 串行执行三次 vi.waitFor，CI 独立执行该文件时未指定外层期限。
+    fix: 该用例单独使用 20 秒期限，保留三次独立等待、真实文件变更和监听器回收。
+    files:
+      - apps/zcode-cli/packages/adapters/tests/skill-catalog.test.ts
+    regression:
+      - apps/zcode-cli/packages/adapters/tests/skill-catalog.test.ts
+    retire: 上游为整例预留足够的文件操作和三次快照等待时间，或提供等效的独立场景回归。

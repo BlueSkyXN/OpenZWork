@@ -848,7 +848,8 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
     clearMobileDisconnectGraceTimer(runtime);
     runtime.pendingOutboundPayloads.length = 0;
     runtime.transport.dispose();
-    // fork 净化：上游改为官方通道 mobileLogPulls.cancelOwner（手机日志拉取），随 V2 通道一并剥离；保留 directGateway dispose。
+    // 直连与中继都用当前 runtime 作为日志拉取持有者，连接结束时同步取消。
+    mobileLogPulls.cancelOwner(runtime, reason);
     void runtime.connection?.dispose();
     runtime.status = "error";
     runtime.mobileConnected = false;
@@ -878,7 +879,7 @@ export function createWebRemoteControlManager(dependencies: WebRemoteControlMana
     clearMobileDisconnectGraceTimer(runtime);
     runtime.pendingOutboundPayloads.length = 0;
     runtime.transport.dispose();
-    // fork 净化：同上，保留我方 connection dispose。
+    mobileLogPulls.cancelOwner(runtime, reason);
     await runtime.connection?.dispose();
     dependencies.logger.info(
       `[web-remote-control] stopped window=${runtime.windowId} profile=${runtime.profileId} session=${runtime.deviceSid} reason=${reason}`,

@@ -184,7 +184,10 @@
       "archive": "ripgrep-v14.1.1-1/ripgrep-v14.1.1-1-aarch64-pc-windows-msvc.zip",
       "sha256": "88660d96f822d2e0329e254031068e82028f9c13efcec9b2d78c5a19d3f9ac47",
       "pcre2VersionStrings": ["10.43 2024-02-16"],
-      "compilerVersionStrings": []
+      "compilerVersionStrings": [
+        "rust.tools-x86_64-pc-windows-msvc.1.88.0-ms-20250913.5",
+        "/rustc/6a6eaca656978778f7c1c750ee0c3db87f8bffb2"
+      ]
     },
     {
       "toolId": "ugrep",
@@ -204,7 +207,10 @@
       "archive": "ripgrep-v14.1.1-1/ripgrep-v14.1.1-1-x86_64-pc-windows-msvc.zip",
       "sha256": "ede1d7f533f30d7e2870f77139d0fb9d7591daad5260b80d6a525e0bb5bd440e",
       "pcre2VersionStrings": ["10.43 2024-02-16"],
-      "compilerVersionStrings": []
+      "compilerVersionStrings": [
+        "rust.tools-x86_64-pc-windows-msvc.1.88.0-ms-20250913.5",
+        "/rustc/6a6eaca656978778f7c1c750ee0c3db87f8bffb2"
+      ]
     }
   ],
   "components": [

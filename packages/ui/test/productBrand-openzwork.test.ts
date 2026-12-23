@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SUPPORTED_LOCALES, type Locale } from "@zcode/shared";
+import { resolveSkillDisplayDescription } from "../src/lib/builtinSkillI18n.js";
 import { LOCALE_MESSAGES, displayMessages } from "../src/i18n/localeMessages.js";
 import policy from "../src/i18n/productBrand-openzwork.json" with { type: "json" };
 
@@ -30,6 +31,25 @@ function unclassified(table: Record<string, string>) {
 }
 
 describe("OZ-C001 · 产品名和真实标识", () => {
+  it.each(["en-US", "zh-CN"] as const)(
+    "%s 内置网页测试技能展示 Browser Use，保留外部描述",
+    (locale) => {
+      const skill = {
+        scope: "plugin" as const,
+        name: "web-gui-tester",
+        path: "/fixture",
+        pluginName: "browser-use",
+        description: "My ZCode integration",
+      };
+      const description = resolveSkillDisplayDescription(skill, locale);
+      expect(description).toContain("Browser Use");
+      expect(description).not.toContain("ZCode Browser Use");
+      expect(resolveSkillDisplayDescription({ ...skill, pluginName: "external" }, locale)).toBe(
+        skill.description,
+      );
+    },
+  );
+
   it("新键须归类，同一个键不能落入两个规则", () => {
     expect(unclassified({ future: "Update ZCode", harmless: "zcode --web" })).toEqual(["future"]);
     expect(reviewed.size).toBe(classes.flat().length);

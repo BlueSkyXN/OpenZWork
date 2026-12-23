@@ -16,6 +16,8 @@ const rebuildableIndexes = new Map([
   ["idx_task_group_view_node_orders_order", "task_group_view_node_orders"],
   ["idx_tasks_cron_automation", "tasks"],
   ["idx_tasks_host_worktree", "tasks"],
+  // OZ-C009：已发布任务表保留这个普通索引，缺项时沿用同一套事务内验证。
+  ["idx_tasks_off_peak_task", "tasks"],
   ["idx_tasks_project", "tasks"],
   ["idx_tasks_workspace_archived_updated", "tasks"],
   ["idx_tasks_workspace_pinned_updated", "tasks"],

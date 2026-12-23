@@ -36,7 +36,7 @@ export {
 } from "./node/windowsGitBashDiscovery/contract.js";
 
 export { acquireFileLock } from "./node/atomicFileLock.js";
-export { isUserHomeDirectory, resolvePhysicalDataPath } from "./node/userHomeBoundary.js";
+export { isProtectedDataPath, isUserHomeDirectory, resolvePhysicalDataPath } from "./node/userHomeBoundary.js";
 // OpenZWork 净化口径修订：desktop 主链的网络诊断面板（main handler/UI 面板）已删，
 // 但 zcode-cli adapters 的 MCP fetch 仍需 withoutNetworkCapture 在 capture 上下文外执行
 // （无 capture 激活时是纯 passthrough，无官方域行为）。恢复该 re-export，createNodeNetworkCapture

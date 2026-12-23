@@ -1,6 +1,6 @@
 {
   "name": "zcode",
-  "version": "4.2.0+openzwork.4",
+  "version": "4.2.0+openzwork.5",
   "private": true,
   "license": "GPL-3.0",
   "type": "module",
@@ -35,6 +35,7 @@
     "test:unit": "vitest run --exclude \"packages/desktop/test/e2e/**/*.test.ts\"",
     "test:bot-turn-protocol": "pnpm --filter-prod \"@zcode/bootstrap^...\" run build && pnpm --filter @zcode/bootstrap exec tsc -p tsconfig.bot-turn-openzwork.json && pnpm --filter @zcode/bootstrap exec vitest run tests/session-mapper-turn-payload.test.ts --bail=1",
     "test:ci:core": "vitest run --config vitest.core.config.ts",
+    "test:timing:check": "node scripts/check-test-timing.mjs",
     "test:repo-scripts": "node scripts/run-repo-script-tests.mjs --test-concurrency=1 scripts/test/*.test.mjs",
     "test:docker:web-app-gateway": "node scripts/test-web-app-gateway-reset.mjs",
     "build": "pnpm -r build",

@@ -6,6 +6,7 @@ import type { ZbotHookOutput } from "./contract.js";
 /** 每位助理工作区根目录的 soul：它是谁、负责什么、怎么称呼使用者。每轮附加给对话。 */
 export const SOUL_FILE = "SOUL.md";
 const SOUL_LIMIT = 8000;
+const SOUL_WRITE_LIMIT = 12000;
 
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -90,8 +91,14 @@ export async function soulWriteAllowed(
   cwd?: unknown,
 ): Promise<boolean> {
   if (toolName !== "Write" && toolName !== "Edit") return false;
-  const path = record(toolInput) ? toolInput.file_path : undefined;
+  if (!record(toolInput)) return false;
+  const path = toolInput.file_path;
   if (typeof path !== "string" || !path) return false;
+  // OZ-F015：免审批只覆盖编辑器可保存的资料。超限交还普通权限流程。
+  const replacement = toolName === "Edit" ? toolInput.new_string : toolInput.content;
+  if (typeof replacement !== "string" || replacement.length > SOUL_WRITE_LIMIT) return false;
+  const old = toolInput.old_string;
+  if (toolName === "Edit" && typeof old !== "string") return false;
   const target = resolve(typeof cwd === "string" && cwd ? cwd : workspaceRoot, path);
   if (basename(target) !== SOUL_FILE) return false;
   const root = await assistantRoot(workspaceRoot, sessionId);
@@ -103,10 +110,21 @@ export async function soulWriteAllowed(
   }
   try {
     const stat = await lstat(target);
-    return stat.isFile() && stat.nlink === 1;
+    if (!stat.isFile() || stat.nlink !== 1) return false;
+    if (toolName === "Edit" && typeof old === "string") {
+      const text = await readRegular(target, 1024 * 1024);
+      if (text === undefined) return false;
+      if (!old) return text.length === 0;
+      const count =
+        toolInput.replace_all === true ? text.split(old).length - 1 : Number(text.includes(old));
+      return (
+        count > 0 && text.length + count * (replacement.length - old.length) <= SOUL_WRITE_LIMIT
+      );
+    }
+    return true;
   } catch (error) {
-    // 文件还不存在时允许新建。
-    return missing(error);
+    // 只有新建语义可以在文件不存在时放行。
+    return missing(error) && (toolName === "Write" || old === "");
   }
 }
 

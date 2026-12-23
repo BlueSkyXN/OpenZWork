@@ -38,7 +38,7 @@ type InFlight = {
   automationId: string;
   workspaceKey?: string;
   trigger: ZCodeAutomationTrigger;
-  receipt?: { msg: DispatchResult; at: number };
+  receipt?: { msg: DispatchResult; at: number; retries: number; retryAt: number };
 };
 
 const repo = new AutomationRepo();
@@ -213,18 +213,21 @@ async function handleClaimedManual(
 function receiveResult(msg: DispatchResult): void {
   const context: InFlight | null = inFlight.get(msg.runId) ?? parseAutomationRunId(msg.runId);
   if (!context || context.receipt) return;
-  context.receipt = { msg, at: Date.now() };
+  context.receipt = { msg, at: Date.now(), retries: 0, retryAt: 0 };
   inFlight.set(msg.runId, context);
   requestTick();
 }
 
 async function settlePendingReceipts(): Promise<void> {
   for (const [runId, context] of inFlight) {
-    if (!context.receipt) continue;
+    if (!context.receipt || (!disposed && context.receipt.retryAt > Date.now())) continue;
     try {
       await settleDispatchResult(context, context.receipt.msg, context.receipt.at);
       inFlight.delete(runId);
     } catch (error) {
+      // OW-P073：回执是避免重发的依据。限制故障重试频率，不丢弃尚未写入的结果。
+      const delay = Math.min(POLL_INTERVAL_MS * 2 ** context.receipt.retries++, 5 * 60_000);
+      context.receipt.retryAt = Date.now() + delay;
       log("error", `settle dispatch result failed runId=${runId}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }

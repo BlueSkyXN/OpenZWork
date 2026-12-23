@@ -902,6 +902,18 @@ describe("bundled official plugin cache resilience", () => {
     expect(roots).toContain(staleRoot);
   });
 
+  it.each(["android-emulator", "ios-simulator"])("OZ-C001 %s 首次准备和缓存命中均保留产品描述", async (name) => {
+    const storageRoot = await createStorageRoot(cleanups);
+    const definition = OFFICIAL_PLUGIN_DEFINITIONS.find((item) => item.name === name)!;
+    const file = join(storageRoot, OFFICIAL_CACHE_ROOT, name, definition.version, ".zcode-plugin", "plugin.json");
+    for (let i = 0; i < 2; i++) {
+      await resolveOfficialPluginRoots({ storageRoot });
+      const cached = JSON.parse(await readFile(file, "utf8"));
+      expect(cached.description).toContain("for OpenZWork.");
+      expect(cached.mcpServers[name].command).toBe(process.execPath);
+    }
+  });
+
   it("does not reactivate older Android code after a failed security update", async () => {
     const definition = OFFICIAL_PLUGIN_DEFINITIONS.find(({ name }) => name === "android-emulator");
     if (!definition) throw new Error("Android definition is missing");

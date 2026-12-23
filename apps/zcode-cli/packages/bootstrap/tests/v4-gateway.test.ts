@@ -298,6 +298,46 @@ describe("订阅与帧调度", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
+  it("OZ-F015 工作区 Hook 待办只读取当前会话的活跃交互", async () => {
+    const gateway = makeGateway(makeHost());
+    const log = new EventLog();
+    expect(gateway.pendingReviewIds("session-1")).toEqual([]);
+    gateway.ingest("session-1", sessionCreated(log));
+    await gateway.subscribe(subscribeParams());
+    gateway.ingest("session-1", log.push(SessionEventType.WorkspaceHookReviewRequested, {
+      request: {
+        kind: "workspaceHookReview", interactionId: "review", sessionId: "session-1",
+        reviewFlowId: "flow", generation: 1, taskId: "task", runId: "run",
+        workspaceIdentity: "/w", workspaceLabel: "w", bundleDigest: "a".repeat(64),
+        createdAt: Date.now(), deadlineAt: Date.now() + 60000, sourceFiles: [],
+        summary: { eventCount: 1, hookCount: 1, pendingCount: 1 },
+        items: [
+          {
+            reviewItemId: "review-item-1",
+            event: "PreToolUse",
+            matcher: "*",
+            type: "process",
+            displayName: "echo hello",
+            displayCommand: "echo hello",
+            sourcePath: "/w/.zcode/config.json",
+            resolvedTimeoutMs: 1_000,
+            resolvedMaxOutputBytes: 1_024,
+            executionMode: "foreground",
+            configuredEnabled: true,
+            editable: true,
+            trustState: "pending_trust",
+          },
+        ],
+        warningCode: "workspace_hooks_execute_code",
+      },
+    }));
+    expect(gateway.pendingReviewIds("session-1")).toEqual(["review"]);
+    expect(gateway.pendingReviewIds("other")).toEqual([]);
+    gateway.ingest("session-1", log.push(SessionEventType.WorkspaceHookReviewSettled, { interactionId: "review", state: "resolved" }));
+    expect(gateway.pendingReviewIds("session-1")).toEqual([]);
+    gateway.dispose();
+  });
+
   it("raw cache slims request history without changing live events or sequence continuity", async () => {
     const gateway = makeGateway(makeHost());
     const log = new EventLog();

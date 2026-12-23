@@ -90,11 +90,17 @@ def prepare(root, target, spec):
             download(target["url"], archive)
         if archive.stat().st_size != target["size"] or digest(archive) != target["digest"]:
             raise ValueError("发行包大小或 SHA-256 不匹配")
-        entry = dest / "package/zcode/zcode"
-        if not entry.is_file():
-            unpack(archive, dest / "package")
-        if not entry.is_file():
-            raise ValueError("发行包缺少 zcode/zcode")
+        # 同一角色可先后验收新旧包，不能复用另一份归档的入口。
+        package = dest / "package" / target["digest"]
+        if not (package / ".ready").is_file():
+            unpack(archive, package)
+            (package / ".ready").touch()
+        for name in ("openzwork", "zcode"):
+            entry = package / "zcode" / name
+            if entry.is_file() and not entry.is_symlink():
+                break
+        else:
+            raise ValueError("发行包缺少 zcode/openzwork 或旧版 zcode/zcode")
         result["launcher"] = str(entry)
     else:
         source = dest / "source"

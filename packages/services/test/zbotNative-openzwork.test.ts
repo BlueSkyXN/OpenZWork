@@ -800,9 +800,12 @@ it("ZB-06 SOUL.md：准备时写入初始内容，按修订号保存，助理刚
   expect(await readFile(soulPath, "utf8")).toBe("# Zbot\n\n- 说话风格：先说结论\n");
 });
 
-it("已结束的委托只保留最近的固定条数", () => {
+it("已结束的委托只保留最近的固定条数", async ({ onTestFinished }) => {
+  // ZB-10 只验证历史裁剪。用内存 SQLite 执行相同的写入，避免 205 条委托的逐笔磁盘提交耗尽用例时限。
+  const historyStore = await ZbotStore.open(":memory:", join(root, "backup"));
+  onTestFinished(() => historyStore.close());
   for (let index = 0; index < SETTLED_DELEGATION_LIMIT + 5; index++) {
-    const { id } = store.insertDelegation({
+    const { id } = historyStore.insertDelegation({
       assistantId: "core",
       target: { sourceServerId: HOST, workspacePath: "/w", sessionId: `s${index}` },
       commandId: `c${index}`,
@@ -810,10 +813,10 @@ it("已结束的委托只保留最近的固定条数", () => {
       title: "",
       createdAt: index,
     });
-    store.updateDelegation(id, { status: "completed", settledAt: index });
+    historyStore.updateDelegation(id, { status: "completed", settledAt: index });
   }
-  store.pruneSettled();
-  const kept = store.recentSettled(1000);
+  historyStore.pruneSettled();
+  const kept = historyStore.recentSettled(1000);
   expect(kept).toHaveLength(SETTLED_DELEGATION_LIMIT);
   expect(kept.at(-1)?.commandId).toBe("c5");
 });
@@ -2057,4 +2060,193 @@ it("ZB-37 按修改时间取最近 24 份，目录达到扫描上限时返回部
   );
   for (let i = 0; i < 25; i++) await mkdir(join(root, "目录" + i));
   expect((await h.service.listDeliveryFiles()).partial).toBe(true);
+});
+
+it("ZB-28 小 bot 自身会话可以接收消息，但不产生自指委托和结果回流", async () => {
+  const { service, control } = harness();
+  await service.openCore();
+  const path = join(root, "worker");
+  const worker = addWorker(path);
+  const observed = observeZbotCommands(
+    { control, bind: vi.fn(), bindClient: vi.fn() } as unknown as AppControlService,
+    () => service,
+    (error) => {
+      throw error;
+    },
+  ).control;
+  const reply = await observed.sendToSession(sessionCaller(worker.sessionId, path), {
+    session: worker,
+    prompt: "整理",
+    requestId: "own",
+  } as never);
+  expect(reply.admission).toBe("accepted");
+  expect(store.openDelegations()).toEqual([]);
+});
+
+it("请教恢复只写回已确认的命令答复，目标离线后仍可读取", async () => {
+  const { service, source, control } = discussionHarness();
+  const session = ref("other");
+  store.discussions.claim(
+    JSON.stringify([HOST, source.workspacePath, source.sessionId]),
+    "fingerprint",
+    {
+      requestId: "saved",
+      question: "问题",
+      createdAt: 1,
+      replies: [
+        {
+          kind: "session",
+          name: "会话",
+          session: { ...session, sourceServerId: HOST },
+          commandId: "answer",
+          status: "sent",
+        },
+      ],
+    },
+  );
+  const first = await service.getDiscussions(source);
+  expect(first?.[0]?.replies[0]).toMatchObject({ status: "completed", answer: "交付：已修复" });
+  // 另一窗口先前读取的在途状态不能撤销已经保存的终态。
+  store.discussions.saveReply("saved", 0, {
+    ...first![0]!.replies[0]!,
+    status: "unknown",
+    answer: undefined,
+  });
+  control.waitSessions.mockRejectedValue(new Error("offline"));
+  expect(await service.getDiscussions(source)).toEqual(first);
+  expect(control.waitSessions).toHaveBeenCalledTimes(1);
+});
+
+// OZ-F015：发起方等回执期间，另一窗口先恢复同一命令。两个 Host 共用文件，各自打开 SQLite。
+it.each(["完整答复", "执行失败", "其他命令"] as const)(
+  "ZB-29 跨窗口恢复后仅由原请求核对并汇总（%s）",
+  async (result) => {
+    const first = discussionHarness();
+    const other = await ZbotStore.open(join(root, "zbot.sqlite"), join(root, "backup"));
+    const peer = harness({ openStore: async () => other });
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    first.control.waitSessions.mockImplementationOnce(async () => {
+      entered.resolve();
+      await release.promise;
+      throw new Error("original window offline");
+    });
+    try {
+      const { input, source } = first;
+      await first.service.startDiscussion({
+        ...input,
+        targets: [input.targets[2]!, input.targets[0]!],
+      });
+      await entered.promise;
+      peer.waitResults.push([
+        snapshot(
+          "other",
+          result === "其他命令" ? "other-command" : "cmd-revision",
+          result === "执行失败" ? "failed" : "completed",
+        ),
+      ]);
+      const recovered = await peer.service.getDiscussions(source);
+      expect(recovered?.[0]?.replies[0]?.status).toBe(
+        result === "完整答复" ? "completed" : result === "执行失败" ? "failed" : "unknown",
+      );
+      expect(peer.control.sendToSession).not.toHaveBeenCalled();
+      expect(peer.control.createSession).not.toHaveBeenCalled();
+      expect(first.control.createSession).not.toHaveBeenCalled();
+      release.resolve();
+      const requests = () =>
+        other.discussions.history(JSON.stringify([HOST, source.workspacePath, source.sessionId]));
+      await vi.waitFor(() =>
+        expect(["completed", "skipped"]).toContain(requests()[0]?.replies[1]?.status),
+      );
+      expect(requests()[0]?.replies[1]?.status).toBe(
+        result === "完整答复" ? "completed" : "skipped",
+      );
+      expect(first.control.sendToSession).toHaveBeenCalledTimes(1);
+      expect(first.control.createSession).toHaveBeenCalledTimes(result === "完整答复" ? 1 : 0);
+      if (result === "完整答复")
+        expect(first.control.createSession.mock.calls[0]?.[1]).toMatchObject({
+          textOnly: true,
+          prompt: expect.stringContaining("交付：已修复"),
+        });
+    } finally {
+      release.resolve();
+      first.service.dispose();
+      peer.service.dispose();
+      other.close();
+    }
+  },
+);
+
+it("ZB-30 历史查询迟到时返回另一窗口已确认的同命令结果", async () => {
+  const { service, source, control } = discussionHarness();
+  const origin = JSON.stringify([HOST, source.workspacePath, source.sessionId]);
+  const reply = {
+    kind: "session" as const,
+    name: "会话",
+    session: { ...ref("other"), sourceServerId: HOST },
+    commandId: "answer",
+    status: "sent" as const,
+  };
+  store.discussions.claim(origin, "fingerprint", {
+    requestId: "reading",
+    createdAt: 1,
+    question: "问题",
+    replies: [reply],
+  });
+  const other = await ZbotStore.open(join(root, "zbot.sqlite"), join(root, "backup"));
+  try {
+    control.waitSessions.mockImplementationOnce(async () => {
+      other.discussions.saveReply("reading", 0, {
+        ...reply,
+        status: "completed",
+        answer: "另一窗口已确认",
+      });
+      throw new Error("late query unavailable");
+    });
+    expect((await service.getDiscussions(source))?.[0]?.replies[0]).toMatchObject({
+      status: "completed",
+      answer: "另一窗口已确认",
+    });
+    expect(control.createSession).not.toHaveBeenCalled();
+    expect(control.sendToSession).not.toHaveBeenCalled();
+  } finally {
+    other.close();
+  }
+});
+
+it("停用 Zbot 中止在途请教，重开后可重新核对原命令", async () => {
+  const { service, source, input, control } = discussionHarness();
+  const entered = Promise.withResolvers<AbortSignal>();
+  const release = Promise.withResolvers<void>();
+  control.waitSessions.mockImplementationOnce(async (ctx) => {
+    entered.resolve(ctx.signal!);
+    await release.promise;
+    return { status: "completed", operations: [] };
+  });
+  await service.startDiscussion({ ...input, targets: [input.targets[2]!] });
+  const signal = await entered.promise;
+  try {
+    await service.setEnabled(false);
+    expect(signal.aborted).toBe(true);
+    expect(await service.getDiscussions(source)).toBeNull();
+    await service.setEnabled(true);
+    expect((await service.getDiscussions(source))?.[0]?.replies[0]?.status).toBe("completed");
+  } finally {
+    release.resolve();
+  }
+});
+
+it("已删核心会话不会作为请教目标返回，也不创建空会话", async () => {
+  const { service, source, control } = discussionHarness();
+  await service.openCore();
+  await service.startCore({ prompt: "开始", requestId: "first" });
+  const read = control.readSession.getMockImplementation()!;
+  control.readSession.mockImplementation(async (...args: unknown[]) => {
+    if ((args[1] as { session: AppSessionRef }).session.sessionId === "core-first")
+      throw new SessionControlError("forbidden", "deleted");
+    return Reflect.apply(read, undefined, args);
+  });
+  const choices = await service.listDiscussionTargets(source, "Zbot");
+  expect(choices.find((t) => t.kind === "core")?.session).toBeUndefined();
+  expect(control.createSession).toHaveBeenCalledTimes(1);
 });

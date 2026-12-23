@@ -304,7 +304,7 @@ test("Core lanes retain independent prerequisites and a fail-closed CI result", 
   const staticSteps = ci.jobs.static.steps;
   assert.equal(
     staticSteps.find((s) => s.run === "pnpm db:schema:check")?.env?.SQLITE_SCHEMA_BASE_REF,
-    "${{ github.event.pull_request.base.sha || 'HEAD' }}",
+    "${{ github.event.pull_request.base.sha || (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || 'HEAD' }}",
   );
   const docs = staticSteps.find((s) => s.name === "Documentation contracts");
   assert.equal(docs?.if, "needs.plan.outputs.has_core == 'false'");
@@ -360,7 +360,7 @@ test("Core lanes retain independent prerequisites and a fail-closed CI result", 
     ];
     for (const [overrides, ok, plan] of cases) {
       const run = exec("bash", ["-e", "-o", "pipefail", "-c", step.run], {
-        env: { ...process.env, NEEDS: needs(overrides, plan) },
+        env: { ...process.env, GITHUB_STEP_SUMMARY: "", NEEDS: needs(overrides, plan) },
       });
       if (ok) await run;
       else await assert.rejects(run, JSON.stringify(overrides));

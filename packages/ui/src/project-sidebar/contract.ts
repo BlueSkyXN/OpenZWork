@@ -103,7 +103,7 @@ export type ProjectTaskNavigation = (
   targetWorkspaceIdentity?: string,
   targetRemoteSessionId?: string,
   expectedUnreadAt?: number,
-  options?: { signal?: AbortSignal },
+  options?: { signal?: AbortSignal; deferMissingRemoteTask?: boolean },
 ) => Promise<ProjectTaskNavigationResult>;
 
 /** 项目、时间线共用同一 Host 行集合；回调只负责现有导航，不维护组织状态。 */
