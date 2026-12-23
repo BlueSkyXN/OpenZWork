@@ -123,6 +123,60 @@ describe("企业同步服务", () => {
     await expect(disk()).rejects.toMatchObject({ code: "ENOENT" });
   });
 
+  it("只读取已发布的分类，拒绝访问时保留模型，权限恢复后同步撤下", async () => {
+    const provider = {
+      id: "work",
+      name: "Work",
+      api: { type: "openai-responses", baseUrl: "https://models.example.org/v1" },
+      models: [{ id: "chat", name: "Chat" }],
+    };
+    const calls: string[] = [];
+    let revision = "";
+    let denied = "";
+    const { service, disk } = await fixture(async (input) => {
+      const path = new URL(String(input)).pathname;
+      calls.push(path);
+      if (path === denied) return new Response(null, { status: 403 });
+      if (String(input) === url) {
+        const resources = revision
+          ? { providers: { revision, url: "./providers?revision=" + revision } }
+          : {};
+        return json({ ...manifest, revision: revision || "blank", resources });
+      }
+      return json({ schemaVersion: 1, items: revision === "live" ? [provider] : [] });
+    });
+
+    const entry = new URL(url).pathname;
+    const category = "/api/providers";
+    expect((await service.connect({ url })).current?.resources).toEqual({});
+    expect(calls.splice(0)).toEqual([entry]);
+    revision = "live";
+    expect((await service.sync()).current?.resources.providers?.items).toEqual([provider]);
+    expect(calls.splice(0)).toEqual([entry, category]);
+    await service.sync();
+    expect(calls.splice(0)).toEqual([entry]);
+
+    revision = "withdrawn";
+    denied = entry;
+    const offline = await service.sync();
+    expect(offline.lastError).toBe("enterprise.auth");
+    expect(offline.current?.resources.providers?.items).toEqual([provider]);
+    denied = category;
+    const partial = await service.sync();
+    expect(partial.categoryErrors).toEqual({ providers: "enterprise.auth" });
+    expect(partial.current?.resources.providers?.revision).toBe("live");
+    denied = "";
+    const withdrawn = await service.sync();
+    expect(withdrawn.categoryErrors).toEqual({});
+    expect(withdrawn.current?.resources.providers).toEqual({ revision, items: [] });
+    expect(JSON.parse(await disk()).resources.providers.items).toEqual([]);
+
+    revision = "live";
+    expect((await service.sync()).current?.resources.providers?.items).toEqual([provider]);
+    revision = "";
+    expect((await service.sync()).current?.resources).toEqual({});
+  });
+
   it("小型静态服务同时只能承接三类请求时完整读取所有目录", async () => {
     const resources = Object.fromEntries(
       enterpriseResourceKinds.map((kind) => [kind, { revision: "1", url: kind }]),
