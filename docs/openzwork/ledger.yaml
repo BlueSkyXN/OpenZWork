@@ -314,6 +314,7 @@ entries:
       - docs/openzwork/release/unsigned-macos-distribution.md
       - docs/git/release-build-publish-separation-openzwork.md
     paths:
+      - CHANGELOG.md
       - .github/workflows/installers.yml
       - .github/workflows/release.yml
       - .github/workflows/release-ci.yml

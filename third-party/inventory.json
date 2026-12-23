@@ -792,7 +792,7 @@
     "docs/knip/docs/src/styles/theme-light.css": "e2e85900fd43b5b563f56b9ce7e2a09f07d7420a78e80f0133efffeb8fce2aa0",
     "docs/knip/docs/src/util/post.ts": "6d7c45bd29035a73f1b67d24524760c7e317f367d32216de2c9a240dda7a40d1",
     "docs/knip/docs/tsconfig.json": "662b1f10a5e572b49a45669e4be9ee46c22f987dcf277c204948777b367df1cd",
-    "package.json": "67a760ae4b93ff9a9bdc7be4f1c18ca24ec804c7b17c9eb6904084375b2e7e03",
+    "package.json": "fef57ab629c850def5a8f38525c85db2b4c46cbb537f1e28a7df50a668545f47",
     "packages/client/package.json": "e76f441549130dc3e5e68072a36b6cb9044e19a6625f1e813f19a4def2b1b689",
     "packages/design-runtime/package.json": "647d36a7bb3b5b13f87ddb8a94811152a1a024f0293eebd0b16032e1c0976d9c",
     "packages/desktop/package.json": "86ec1a2eb19bc24c8cc2a5978b66d70c30f36845aec25959ff9f5334ae0edb2b",
