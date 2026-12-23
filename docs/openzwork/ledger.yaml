@@ -1060,7 +1060,7 @@ entries:
     tests:
       - tests/ci/license-declarations.test.mjs
       - tests/ci/third-party-review.test.mjs
-    source: NOTICE.md 当前分支声明；LICENSE 与 LICENSE.Apache-2.0.txt 的已提交内容
+    source: NOTICE.md 与两份 LICENSE 原文，third-party/npm-overrides.json 中的发布方版本依据，third-party/native-search/sources.json 中的归档哈希与编译器版本字符串
   - id: OZ-C011
     kind: change
     status: active
