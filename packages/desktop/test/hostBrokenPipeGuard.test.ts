@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { EventEmitter, once } from "node:events";
+import { constants } from "node:fs";
+import { mkdtempDisposable, open, type FileHandle } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
 import { test } from "vitest";
 import { installHostBrokenPipeGuard } from "../src/host/hostBrokenPipeGuard.js";
 import { createHostUncaughtExceptionHandler } from "../src/host/hostUncaughtExceptionGuard.js";
@@ -10,6 +15,8 @@ type Channel = (typeof channels)[number];
 
 // 结果走独立 IPC，避免用已经断开的流报告错误。写入只在父进程确认读端关闭后发生。
 const childScript = `
+import { fstat } from "node:fs";
+import { promisify } from "node:util";
 const [channel, guardUrl] = process.argv.slice(1);
 const stream = process[channel];
 let reported = false;
@@ -17,7 +24,7 @@ const finish = (message, status, error) => {
   // Windows 等待致命回执发完时，写入回调安排的 setImmediate 仍可能执行。
   if (reported) return;
   reported = true;
-  // OW-P039：断开的管道也可能报告 ENOTCONN。保留原码和流状态，不记录写入内容。
+  // OW-P039：保留原码和流状态，不记录写入内容。
   const diagnostic = {
     code: error?.code ?? null,
     errno: error?.errno ?? null,
@@ -41,18 +48,42 @@ process.once("message", () => {
     setImmediate(() => finish({ writeError: error?.code ?? null, survived: true }, 0, error));
   });
 });
-process.send("ready");
+const stat = process.platform === "win32" ? null : await promisify(fstat)(stream.fd);
+process.send(stat && !stat.isFIFO() ? { expected: "FIFO", socket: stat.isSocket() } : "ready");
 `;
 
 async function runPipeChild(channel: Channel, guarded: boolean) {
+  if (process.platform === "win32") return exerciseWriter(channel, guarded);
+
+  // OW-P039：Node 在 Unix 上用套接字模拟 stdio 管道，断开时可能收到 ENOTCONN。
+  // 用非阻塞方式依次打开 FIFO 两端，子进程只继承写端，父进程决定何时关闭读端。
+  await using dir = await mkdtempDisposable(join(tmpdir(), "host-pipe-"));
+  const path = join(dir.path, channel);
+  await promisify(execFile)("mkfifo", [path]);
+  await using reader = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  await using writer = await open(path, constants.O_WRONLY | constants.O_NONBLOCK);
+  return await exerciseWriter(channel, guarded, { reader, writer });
+}
+
+async function exerciseWriter(
+  channel: Channel,
+  guarded: boolean,
+  fifo?: { reader: FileHandle; writer: FileHandle },
+) {
   const guardUrl = new URL("../src/host/hostBrokenPipeGuard.ts", import.meta.url);
+  const output = fifo?.writer.fd ?? "pipe";
   const child = spawn(
     process.execPath,
     ["--input-type=module", "-e", childScript, channel, guarded ? guardUrl.href : ""],
-    { stdio: ["ignore", "pipe", "pipe", "ipc"] },
+    {
+      stdio: [
+        "ignore",
+        channel === "stdout" ? output : "ignore",
+        channel === "stderr" ? output : "ignore",
+        "ipc",
+      ],
+    },
   );
-  assert.ok(child.stdout && child.stderr, "子进程必须提供两路输出管道");
-  const readEnd = channel === "stdout" ? child.stdout : child.stderr;
   const messages: unknown[] = [];
   const diagnostics: unknown[] = [];
   child.on("message", (reply) => {
@@ -64,8 +95,6 @@ async function runPipeChild(channel: Channel, guarded: boolean) {
       messages.push(reply);
     }
   });
-  child.stdout.resume();
-  child.stderr.resume();
   const closed = once(child, "close");
   const timeout = setTimeout(() => child.kill(), 5_000);
   try {
@@ -75,9 +104,15 @@ async function runPipeChild(channel: Channel, guarded: boolean) {
       "ready",
       `${channel} guarded=${guarded} 子进程未就绪：${JSON.stringify(state)}`,
     );
-    const readerClosed = once(readEnd, "close");
-    readEnd.destroy();
-    await readerClosed;
+    if (fifo) {
+      await fifo.reader.close();
+    } else {
+      const readEnd = child[channel];
+      assert.ok(readEnd, "子进程必须提供待关闭的输出管道");
+      const readerClosed = once(readEnd, "close");
+      readEnd.destroy();
+      await readerClosed;
+    }
     await new Promise<void>((resolve, reject) => {
       child.send("write", (error) => (error ? reject(error) : resolve()));
     });
