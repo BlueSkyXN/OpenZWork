@@ -1,0 +1,10 @@
+# OpenZWork 更新记录
+
+## 4.2.0+openzwork.6
+
+- **可选企业服务**　同一个 OpenZWork 安装包现已支持企业资源。默认未连接。你可以在桌面版「设置 → 企业服务」自行填写清单地址，或通过 `openzwork enterprise` 连接静态 HTTPS 目录或兼容服务。个人模型与企业模型分别管理。
+- **按需同步**　管理员可以只下发模型，也可以提供技能包、MCP、插件、智能体、命令和提示词等资源。客户端按分类更新，读取失败时保留上次可用的版本。成功同步后，已撤下的资源停止从企业目录提供。详见[接入说明与示例](docs/openzwork/enterprise/README.md)。
+- **首次使用引导**　引导期间刷新本机设置，会保留当前步骤和未提交的选择。重新打开引导时显示已保存的偏好。
+- **工程维护**　改进 CLI 进程和目录监听的集成测试时限，补充 Host 输出管道断开场景的回归测试与诊断。
+
+[查看与上一版的全部差异](https://github.com/BlueSkyXN/OpenZWork/compare/v4.2.0%2Bopenzwork.5...v4.2.0%2Bopenzwork.6) · [历史发行版本](https://github.com/BlueSkyXN/OpenZWork/releases)
