@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "items": [
+    {
+      "id": "summary",
+      "name": "摘要",
+      "content": "把用户给出的文字缩写成三句话。"
+    }
+  ]
+}

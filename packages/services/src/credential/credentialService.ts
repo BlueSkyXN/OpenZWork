@@ -27,7 +27,7 @@ import { createServiceLogger } from "../logger/serviceLogger.js";
 import { getCredentialsFilePath } from "../paths.js";
 
 const logger = createServiceLogger("credentialService");
-const publicKey = credentialKeySchema.refine((key) => !key.startsWith(ZBOT_SIGNING_KEY_PREFIX), "Host-private credential"); // OpenZWork(OZ-F015)
+const publicKey = credentialKeySchema.refine((key) => !key.startsWith(ZBOT_SIGNING_KEY_PREFIX) && !key.startsWith("openzwork:host-private:enterprise:"), "Host-private credential"); // OpenZWork(OZ-F015) OpenZWork(OZ-F017)
 
 function getCredentialsFile() {
   return getCredentialsFilePath();

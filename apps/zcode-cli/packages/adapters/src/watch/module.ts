@@ -6,5 +6,6 @@ export const liveConfigWatchModule = {
   id: "live-config-watch",
   requires: ["zcode-cli", "plugin-discovery", "workspace-plugin-declaration"],
   provides: ["live-config-watch"],
-  publicEntrypoints: ["watched-source.ts", "contract.ts", "../plugins/live-inventory.ts"],
+  // OpenZWork(OZ-F017): 企业提交点核对由已注册的数据源共享。
+  publicEntrypoints: ["enterprise-source.ts", "watched-source.ts", "contract.ts", "../plugins/live-inventory.ts"],
 } as const;

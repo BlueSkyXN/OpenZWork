@@ -133,6 +133,30 @@ modules:
   - id: rpc
     roots: [packages/rpc/src]
     managed: false
+  # OpenZWork(OZ-F017): 企业资源协议仅依赖 Zod
+  # OpenZWork(OZ-F017): Host 和 CLI 共用企业生效快照与安装路径。
+  - id: enterprise-node
+    roots:
+      - packages/shared/src/enterprise-node
+      - packages/services/src/skills/enterpriseSkillInstaller.ts
+      - packages/provider-node/src/enterprise-provider-source.ts
+      - apps/zcode-cli/packages/bootstrap/tests/enterprise-provider.test.ts
+    managed: true
+    requires: [enterprise-protocol, provider, shared, zcode-cli, provider-node]
+    publicEntrypoints:
+      - packages/shared/src/enterprise-node/index.ts
+      - packages/shared/src/enterprise-node/contract.ts
+      - packages/provider-node/src/enterprise-provider-source.ts
+      - packages/services/src/skills/enterpriseSkillInstaller.ts
+    layers: {adapters: .}
+    owner: enterprise
+  - id: enterprise-protocol
+    roots: [packages/shared/src/enterprise-protocol]
+    managed: true
+    requires: []
+    publicEntrypoints: [packages/shared/src/enterprise-protocol/index.ts, packages/shared/src/enterprise-protocol/contract.ts]
+    layers: {domain: .}
+    owner: enterprise
   - id: shared
     roots: [packages/shared/src]
     managed: false
@@ -593,6 +617,21 @@ modules:
     layers:
       adapters: .
     owner: persistence
+  # OpenZWork(OZ-F017): 企业 Agent 与命令从本机快照只读发现
+  - id: cli-enterprise-text
+    roots:
+      - apps/zcode-cli/packages/bootstrap/src/enterprise-text
+    managed: true
+    requires:
+      - enterprise-node
+      - shared
+      - zcode-cli
+    publicEntrypoints:
+      - apps/zcode-cli/packages/bootstrap/src/enterprise-text/index.ts
+      - apps/zcode-cli/packages/bootstrap/src/enterprise-text/contract.ts
+    layers:
+      adapters: .
+    owner: agent
   # cli-subagent-config：由 architecture:adopt 登记
   - id: cli-subagent-config
     roots:
@@ -808,7 +847,8 @@ modules:
       - apps/zcode-cli/packages/core/tests/mcp
       - apps/zcode-cli/packages/core/tests/mcp-runtime-fixture.ts
     managed: true
-    requires: [zcode-cli, shared, plugin-discovery, live-config-watch, plugin-host-queries]
+    # OpenZWork(OZ-F017): 企业 MCP 与动态配置使用同一加载器
+    requires: [zcode-cli, shared, plugin-discovery, live-config-watch, plugin-host-queries, enterprise-node]
     publicEntrypoints:
       - apps/zcode-cli/packages/core/src/mcp/runtime/session.ts
       - apps/zcode-cli/packages/core/src/mcp/runtime/contract.ts
@@ -834,6 +874,8 @@ modules:
     managed: true
     requires: [zcode-cli, plugin-discovery, workspace-plugin-declaration]
     publicEntrypoints:
+      # OpenZWork(OZ-F017): 核对企业资源提交文件
+      - apps/zcode-cli/packages/adapters/src/watch/enterprise-source.ts
       - apps/zcode-cli/packages/adapters/src/watch/watched-source.ts
       - apps/zcode-cli/packages/adapters/src/watch/contract.ts
       - apps/zcode-cli/packages/adapters/src/plugins/live-inventory.ts
@@ -849,7 +891,7 @@ modules:
       - apps/zcode-cli/packages/adapters/tests/skill-catalog.test.ts
       - apps/zcode-cli/packages/core/tests/skills-listing.test.ts
     managed: true
-    requires: [zcode-cli, shared, live-config-watch]
+    requires: [zcode-cli, shared, live-config-watch, enterprise-node]
     publicEntrypoints:
       - apps/zcode-cli/packages/core/src/skills/listing.ts
       - apps/zcode-cli/packages/core/src/skills/listing-metadata.ts
@@ -2191,6 +2233,19 @@ modules:
     layers:
       domain: .
     owner: desktop-settings
+  # OpenZWork(OZ-F017): 桌面本机企业资源同步
+  - id: enterprise-sync-service
+    roots: [packages/services/src/enterprise-sync]
+    managed: true
+    requires: [data-directory, enterprise-node, enterprise-protocol, services, shared]
+    publicEntrypoints:
+      - packages/services/src/enterprise-sync/node.ts
+      - packages/services/src/enterprise-sync/cli.ts
+      - packages/services/src/enterprise-sync/index.ts
+      - packages/services/src/enterprise-sync/contract.ts
+    layers: {adapters: .}
+    owner: desktop-settings
+
   # config-package-service：由 architecture:adopt 登记
   - id: config-package-service
     roots:
@@ -2267,6 +2322,15 @@ modules:
     layers:
       adapters: .
     owner: conversation
+
+  # OpenZWork(OZ-F017)：本机企业接入和已发布资源的操作界面。
+  - id: enterprise-settings-ui
+    roots: [packages/ui/src/enterprise-openzwork]
+    managed: true
+    requires: [ui, services, shared, enterprise-protocol, enterprise-sync-service, provider]
+    publicEntrypoints: [packages/ui/src/enterprise-openzwork/index.ts, packages/ui/src/enterprise-openzwork/contract.ts]
+    layers: {contract: contract.ts, ui: .}
+    owner: desktop-settings
 
   # auxiliary-models-ui：OpenZWork(OZ-F016) 继承或自定义模型的控件与后台模型设置
   - id: auxiliary-models-ui

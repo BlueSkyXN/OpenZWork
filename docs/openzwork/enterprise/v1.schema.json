@@ -1,0 +1,1245 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OpenZWork Enterprise v1",
+  "description": "入口校验清单。校验类别或写入请求时，请按文档类型引用对应的 $defs。URL、ID 唯一性和默认模型引用还需按协议检查。",
+  "$ref": "#/$defs/manifest",
+  "$defs": {
+    "manifest": {
+      "type": "object",
+      "properties": {
+        "token": {
+          "not": {}
+        },
+        "accessToken": {
+          "not": {}
+        },
+        "apiKey": {
+          "not": {}
+        },
+        "authorization": {
+          "not": {}
+        },
+        "headers": {
+          "not": {}
+        },
+        "credentials": {
+          "not": {}
+        },
+        "password": {
+          "not": {}
+        },
+        "secret": {
+          "not": {}
+        },
+        "schemaVersion": {
+          "type": "number",
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 256,
+          "pattern": "\\S"
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 256,
+          "pattern": "\\S"
+        },
+        "syncInterval": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "resources": {
+          "type": "object",
+          "properties": {
+            "providers": {
+              "type": "object",
+              "properties": {
+                "revision": {
+                  "type": "string",
+                  "maxLength": 256,
+                  "pattern": "\\S"
+                },
+                "url": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "description": "HTTPS 或回环 HTTP 地址，允许相对当前文档的引用"
+                }
+              },
+              "required": ["revision", "url"],
+              "additionalProperties": false
+            },
+            "skills": {
+              "type": "object",
+              "properties": {
+                "revision": {
+                  "type": "string",
+                  "maxLength": 256,
+                  "pattern": "\\S"
+                },
+                "url": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "description": "HTTPS 或回环 HTTP 地址，允许相对当前文档的引用"
+                }
+              },
+              "required": ["revision", "url"],
+              "additionalProperties": false
+            },
+            "mcp": {
+              "type": "object",
+              "properties": {
+                "revision": {
+                  "type": "string",
+                  "maxLength": 256,
+                  "pattern": "\\S"
+                },
+                "url": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "description": "HTTPS 或回环 HTTP 地址，允许相对当前文档的引用"
+                }
+              },
+              "required": ["revision", "url"],
+              "additionalProperties": false
+            },
+            "plugins": {
+              "type": "object",
+              "properties": {
+                "revision": {
+                  "type": "string",
+                  "maxLength": 256,
+                  "pattern": "\\S"
+                },
+                "url": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "description": "HTTPS 或回环 HTTP 地址，允许相对当前文档的引用"
+                }
+              },
+              "required": ["revision", "url"],
+              "additionalProperties": false
+            },
+            "marketplaces": {
+              "type": "object",
+              "properties": {
+                "revision": {
+                  "type": "string",
+                  "maxLength": 256,
+                  "pattern": "\\S"
+                },
+                "url": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "description": "HTTPS 或回环 HTTP 地址，允许相对当前文档的引用"
+                }
+              },
+              "required": ["revision", "url"],
+              "additionalProperties": false
+            },
+            "features": {
+              "type": "object",
+              "properties": {
+                "revision": {
+                  "type": "string",
+                  "maxLength": 256,
+                  "pattern": "\\S"
+                },
+                "url": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "description": "HTTPS 或回环 HTTP 地址，允许相对当前文档的引用"
+                }
+              },
+              "required": ["revision", "url"],
+              "additionalProperties": false
+            },
+            "settings": {
+              "type": "object",
+              "properties": {
+                "revision": {
+                  "type": "string",
+                  "maxLength": 256,
+                  "pattern": "\\S"
+                },
+                "url": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "description": "HTTPS 或回环 HTTP 地址，允许相对当前文档的引用"
+                }
+              },
+              "required": ["revision", "url"],
+              "additionalProperties": false
+            },
+            "updates": {
+              "type": "object",
+              "properties": {
+                "revision": {
+                  "type": "string",
+                  "maxLength": 256,
+                  "pattern": "\\S"
+                },
+                "url": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "description": "HTTPS 或回环 HTTP 地址，允许相对当前文档的引用"
+                }
+              },
+              "required": ["revision", "url"],
+              "additionalProperties": false
+            },
+            "agents": {
+              "type": "object",
+              "properties": {
+                "revision": {
+                  "type": "string",
+                  "maxLength": 256,
+                  "pattern": "\\S"
+                },
+                "url": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "description": "HTTPS 或回环 HTTP 地址，允许相对当前文档的引用"
+                }
+              },
+              "required": ["revision", "url"],
+              "additionalProperties": false
+            },
+            "commands": {
+              "type": "object",
+              "properties": {
+                "revision": {
+                  "type": "string",
+                  "maxLength": 256,
+                  "pattern": "\\S"
+                },
+                "url": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "description": "HTTPS 或回环 HTTP 地址，允许相对当前文档的引用"
+                }
+              },
+              "required": ["revision", "url"],
+              "additionalProperties": false
+            },
+            "prompts": {
+              "type": "object",
+              "properties": {
+                "revision": {
+                  "type": "string",
+                  "maxLength": 256,
+                  "pattern": "\\S"
+                },
+                "url": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "description": "HTTPS 或回环 HTTP 地址，允许相对当前文档的引用"
+                }
+              },
+              "required": ["revision", "url"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "endpoints": {
+          "type": "object",
+          "properties": {
+            "token": {
+              "not": {}
+            },
+            "accessToken": {
+              "not": {}
+            },
+            "apiKey": {
+              "not": {}
+            },
+            "authorization": {
+              "not": {}
+            },
+            "headers": {
+              "not": {}
+            },
+            "credentials": {
+              "not": {}
+            },
+            "password": {
+              "not": {}
+            },
+            "secret": {
+              "not": {}
+            },
+            "report": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096,
+              "description": "HTTPS 或回环 HTTP 地址，允许相对当前文档的引用"
+            },
+            "contribute": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096,
+              "description": "HTTPS 或回环 HTTP 地址，允许相对当前文档的引用"
+            }
+          }
+        }
+      },
+      "required": ["schemaVersion", "id", "name", "revision", "resources"]
+    },
+    "providers": {
+      "type": "object",
+      "properties": {
+        "token": {
+          "not": {}
+        },
+        "accessToken": {
+          "not": {}
+        },
+        "apiKey": {
+          "not": {}
+        },
+        "authorization": {
+          "not": {}
+        },
+        "headers": {
+          "not": {}
+        },
+        "credentials": {
+          "not": {}
+        },
+        "password": {
+          "not": {}
+        },
+        "secret": {
+          "not": {}
+        },
+        "schemaVersion": {
+          "type": "number",
+          "const": 1
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 256,
+                "pattern": "\\S"
+              },
+              "api": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "anthropic-messages",
+                      "openai-chat-completions",
+                      "openai-responses",
+                      "google-generative-ai",
+                      "google-interactions"
+                    ]
+                  },
+                  "baseUrl": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096,
+                    "description": "HTTPS 或回环 HTTP 绝对地址"
+                  }
+                },
+                "required": ["type", "baseUrl"],
+                "additionalProperties": false
+              },
+              "models": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "maxLength": 256,
+                      "pattern": "\\S"
+                    },
+                    "name": {
+                      "type": "string",
+                      "maxLength": 256,
+                      "pattern": "\\S"
+                    }
+                  },
+                  "required": ["id", "name"],
+                  "additionalProperties": false
+                }
+              },
+              "defaultModel": {
+                "type": "string",
+                "maxLength": 256,
+                "pattern": "\\S"
+              },
+              "credentialMode": {
+                "type": "string",
+                "enum": ["user-provided", "none"]
+              },
+              "enabled": {
+                "type": "boolean"
+              }
+            },
+            "required": ["id", "name", "api", "models"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["schemaVersion", "items"]
+    },
+    "skills": {
+      "type": "object",
+      "properties": {
+        "token": {
+          "not": {}
+        },
+        "accessToken": {
+          "not": {}
+        },
+        "apiKey": {
+          "not": {}
+        },
+        "authorization": {
+          "not": {}
+        },
+        "headers": {
+          "not": {}
+        },
+        "credentials": {
+          "not": {}
+        },
+        "password": {
+          "not": {}
+        },
+        "secret": {
+          "not": {}
+        },
+        "schemaVersion": {
+          "type": "number",
+          "const": 1
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 256,
+                "pattern": "\\S"
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 4096
+              },
+              "version": {
+                "type": "string",
+                "maxLength": 256,
+                "pattern": "\\S"
+              },
+              "downloadUrl": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096,
+                "description": "HTTPS 或回环 HTTP 地址，允许相对当前文档的引用"
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[a-fA-F0-9]{64}$"
+              },
+              "sizeBytes": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "installMode": {
+                "type": "string",
+                "enum": ["auto", "recommended", "optional"]
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "dependencies": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                }
+              }
+            },
+            "required": ["id", "name", "version", "downloadUrl", "sha256"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["schemaVersion", "items"]
+    },
+    "mcp": {
+      "type": "object",
+      "properties": {
+        "token": {
+          "not": {}
+        },
+        "accessToken": {
+          "not": {}
+        },
+        "apiKey": {
+          "not": {}
+        },
+        "authorization": {
+          "not": {}
+        },
+        "headers": {
+          "not": {}
+        },
+        "credentials": {
+          "not": {}
+        },
+        "password": {
+          "not": {}
+        },
+        "secret": {
+          "not": {}
+        },
+        "schemaVersion": {
+          "type": "number",
+          "const": 1
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                  },
+                  "name": {
+                    "type": "string",
+                    "maxLength": 256,
+                    "pattern": "\\S"
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": ["http", "sse"]
+                  },
+                  "url": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096,
+                    "description": "HTTPS 或回环 HTTP 绝对地址"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "required": ["id", "name", "type", "url"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+                  },
+                  "name": {
+                    "type": "string",
+                    "maxLength": 256,
+                    "pattern": "\\S"
+                  },
+                  "type": {
+                    "type": "string",
+                    "const": "stdio"
+                  },
+                  "command": {
+                    "type": "string",
+                    "maxLength": 256,
+                    "pattern": "\\S"
+                  },
+                  "args": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "required": ["id", "name", "type", "command"],
+                "additionalProperties": false
+              }
+            ]
+          }
+        }
+      },
+      "required": ["schemaVersion", "items"]
+    },
+    "plugins": {
+      "type": "object",
+      "properties": {
+        "token": {
+          "not": {}
+        },
+        "accessToken": {
+          "not": {}
+        },
+        "apiKey": {
+          "not": {}
+        },
+        "authorization": {
+          "not": {}
+        },
+        "headers": {
+          "not": {}
+        },
+        "credentials": {
+          "not": {}
+        },
+        "password": {
+          "not": {}
+        },
+        "secret": {
+          "not": {}
+        },
+        "schemaVersion": {
+          "type": "number",
+          "const": 1
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 256,
+                "pattern": "\\S"
+              },
+              "marketplaceId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+              },
+              "version": {
+                "type": "string",
+                "maxLength": 256,
+                "pattern": "\\S"
+              },
+              "installMode": {
+                "type": "string",
+                "enum": ["auto", "recommended", "optional"]
+              }
+            },
+            "required": ["id", "name", "marketplaceId"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["schemaVersion", "items"]
+    },
+    "marketplaces": {
+      "type": "object",
+      "properties": {
+        "token": {
+          "not": {}
+        },
+        "accessToken": {
+          "not": {}
+        },
+        "apiKey": {
+          "not": {}
+        },
+        "authorization": {
+          "not": {}
+        },
+        "headers": {
+          "not": {}
+        },
+        "credentials": {
+          "not": {}
+        },
+        "password": {
+          "not": {}
+        },
+        "secret": {
+          "not": {}
+        },
+        "schemaVersion": {
+          "type": "number",
+          "const": 1
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 256,
+                "pattern": "\\S"
+              },
+              "source": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096,
+                "description": "HTTPS 或回环 HTTP 地址，允许相对当前文档的引用"
+              }
+            },
+            "required": ["id", "name", "source"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["schemaVersion", "items"]
+    },
+    "features": {
+      "type": "object",
+      "properties": {
+        "token": {
+          "not": {}
+        },
+        "accessToken": {
+          "not": {}
+        },
+        "apiKey": {
+          "not": {}
+        },
+        "authorization": {
+          "not": {}
+        },
+        "headers": {
+          "not": {}
+        },
+        "credentials": {
+          "not": {}
+        },
+        "password": {
+          "not": {}
+        },
+        "secret": {
+          "not": {}
+        },
+        "schemaVersion": {
+          "type": "number",
+          "const": 1
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "minClientVersion": {
+                "type": "string",
+                "maxLength": 256,
+                "pattern": "\\S"
+              }
+            },
+            "required": ["id", "enabled"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["schemaVersion", "items"]
+    },
+    "settings": {
+      "type": "object",
+      "properties": {
+        "token": {
+          "not": {}
+        },
+        "accessToken": {
+          "not": {}
+        },
+        "apiKey": {
+          "not": {}
+        },
+        "authorization": {
+          "not": {}
+        },
+        "headers": {
+          "not": {}
+        },
+        "credentials": {
+          "not": {}
+        },
+        "password": {
+          "not": {}
+        },
+        "secret": {
+          "not": {}
+        },
+        "schemaVersion": {
+          "type": "number",
+          "const": 1
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+              },
+              "value": {
+                "type": ["string", "number", "boolean"]
+              }
+            },
+            "required": ["id", "value"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["schemaVersion", "items"]
+    },
+    "updates": {
+      "type": "object",
+      "properties": {
+        "token": {
+          "not": {}
+        },
+        "accessToken": {
+          "not": {}
+        },
+        "apiKey": {
+          "not": {}
+        },
+        "authorization": {
+          "not": {}
+        },
+        "headers": {
+          "not": {}
+        },
+        "credentials": {
+          "not": {}
+        },
+        "password": {
+          "not": {}
+        },
+        "secret": {
+          "not": {}
+        },
+        "schemaVersion": {
+          "type": "number",
+          "const": 1
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+              },
+              "product": {
+                "type": "string",
+                "maxLength": 256,
+                "pattern": "\\S"
+              },
+              "version": {
+                "type": "string",
+                "maxLength": 256,
+                "pattern": "\\S"
+              },
+              "platform": {
+                "type": "string",
+                "enum": ["darwin", "win32", "linux"]
+              },
+              "arch": {
+                "type": "string",
+                "enum": ["arm64", "x64"]
+              },
+              "downloadUrl": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096,
+                "description": "HTTPS 或回环 HTTP 地址，允许相对当前文档的引用"
+              },
+              "channel": {
+                "type": "string",
+                "maxLength": 256,
+                "pattern": "\\S"
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[a-fA-F0-9]{64}$"
+              },
+              "releaseNotes": {
+                "type": "string",
+                "maxLength": 16384
+              }
+            },
+            "required": ["id", "product", "version", "platform", "arch", "downloadUrl"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["schemaVersion", "items"]
+    },
+    "agents": {
+      "type": "object",
+      "properties": {
+        "token": {
+          "not": {}
+        },
+        "accessToken": {
+          "not": {}
+        },
+        "apiKey": {
+          "not": {}
+        },
+        "authorization": {
+          "not": {}
+        },
+        "headers": {
+          "not": {}
+        },
+        "credentials": {
+          "not": {}
+        },
+        "password": {
+          "not": {}
+        },
+        "secret": {
+          "not": {}
+        },
+        "schemaVersion": {
+          "type": "number",
+          "const": 1
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 256,
+                "pattern": "\\S"
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 4096
+              },
+              "content": {
+                "type": "string",
+                "maxLength": 524288,
+                "pattern": "\\S"
+              }
+            },
+            "required": ["id", "name", "content"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["schemaVersion", "items"]
+    },
+    "commands": {
+      "type": "object",
+      "properties": {
+        "token": {
+          "not": {}
+        },
+        "accessToken": {
+          "not": {}
+        },
+        "apiKey": {
+          "not": {}
+        },
+        "authorization": {
+          "not": {}
+        },
+        "headers": {
+          "not": {}
+        },
+        "credentials": {
+          "not": {}
+        },
+        "password": {
+          "not": {}
+        },
+        "secret": {
+          "not": {}
+        },
+        "schemaVersion": {
+          "type": "number",
+          "const": 1
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 256,
+                "pattern": "\\S"
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 4096
+              },
+              "content": {
+                "type": "string",
+                "maxLength": 524288,
+                "pattern": "\\S"
+              }
+            },
+            "required": ["id", "name", "content"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["schemaVersion", "items"]
+    },
+    "prompts": {
+      "type": "object",
+      "properties": {
+        "token": {
+          "not": {}
+        },
+        "accessToken": {
+          "not": {}
+        },
+        "apiKey": {
+          "not": {}
+        },
+        "authorization": {
+          "not": {}
+        },
+        "headers": {
+          "not": {}
+        },
+        "credentials": {
+          "not": {}
+        },
+        "password": {
+          "not": {}
+        },
+        "secret": {
+          "not": {}
+        },
+        "schemaVersion": {
+          "type": "number",
+          "const": 1
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 256,
+                "pattern": "\\S"
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 4096
+              },
+              "content": {
+                "type": "string",
+                "maxLength": 524288,
+                "pattern": "\\S"
+              }
+            },
+            "required": ["id", "name", "content"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["schemaVersion", "items"]
+    },
+    "report": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "type": "number",
+          "const": 1
+        },
+        "reportId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+        },
+        "deviceId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+        },
+        "clientVersion": {
+          "type": "string",
+          "maxLength": 256,
+          "pattern": "\\S"
+        },
+        "revision": {
+          "type": "string",
+          "maxLength": 256,
+          "pattern": "\\S"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "results": {
+          "maxItems": 2000,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "category": {
+                "type": "string",
+                "enum": [
+                  "providers",
+                  "skills",
+                  "mcp",
+                  "plugins",
+                  "marketplaces",
+                  "features",
+                  "settings",
+                  "updates",
+                  "agents",
+                  "commands",
+                  "prompts"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+              },
+              "status": {
+                "type": "string",
+                "enum": ["available", "applied", "pending", "failed", "removed"]
+              },
+              "version": {
+                "type": "string",
+                "maxLength": 256,
+                "pattern": "\\S"
+              },
+              "reason": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.-]{1,64}$"
+              }
+            },
+            "required": ["category", "id", "status"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "reportId",
+        "deviceId",
+        "clientVersion",
+        "revision",
+        "at",
+        "results"
+      ],
+      "additionalProperties": false,
+      "description": "每份回报按 JSON.stringify 序列化后的 UTF-8 请求体不得超过 900 KiB。"
+    },
+    "contribute": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "type": "number",
+          "const": 1
+        },
+        "category": {
+          "type": "string",
+          "enum": ["skills", "agents", "commands", "prompts"]
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 256,
+          "pattern": "\\S"
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "content": {
+          "type": "string",
+          "maxLength": 524288,
+          "pattern": "\\S"
+        }
+      },
+      "required": ["schemaVersion", "category", "name", "content"],
+      "additionalProperties": false,
+      "description": "正文最多 524288 个 UTF-16 代码单元。完整投稿按 JSON.stringify 序列化后的 UTF-8 请求体不得超过 900 KiB。"
+    },
+    "receipt": {
+      "type": "object",
+      "properties": {
+        "accepted": {
+          "type": "boolean",
+          "const": true
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 256,
+          "pattern": "\\S"
+        }
+      },
+      "required": ["accepted", "id"],
+      "additionalProperties": false
+    }
+  }
+}

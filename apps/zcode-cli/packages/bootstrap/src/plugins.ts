@@ -205,6 +205,8 @@ export interface UpdateZCodeMarketplaceOptions extends ResolveZCodePluginsOption
 }
 
 export interface InstallZCodeMarketplacePluginOptions extends ResolveZCodePluginsOptions {
+  // OpenZWork(OZ-F017): 仅约束目标插件，依赖仍由市场解析。
+  expectedVersion?: string;
   dryRun?: boolean;
   marketplace: string;
   pluginName: string;
@@ -754,6 +756,9 @@ async function installZCodeMarketplacePluginLocked(
     options.marketplace === ZCODE_OFFICIAL_PLUGIN_MARKETPLACE &&
     configResult.config.plugins.suppressedBuiltins.includes(pluginId) &&
     (bundledEntry?.source === "filesystem" || bundledEntry?.source === "sea");
+  if (isSuppressedBundledOfficial && options.expectedVersion !== undefined) {
+    throw new Error("内置插件恢复不支持指定版本，请通过原市场恢复");
+  }
   if (isSuppressedBundledOfficial) {
     // 内置插件的 filesystem/SEA entry 只是 Catalog 指针，不是普通 Marketplace source。
     // 直接安装必须复用 restore，避免把同一份官方 cache 写进 installed_plugins.json，
@@ -813,6 +818,7 @@ async function installZCodeMarketplacePluginLocked(
       workingDirectory,
     });
     installed = await installMarketplacePlugin({
+      expectedVersion: options.expectedVersion,
       signal: options.abortSignal,
       marketplace: options.marketplace,
       name: options.pluginName,

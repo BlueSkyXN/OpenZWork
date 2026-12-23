@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "example-minimal",
+  "name": "示例资源目录",
+  "revision": "1",
+  "resources": {
+    "providers": {
+      "revision": "1",
+      "url": "./providers.json"
+    }
+  }
+}

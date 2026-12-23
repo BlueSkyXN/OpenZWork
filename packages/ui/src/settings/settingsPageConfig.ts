@@ -1,5 +1,6 @@
 import {
   Archive,
+  Building2, // OpenZWork(OZ-F017)
   Folders,
   FolderGit2,
   Monitor,
@@ -201,6 +202,12 @@ const BASE_SETTINGS_SECTIONS: SettingsSectionDefinition[] = [
     groupId: "dataAndStats",
   },
   {
+    id: "enterprise",
+    icon: Building2,
+    titleId: "enterprise.title",
+    groupId: "dataAndStats",
+  },
+  {
     id: "usage",
     icon: BarChart3,
     titleId: "settings.usageTitle",
@@ -280,6 +287,7 @@ export type { SettingsSectionId };
 const DESKTOP_ONLY_SETTINGS_SECTIONS = new Set<SettingsSectionId>([
   "remoteDevices",
   "dataSync",
+  "enterprise",
   "worktrees",
 ]);
 

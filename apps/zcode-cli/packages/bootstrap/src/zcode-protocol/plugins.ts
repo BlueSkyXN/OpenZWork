@@ -424,6 +424,8 @@ export async function installPlugin(
 ): Promise<ZCodePluginsInstallResult> {
   const params = parseParams(zcodePluginsInstallParamsSchema, rawParams);
   const result = await installZCodeMarketplacePlugin({
+    // OpenZWork(OZ-F017): 校验后原样转交，禁止失配时改装其他版本。
+    expectedVersion: params.expectedVersion,
     env: context.deps?.env,
     pluginPreparation: context.deps?.pluginPreparation,
     pluginDiscovery: context.deps?.pluginDiscovery,

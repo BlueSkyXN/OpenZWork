@@ -425,7 +425,7 @@ export function SkillsSection({
   // 复用应用根部已挂载的确认弹窗 store（useConfirmDialog），与子智能体删除流程保持一致。
   const handleDeleteSkill = useCallback(
     async (skill: SkillSummary) => {
-      if (!activeWorkspacePath || skill.scope === "plugin") {
+      if (!activeWorkspacePath || skill.scope === "plugin" || skill.enterprise) {
         return;
       }
       const confirmed = await confirmDialog({
@@ -626,6 +626,11 @@ export function SkillsSection({
         >
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <span className="truncate text-ui-base font-medium text-foreground">{skill.name}</span>
+            {skill.enterprise && (
+              <span className="text-ui-xs text-foreground-subtle">
+                {intl.formatMessage({ id: "enterprise.origin" })} · {skill.enterprise.version}
+              </span>
+            )}
           </div>
           <div className="mt-0.5 truncate text-ui-sm text-foreground-subtle">
             {skill.description ||
@@ -643,7 +648,7 @@ export function SkillsSection({
                   void setEnabled(skill.id, checked);
                 }}
               />
-              <Button
+              {!skill.enterprise && <Button
                 type="button"
                 variant="ghost"
                 size="icon-sm"
@@ -653,7 +658,7 @@ export function SkillsSection({
                 onClick={() => void handleDeleteSkill(skill)}
               >
                 <Trash2 className="size-3.5" aria-hidden="true" />
-              </Button>
+              </Button>}
             </>
           )}
         </div>

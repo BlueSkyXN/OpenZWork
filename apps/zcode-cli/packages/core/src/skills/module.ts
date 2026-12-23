@@ -4,7 +4,7 @@
  */
 export const skillLiveCatalogModule = {
   id: "skill-live-catalog",
-  requires: ["zcode-cli", "shared", "live-config-watch"],
+  requires: ["zcode-cli", "shared", "live-config-watch", "enterprise-node"], // OpenZWork(OZ-F017)
   provides: ["skill-live-catalog"],
   publicEntrypoints: ["listing.ts", "listing-metadata.ts", "contract.ts"],
 } as const;

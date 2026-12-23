@@ -249,6 +249,10 @@ try {
   const argv = process.argv.slice(2);
   if (argv.length === 1 && ["--version", "-v"].includes(argv[0])) {
     console.log(version);
+  } else if (argv[0] === "enterprise") {
+    // OpenZWork(OZ-F017): 使用发行包中的本机服务入口，不启动 Web 或 Agent。
+    const { runEnterpriseCli } = await import(pathToFileURL(serverEntry).href);
+    process.exitCode = await runEnterpriseCli(argv.slice(1));
   } else if (argv[0] === "--web") {
     const options = parseArgs(argv.slice(1));
     if (options.command === "help") console.log(usage());

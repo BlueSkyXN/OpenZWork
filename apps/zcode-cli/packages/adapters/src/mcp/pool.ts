@@ -264,7 +264,8 @@ export function createMcpConnectionPool(options: McpConnectionPoolOptions): McpC
           ...(config.source
             ? {
                 source:
-                  config.source.kind === "user" || config.source.kind === "workspace"
+                  // OpenZWork(OZ-F017): 企业服务沿用自定义连接分类。
+                  config.source.kind === "user" || config.source.kind === "workspace" || config.source.kind === "enterprise"
                     ? "custom"
                     : config.source.kind,
               }

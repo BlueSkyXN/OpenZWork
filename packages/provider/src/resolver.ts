@@ -1,9 +1,9 @@
 /* oxlint-disable eslint(max-lines) -- Resolver 同时产出 Settings 分层结果与唯一 Registry 完整类型证明。 */
-import type { z } from "zod";
+import { z } from "zod";
 import type { completeModelConfigDataSchema } from "@zcode/shared/model-config";
-import type {
-  completeApiKeyAccessDataSchema,
-  completeZhipuAccountAccessDataSchema,
+import {
+  type completeApiKeyAccessDataSchema,
+  type completeZhipuAccountAccessDataSchema,
   completeProviderConfigDataSchema,
 } from "./config/provider-data-schema.js";
 import type { ConfigValidationIssue } from "./config-overlay.js";
@@ -21,6 +21,9 @@ import {
   type ProviderId,
 } from "./config/index.js";
 import { resolveOwnedOrder } from "./owned-order.js";
+// OpenZWork(OZ-F017): 企业身份单独传递，禁止个人覆盖及同名冲突改变企业连接。
+import type { EnterpriseProviderLayer, EnterpriseProviderRegistration } from "./sources.js";
+import { validateConfigSchema } from "./config/schema-validation.js";
 // OpenZWork(OZ-C013): Responses 协议的原生搜索。
 import { applyProtocolNativeWebSearchCapability } from "./protocol-capabilities.js";
 
@@ -127,7 +130,18 @@ export function createRegistryModelConfig(
     : { ok: true, config: config as RegistryModelConfig };
 }
 
+// 凭据由每次请求的来源持有，静态配置显式留空，避免把真实值带入视图或 SDK 默认环境。
+const requestBoundProviderSchema = completeProviderConfigDataSchema.extend({
+  access: z.strictObject({ type: z.literal("api-key"), apiKey: z.literal("") }),
+});
+
+function validateBoundProvider(config: ProviderConfig, path: string[]): RegistryConfigResult<RegistryProviderConfig> {
+  const issues = validateConfigSchema(requestBoundProviderSchema, config.toJSON(), path);
+  return issues.length ? { ok: false, issues } : { ok: true, config: config as RegistryProviderConfig };
+}
+
 export interface ProviderConfigResolverInput {
+  readonly enterprise?: EnterpriseProviderLayer;
   readonly zcodeBuiltinProviders: ProviderConfigMap;
   readonly zcodeBuiltinProviderTemplates?: ProviderTemplateMap;
   readonly personalProviders: ProviderConfigMap;
@@ -139,7 +153,7 @@ export interface ProviderConfigResolverInput {
 export interface ResolvedProviderModelCandidate {
   readonly kind: "candidate";
   readonly modelId: ModelId;
-  readonly source: "builtin" | "personal";
+  readonly source: "builtin" | "personal" | "enterprise";
   readonly config: ModelConfig;
   readonly effectiveBuiltinConfig: ModelConfig;
   readonly recommendationMatch?: ModelConfigMatchKind;
@@ -152,6 +166,7 @@ export interface ResolvedProviderModelCandidate {
 export type ResolvedProviderModel = ResolvedProviderModelCandidate;
 
 export interface ResolvedProvider extends Pick<ProviderConfigRule, "templateId" | "providerName"> {
+  readonly enterprise?: EnterpriseProviderRegistration;
   readonly enabled: boolean;
   readonly providerId: ProviderId;
   readonly config: ProviderConfig;
@@ -167,6 +182,7 @@ export interface ProviderModel {
 }
 
 export interface Provider extends Pick<ProviderConfigRule, "templateId" | "providerName"> {
+  readonly enterprise?: EnterpriseProviderRegistration;
   readonly providerId: ProviderId;
   readonly config: RegistryProviderConfig;
   readonly models: readonly ProviderModel[];
@@ -213,7 +229,7 @@ export class ProviderConfigResolver {
         templateLogos.set(key, logo);
       }
     }
-    const effectiveProviders = effectiveBuiltinProviders
+    const localProviders = effectiveBuiltinProviders
       .overlay(templatePersonalProviders)
       .mapConfigs((config) => {
         if (config.logo !== undefined || !config.api?.type || !config.api.baseUrl) return config;
@@ -222,6 +238,12 @@ export class ProviderConfigResolver {
         );
         return logo ? config.overlay(new ProviderConfig({ logo })) : config;
       });
+    const enterprise = new Map(
+      [...(input.enterprise?.entries ?? [])].filter(([id]) => !localProviders.has(id)),
+    );
+    const effectiveProviders = enterprise.size
+      ? localProviders.overlay(new ProviderConfigMap([...enterprise.values()].map((item) => item.rule)))
+      : localProviders;
     const effectiveModelRules = ModelConfigRules.composeEffective(
       input.zcodeBuiltinModelRules,
       input.personalModels,
@@ -230,12 +252,15 @@ export class ProviderConfigResolver {
     const resolvedProviders: ResolvedProvider[] = [];
     const registryProviders: Provider[] = [];
 
-    for (const providerId of resolveProviderOrder(input, effectiveProviders)) {
+    for (const providerId of [...resolveProviderOrder(input, localProviders), ...enterprise.keys()]) {
+      const registration = enterprise.get(providerId);
       const rule = effectiveProviders.getRule(providerId)!;
       const { config, providerName } = rule;
       const enabled = rule.enabled ?? true;
       const providerPath = ["providers", providerId];
-      const registryProviderResult = createRegistryProviderConfig(config, providerPath);
+      const registryProviderResult = registration?.metadata.credentialConfigured
+        ? validateBoundProvider(config, providerPath)
+        : createRegistryProviderConfig(config, providerPath);
       const providerIssues: ConfigValidationIssue[] = registryProviderResult.ok
         ? []
         : [...registryProviderResult.issues];
@@ -270,7 +295,7 @@ export class ProviderConfigResolver {
       const providerExecutable =
         enabled && config.access?.type !== "zhipu-account" && providerIssues.length === 0;
       const models = orderedModelIds.map((modelId): ResolvedProviderModel => {
-        const modelConfig = effectiveModelRules.resolve({
+        const modelConfig = (registration ? input.zcodeBuiltinModelRules : effectiveModelRules).resolve({
           providerId,
           templateId,
           modelId,
@@ -297,7 +322,7 @@ export class ProviderConfigResolver {
         return Object.freeze({
           kind: "candidate",
           modelId,
-          source: builtinIds.has(modelId) ? "builtin" : "personal",
+          source: registration ? "enterprise" : builtinIds.has(modelId) ? "builtin" : "personal",
           config: modelConfig,
           effectiveBuiltinConfig: builtinResolution.config,
           recommendationMatch: builtinResolution.matchKind,
@@ -309,6 +334,7 @@ export class ProviderConfigResolver {
       });
 
       const resolvedProvider = Object.freeze({
+        ...(registration ? { enterprise: registration } : {}),
         providerId,
         enabled,
         providerName,
@@ -345,6 +371,7 @@ export class ProviderConfigResolver {
       if (validModels.length === 0) continue;
       registryProviders.push(
         Object.freeze({
+          ...(registration ? { enterprise: registration } : {}),
           providerId,
           providerName,
           templateId,

@@ -12,7 +12,8 @@ export type McpServerIsolation = "session" | "workspace";
 
 /** 公共 MCP 配置校验完成后由宿主附加的运行时来源。 */
 export interface McpServerRuntimeSource {
-  kind: "builtin" | "plugin" | "workspace" | "user";
+  // OpenZWork(OZ-F017): 企业条目独立于个人、项目和插件配置。
+  kind: "builtin" | "plugin" | "workspace" | "user" | "enterprise";
 }
 
 export interface McpServerConfigBase {
@@ -276,6 +277,8 @@ export interface McpConfigurationSnapshot {
   servers: Record<string, McpServerConfig>;
 }
 export interface McpConfigurationSource {
+  /** OpenZWork(OZ-F017): 在使用前核对外部提交点，等变更进入原有的配置发布链。 */
+  refresh?(): Promise<void>;
   getSnapshot(): McpConfigurationSnapshot;
   subscribe(listener: () => void): () => void;
   close(): void;

@@ -220,6 +220,8 @@ export { ISkillSyncService } from "./skill-sync/skillSync.js";
 export { IDeviceSyncStateService, IUserConfigSyncService } from "./data-sync/index.js";
 // OpenZWork(OZ-F014): 本机配置包服务描述符。
 export { IConfigPackageService } from "./config-package/index.js";
+// OpenZWork(OZ-F017): 企业同步服务的桌面客户端契约。
+export { IEnterpriseSyncService, type EnterpriseConnectionInput, type EnterpriseSyncState } from "./enterprise-sync/index.js";
 export type { IDataSyncCategoryService } from "./data-sync/index.js";
 export { IProviderProvisioningStatusService } from "./provider-provisioning-status/index.js";
 export {

@@ -348,6 +348,14 @@ function providerRuntimeFixture(failFirst = false) {
   }
   const source = createLoader({
     "@zcode/provider": { ProviderConfigService: Config },
+    // OpenZWork(OZ-F017): 默认未接入企业，原有文件端口测试同时检查企业来源未被创建。
+    "./enterprise-provider-source.js": {
+      EnterpriseProviderSource: class {
+        constructor() {
+          assert.fail("Unconfigured provider runtime must not create an enterprise source");
+        }
+      },
+    },
     "./zcode-builtin-provider-config-source.js": { NodeZCodeBuiltinProviderConfigSource: Builtin },
     "./personal-provider-config-repository.js": { NodePersonalProviderConfigRepository: Personal },
   });

@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "items": [
+    {
+      "id": "example-skill",
+      "name": "example-skill",
+      "description": "整理会议记录",
+      "version": "1.0.0",
+      "downloadUrl": "./example-skill.zip",
+      "sha256": "1572058e37d155453c0ee829ce7233ce287b5222b6d45b9ad8c2319aa51c05e1",
+      "sizeBytes": 387,
+      "installMode": "optional",
+      "enabled": true
+    }
+  ]
+}

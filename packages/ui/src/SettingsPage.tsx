@@ -65,6 +65,7 @@ import {
   useOptionalProjectDirectory,
 } from "@/project-sidebar/index.js";
 import { resolveRecentRemoteProjectPreference } from "@/project-sidebar/remote-project-connection.js";
+import { EnterpriseSettings } from "@/enterprise-openzwork/index.js"; // OpenZWork(OZ-F017)
 import { ModelProviderSection } from "@/settings/ModelProviderSection.js";
 import { AppUsageSection } from "@/settings/usage-stats/AppUsageSection.js";
 import { SubagentsSection } from "@/settings/SubagentsSection.js";
@@ -1243,6 +1244,12 @@ export function SettingsPage({
                               }
                               replyLanguage={sharedSettings?.replyLanguage}
                             />
+                          ) : activeSection === "enterprise" ? (
+                            isDesktop && localHostServices.enterpriseSyncService ? (
+                              <ServiceProvider services={localHostServices}>
+                                <EnterpriseSettings service={localHostServices.enterpriseSyncService} />
+                              </ServiceProvider>
+                            ) : null
                           ) : activeSection === "dataSync" ? (
                             // data-sync 保留域：迁移向导入口复用 store 的 requestOnboardingDialog。
                             isDesktop ? (

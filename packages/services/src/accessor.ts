@@ -97,6 +97,8 @@ export interface IServiceAccessor {
   /** 仅桌面本机 Host 注册：数据同步页的设备同步状态。 */
   // OpenZWork(OZ-F014): 只在桌面 base attachment 装配。
   readonly configPackageService?: import("./config-package/index.js").IConfigPackageService;
+  // OpenZWork(OZ-F017): 仅桌面本机基础连接提供。
+  readonly enterpriseSyncService?: import("./enterprise-sync/index.js").IEnterpriseSyncService;
   readonly deviceSyncStateService?: IDeviceSyncStateService;
   /** 仅桌面本机 Host 注册：数据同步页模型提供商的 Provisioning lane 状态与重试。 */
   readonly providerProvisioningStatusService?: IProviderProvisioningStatusService;

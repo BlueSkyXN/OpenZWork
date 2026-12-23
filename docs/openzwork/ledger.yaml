@@ -695,6 +695,101 @@ entries:
       - apps/zcode-cli/packages/bootstrap/tests/auxiliary-models-protocol-openzwork.test.ts
       - packages/ui/test/auxiliaryModelSettings-openzwork.test.ts
     source: docs/specs/auxiliary-models-openzwork.md
+  - id: OZ-F017
+    kind: feature
+    status: active
+    title: 可选企业服务 v1
+    summary: 本机按清单同步企业资源，独立管理模型与技能，经用户确认采用 MCP、插件、子智能体和命令，显示动态工作流推荐值与更新渠道，其他设置仅供查看，支持更新提示、结果回报与文本投稿。
+    spec:
+      - docs/specs/enterprise-openzwork.md
+      - apps/zcode-cli/docs/design/v2/enterprise-mcp-openzwork.md
+      - apps/zcode-cli/docs/design/v2/enterprise-resources-openzwork.md
+      - apps/zcode-cli/docs/design/v2/enterprise-text-openzwork.md
+      - docs/specs/enterprise-dynamic-workflow-openzwork.md
+      - docs/specs/enterprise-protocol-openzwork.md
+      - docs/specs/enterprise-resources-openzwork.md
+      - docs/specs/enterprise-sync-openzwork.md
+    modules:
+      - enterprise-protocol
+      - enterprise-node
+      - enterprise-sync-service
+      - cli-enterprise-text
+      - enterprise-settings-ui
+    paths:
+      - apps/zcode-cli/packages/adapters/src/watch/enterprise-source.ts
+      - docs/openzwork/enterprise/**
+      - packages/desktop/test/e2e/settings/enterprise/**
+    hooks:
+      - apps/zcode-cli/packages/adapters/src/mcp/config-loader.ts
+      - apps/zcode-cli/packages/adapters/src/mcp/config-source.ts
+      - apps/zcode-cli/packages/adapters/src/mcp/pool.ts
+      - apps/zcode-cli/packages/adapters/src/model/model-execution.ts
+      - apps/zcode-cli/packages/adapters/src/model/runner.ts
+      - apps/zcode-cli/packages/adapters/src/plugins/marketplace.ts
+      - apps/zcode-cli/packages/adapters/src/skills/catalog.ts
+      - apps/zcode-cli/packages/adapters/src/skills/roots.ts
+      - apps/zcode-cli/packages/adapters/src/watch/module.ts
+      - apps/zcode-cli/packages/bootstrap/src/app/create-app.ts
+      - apps/zcode-cli/packages/bootstrap/src/app/process-provider-registry-runtime.ts
+      - apps/zcode-cli/packages/bootstrap/src/app/provider-registry-model-runtime.ts
+      - apps/zcode-cli/packages/bootstrap/src/custom-commands.ts
+      - apps/zcode-cli/packages/bootstrap/src/plugins.ts
+      - apps/zcode-cli/packages/bootstrap/src/zcode-protocol-entrypoint.ts
+      - apps/zcode-cli/packages/bootstrap/src/zcode-protocol/plugins.ts
+      - apps/zcode-cli/packages/contracts/src/commands/index.ts
+      - apps/zcode-cli/packages/contracts/src/interfaces/mcp.port.ts
+      - apps/zcode-cli/packages/contracts/src/model/invocation-context.ts
+      - apps/zcode-cli/packages/core/src/mcp/runtime/module.ts
+      - apps/zcode-cli/packages/core/src/mcp/runtime/session.ts
+      - apps/zcode-cli/packages/core/src/skills/module.ts
+      - packages/client/src/remoteServiceAccess.ts
+      - packages/desktop/src/host/windowHostAttachmentRpcPolicy.ts
+      - packages/provider-node/src/provider-config-runtime.ts
+      - packages/provider/src/config-service.ts
+      - packages/provider/src/facades.ts
+      - packages/provider/src/model-selection-config.ts
+      - packages/provider/src/registry-service.ts
+      - packages/provider/src/registry.ts
+      - packages/provider/src/resolver.ts
+      - packages/provider/src/sources.ts
+      - packages/server/src/entry-http.ts
+      - packages/services/src/accessor.ts
+      - packages/services/src/collection.ts
+      - packages/services/src/credential/credentialService.ts
+      - packages/services/src/index.ts
+      - packages/services/src/model-provider/providerConfigRuntime.ts
+      - packages/services/src/model-provider/providerFacadeServices.ts
+      - packages/services/src/node.ts
+      - packages/services/src/skills/skillsService.ts
+      - packages/services/src/zcode-agent/zcodeAgentPluginParams.ts
+      - packages/services/src/zcode-agent/zcodeAgentService.ts
+      - packages/shared/src/channels.ts
+      - packages/shared/src/skills-types.ts
+      - packages/shared/src/zcode-protocol/index.ts
+      - packages/ui/src/SettingsPage.tsx
+      - packages/ui/src/i18n/locales/en-US.ts
+      - packages/ui/src/i18n/locales/zh-CN.ts
+      - packages/ui/src/lib/providerSettingsFormProjection.ts
+      - packages/ui/src/lib/settingsNavigation.ts
+      - packages/ui/src/settings/SkillsSection.tsx
+      - packages/ui/src/settings/settingsPageConfig.ts
+      - scripts/zcode-distribution/runner.mjs
+    tests:
+      - apps/zcode-cli/packages/adapters/tests/commands.test.ts
+      - apps/zcode-cli/packages/bootstrap/tests/protocol-slash-commands.test.ts
+      - apps/zcode-cli/packages/adapters/tests/enterprise-mcp.test.ts
+      - apps/zcode-cli/packages/adapters/tests/skill-catalog.test.ts
+      - apps/zcode-cli/packages/adapters/tests/skill-catalog-diagnostics.test.ts
+      - apps/zcode-cli/packages/bootstrap/tests/enterprise-provider.test.ts
+      - apps/zcode-cli/packages/bootstrap/tests/enterprise-text.test.ts
+      - apps/zcode-cli/packages/bootstrap/tests/plugins-protocol.test.ts
+      - packages/services/test/enterprise-cli.test.ts
+      - packages/services/test/enterprise-resources.test.ts
+      - packages/services/test/enterprise-sync.test.ts
+      - packages/services/test/enterpriseDynamicWorkflow.test.ts
+      - packages/shared/test/enterpriseProtocol.test.ts
+      - packages/ui/test/enterpriseSettings-openzwork.test.ts
+    source: docs/specs/enterprise-openzwork.md
   - id: OZ-C001
     kind: change
     status: active

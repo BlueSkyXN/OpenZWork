@@ -413,7 +413,10 @@ import {
   ZCodeProtocolRequestTimeoutError,
   type ZCodeProtocolClient,
 } from "./zcodeProtocolClient.js";
-import { getDataBaseDir } from "../paths.js";
+// OpenZWork(OZ-F017): 读取 Host 当前数据根中已发布的企业推荐值。
+import { readEnterpriseResources } from "@zcode/shared/enterprise-node";
+import { compareSemverVersions, ZCODE_VERSION } from "@zcode/shared";
+import { getAppConfigDir, getDataBaseDir } from "../paths.js";
 import {
   collectBrowserAmbientContext,
   type BrowserAmbientContextExecutor,
@@ -1480,8 +1483,6 @@ const pluginUiToolResultEmitter = new Emitter<
   const interactionPreferenceSyncByClient = new WeakMap<ZCodeProtocolClient, Promise<void>>();
   let latestAppRuntimePreferences: ZCodeAgentAppRuntimePreferences | undefined;
   /** desktop 推来的用户选择；只在没有本机设置权威（未注入 resolveDynamicWorkflowUserMode）时使用。 */
-  /** 动态工作流门（本地默认）的进程内单次判定。 */
-  let dynamicWorkflowGate: Promise<boolean> | undefined;
   let pushedDynamicWorkflowUserMode: DynamicWorkflowMode | undefined;
   /** 每个物理 CLI 的策略同步链：后入队的步骤在前一步落地后才读取生效模式并发送。 */
   const dynamicWorkflowPolicySyncByClient = new WeakMap<ZCodeProtocolClient, Promise<void>>();
@@ -3621,14 +3622,22 @@ const pluginUiToolResultEmitter = new Emitter<
     runtimeLifecycleDisposable.dispose();
   }
 
-  /**
-   * 动态工作流门（本地默认）：官方套餐灰度数据源已随账号链移除，OpenZWork 将该能力
-   * 收敛为本地默认启用——工作流工具的注册与执行不依赖任何官方服务。判定仍在 Host 固定
-   * 一次并同步给 CLI（workspace/updateDynamicWorkflowPolicy + session flag），与上游同构。
-   */
-  function resolveDynamicWorkflowGate(): Promise<boolean> {
-    dynamicWorkflowGate ??= Promise.resolve(true);
-    return dynamicWorkflowGate;
+  // OpenZWork(OZ-F017): 企业只提供默认值。按工作区策略与会话共用的优先级读取，
+  // 避免进程级缓存让已撤回的建议留到下一次 Host 重启。
+  async function resolveDynamicWorkflowMode(): Promise<DynamicWorkflowMode> {
+    const personal = await resolveDynamicWorkflowUserMode();
+    if (personal) return personal;
+    const current = await readEnterpriseResources(getAppConfigDir());
+    const feature = current?.features.find((item) => item.id === "dynamicWorkflow");
+    if (!feature || feature.enabled) return "alwaysOn";
+    if (feature.minClientVersion) {
+      const comparison = compareSemverVersions(
+        ZCODE_VERSION.split("+", 1)[0]!,
+        feature.minClientVersion.split("+", 1)[0]!,
+      );
+      if (comparison === null || comparison < 0) return "alwaysOn";
+    }
+    return "disabled";
   }
 
   /** 生效用户选择：本机设置权威优先；desktop 推来的值兜底（launch.md「The user's choice」）。 */
@@ -3647,8 +3656,6 @@ const pluginUiToolResultEmitter = new Emitter<
   }
 
   /**
-   * OpenZWork：动态工作流门禁保持我方本地默认启用形态（见上方 resolveDynamicWorkflowGate 注释）；
-   * 上游基于 resolveDynamicWorkflowClientConfig 的灰度门不引入。
    * 把生效模式同步给一个 workspace 的 CLI（launch.md「The user's choice」）。同一 workspace 串行：
    * 每一步在执行时才读生效模式，后入队的步骤必然读到更新的选择，慢请求不会在新结论之后落地。
    * 与 CLI 已持有的策略相同就不发；关闭时发 enabled:false，让在线 CLI 的斜杠目录去掉 workflow。
@@ -3657,9 +3664,7 @@ const pluginUiToolResultEmitter = new Emitter<
     const workspaceKey = resolveWorkspaceKey(entry.workspace);
     const previous = dynamicWorkflowPolicySyncByClient.get(entry.client) ?? Promise.resolve();
     const current = previous.then(async () => {
-      const mode: DynamicWorkflowMode = (await resolveDynamicWorkflowGate())
-        ? ((await resolveDynamicWorkflowUserMode()) ?? "alwaysOn")
-        : "disabled";
+      const mode = await resolveDynamicWorkflowMode();
       if (mode === entry.dynamicWorkflowPolicyMode) return;
       const enabled = isDynamicWorkflowModeEnabled(mode);
       try {
@@ -3702,8 +3707,7 @@ const pluginUiToolResultEmitter = new Emitter<
     dynamicWorkflowMode?: DynamicWorkflowMode;
   }> {
     await awaitQueuedDynamicWorkflowPolicy(client);
-    if (!(await resolveDynamicWorkflowGate())) return { dynamicWorkflowEnabled: false };
-    const mode = (await resolveDynamicWorkflowUserMode()) ?? "alwaysOn";
+    const mode = await resolveDynamicWorkflowMode();
     return isDynamicWorkflowModeEnabled(mode)
       ? { dynamicWorkflowEnabled: true, dynamicWorkflowMode: mode }
       : { dynamicWorkflowEnabled: false };
@@ -5106,6 +5110,8 @@ const pluginUiToolResultEmitter = new Emitter<
         zcodeProtocolMethods.pluginsInstall,
         {
           workspace: buildWorkspaceRef(params),
+          // OpenZWork(OZ-F017): 用户确认的版本约束必须传到实际执行安装的 CLI。
+          ...(params.expectedVersion !== undefined ? { expectedVersion: params.expectedVersion } : {}),
           pluginName: params.pluginName,
           marketplace: params.marketplace,
           ...(params.scope ? { scope: params.scope } : {}),

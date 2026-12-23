@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "items": [
+    {
+      "id": "example",
+      "name": "示例模型服务",
+      "api": {
+        "type": "openai-chat-completions",
+        "baseUrl": "https://models.example.org/v1"
+      },
+      "models": [
+        {
+          "id": "example/chat",
+          "name": "示例聊天模型"
+        }
+      ]
+    }
+  ]
+}

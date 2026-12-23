@@ -8,7 +8,11 @@ import {
 } from "@zcode/provider-node";
 import { readLegacyCliPersonalProviderConfig } from "./legacy-cli-personal-provider-config-importer.js";
 
+// OpenZWork(OZ-F017): 仅在已接入企业的本机按需使用宿主凭据桥或独立 CLI 凭据库。
+import { createSharedZCodeCredentialStore, resolveSharedZCodeCredentialsPath } from "@zcode/adapters/auth";
+
 export interface ProcessProviderRegistryRuntimeOptions {
+  readonly loadEnterpriseCredentials?: (keys: readonly string[]) => Promise<Record<string, string | null>>;
   /** Standalone Prompt CLI / TUI 的一次性旧版个人配置导入。 */
   readonly standalone?: {
     readonly legacyCliUserConfigFilePath?: string;
@@ -24,7 +28,11 @@ export async function startProcessProviderRegistryRuntime(
     throw new Error("缺少进程 Provider Registry 的 ZCode Built-in / Personal Config 路径");
   }
 
+  let standaloneStore: ReturnType<typeof createSharedZCodeCredentialStore> | undefined;
   const runtime = new NodeProviderRegistryRuntime({
+    enterpriseCredentials: options.loadEnterpriseCredentials
+      ? { loadMany: options.loadEnterpriseCredentials, deferredCredentialFile: resolveSharedZCodeCredentialsPath({ env }) }
+      : { loadMany: keys => (standaloneStore ??= createSharedZCodeCredentialStore({ env })).loadMany(keys) },
     ...paths,
     ...(options.standalone?.legacyCliUserConfigFilePath
       ? {

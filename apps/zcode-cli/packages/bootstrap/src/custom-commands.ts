@@ -1,3 +1,5 @@
+// OpenZWork(OZ-F017): 列表、检查和执行共用企业只读命令来源。
+import { withEnterpriseCommands } from "./enterprise-text/index.js";
 import { resolve } from "node:path";
 import { createConfigWithPluginMigrations } from "@zcode/adapters/config";
 import { createNodeCustomCommandAdapter } from "@zcode/adapters/commands";
@@ -97,12 +99,12 @@ async function createCustomCommandDiscovery(options: ListZCodeCustomCommandsOpti
     workingDirectory,
   });
   return {
-    adapter: createNodeCustomCommandAdapter({
+    adapter: withEnterpriseCommands(createNodeCustomCommandAdapter({
       extraResolvedRoots: pluginOutcome.commandRoots,
       disabledPaths: collectDisabledPaths(configResult.config.commandOverrides),
       homeDirectory: options.homeDirectory,
       additionalDirectories: options.additionalDirectories,
-    }),
+    }), options),
     workingDirectory,
   };
 }

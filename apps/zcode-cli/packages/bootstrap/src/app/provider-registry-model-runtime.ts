@@ -77,7 +77,10 @@ export class ApiProviderModelRuntime {
       providerConfig: provider.config,
       modelConfig: config,
       // OpenZWork(OZ-C003): 执行方绑定的鉴权来源属于这个句柄，重建静态配置时也要透传。
-      ...(target.requestDependencies ? { requestDependencies: target.requestDependencies } : {}),
+      // OpenZWork(OZ-F017): 企业 Key 只在发送时读取，旧会话持有的模型也要重新核对当前绑定。
+      ...(provider.enterprise
+        ? { requestDependencies: { requestAuth: { source: provider.enterprise } } }
+        : target.requestDependencies ? { requestDependencies: target.requestDependencies } : {}),
       options: {
         reasoningLevel: normalReasoningLevel,
       },

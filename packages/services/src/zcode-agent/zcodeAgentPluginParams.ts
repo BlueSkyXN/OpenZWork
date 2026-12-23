@@ -40,6 +40,8 @@ export interface ZCodeAgentUpdatePluginMarketplaceParams extends ZCodeAgentPlugi
 }
 
 export interface ZCodeAgentInstallPluginParams extends ZCodeAgentPluginMutationTarget {
+  /** OpenZWork(OZ-F017): 指定后仅安装清单中实际版本完全匹配的插件。 */
+  expectedVersion?: string;
   dryRun?: boolean;
   marketplace: string;
   operationId?: string;

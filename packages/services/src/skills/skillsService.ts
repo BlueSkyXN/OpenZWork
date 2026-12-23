@@ -22,6 +22,10 @@ import { SKILL_FILE_NAME, walkSkillMarkdownPaths } from "./skillDiscoveryWalk.js
 import { readInstalledPluginRoots } from "#src/plugins/installedPluginRoots.js";
 import { updateJsonObjectFile } from "#src/fs/atomicFileUtils.js";
 
+// OpenZWork(OZ-F017): 设置页与 CLI 只读取同步服务已提交的企业技能版本。
+import { readEnterpriseSkillRoots } from "@zcode/shared/enterprise-node";
+import { getAppConfigDir } from "../paths.js";
+
 interface DiscoverResult {
   skills: SkillSummary[];
   diagnostics: SkillDiagnostic[];
@@ -598,6 +602,8 @@ async function writeSkillEnabledMap(next: Record<string, boolean>): Promise<void
 }
 
 interface SkillRootDescriptor {
+  enterpriseNamespace?: string;
+  enterprise?: SkillSummary["enterprise"];
   scope: SkillScope;
   rootPath: string;
   pluginName?: string;
@@ -876,6 +882,14 @@ async function discoverSkills(params: {
       rootPath: getUserAgentsSkillRoot(),
     });
   }
+  if (params.includeUserSkills) {
+    for (const item of await readEnterpriseSkillRoots(getAppConfigDir())) {
+      roots.push({
+        scope: "user", rootPath: item.path, enterpriseNamespace: item.namespace,
+        enterprise: { id: item.id, version: item.version },
+      });
+    }
+  }
   roots.push(...(await resolvePluginSkillRootDescriptors()));
 
   const diagnostics: SkillDiagnostic[] = [];
@@ -944,7 +958,9 @@ async function discoverSkills(params: {
       // name 校验只要求非空；大小写/下划线等是其它 skill 生态的合法显示名，不应产出噪音诊断。
       // 缺少 frontmatter 的手写 skill 不应显示不可操作的诊断；用目录名兜底，metadata 字段留空。
       const rawName = parsed.hasFrontmatter ? parsed.name.trim() : skillFolderName;
-      const resolvedName = rawName || skillFolderName;
+      const resolvedName = root.enterpriseNamespace
+        ? `${root.enterpriseNamespace}/${rawName || skillFolderName}`
+        : rawName || skillFolderName;
       if (!resolvedName) {
         diagnostics.push({
           code: "skill_missing_name",
@@ -992,6 +1008,7 @@ async function discoverSkills(params: {
         sourcePath: skillPath,
         scope: root.scope,
         enabled: true,
+        ...(root.enterprise ? { enterprise: root.enterprise } : {}),
         ...(root.pluginName ? { pluginName: root.pluginName } : {}),
         ...(root.pluginId ? { pluginId: root.pluginId } : {}),
         ...(metadata ? { metadata } : {}),
@@ -1157,6 +1174,7 @@ export function createSkillsService(options?: SkillsServiceOptions): ISkillsServ
         workspaceIdentity: params.workspaceIdentity,
       });
       const skill = skills.find((s) => s.id === params.skillId);
+      if (skill?.enterprise) throw new Error("企业技能由企业服务管理");
       if (!skill) {
         throw new Error(`Skill not found: ${params.skillId}`);
       }
@@ -1186,6 +1204,7 @@ export function createSkillsService(options?: SkillsServiceOptions): ISkillsServ
         workspaceIdentity: params.workspaceIdentity,
       });
       const skill = skills.find((s) => s.id === params.skillId);
+      if (skill?.enterprise) throw new Error("企业技能由企业服务管理");
       if (!skill) {
         throw new Error(`Skill not found: ${params.skillId}`);
       }
@@ -1212,6 +1231,7 @@ export function createSkillsService(options?: SkillsServiceOptions): ISkillsServ
         workspaceIdentity: params.workspaceIdentity,
       });
       const skill = skills.find((s) => s.id === params.skillId);
+      if (skill?.enterprise) throw new Error("企业技能由企业服务管理");
       if (!skill) {
         throw new Error(`Skill not found: ${params.skillId}`);
       }

@@ -12,6 +12,7 @@ export type SettingsSectionId =
   | "remoteDevices"
   // 双保留：systemPrompt 为本仓特有；dataSync（data-sync 域保留）与 personalization 为上游中性新增。
   | "systemPrompt"
+  | "enterprise" // OpenZWork(OZ-F017)
   | "dataSync"
   | "personalization"
   | "memory"
@@ -96,6 +97,7 @@ function isSettingsSectionId(value: string): value is SettingsSectionId {
     value === "remoteControl" ||
     value === "remoteDevices" ||
     value === "systemPrompt" ||
+    value === "enterprise" ||
     value === "dataSync" ||
     value === "personalization" ||
     value === "memory" ||

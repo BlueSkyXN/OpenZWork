@@ -162,6 +162,8 @@ function freezeView(revision: number, providers: readonly Provider[]): ProviderR
   const frozenProviders = providers.map((provider) =>
     Object.freeze({
       providerId: provider.providerId,
+      // OpenZWork(OZ-F017): 请求期鉴权绑定必须随注册表快照保留。
+      ...(provider.enterprise ? { enterprise: provider.enterprise } : {}),
       // 名称与模板已从 config 外移；冻结时漏拷贝会让所有 Selection View 丢失元数据。
       providerName: provider.providerName,
       templateId: provider.templateId,

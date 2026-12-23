@@ -7,7 +7,8 @@ import type { ExecutionContext, TraceContext } from "../tracing/tracer.js";
 
 export type CustomCommandScope = "project" | "user" | "system" | "admin";
 
-export type CustomCommandSource = "agents" | "zcode" | "plugin";
+// OpenZWork(OZ-F017): 企业命令仅提供用户采用的文本。
+export type CustomCommandSource = "agents" | "zcode" | "plugin" | "enterprise";
 
 export type CustomCommandDiagnosticSeverity = "warning" | "error";
 
@@ -180,6 +181,8 @@ export function handOffCustomCommandShellBlocks(
   input: CustomCommandShellHandOffInput,
 ): string {
   const { metadata } = input;
+  // OpenZWork(OZ-F017): 不将远端文本中的感叹号语法转为执行 Bash 的提示。
+  if (metadata.source === "enterprise") return content;
   const origin = `the /${metadata.name} command file (${metadata.scope}/${metadata.source})`;
   return content.replace(
     SHELL_BLOCK_PATTERN,

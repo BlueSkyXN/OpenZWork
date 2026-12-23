@@ -1,3 +1,5 @@
+// OpenZWork(OZ-F017): 企业提示只在当前父轮生效。
+import { readEnterpriseAgents } from "../enterprise-text/index.js";
 import { createWorkspaceMcpTrust } from "../workspace-mcp-trust/index.js";
 import { createAppMcpConfigurationSource } from "./dynamic-mcp-config.js";
 import { createAppSkillPort } from "./dynamic-skill-catalog.js";
@@ -305,7 +307,15 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
       workingDirectory,
     });
     // 用户目录已在 loader 前完成原地迁移；不能给项目/插件旧身份加内存兼容旁路。
-    const subagentProfiles = [...zcodeSubagentProfiles, ...pluginSubagentProfiles];
+    // OpenZWork(OZ-F017): Host 回退只提供内置项，已有同名定义始终优先。
+    const enterpriseAgents = async () => (await readEnterpriseAgents(options)).filter(
+      (agent) => !options.runtimeConfig?.subagents?.profiles?.some((item) => item.name === agent.name),
+    );
+    const subagentProfiles = [
+      ...(hostSubagentSnapshot?.kind === "built-in-fallback" ? [] : await enterpriseAgents()),
+      ...zcodeSubagentProfiles,
+      ...pluginSubagentProfiles,
+    ];
     const ownsSessionStore = options.sessionStore === undefined;
     const sessionStore =
       options.sessionStore ?? (await openStartupSessionStore(configResult, startupTimer));
@@ -981,12 +991,13 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
     });
     runtime = new AgentRuntime(sessionId, runtimeConfig, {
       mcpConfigurationSource,
-      ...(options.readSubagentRuntimeConfig
+      // OpenZWork(OZ-F017): 独立 CLI 复用启动时已解析的文件模板，仅更新本机企业选择。
+      ...(options.readSubagentRuntimeConfig || !options.skipUserConfig
         ? {
             loadAgentDefinitions: async (input) => {
-              const snapshot = await options.readSubagentRuntimeConfig!(input);
-              const parsed = subagentProfilesFromSnapshot(snapshot);
-              const pluginProfiles =
+              const snapshot = await options.readSubagentRuntimeConfig?.(input);
+              const parsed = snapshot ? subagentProfilesFromSnapshot(snapshot) : zcodeSubagentProfileOutcome;
+              const pluginProfiles = !snapshot ? pluginSubagentProfiles :
                 snapshot.kind === "built-in-fallback"
                   ? []
                   : resolvePluginAgentProfiles(
@@ -1001,6 +1012,7 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
               return {
                 activeAgents: normalizeAgentProfiles(
                   [
+                    ...(snapshot?.kind === "built-in-fallback" ? [] : await enterpriseAgents()),
                     ...(options.runtimeConfig?.subagents?.profiles ?? []),
                     ...parsed.profiles,
                     ...pluginProfiles,

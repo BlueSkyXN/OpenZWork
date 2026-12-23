@@ -5,6 +5,9 @@ import type { SkillRoot, SkillSource } from "@zcode/contracts";
 import { OPENZWORK_DATA_DIR_NAME } from "@zcode/shared";
 import { isUserHomeDirectory } from "@zcode/shared/node";
 
+// OpenZWork(OZ-F017): 企业安装缓存不属于个人根，只有当前快照所指的版本参与发现。
+import { readEnterpriseSkillRoots, resolveEnterpriseConfigRoot } from "@zcode/shared/enterprise-node";
+
 const GIT_MARKER = ".git";
 const HOME_PREFIX = "~/";
 const PRIORITY_STEP = 10;
@@ -19,6 +22,8 @@ export interface SkillRootResolutionOptions {
   extraRoots?: string[];
   extraResolvedRoots?: SkillRoot[];
   includeZcodeSkills?: boolean;
+  /** OpenZWork(OZ-F017)：实时目录传入已解析的配置根，null 表示显式隔离。 */
+  enterpriseConfigRoot?: string | null;
 }
 
 export async function resolveDefaultSkillRoots(
@@ -72,6 +77,14 @@ export async function resolveDefaultSkillRoots(
   }
 
   roots.push(...(options.extraResolvedRoots ?? []));
+  const enterpriseRoot = options.enterpriseConfigRoot === undefined
+    ? resolveEnterpriseConfigRoot({ homeDirectory: options.homeDirectory })
+    : options.enterpriseConfigRoot;
+  if (includeZcode && enterpriseRoot) {
+    for (const entry of await readEnterpriseSkillRoots(enterpriseRoot)) {
+      roots.push({ ...root(entry.path, "user", "zcode", nextPriority()), namespace: entry.namespace });
+    }
+  }
 
   return roots;
 }

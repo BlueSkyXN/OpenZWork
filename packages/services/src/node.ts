@@ -273,6 +273,7 @@ export { runStorageScan } from "./storage/adapters/inProcessScanRunner.js";
 export { createSkillsService } from "./skills/skillsService.js";
 // OpenZWork(OZ-F014): 本机窗口连接拥有其预览的释放边界。
 export { attachConfigPackage } from "./config-package/node.js";
+export { runEnterpriseCli } from "./enterprise-sync/cli.js"; // OpenZWork(OZ-F017)
 export { createSkillSyncService } from "./skill-sync/skillSyncService.js";
 export { createDeviceSyncStateService, createUserConfigSyncService } from "./data-sync/node.js";
 export { createHostProviderProvisioningStatus } from "./provider-provisioning-status/node.js";
@@ -350,6 +351,10 @@ import { ISkillsService } from "./skills/skills.js";
 import { ISkillSyncService } from "./skill-sync/skillSync.js";
 import { IMcpSyncService } from "./mcp-sync/mcpSync.js";
 import { IPluginSyncService } from "./plugin-sync/pluginSync.js";
+// OpenZWork(OZ-F017): 本机企业资源投影和管理入口。
+import { IEnterpriseSyncService } from "./enterprise-sync/index.js";
+import { createEnterpriseSyncService } from "./enterprise-sync/node.js";
+import { prepareEnterpriseSkill } from "./skills/enterpriseSkillInstaller.js";
 // OpenZWork(OZ-F014): 只在桌面本机装配配置包，并复用已注册分类的实例。
 import { IConfigPackageService } from "./config-package/index.js";
 import { createConfigPackageService, userCategory } from "./config-package/node.js";
@@ -775,7 +780,10 @@ export function createLocalServices(options: {
   // 增加启动 I/O，后续 session syncer 也继续复用这一实例。
   const taskIndexRepo = new TaskIndexRepo(undefined, options?.projectStorageHostId);
   const providerConfigLog = createServiceLogger("provider-config");
+  // OpenZWork(OZ-F017): 只有桌面本机 Host 可读取企业模型私有凭据。
+  const enterpriseLocal = options.agentRuntimeContext?.runtimeSurface === "desktop_local_host" && options.serviceAuthorityMode === "desktop-local";
   const providerConfigRuntime = createProviderConfigRuntime({
+    ...(enterpriseLocal ? { enterpriseCredentials: credentialService } : {}),
     zcodeBuiltinFilePath: options.zcodeBuiltinProviderConfigFilePath,
     onPersonalConfigRecovery: (event) => {
       providerConfigLog.warn(
@@ -1518,6 +1526,18 @@ export function createLocalServices(options: {
   if (pluginUserOptionsReader) pluginUserOptionsReaders.set(services, pluginUserOptionsReader);
 
   providerRuntimes.set(services, providerRuntime);
+  // OpenZWork(OZ-F017): 共享 Host 的网络出口、凭据和释放链，其他窗口按已发布文件刷新。
+  if (enterpriseLocal) {
+    const enterprise = createEnterpriseSyncService({
+      root: resolveAppConfigDir(), credentials: credentialService, fetch: hostApiNetworkTransport.fetch,
+      prepareSkill: prepareEnterpriseSkill, broadcast: broadcastService,
+      onApplied: async () => {
+        await Promise.all([providerRuntime.providerSettings.refresh("enterprise"), zcodeAgentService.syncDynamicWorkflowUserMode({})]);
+      },
+    });
+    services.register(IEnterpriseSyncService, enterprise.service);
+    sqliteReposToClose.push({ close: enterprise.dispose });
+  }
   // OpenZWork(OZ-F014): 独立 Server 和远端 attachment 不持有本机配置包通道。
   if (options.agentRuntimeContext?.runtimeSurface === "desktop_local_host" && options.serviceAuthorityMode === "desktop-local") {
     services.register(IConfigPackageService, createConfigPackageService({

@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "items": [
+    {
+      "id": "tools",
+      "name": "示例工具市场",
+      "source": "https://plugins.example.org/catalog.json"
+    }
+  ]
+}

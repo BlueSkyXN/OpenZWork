@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Logger } from "@zcode/contracts";
+import { OPENZWORK_DATA_DIR_NAME } from "@zcode/shared"; // OpenZWork(OZ-C001)：故障注入对准实际的个人技能目录。
 
 // 回归（2026-11-23）：实时目录采纳快照时，新增的 skill 诊断要记 warn。
 //
@@ -45,9 +46,9 @@ beforeEach(async () => {
   const root = await mkdtemp(join(tmpdir(), "skill-catalog-diagnostics-"));
   const home = join(root, "home");
   const workspace = join(root, "workspace");
-  const userConfig = join(home, ".zcode", "cli", "config.json");
-  const plugins = join(home, ".zcode", "cli", "plugins");
-  const skills = join(home, ".zcode", "skills");
+  const userConfig = join(home, OPENZWORK_DATA_DIR_NAME, "cli", "config.json");
+  const plugins = join(home, OPENZWORK_DATA_DIR_NAME, "cli", "plugins");
+  const skills = join(home, OPENZWORK_DATA_DIR_NAME, "skills");
   await mkdir(plugins, { recursive: true });
   await mkdir(join(skills, "good"), { recursive: true });
   await writeFile(

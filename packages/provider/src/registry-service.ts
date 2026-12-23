@@ -197,6 +197,8 @@ export class ProviderRegistryService {
 
       try {
         const resolution = this.#resolver.resolve({
+          // OpenZWork(OZ-F017): 与个人配置同代发布，避免后台刷新覆盖新来源。
+          enterprise: config.enterprise,
           zcodeBuiltinProviders: config.zcodeBuiltinProviders,
           zcodeBuiltinProviderTemplates: config.zcodeBuiltinProviderTemplates,
           personalProviders: config.personalProviders,
