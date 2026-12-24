@@ -132,7 +132,8 @@ function setupChannelServer(
       },
     });
   }
-  services.exposeOnChannelServer(server, overrides);
+  // OpenZWork(OZ-F018): 仅独立 Web 的 /ws 管理该 Server，不经远程工作区 /ws/host 发布。
+  services.exposeOnChannelServer(server, overrides, { otelManagement: clientMode === "web-remote-replayable" });
   socket.onClose(() => {
     peer?.dispose();
     reverseClient?.dispose();

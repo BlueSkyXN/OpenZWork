@@ -8,6 +8,7 @@ import ruRU from "../src/i18n/locales/ru-RU.js";
 import zhCN from "../src/i18n/locales/zh-CN.js";
 
 const sections = [
+  "settings.otel", // OpenZWork(OZ-F018)
   "settings.usage.",
   "metrics.display.",
   "chat.error.copy.",

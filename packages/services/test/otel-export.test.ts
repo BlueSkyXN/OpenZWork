@@ -1,0 +1,274 @@
+import { createServer } from "node:http";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { OtelConfig } from "@zcode/shared/otel-export";
+import { ServiceCollection } from "../src/collection.js";
+import { IOtelExportService } from "../src/otel-export/index.js";
+import { createOtelExportService } from "../src/otel-export/node.js";
+import { createCredentialService } from "../src/credential/credentialService.js";
+
+const secrets = new Map<string, string>();
+const credentials = {
+  async loadMany(keys: readonly string[]) {
+    return Object.fromEntries(keys.map((key) => [key, secrets.get(key) ?? null]));
+  },
+  async updateMany(changes: Readonly<Record<string, string | null>>) {
+    for (const [key, value] of Object.entries(changes)) {
+      if (value === null) secrets.delete(key);
+      else secrets.set(key, value);
+    }
+    return true;
+  },
+};
+let root: string;
+let endpoint: string;
+let service: IOtelExportService;
+let close: () => Promise<void>;
+const requests: { url?: string; auth?: string; body: unknown; contentType?: string }[] = [];
+const config = (): OtelConfig => ({
+  endpoint,
+  enabled: true,
+  serviceName: "agent-test",
+  signals: ["traces", "metrics", "logs"],
+  includeModel: false,
+});
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "oz-otel-service-"));
+  requests.length = 0;
+  secrets.clear();
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    requests.push({
+      url: req.url,
+      body: JSON.parse(Buffer.concat(chunks).toString()),
+      auth: req.headers.authorization,
+      contentType: req.headers["content-type"],
+    });
+    res.setHeader("content-type", "application/json");
+    if (req.url?.startsWith("/fault/")) {
+      if (req.url.endsWith("traces")) res.writeHead(307, { location: endpoint + "/redirected" });
+      if (req.url.endsWith("metrics")) res.statusCode = 401;
+      res.end(
+        JSON.stringify({
+          partialSuccess: { rejectedLogRecords: "2", errorMessage: "private-receiver-data" },
+        }),
+      );
+    } else res.end("{}");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("loopback");
+  endpoint = "http://127.0.0.1:" + address.port + "/otel";
+  close = () =>
+    new Promise((resolve) => {
+      server.close(() => resolve());
+      server.closeAllConnections();
+    });
+  service = createOtelExportService({ root, credentials, fetch });
+});
+afterEach(async () => {
+  await close();
+  await rm(root, { recursive: true, force: true });
+});
+
+describe("OZ-F018 本机导出设置", () => {
+  it("OT-01 默认关闭，阻止无效地址、额外字段、空信号和有控制字符的令牌", async () => {
+    const initial = await service.getState();
+    expect(initial.config).toMatchObject({ enabled: false, endpoint: "", includeModel: false });
+    for (const invalid of [
+      "",
+      "file:///etc",
+      "http://example.org",
+      "https://u:p@example.org",
+      "https://example.org?a=1",
+      endpoint + "#fragment",
+      endpoint + "/v1/traces",
+      "https://127.0.0.1\\@example.org",
+    ]) {
+      await expect(
+        service.save({ revision: initial.revision, config: { ...config(), endpoint: invalid } }),
+      ).rejects.toThrow("otel.invalid");
+    }
+    await expect(
+      service.save({ revision: initial.revision, config: { ...config(), signals: [] } }),
+    ).rejects.toThrow("otel.invalid");
+    await expect(
+      service.testConnection({
+        revision: initial.revision,
+        config: config(),
+        token: "private\r\nheader",
+      }),
+    ).rejects.toThrow("otel.invalid");
+    const injected = { ...config(), headers: { fake: true } };
+    await expect(service.save({ revision: initial.revision, config: injected })).rejects.toThrow(
+      "otel.invalid",
+    );
+    expect(await service.getState()).toEqual(initial);
+    expect(requests).toHaveLength(0);
+    await writeFile(join(root, "otel.json"), "{broken");
+    await expect(service.getState()).rejects.toThrow("otel.storage");
+    expect(await readFile(join(root, "otel.json"), "utf8")).toBe("{broken");
+  });
+
+  it("OT-02 真实落盘不含令牌，跨实例比较版本，地址变化不沿用旧凭据", async () => {
+    const initial = await service.getState();
+    const other = createOtelExportService({ root, credentials, fetch });
+    const draft = { revision: initial.revision, config: config(), token: "synthetic-token" };
+    const saved = await service.save(draft);
+    expect(saved.hasToken).toBe(true);
+    expect(JSON.stringify(saved)).not.toContain(draft.token);
+    const file = join(root, "otel.json");
+    expect(await readFile(file, "utf8")).not.toContain(draft.token);
+    expect(await other.getState()).toEqual(saved);
+    expect(secrets.size).toBe(1);
+    const [key] = secrets.keys();
+    expect(key).toMatch(/^openzwork:host-private:otel:/);
+    await expect(createCredentialService().load(key!)).rejects.toThrow();
+    await expect(other.save(draft)).rejects.toThrow("otel.conflict");
+    const edit = {
+      config: { ...config(), signals: ["traces"] as ["traces"] },
+      revision: saved.revision,
+    };
+    await service.testConnection(edit);
+    expect(requests.at(-1)?.auth).toBe("Bearer " + draft.token);
+    const next = { ...edit, config: { ...edit.config, endpoint: endpoint + "/new" } };
+    await service.testConnection(next);
+    expect(requests.at(-1)?.auth).toBeUndefined();
+    const moved = await service.save(next);
+    expect(moved.hasToken).toBe(false);
+    expect(secrets.size).toBe(0);
+    const replaced = await service.save({ ...draft, revision: moved.revision });
+    const cleared = await other.save({ ...edit, revision: replaced.revision, token: null });
+    expect(cleared.hasToken).toBe(false);
+    expect(secrets.size).toBe(0);
+  });
+
+  it("OT-02 并发写入仅一个成功，凭据写失败保留旧版本，文件被换地址时令牌不可用", async () => {
+    const { revision } = await service.getState();
+    const draft = { revision, config: config(), token: "synthetic-token" };
+    const writes = await Promise.allSettled([service.save(draft), service.save(draft)]);
+    expect(writes.map((w) => w.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const saved = await service.getState();
+    const fail = createOtelExportService({
+      root,
+      credentials: {
+        ...credentials,
+        updateMany: async () => {
+          throw new Error("secret-details");
+        },
+      },
+      fetch,
+    });
+    await expect(fail.save({ ...draft, revision: saved.revision })).rejects.toThrow(
+      /^otel\.credentials$/,
+    );
+    expect(await service.getState()).toEqual(saved);
+    const file = join(root, "otel.json");
+    const raw = JSON.parse(await readFile(file, "utf8"));
+    await writeFile(file, JSON.stringify({ ...raw, endpoint: endpoint + "/moved" }));
+    const moved = await service.getState();
+    await expect(
+      service.testConnection({ revision: moved.revision, config: moved.config }),
+    ).rejects.toThrow("otel.credentials");
+    expect(requests).toHaveLength(0);
+  });
+
+  it("OT-02 关闭后重开相同目标不能接受旧窗口版本，配置发布失败回收未发布凭据", async () => {
+    const { revision } = await service.getState();
+    const blocked = createOtelExportService({
+      root,
+      fetch,
+      credentials: {
+        ...credentials,
+        async updateMany(changes) {
+          if (Object.values(changes).some(Boolean)) await mkdir(join(root, "otel.json"));
+          return credentials.updateMany(changes);
+        },
+      },
+    });
+    await expect(
+      blocked.save({ revision, config: config(), token: "fixture-token" }),
+    ).rejects.toThrow("otel.storage");
+    expect(secrets.size).toBe(0);
+    await rm(join(root, "otel.json"), { recursive: true });
+    const a = await service.save({ revision, config: config() });
+    const b = await service.save({ revision: a.revision, config: { ...config(), enabled: false } });
+    const c = await service.save({ revision: b.revision, config: config() });
+    expect(c.revision).not.toBe(a.revision);
+    await expect(service.save({ revision: a.revision, config: config() })).rejects.toThrow(
+      "otel.conflict",
+    );
+  });
+
+  it("OT-03 试连只发空 OTLP 包，保留前缀，拒绝重定向、鉴权失败与部分拒收", async () => {
+    const initial = await service.getState();
+    const draft = {
+      revision: initial.revision,
+      config: { ...config(), enabled: false, endpoint: endpoint + "/" },
+    };
+    expect((await service.testConnection(draft)).map((item) => item.result)).toEqual([
+      "ok",
+      "ok",
+      "ok",
+    ]);
+    expect(requests.map((row) => row.url).sort()).toEqual([
+      "/otel/v1/logs",
+      "/otel/v1/metrics",
+      "/otel/v1/traces",
+    ]);
+    expect(
+      requests.every(
+        (row) => row.contentType === "application/json" && JSON.stringify(row.body) === "{}",
+      ),
+    ).toBe(true);
+    expect(await service.getState()).toEqual(initial);
+    const results = await service.testConnection({
+      ...draft,
+      config: { ...config(), endpoint: endpoint.replace("/otel", "/fault") },
+    });
+    expect(results).toMatchObject([
+      { signal: "traces", result: "http", status: 307 },
+      { signal: "metrics", result: "http", status: 401 },
+      { signal: "logs", result: "partial" },
+    ]);
+    expect(JSON.stringify(results)).not.toContain("private-receiver-data");
+    expect(requests).toHaveLength(6);
+  });
+
+  it("OT-03 接收器返回网页或阻塞时不报告成功", async () => {
+    const draft = { revision: (await service.getState()).revision, config: config() };
+    const invalid = createOtelExportService({
+      root,
+      credentials,
+      fetch: async () => new Response("<html>login</html>"),
+    });
+    expect((await invalid.testConnection(draft)).map((item) => item.result)).toEqual(
+      Array(3).fill("invalidResponse"),
+    );
+    const slow = createOtelExportService({
+      root,
+      credentials,
+      fetch: async () => {
+        throw new DOMException("timeout", "TimeoutError");
+      },
+    });
+    expect((await slow.testConnection(draft)).every((item) => item.result === "timeout")).toBe(
+      true,
+    );
+  });
+
+  it("OT-06 远控和非管理连接不发布设置通道", () => {
+    const services = new ServiceCollection().register(IOtelExportService, service);
+    const registerChannel = vi.fn();
+    services.exposeOnChannelServer({ registerChannel });
+    services.exposeOnChannelServer({ registerChannel }, undefined, {
+      allowedChannels: new Set([IOtelExportService.channelName]),
+    });
+    expect(registerChannel).not.toHaveBeenCalled();
+    services.exposeOnChannelServer({ registerChannel }, undefined, { otelManagement: true });
+    expect(registerChannel).toHaveBeenCalledTimes(1);
+  });
+});

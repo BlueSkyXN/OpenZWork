@@ -791,6 +791,64 @@ entries:
       - packages/shared/test/enterpriseProtocol.test.ts
       - packages/ui/test/enterpriseSettings-openzwork.test.ts
     source: docs/specs/enterprise-openzwork.md
+  - id: OZ-F018
+    kind: feature
+    status: active
+    title: 用户指定 OpenTelemetry 接收端
+    summary: 桌面和独立 Web 可配置本机 Agent 的 OTLP/HTTP JSON 导出，独立 CLI 使用同一用户配置。默认关闭，仅发送选中的实时链路、指标和结构化日志，不恢复上游遥测。
+    spec:
+      - docs/specs/otel-export-openzwork.md
+      - apps/zcode-cli/docs/design/v2/otel-export-openzwork.md
+    modules:
+      - otel-export
+      - otel-export-agent
+      - otel-export-service
+      - otel-export-ui
+    paths:
+      - packages/ui/test/browser/manual-review/pending/otel-export.fixture.tsx
+    hooks:
+      - architecture-policy.yaml
+      - apps/zcode-cli/packages/adapters/src/http/index.ts
+      - apps/zcode-cli/packages/adapters/src/auth/shared-credentials.ts
+      - apps/zcode-cli/packages/bootstrap/src/app/create-app.ts
+      - apps/zcode-cli/packages/bootstrap/src/app/types.ts
+      - apps/zcode-cli/packages/bootstrap/src/zcode-protocol-entrypoint.ts
+      - apps/zcode-cli/packages/contracts/src/events/session.events.ts
+      - apps/zcode-cli/packages/bootstrap/src/zcode-protocol/runtime-cleanup.ts
+      - apps/zcode-cli/packages/contracts/src/model/index.ts
+      - apps/zcode-cli/packages/core/src/runtime/methods/events.ts
+      - packages/client/src/remoteServiceAccess.ts
+      - packages/client/src/websocket.ts
+      - packages/desktop/src/host/windowHostAttachmentRpcPolicy.ts
+      - packages/server/src/http.ts
+      - packages/services/src/accessor.ts
+      - packages/services/src/collection.ts
+      - packages/services/src/credential/credentialService.ts
+      - packages/services/src/index.ts
+      - packages/services/src/node.ts
+      - packages/shared/package.json
+      - packages/shared/src/channels.ts
+      - packages/ui/src/SettingsPage.tsx
+      - packages/ui/src/settings-search/settingsSearchIndex.ts
+      - packages/ui/src/settingsPageHelpers.tsx
+      - packages/ui/src/i18n/locales/en-US.ts
+      - packages/ui/src/i18n/locales/es-ES.ts
+      - packages/ui/src/i18n/locales/hi-IN.ts
+      - packages/ui/src/i18n/locales/id-ID.ts
+      - packages/ui/src/i18n/locales/ja-JP.ts
+      - packages/ui/src/i18n/locales/ko-KR.ts
+      - packages/ui/src/i18n/locales/pt-BR.ts
+      - packages/ui/src/i18n/locales/ru-RU.ts
+      - packages/ui/src/i18n/locales/tr-TR.ts
+      - packages/ui/src/i18n/locales/zh-CN.ts
+    tests:
+      - packages/desktop/test/otelExportAccess-openzwork.test.ts
+      - packages/services/test/otel-export.test.ts
+      - apps/zcode-cli/packages/bootstrap/tests/otel-export.test.ts
+      - apps/zcode-cli/packages/bootstrap/tests/protocol-runtime-shutdown.test.ts
+      - packages/ui/test/settingsLocaleCoverage.test.ts
+      - packages/ui/test/browser/manual-review/pending/otel-export.test.mjs
+    source: docs/specs/otel-export-openzwork.md
   - id: OZ-C001
     kind: change
     status: active
@@ -1361,8 +1419,8 @@ entries:
   - id: OZ-D001
     kind: drop
     status: active
-    title: 遥测（ARMS/OTel）
-    summary: 移除 desktop、services、ui、CLI 四层遥测与上报依赖。
+    title: 上游遥测（ARMS/OTel）
+    summary: 移除上游四层遥测与上报依赖。用户主动配置的独立 OTLP 导出见 OZ-F018。
     hooks:
       - .agents/skills/feature-boundary-planner/references/zcode-feature-graph-openzwork.yaml
       - packages/shared/src/conversation-telemetry/eventShapes.ts

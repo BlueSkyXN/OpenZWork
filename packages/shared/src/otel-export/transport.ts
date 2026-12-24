@@ -1,0 +1,105 @@
+import { withoutNetworkCapture } from "@zcode/shared/node";
+import type { OtelResult, OtelSignal } from "./contract.js";
+
+const MAX_RESPONSE_BYTES = 64 * 1024;
+const REJECTED = {
+  traces: "rejectedSpans",
+  metrics: "rejectedDataPoints",
+  logs: "rejectedLogRecords",
+};
+export type Delivery = OtelResult & { retryAfterMs?: number };
+
+async function acceptance(response: Response, signal: OtelSignal): Promise<OtelResult["result"]> {
+  // 有些反向代理会用 200 和 HTML 登录页应答。只接受 OTLP JSON，且不保留返回的错误原文。
+  if (
+    !response.body ||
+    response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json"
+  ) {
+    await response.body?.cancel();
+    return "invalidResponse";
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_RESPONSE_BYTES) {
+        await reader.cancel();
+        return "invalidResponse";
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  try {
+    const data = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    if (
+      !data ||
+      typeof data !== "object" ||
+      Array.isArray(data) ||
+      Object.keys(data).some((key) => key !== "partialSuccess")
+    )
+      return "invalidResponse";
+    if (!("partialSuccess" in data)) return "ok";
+    const detail = data.partialSuccess;
+    if (!detail || typeof detail !== "object" || Array.isArray(detail)) return "invalidResponse";
+    const rejected = Number(detail[REJECTED[signal]] ?? 0);
+    if (!Number.isSafeInteger(rejected) || rejected < 0) return "invalidResponse";
+    return rejected > 0 || detail.errorMessage ? "partial" : "ok";
+  } catch {
+    return "invalidResponse";
+  }
+}
+
+export async function postOtlp(input: {
+  fetch: typeof globalThis.fetch;
+  endpoint: string;
+  signal: OtelSignal;
+  token?: string;
+  body: string;
+  abort?: AbortSignal;
+}): Promise<Delivery> {
+  const { endpoint, signal, token, body } = input;
+  const timeout = AbortSignal.timeout(3000);
+  const abort = input.abort ? AbortSignal.any([timeout, input.abort]) : timeout;
+  try {
+    const response = await withoutNetworkCapture(() =>
+      input.fetch(endpoint + "/v1/" + signal, {
+        method: "POST",
+        redirect: "manual",
+        credentials: "omit",
+        signal: abort,
+        headers: {
+          "content-type": "application/json",
+          ...(token ? { authorization: "Bearer " + token } : {}),
+        },
+        body,
+      }),
+    );
+    if (response.status !== 200) {
+      await response.body?.cancel();
+      const retry = response.headers.get("retry-after");
+      const delay =
+        retry && (/^\d+$/u.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now());
+      return {
+        signal,
+        result: "http",
+        status: response.status,
+        ...(typeof delay === "number" && delay > 0 ? { retryAfterMs: delay } : {}),
+      };
+    }
+    return { signal, result: await acceptance(response, signal) };
+  } catch (error) {
+    return {
+      signal,
+      result:
+        timeout.aborted || (error instanceof Error && error.name === "TimeoutError")
+          ? "timeout"
+          : "network",
+    };
+  }
+}

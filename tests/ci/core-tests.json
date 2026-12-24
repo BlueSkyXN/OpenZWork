@@ -2,6 +2,13 @@
   "version": 1,
   "suites": [
     {
+      "capability": "otel-export",
+      "files": [
+        "packages/services/test/otel-export.test.ts",
+        "packages/desktop/test/otelExportAccess-openzwork.test.ts"
+      ]
+    },
+    {
       "capability": "enterprise-v1",
       "files": [
         "packages/shared/test/enterpriseProtocol.test.ts",

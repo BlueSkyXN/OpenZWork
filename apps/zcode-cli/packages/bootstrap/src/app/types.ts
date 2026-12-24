@@ -146,6 +146,8 @@ export type RevokeWorkspaceHookTrustInput =
 export type ZCodeAppRuntimeConfigInput = AgentRuntimeConfig;
 
 export interface ZCodeAppOptions {
+  /** OpenZWork(OZ-F018): 会话仅借用进程的事件入口，不能关闭共享队列。 */
+  otelObserver?: Pick<import("../otel-export/contract.js").OtelObserver, "onSessionEvent">;
   /** 独立 CLI 的配置菜单编辑输入默认值；其他装配保留显式 Session 配置语义。 */
   modelSelectionMode?: "cli-default";
   /** 仅独立 TUI/headless 入口开启；不得由模型或项目配置指定。 */

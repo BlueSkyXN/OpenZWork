@@ -1,6 +1,7 @@
 import type { SettingsSectionId } from "@/lib/settingsNavigation.js";
 
 export interface SettingsSearchAvailability {
+  otel?: boolean; // OpenZWork(OZ-F018)
   desktop: boolean;
   macDesktop: boolean;
   windowsHost: boolean;
@@ -53,6 +54,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     section: "general",
     description: "settings.integratedTerminalShellDescription",
     visibility: "windowsHost",
+  },
+  {
+    // OpenZWork(OZ-F018): 跟随本机管理能力，不把远控用户带到空位置。
+    id: "settings.otel",
+    section: "general",
+    description: "settings.otel.description",
+    visibility: "otel",
   },
   {
     id: "settings.httpProxy",

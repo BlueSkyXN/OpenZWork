@@ -7,12 +7,6 @@ import type { Logger } from "@zcode/contracts";
 import { createInMemorySessionEventStore } from "@zcode/adapters/storage";
 import { ZCodeProtocolAgentServer } from "../src/zcode-protocol/server.js";
 
-const telemetry = vi.hoisted(() => ({ shutdown: vi.fn(async () => {}) }));
-vi.mock("@zcode/telemetry", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@zcode/telemetry")>()),
-  shutdownPreparedModelTelemetry: telemetry.shutdown,
-}));
-
 afterEach(() => {
   vi.useRealTimers();
   vi.clearAllMocks();
@@ -145,7 +139,10 @@ describe("protocol runtime resource ownership", () => {
   it("shares one deadline and still attempts later owners when an earlier close hangs", async () => {
     vi.useFakeTimers();
     const order: string[] = [];
+    // OpenZWork(OZ-F018): 上游全局遥测已移除。受管进程必须在共享期限内关闭本机 OTLP 队列。
+    const closeOtel = vi.fn(async (_remainingMs: number) => {});
     const cleanup = cleanupProtocolRuntime({
+      otel: { close: closeOtel },
       logger: { warn: vi.fn() } as unknown as Logger,
       deadlineAt: Date.now() + 450,
       server: {
@@ -182,7 +179,7 @@ describe("protocol runtime resource ownership", () => {
     await vi.advanceTimersByTimeAsync(451);
     expect(completed).toBe(true);
     expect(order).toEqual(["apps", "projections", "mcp", "pool", "registry"]);
-    expect(telemetry.shutdown).toHaveBeenCalledOnce();
+    expect(closeOtel).toHaveBeenCalledExactlyOnceWith(50); // OpenZWork(OZ-F018)
     await cleanup;
   });
 });

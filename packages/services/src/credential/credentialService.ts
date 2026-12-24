@@ -24,10 +24,11 @@ import {
 import { ZBOT_SIGNING_KEY_PREFIX, type ICredentialService } from "./credential.js"; // OpenZWork(OZ-F015)
 import { type CredentialCipherProvider } from "./providers/credentialCipherProvider.js";
 import { createServiceLogger } from "../logger/serviceLogger.js";
+import { OTEL_CREDENTIAL_PREFIX } from "@zcode/shared/otel-export"; // OpenZWork(OZ-F018)
 import { getCredentialsFilePath } from "../paths.js";
 
 const logger = createServiceLogger("credentialService");
-const publicKey = credentialKeySchema.refine((key) => !key.startsWith(ZBOT_SIGNING_KEY_PREFIX) && !key.startsWith("openzwork:host-private:enterprise:"), "Host-private credential"); // OpenZWork(OZ-F015) OpenZWork(OZ-F017)
+const publicKey = credentialKeySchema.refine((key) => !key.startsWith(ZBOT_SIGNING_KEY_PREFIX) && !key.startsWith("openzwork:host-private:enterprise:") && !key.startsWith(OTEL_CREDENTIAL_PREFIX), "Host-private credential"); // OpenZWork(OZ-F015) OpenZWork(OZ-F017) OpenZWork(OZ-F018)
 
 function getCredentialsFile() {
   return getCredentialsFilePath();

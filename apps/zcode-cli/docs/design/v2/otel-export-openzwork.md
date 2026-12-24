@@ -1,0 +1,20 @@
+# Agent OpenTelemetry 导出（OZ-F018）
+
+配置样例与验收见[用户接入规格](../../../../../docs/specs/otel-export-openzwork.md)。本功能不修改工具、模型协议或本地 usage 统计。只接受执行设备用户在个人数据目录中启用的 OTLP/HTTP JSON，保留现有 OTEL 环境清洗规则。
+
+## 实时事件
+
+```text
+AgentRuntime.appendEvent → notifyEventSinks → 当前 App 的只读观察器
+TurnStarted → 绑定该轮配置与随机 trace/span ID
+ModelNetworkStatus 终态 / ToolCallResult、ToolCallError → 子 span
+TurnComplete、TurnError → 根 span，释放轮次状态
+App.close → 解除本会话订阅
+协议进程 / 独立 CLI 根实例退出 → 关闭共用队列，按剩余时间排空，超时则放弃
+```
+
+- 每个 App 在 bootstrap 装配一次订阅，不挂在 Renderer、传输或回放层。按会话和轮次隔离父子关系，进程内仅用原始标识做匹配，出站使用新生成的随机 ID。无对应轮次的后台请求用独立链路。相同模型请求的不同尝试分别记录；只消费真实请求终态，不再叠加 ModelComplete、ModelMetricsSettled、turn 用量或数据库快照。工具只在结束时记录。按有界近期事件键去重。
+- 采用 [GenAI 属性](https://opentelemetry.io/docs/specs/semconv/registry/attributes/gen-ai/) 和 [OTLP 传输规则](https://opentelemetry.io/docs/specs/otlp/)。对话和错误正文、网络明细和身份字段不进入导出队列。仅白名单状态、计数、耗时和显式允许的模型名可出站。取消单独标识。未报告的用量不补零。
+- 按轮次异步取个人配置，独立后台调用在开始时绑定目标。投递和重试前复核版本。配置与当前用户凭据库同目录，采用原进程的装配环境，不能跟随项目 .env 或个人模型文件重定向。新配置从下一轮使用，变更前的批次失效。无配置、关闭和校验失败时不联网。仅为已绑定的令牌读取凭据，Host Agent 用现有解密桥，独立 CLI 用本机凭据库。
+- 遵循指标的[单写入者原则](https://opentelemetry.io/docs/specs/otel/metrics/data-model/#single-writer)。进程内按导出配置代次生成随机 `service.instance.id`，同一代次的三类信号共用，不使用持久设备或用户标识。直方图采用 delta 口径。
+- 同一协议进程的会话共用一条队列，独立 CLI 的后台任务也借用根实例的队列。最多暂存 256 条摘要，每批最多 64 条，首次入队 150 毫秒后投递，轮次结束时提前发送。单次请求 3 秒超时，临时错误至多重试一次，接收端要求等待超过 3 秒则放弃该批，部分拒收不重发。独立退出最多等待 900 毫秒，受管进程遵循既有全局退出期限和单步 400 毫秒上限。网络、读盘和重试均不进入模型和工具的执行路径。不持久化重试和历史记录。

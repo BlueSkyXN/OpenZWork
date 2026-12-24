@@ -60,6 +60,7 @@ import { installZCodeProtocolAiSdkWarningLogger } from "./zcode-protocol/ai-sdk-
 import { ZCodeProtocolAgentServer } from "./zcode-protocol/server.js";
 import { ZCodeProtocolNdjsonConnection } from "./zcode-protocol/transport.js";
 import { cleanupProtocolRuntime } from "./zcode-protocol/runtime-cleanup.js";
+import { createProcessOtelObserver } from "./otel-export/index.js"; // OpenZWork(OZ-F018)
 // OpenZWork（v3.18.1 同步）：恢复上游 sampler 节拍链。WP-05 删除遥测时把 60s 采样
 // 节拍一并删除，server.rebalanceResidentSessions / pruneSessionEventStores /
 // pruneDetachedChildPublishers 因此无任何调用方（清理逻辑从未运行）。sampler 本体为
@@ -196,6 +197,7 @@ export async function runZCodeProtocolAgent(
   let mcpConfigSourceRegistry: McpConfigSourceRegistry | undefined;
   let skillCatalogSourceRegistry: SkillCatalogSourceRegistry | undefined;
   let mcpTelemetryTracker: McpTelemetryTracker | undefined;
+  let otel: ReturnType<typeof createProcessOtelObserver>; // OpenZWork(OZ-F018)
   let providerRegistryRuntime:
     | Awaited<ReturnType<typeof startProcessProviderRegistryRuntime>>
     | undefined;
@@ -276,6 +278,9 @@ export async function runZCodeProtocolAgent(
       env: options.env,
       cipher: credentialCipherBridge.cipher,
     });
+    // OpenZWork(OZ-F018): 所有会话共享一个有界导出器，按需通过现有 Host 解密桥读取令牌。
+    otel = createProcessOtelObserver((key) => mcpCredentialStore.load(key), (reason) =>
+      logger.warn("OpenTelemetry export skipped", { event: "otel.export.skipped", reason }));
     // MCP elicitation 归属到协议 server 的会话；pool 先于 server 创建，端口延迟绑定。
     let elicitationServer: {
       requestMcpElicitation: McpElicitationPort["requestElicitation"];
@@ -340,6 +345,7 @@ export async function runZCodeProtocolAgent(
           // 只读同进程已应用快照；不为子任务另发 Host RPC，也不在 ModelFactory 偷换模型。
           resolveEffectiveModelSelection:
             createProtocolEffectiveModelSelectionResolver(modelSelectionFacade),
+          otelObserver: otel, // OpenZWork(OZ-F018)
           env: {
             ...runtimeEnv,
             ...appOptions.env,
@@ -441,6 +447,7 @@ export async function runZCodeProtocolAgent(
       logger,
       deadlineAt: options.lifecycle?.deadlineAt,
       server: serverForCleanup,
+      otel, // OpenZWork(OZ-F018)
       pluginPreparation: {
         dispose: async () => {
           pluginDiscovery?.dispose();

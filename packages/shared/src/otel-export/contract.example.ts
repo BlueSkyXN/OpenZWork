@@ -1,0 +1,9 @@
+import type { OtelConfig } from "./contract.js";
+
+export const localCollector: OtelConfig = {
+  enabled: true,
+  endpoint: "http://127.0.0.1:4318",
+  serviceName: "openzwork-agent",
+  signals: ["traces", "metrics"],
+  includeModel: false,
+};

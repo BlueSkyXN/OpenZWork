@@ -21,6 +21,29 @@ rules:
     - invariant-only
     - evidence-only
 nodes:
+  - id: capability.otel-export
+    kind: capability
+    label: 用户指定 OpenTelemetry 接收端
+    aliases: [OTel, OTLP, 自定义遥测, OpenTelemetry]
+    docs:
+      [docs/specs/otel-export-openzwork.md, apps/zcode-cli/docs/design/v2/otel-export-openzwork.md]
+    codeSeeds:
+      - file: apps/zcode-cli/packages/bootstrap/src/otel-export/index.ts
+        symbol: createOtelObserver
+    invariants:
+      - 仅采集开启后的实时事件，不上传历史、会话正文、凭据或内部身份。
+  - id: surface.otel-settings
+    kind: ui-surface
+    label: 常规设置中的 OpenTelemetry 导出
+    codeSeeds:
+      - file: packages/ui/src/otel-export/OtelSettings.tsx
+        symbol: OtelSettings
+  - id: service.otel-settings
+    kind: service
+    label: 本机 OTLP 配置、凭据绑定与连接测试
+    codeSeeds:
+      - file: packages/services/src/otel-export/node.ts
+        symbol: createOtelExportService
   - id: capability.zbot-personal-assistant
     kind: capability
     label: Zbot personal work assistant
@@ -4739,6 +4762,19 @@ nodes:
         file: "apps/zcode-cli/packages/adapters/src/storage/session-store/sqlite-session-store.ts"
 
 edges:
+  - from: capability.otel-export
+    to: surface.otel-settings
+    type: renders-in
+    rank: must-inspect
+    condition: 本机桌面和独立 Web 服务管理连接
+  - from: surface.otel-settings
+    to: service.otel-settings
+    type: commits-to
+    rank: must-inspect
+  - from: capability.otel-export
+    to: persistence.usage-observability-db
+    type: must-remain-isolated-from
+    rank: invariant-only
   - from: capability.cua-placeholder-boundary
     to: capability.browser-use-plugin-distribution
     type: must-remain-isolated-from
