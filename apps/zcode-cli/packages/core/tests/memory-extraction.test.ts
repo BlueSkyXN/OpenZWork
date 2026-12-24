@@ -61,6 +61,34 @@ describe("memory extraction prompt", () => {
 });
 
 describe("memory extraction gate", () => {
+  // OW-P087：同一条中文决定不应因用户是否在中英文之间留空格而漏掉。
+  it.each(["以后周报按项目分组，附上出处。", "先提 PR，别合并", "先提PR，别合并", "这个不要了"])(
+    "中文输入可独立触发提取：%s",
+    (text) => {
+      expect(evaluateMemoryExtraction(snapshot([userMessage("cn", [text])]), undefined)).toEqual({
+        decision: "run",
+        messageCount: 1,
+      });
+    },
+  );
+
+  it("中文补判不累计不同文本块，不计标点、表情和非本人正文", () => {
+    const decision = "以后周报按项目分组";
+    const excluded = userMessage("excluded", [decision, decision]);
+    Object.assign(excluded.parts[0]!, { ignored: true });
+    Object.assign(excluded.parts[1]!, { synthetic: true });
+    const messages = [
+      userMessage("short", ["谢谢！👍", "继续", "好", "先……看", "one two"]),
+      userMessage("synthetic", [decision], { synthetic: true }),
+      userMessage("hidden", [decision], { visibility: "model-only" }),
+      excluded,
+    ];
+    expect(evaluateMemoryExtraction(snapshot(messages), undefined)).toMatchObject({
+      decision: "skip",
+      reason: "no-user-prose",
+    });
+  });
+
   it("requires one independent non-meta user text block with at least three words", () => {
     const cursor = userMessage("cursor", ["previous durable request"]);
     const shortBlocks = userMessage("short-blocks", ["one two", "three four"]);

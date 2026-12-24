@@ -277,7 +277,7 @@ function containsEligibleUserProse(
         part.type === "text" &&
         part.ignored !== true &&
         part.synthetic !== true &&
-        countWords(part.text) >= MINIMUM_USER_WORDS
+        hasEnoughWords(part.text)
       ) {
         return true;
       }
@@ -307,6 +307,16 @@ function isMemoryMutationToolPart(part: MessageWithParts["parts"][number]): part
   return part.type === "tool" && (part.tool === "Write" || part.tool === "Edit");
 }
 
-function countWords(text: string): number {
-  return text.split(/\s+/u).filter(Boolean).length;
+let chineseWordSegmenter: Intl.Segmenter | undefined;
+
+function hasEnoughWords(text: string): boolean {
+  if (text.split(/\s+/u).filter(Boolean).length >= MINIMUM_USER_WORDS) return true;
+  // OW-P087：中文通常不以空格分词。只补判含汉字的文本块，仍按词数过滤短回复。
+  if (!/\p{Script=Han}/u.test(text)) return false;
+  chineseWordSegmenter ??= new Intl.Segmenter("zh", { granularity: "word" });
+  let words = 0;
+  for (const part of chineseWordSegmenter.segment(text)) {
+    if (part.isWordLike && ++words >= MINIMUM_USER_WORDS) return true;
+  }
+  return false;
 }

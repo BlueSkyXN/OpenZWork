@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { drainMemoryExtractions } from "../src/runtime/helpers/project-memory-extraction.js";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -40,6 +41,61 @@ const EXTRACTION_PROMPT_MARKER = "memory extraction subagent";
 const TEST_MODEL_REF = createTestModelSelection("test/memory-extraction");
 
 describe("AgentRuntime background Memory extraction", () => {
+  it("中文更正能更新既有记忆，短回复不重复提取，新会话读到更正", async () => {
+    const root = resolveProjectMemoryRoot({
+      cliStorageRoot: CLI_STORAGE_ROOT,
+      workspacePath: WORKSPACE_PATH,
+    });
+    const path = join(root, "MEMORY.md");
+    const before = "周报按人分组。";
+    const after = "周报按项目分组。";
+    const correction = "以后周报改按项目分组，取消按人分组。";
+    const fileSystemPort = new MemoryFileSystem({ [path]: before });
+    const extractions: string[] = [];
+    const runtime = createExtractionRuntime({
+      fileSystemPort,
+      async generateText(request) {
+        if (!isExtractionRequest(request)) return textResult(request, "收到");
+        extractions.push(providerMessagesToText(request.messages));
+        if (extractions.length > 1) return textResult(request, "已更新");
+        return {
+          ...textResult(request, ""),
+          finishReason: "tool_calls",
+          toolCalls: [
+            {
+              id: "correct-memory",
+              name: "Edit",
+              input: { file_path: path, old_string: before, new_string: after },
+            },
+          ],
+        };
+      },
+    });
+
+    await runtime.executeTurn(correction);
+    await runtime.drainMemoryExtractions();
+    // OW-P087：用受控模型发出 Edit，检查实际调度、写入与下一会话的读取。
+    expect(extractions[0]).toContain(correction);
+    expect(fileSystemPort.files[path]).toBe(after);
+    expect(extractions).toHaveLength(2);
+    await runtime.executeTurn("继续");
+    await runtime.drainMemoryExtractions();
+    expect(extractions).toHaveLength(2);
+
+    let recalled = "";
+    const next = createExtractionRuntime({
+      fileSystemPort,
+      memory: { extractionEnabled: false },
+      async generateText(request) {
+        recalled = providerMessagesToText(request.messages);
+        return textResult(request, "收到");
+      },
+    });
+    await next.executeTurn("写周报");
+    expect(recalled).toContain(after);
+    expect(recalled).not.toContain(before);
+  });
+
   it("skips only the turn carrying the per-turn Extraction policy", async () => {
     let extractionRequestCount = 0;
     const runtime = createExtractionRuntime({
@@ -90,9 +146,8 @@ describe("AgentRuntime background Memory extraction", () => {
         admittedDelivery: "startNow",
         clientId: "memory-test-client",
         kind: "sendText",
-        modelSelection: {
-          modelId: "GLM-5.3-Flash",
-        },
+        // 清理旧账号模型后仍需完整的测试模型标识，才能验证执行轮的选型复用。
+        modelSelection: createTestModelSelection("test/execution-model"),
         queueItemId: "memory-test-input",
         requestedDelivery: "startNow",
         sourceCommandId: "memory-test-command",
@@ -101,6 +156,7 @@ describe("AgentRuntime background Memory extraction", () => {
     });
     await runtime.drainMemoryExtractions();
 
+    expect(createdSelections).toEqual(["test/execution-model"]);
   });
 
   it("projects unsupported historical video before an Extraction request", async () => {

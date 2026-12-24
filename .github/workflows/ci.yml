@@ -338,6 +338,7 @@ jobs:
       - name: Auxiliary model runtime regression
         if: matrix.lane == 'cli'
         run: |
+          pnpm --filter @zcode/core exec vitest run tests/memory-extraction.test.ts tests/runtime-memory-extraction.test.ts tests/runtime-memory-drain.test.ts
           pnpm --filter @zcode/core exec vitest run tests/auxiliary-models-openzwork.test.ts tests/subagent-default-flash-model.test.ts tests/runtime-output-token-continuation-compact.test.ts
           pnpm --filter @zcode/bootstrap exec vitest run tests/auxiliary-models-protocol-openzwork.test.ts tests/enterprise-provider.test.ts tests/enterprise-text.test.ts
 

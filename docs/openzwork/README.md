@@ -157,6 +157,7 @@
 - [产品身份与用户级数据根隔离](../specs/identity-and-data-isolation-openzwork.md)
 - [可配置数据存储目录与完整迁移](../desktop/configurable-data-directory-openzwork.md)
 - [旧 ZCode 记忆隔离](../specs/memory-migration-openzwork.md)
+- [中文输入的后台记忆提取](../../apps/zcode-cli/docs/design/v2/memory/extraction-openzwork.md)
 - [CUA 空占位边界](../specs/cua-placeholder-boundary-openzwork.md)
 - [CLI 插件市场来源](../../apps/zcode-cli/docs/design/v2/plugin-marketplace-sources-openzwork.md)
 - [标准 Provider 模板](../specs/standard-provider-templates-openzwork.md)

@@ -664,7 +664,9 @@ entries:
     status: active
     title: 后台记忆与上下文压缩的模型
     summary: 记忆提取、召回与整理以及上下文压缩可以继承会话模型，或按设备指定模型与思考强度；Host 解析后随运行时偏好交给 CLI。
-    spec: docs/specs/auxiliary-models-openzwork.md
+    spec:
+      - docs/specs/auxiliary-models-openzwork.md
+      - apps/zcode-cli/docs/design/v2/memory/extraction-openzwork.md
     modules: [auxiliary-models-ui]
     paths:
       - apps/zcode-cli/packages/core/src/runtime/helpers/auxiliary-models-openzwork.ts

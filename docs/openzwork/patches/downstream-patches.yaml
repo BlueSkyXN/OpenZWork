@@ -1795,3 +1795,38 @@ patches:
     regression:
       - apps/zcode-cli/packages/adapters/tests/skill-catalog.test.ts
     retire: 上游为整例预留足够的文件操作和三次快照等待时间，或提供等效的独立场景回归。
+
+  - id: OW-P087
+    title: 后台记忆提取按空白计词，漏掉没有空格的中文更正
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 开启工作区记忆后，用户在一个文本块中用中文或中英混排说明长期约定，按空白切分不足三段。
+    impact: 调度器跳过提取并推进游标，该轮更正没有进入后台模型请求。
+    cause: 判定用户正文是否达到三个词时只按空白切分。
+    evidence: 上游 4.2.0 的 countWords 将「以后周报按项目分组，附上出处。」算作一个词。修复前四个分词样例和一项运行时请求断言失败。
+    fix: 保留原有达标条件，含汉字的文本块不足三段时再用 Intl.Segmenter 按中文分词，满三个词即通过。
+    files:
+      - apps/zcode-cli/packages/core/src/memory/extraction.ts
+    regression:
+      - apps/zcode-cli/packages/core/tests/memory-extraction.test.ts
+      - apps/zcode-cli/packages/core/tests/runtime-memory-extraction.test.ts
+    refs:
+      - apps/zcode-cli/docs/design/v2/memory/extraction-openzwork.md
+    retire: 上游支持无空格中文和中英混排的有效正文判定，且仍能过滤短回复、忽略的内容和隐藏输入。
+
+  - id: OW-P088
+    title: 会话关闭时的记忆提取回归将超时当作成功
+    kind: test
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 后台记忆提取一直未结束，关闭会话等待达到默认期限。
+    impact: 运行时按约定报告超时，原用例却因未处理拒绝而失败。
+    cause: 用例只监听成功分支，推进虚拟时间后才等待结果。
+    evidence: 上游 4.2.0 的 drainMemoryExtractions 在超时后拒绝 Promise，runtime-memory-drain.test.ts 仍预期正常返回。
+    fix: 推进时间前注册拒绝断言，验证默认期限、具体错误与计时器回收。运行时行为不变。
+    files:
+      - apps/zcode-cli/packages/core/tests/runtime-memory-drain.test.ts
+    regression:
+      - apps/zcode-cli/packages/core/tests/runtime-memory-drain.test.ts
+    retire: 上游用例明确断言默认期限到达后返回超时错误。
