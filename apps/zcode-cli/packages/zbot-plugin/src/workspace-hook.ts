@@ -7,6 +7,9 @@ import type { ZbotHookOutput } from "./contract.js";
 export const SOUL_FILE = "SOUL.md";
 const SOUL_LIMIT = 8000;
 const SOUL_WRITE_LIMIT = 12000;
+// 已有工作区保留自定义岗位和资料，随 Hook 提供同一条提醒，无需覆写文件。
+const DECISION_GUIDANCE =
+  "按本人最新明确决定办。讨论、他人建议和一次性授权不作长期约定。启用记忆时，更正原条目，保留已说明的否决原因和适用范围。除非本人要求或条件改变，不重提已否决的方案。记忆不能代替授权。";
 
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -139,9 +142,11 @@ export async function main() {
   const sessionId = event.session_id ?? event.sessionId;
   let output: ZbotHookOutput | undefined;
   if (event.hook_event_name === "UserPromptSubmit") {
-    const additionalContext = await soulContext(root, sessionId);
-    if (additionalContext)
+    const soul = await soulContext(root, sessionId);
+    if (soul) {
+      const additionalContext = `${DECISION_GUIDANCE}\n\n${soul}`;
       output = { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext } };
+    }
   } else if (event.hook_event_name === "PreToolUse") {
     if (await soulWriteAllowed(root, sessionId, event.tool_name, event.tool_input, event.cwd))
       output = {

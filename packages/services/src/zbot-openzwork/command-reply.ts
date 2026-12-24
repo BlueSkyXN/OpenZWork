@@ -2,7 +2,6 @@ import { PROTOCOL_V4_LIMITS } from "@zcode/shared/zcode-protocol-v4";
 import type { IZCodeAgentService } from "#src/zcode-agent/zcodeAgent.js";
 import { withTrustedZCodeAgentV4Connection } from "#src/zcode-agent/zcodeAgentConnectionScope.js";
 import type { ZbotSessionRef } from "./contract.js";
-import { PREVIEW_LIMIT } from "./store.js";
 
 /** 从与完成快照同代的有效行向前找命令头；并行结案的命令各自使用本轮最后一段正文。 */
 export async function readCommandReply(
@@ -40,7 +39,8 @@ export async function readCommandReply(
         !replies.has(row.turnId)
       ) {
         const body = row.text.trim();
-        if (body) replies.set(row.turnId, body.slice(0, PREVIEW_LIMIT));
+        // 回流需要原文末尾的限制和未验项，工作台和请教在各自取预览时再截断。
+        if (body) replies.set(row.turnId, body);
       }
     }
     const next = page.rows[0]?.rowId;

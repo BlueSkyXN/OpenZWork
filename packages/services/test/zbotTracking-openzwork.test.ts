@@ -350,8 +350,9 @@ it("相同会话中两条委托按命令取本轮最终正文，跨页、空回�
     turnId,
     text: value,
   });
+  const first = "FIRST final" + "正文".repeat(2500) + "尚未验收";
   const pages = [
-    [header(1, "a", "first"), text(2, "a", "draft"), text(3, "a", "FIRST final")],
+    [header(1, "a", "first"), text(2, "a", "draft"), text(3, "a", first)],
     [header(4, "empty", "empty"), header(5, "b", "second"), text(6, "b", "SECOND final")],
   ];
   let olderEpoch = "e";
@@ -370,10 +371,28 @@ it("相同会话中两条委托按命令取本轮最终正文，跨页、空回�
       "e",
       new AbortController().signal,
     );
-  expect(await read("first")).toBe("FIRST final");
+  expect(await read("first")).toBe(first);
   expect(await read("second")).toBe("SECOND final");
   expect(await read("empty")).toBeUndefined();
   expect(await read("missing")).toBeUndefined();
+
+  const id = delegate("first");
+  const recipient = { sourceServerId: "local", workspacePath: "/assistant", sessionId: "core" };
+  store.saveCore({ workspacePath: recipient.workspacePath, projectId: "p", now: 1 });
+  store.adoptSession("core", recipient, 1);
+  await observe(
+    async (_ctx, query) => ({
+      status: "completed",
+      operations: [snapshot(query.operations[0]!, "completed")],
+    }),
+    store,
+    { readCommandReply: (_target, commandId) => read(commandId), now: () => 1 },
+  ).refresh();
+  expect(store.getDelegation(id)?.preview).toBe(first.slice(0, 4000));
+  expect(store.automatic.claim(60_001)).toMatchObject({
+    events: [{ commandId: "first", reply: "excerpt", detail: expect.stringMatching(/尚未验收$/) }],
+  });
+
   olderEpoch = "replacement";
   expect(await read("first")).toBeUndefined();
 });

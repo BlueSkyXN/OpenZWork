@@ -14,7 +14,13 @@ import type {
   ZbotSessionRef,
 } from "#src/zbot-openzwork/contract.js";
 import { delegationStatusOf, toAppRef, toRef } from "#src/zbot-openzwork/session-refs.js";
-import type { ObservationUpdate, TrackedDelegation, ZbotStore } from "#src/zbot-openzwork/store.js";
+import { completionReply } from "#src/zbot-openzwork/automatic-store.js";
+import {
+  PREVIEW_LIMIT,
+  type ObservationUpdate,
+  type TrackedDelegation,
+  type ZbotStore,
+} from "#src/zbot-openzwork/store.js";
 
 /** 每次读总览最多核对的最近会话数。 */
 const ATTENTION_PROBE_LIMIT = 20;
@@ -176,7 +182,9 @@ export function createZbotDelegationTracker(ports: ZbotTrackerPorts): ZbotDelega
             ? { kind: attention.kind, ...(attention.message ? { message: attention.message } : {}) }
             : null,
           ...(SETTLED.includes(status) ? { settledAt: time } : {}),
-          ...(preview ? { preview } : {}),
+          ...(preview
+            ? { preview: preview.slice(0, PREVIEW_LIMIT), completion: completionReply(preview) }
+            : {}),
         },
       });
     }
