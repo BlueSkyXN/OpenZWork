@@ -5,7 +5,7 @@ import { otelConfigSchema } from "@zcode/shared/otel-export";
 import { connectViaWebSocket } from "../src/index.js";
 import { serveOtel } from "./otelWebSocketFixture.js";
 
-// OW-P087：使用实际 WebSocket 和 ChannelClient，覆盖 Initialize 前与已发出但未收到回执的请求。
+// OW-P089：使用实际 WebSocket 和 ChannelClient，覆盖 Initialize 前与已发出但未收到回执的请求。
 it.each(["before-init", "after-save", "error"] as const)(
   "普通 Web 结束挂起的 RPC：%s",
   async (phase) => {

@@ -1780,23 +1780,7 @@ patches:
       - packages/ui/test/remoteBridgeLifetime-openzwork.test.ts
     retire: 上游在项目切换及连接失效后不再使用旧客户端，保留活动连接的真实退订、错误处理和本机与远程目录隔离。
 
-  - id: OW-P086
-    title: Skill 目录监听用例的整例期限只够等待一次快照
-    kind: test
-    status: fixed
-    upstream: { since: 4.2.0, checked: 4.2.0 }
-    trigger: 工作区和用户目录依次新增技能，再从工作区删除技能。
-    impact: 三次快照都可能按时到达，但 Vitest 在完成全部断言前中止用例。
-    cause: 目录操作和三次最长 5 秒的等待共用默认 5 秒用例期限。
-    evidence: 上游 4.2.0 的 skill-catalog.test.ts 串行执行三次 vi.waitFor，CI 独立执行该文件时未指定外层期限。
-    fix: 该用例单独使用 20 秒期限，保留三次独立等待、真实文件变更和监听器回收。
-    files:
-      - apps/zcode-cli/packages/adapters/tests/skill-catalog.test.ts
-    regression:
-      - apps/zcode-cli/packages/adapters/tests/skill-catalog.test.ts
-    retire: 上游为整例预留足够的文件操作和三次快照等待时间，或提供等效的独立场景回归。
-
-  - id: OW-P087
+  - id: OW-P089
     title: 普通 Web 断开连接后未结束等待中的 RPC
     kind: product
     status: fixed
@@ -1813,3 +1797,19 @@ patches:
     retire: 上游直连在关闭或错误时能结束初始化前和已发出的请求，且不重复调用关闭回调、不重放请求。
     refs:
       - docs/specs/otel-export-openzwork.md
+
+  - id: OW-P086
+    title: Skill 目录监听用例的整例期限只够等待一次快照
+    kind: test
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 工作区和用户目录依次新增技能，再从工作区删除技能。
+    impact: 三次快照都可能按时到达，但 Vitest 在完成全部断言前中止用例。
+    cause: 目录操作和三次最长 5 秒的等待共用默认 5 秒用例期限。
+    evidence: 上游 4.2.0 的 skill-catalog.test.ts 串行执行三次 vi.waitFor，CI 独立执行该文件时未指定外层期限。
+    fix: 该用例单独使用 20 秒期限，保留三次独立等待、真实文件变更和监听器回收。
+    files:
+      - apps/zcode-cli/packages/adapters/tests/skill-catalog.test.ts
+    regression:
+      - apps/zcode-cli/packages/adapters/tests/skill-catalog.test.ts
+    retire: 上游为整例预留足够的文件操作和三次快照等待时间，或提供等效的独立场景回归。

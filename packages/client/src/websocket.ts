@@ -94,7 +94,7 @@ export function connectViaWebSocket(
       settled = true;
       options?.onOpenSocket?.(ws);
       const socket = wrapBrowserWebSocket(ws);
-      // OW-P087：SocketProtocol 只转发数据。直连的 close 和 error 都要结束本连接的 RPC，包括尚在等 Initialize 的请求。
+      // OW-P089：SocketProtocol 只转发数据。直连的 close 和 error 都要结束本连接的 RPC，包括尚在等 Initialize 的请求。
       const lifetime = new AbortController();
       socket.onClose(() => lifetime.abort());
       // OpenZWork(OZ-F018): 直连独立 Web Server 才能管理导出，远控走独立的 protocol。
