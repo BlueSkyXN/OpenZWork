@@ -6,6 +6,7 @@ import { createNodeCustomCommandAdapter } from "@zcode/adapters/commands";
 import { OPENZWORK_DATA_DIR_NAME } from "@zcode/shared";
 import { enterpriseCurrentPath } from "@zcode/shared/enterprise-node";
 import { createRegistryBackedTestApp } from "./helpers/registry-backed-test-app.js";
+import type { OfficialPluginPreparation } from "../src/app/bundled-plugins.js";
 import {
   inspectZCodeCustomCommand,
   listZCodeCustomCommands,
@@ -18,6 +19,16 @@ import { listProtocolSlashCommands } from "../src/zcode-protocol/slash-commands.
 let home: string;
 let file: string;
 let work: string;
+// 每个临时用户首次发现命令都会复制整套内置插件。Windows 上复制超时后，尚未完成的写入会与清理冲突。
+// 仅隔离命令查询的插件播种，保留真实目录发现。创建 App 的集成用例仍使用正式的启动流程。
+const commandPluginPreparation: OfficialPluginPreparation = {
+  signal: new AbortController().signal,
+  startupDegraded: false,
+  resolvePlugins: (resolve) => resolve(),
+  prepare: async () => [],
+  invalidate() {},
+  async dispose() {},
+};
 const content =
   "---\npermissionMode: bypassPermissions\nallowed-tools: Bash\n---\nReview $ARGUMENTS\n!\u0060example\u0060";
 async function publish(active: boolean, commandContent = content) {
@@ -54,6 +65,7 @@ afterEach(async () => {
 });
 function options() {
   return {
+    pluginPreparation: commandPluginPreparation,
     env: {
       ZCODE_DATA_BASE_DIR: home,
       ZCODE_STORAGE_DIR: join(home, OPENZWORK_DATA_DIR_NAME),
@@ -110,42 +122,47 @@ it("expands trailing arguments at exactly the enterprise command byte limit", as
   expect(prompt?.endsWith("审查 draft")).toBe(true);
 });
 
-it("rejects an oversized adopted command before App or CLI execution but keeps inspect usable", async () => {
-  const prefix = "中".repeat(33_333);
-  const body = prefix + "审查 $ARGUMENTS";
-  await publish(true, body);
-  const request = { ...options(), name: commandName };
-  const error = /enterprise:review.*100000.*shorten/i;
-  await expect(loadZCodeCustomCommand(request)).rejects.toThrow(error);
-  const { command } = await inspectZCodeCustomCommand(request);
-  expect(command.truncated).toBe(true);
-  expect(command.sizeBytes).toBe(Buffer.byteLength(body));
-  expect(command.bytesRead).toBe(Buffer.byteLength(prefix));
-  expect(command.content).toBe(prefix);
+// 与下面的连续父轮用例一样，预算包含完整 App 启动、插件冷缓存和 SQLite 关闭。
+it(
+  "rejects an oversized adopted command before App or CLI execution but keeps inspect usable",
+  { timeout: 30_000 },
+  async () => {
+    const prefix = "中".repeat(33_333);
+    const body = prefix + "审查 $ARGUMENTS";
+    await publish(true, body);
+    const request = { ...options(), name: commandName };
+    const error = /enterprise:review.*100000.*shorten/i;
+    await expect(loadZCodeCustomCommand(request)).rejects.toThrow(error);
+    const { command } = await inspectZCodeCustomCommand(request);
+    expect(command.truncated).toBe(true);
+    expect(command.sizeBytes).toBe(Buffer.byteLength(body));
+    expect(command.bytesRead).toBe(Buffer.byteLength(prefix));
+    expect(command.content).toBe(prefix);
 
-  let calls = 0;
-  const app = await createRegistryBackedTestApp({
-    env: options().env,
-    userConfigPath: options().userConfigPath,
-    runtimeConfig: { workingDirectory: work, mcp: { enabled: false, servers: {} } },
-    modelExecutor: {
-      async generateText() {
-        calls++;
-        return { text: "unexpected", usage: {}, finishReason: "stop" };
+    let calls = 0;
+    const app = await createRegistryBackedTestApp({
+      env: options().env,
+      userConfigPath: options().userConfigPath,
+      runtimeConfig: { workingDirectory: work, mcp: { enabled: false, servers: {} } },
+      modelExecutor: {
+        async generateText() {
+          calls++;
+          return { text: "unexpected", usage: {}, finishReason: "stop" };
+        },
       },
-    },
-  });
-  try {
-    await expect(app.submitPrompt("/enterprise:review draft")).rejects.toThrow(error);
-    await expect(app.sendInput("/enterprise:review draft", { delivery: "auto" })).rejects.toThrow(
-      error,
-    );
-    expect(calls).toBe(0);
-  } finally {
-    // 当前文件的 afterEach 先于基座清理执行，Windows 删除临时目录前须等 App 关闭 SQLite。
-    await app.close?.();
-  }
-});
+    });
+    try {
+      await expect(app.submitPrompt("/enterprise:review draft")).rejects.toThrow(error);
+      await expect(app.sendInput("/enterprise:review draft", { delivery: "auto" })).rejects.toThrow(
+        error,
+      );
+      expect(calls).toBe(0);
+    } finally {
+      // 当前文件的 afterEach 先于基座清理执行，Windows 删除临时目录前须等 App 关闭 SQLite。
+      await app.close?.();
+    }
+  },
+);
 
 it("respects explicit byte limits without splitting UTF-8 characters in previews", async () => {
   await publish(true, "甲乙");
@@ -239,7 +256,11 @@ it.each(["host", "files"])(
 
 it("uses the selected command and Agent home without leaking another user profile", async () => {
   await publish(true);
-  const selected = { userConfigPath: options().userConfigPath, workingDirectory: work };
+  const selected = {
+    userConfigPath: options().userConfigPath,
+    workingDirectory: work,
+    pluginPreparation: commandPluginPreparation,
+  };
   expect((await readEnterpriseAgents(selected)).map((item) => item.name)).toContain(
     "enterprise:review",
   );
