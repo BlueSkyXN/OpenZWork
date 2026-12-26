@@ -3,7 +3,13 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SessionEvent } from "@zcode/contracts";
+import { createToolCallId, type SessionEvent } from "@zcode/contracts";
+import {
+  builtInTools,
+  createToolExecutor,
+  createToolRegistry,
+  PermissionService,
+} from "@zcode/core";
 import { createOtelObserver, createProcessOtelObserver } from "../src/otel-export/index.js";
 import type { OtelOptions } from "../src/otel-export/contract.js";
 
@@ -335,6 +341,70 @@ describe("OZ-F018 Agent 实时 OTLP", () => {
     expect(body("logs").resourceLogs[0].scopeLogs[0].logRecords).toHaveLength(1);
     const metrics = body("metrics").resourceMetrics[0].scopeMetrics[0].metrics;
     expect(metrics[0].histogram.dataPoints).toMatchObject([{ count: "1", sum: 0.017 }]);
+  });
+
+  it("OT-04 执行中取消和普通失败按工具错误类型区分，三类信号一致", async () => {
+    await config();
+    const observer = createOtelObserver(options());
+    const { sessionId, turnId } = start();
+    const controller = new AbortController();
+    const registry = createToolRegistry();
+    const tool = builtInTools.find((entry) => entry.metadata.name === "TodoRead")!;
+    registry.register({
+      ...tool,
+      handler: async () => {
+        // 首次进入 handler 后触发真实取消；第二次只抛出带取消字样的普通异常。
+        if (!controller.signal.aborted) controller.abort();
+        throw new Error("private-error: tool_cancelled");
+      },
+    });
+    const executor = createToolExecutor({
+      sessionId,
+      turnId,
+      registry,
+      permissionService: new PermissionService(),
+      emitEvent: async (e) => observer.onSessionEvent(e),
+    });
+    const call = (id: string) => ({
+      id: createToolCallId(id),
+      name: tool.metadata.name,
+      input: {},
+    });
+    const cancelled = await executor.execute(call("internal-cancel"), {
+      signal: controller.signal,
+    });
+    expect(cancelled.error?.type).toBe("tool_cancelled");
+    const failed = await executor.execute(call("internal-failure"));
+    expect(failed.error?.message).toContain("tool_cancelled");
+    await observer.close();
+    expect(JSON.stringify(requests)).not.toMatch(/private-|internal-|tool_cancelled|TodoRead/);
+    const spans = body("traces").resourceSpans[0].scopeSpans[0].spans;
+    const logs = body("logs").resourceLogs[0].scopeLogs[0].logRecords;
+    const metrics = body("metrics").resourceMetrics[0].scopeMetrics[0].metrics;
+    expect(spans).toMatchObject([
+      { name: "execute_tool", status: { code: 0 } },
+      { name: "execute_tool", status: { code: 2 } },
+    ]);
+    expect(logs).toMatchObject([
+      {
+        spanId: spans[0].spanId,
+        severityNumber: 9,
+        body: { stringValue: "execute_tool.cancelled" },
+      },
+      { spanId: spans[1].spanId, severityNumber: 17, body: { stringValue: "execute_tool.error" } },
+    ]);
+    expect(metrics).toMatchObject([
+      {
+        name: "openzwork.tool.duration",
+        histogram: { dataPoints: [{ count: "1" }, { count: "1" }] },
+      },
+    ]);
+    for (const records of [spans, logs, metrics[0].histogram.dataPoints]) {
+      expect(attribute(records[0].attributes, "openzwork.outcome")?.stringValue).toBe("cancelled");
+      expect(attribute(records[0].attributes, "error.type")).toBeUndefined();
+      expect(attribute(records[1].attributes, "openzwork.outcome")?.stringValue).toBe("error");
+      expect(attribute(records[1].attributes, "error.type")?.stringValue).toBe("tool_error");
+    }
   });
 
   it("OT-04 只发选定信号，模型名需显式选择，取消和失败保留不同结果", async () => {

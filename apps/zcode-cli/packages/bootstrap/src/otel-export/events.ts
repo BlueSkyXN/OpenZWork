@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import {
+  CoreErrorType,
   ModelFailureReason,
   SessionEventType as Type,
   type SessionEvent,
@@ -157,9 +158,14 @@ export function createEventObserver(
       } else {
         const result = p as ToolCallResultPayload;
         const failed = event.type === Type.ToolCallError || result.result?.success === false;
+        // 执行器也用 ToolCallError 上报取消，按结构化类型区分，避免三类信号都计为工具故障。
+        const cancelled =
+          event.type === Type.ToolCallError &&
+          (p as ToolCallErrorPayload).error?.type === CoreErrorType.ToolCancelled;
+        const outcome = cancelled ? "cancelled" : failed ? "error" : "completed";
         fields = {
-          outcome: failed ? "error" : "completed",
-          error: failed ? "tool_error" : undefined,
+          outcome,
+          error: outcome === "error" ? "tool_error" : undefined,
           duration: count(result.duration),
         };
       }
