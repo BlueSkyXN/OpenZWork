@@ -3,15 +3,27 @@ import type { IZCodeAgentService } from "#src/zcode-agent/zcodeAgent.js";
 import { withTrustedZCodeAgentV4Connection } from "#src/zcode-agent/zcodeAgentConnectionScope.js";
 import type { ZbotSessionRef } from "./contract.js";
 
-/** 从与完成快照同代的有效行向前找命令头；并行结案的命令各自使用本轮最后一段正文。 */
+interface ReplySegment {
+  text: string;
+  messageId?: string;
+}
+
+/** 兼容只返回正文的读取端；V4 分段按回合内的显示顺序返回。 */
+export type CommandReply = string | readonly ReplySegment[];
+
+export function finalReplyText(reply: CommandReply): string | undefined {
+  return typeof reply === "string" ? reply : reply.at(-1)?.text;
+}
+
+/** 从同代有效行向前找命令头。工具调用前后的正文都属于该命令，不能把尾段当成全文。 */
 export async function readCommandReply(
   agent: Pick<IZCodeAgentService, "conversationRowsRangeV4">,
   target: ZbotSessionRef,
   commandId: string,
   epoch: string,
   signal: AbortSignal,
-): Promise<string | undefined> {
-  const replies = new Map<string, string>();
+): Promise<CommandReply | undefined> {
+  const replies = new Map<string, ReplySegment[]>();
   let beforeRowId: number | undefined;
   while (!signal.aborted) {
     const page = await agent.conversationRowsRangeV4(
@@ -30,17 +42,23 @@ export async function readCommandReply(
     for (let index = page.rows.length - 1; index >= 0; index--) {
       const row = page.rows[index]!;
       if (row.kind === "turnHeader") {
-        if (row.sourceCommandId === commandId)
-          return row.state === "completedSuccess" ? replies.get(row.turnId) : undefined;
+        if (row.sourceCommandId === commandId) {
+          const parts = replies.get(row.turnId);
+          if (row.state !== "completedSuccess" || !parts) return undefined;
+          return parts.reverse();
+        }
         replies.delete(row.turnId);
-      } else if (
-        row.kind === "assistantText" &&
-        row.state === "complete" &&
-        !replies.has(row.turnId)
-      ) {
+      } else if (row.kind === "assistantText" && row.state === "complete") {
         const body = row.text.trim();
-        // 回流需要原文末尾的限制和未验项，工作台和请教在各自取预览时再截断。
-        if (body) replies.set(row.turnId, body);
+        if (!body) continue;
+        const parts = replies.get(row.turnId);
+        // assistantResponseId 来自 transcriptMessageId；普通 entityId 可能只是兼容行标识。
+        const segment = {
+          text: body,
+          ...(row.assistantResponseId ? { messageId: row.assistantResponseId } : {}),
+        };
+        if (parts) parts.push(segment);
+        else replies.set(row.turnId, [segment]);
       }
     }
     const next = page.rows[0]?.rowId;

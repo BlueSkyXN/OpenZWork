@@ -14,6 +14,7 @@ import type {
   ZbotStartResult,
 } from "./contract.js";
 import { PREVIEW_LIMIT, type ZbotStore } from "./store.js";
+import { finalReplyText } from "./command-reply.js";
 import type { ZbotTrackerPorts } from "./tracking.js";
 import { toAppRef, toRef } from "./session-refs.js";
 
@@ -207,7 +208,8 @@ async function observe(p: Ports, r: ZbotDiscussionReply, wait: boolean) {
         same(toRef(op.session, p.host), session),
     );
     if (snap?.status === "completed") {
-      const answer = await p.readCommandReply(session, commandId, snap.epoch, p.signal);
+      const reply = await p.readCommandReply(session, commandId, snap.epoch, p.signal);
+      const answer = reply && finalReplyText(reply);
       p.current();
       r.status = answer ? "completed" : "unknown";
       if (answer) r.answer = answer.slice(0, PREVIEW_LIMIT);

@@ -44,7 +44,10 @@ import {
   createOverviewProbeQueue,
 } from "#src/zbot-openzwork/overview-probe.js";
 import { bindZbotReportSender, ZbotReportDelivery } from "#src/zbot-openzwork/report-delivery.js";
-import { createZbotDelegationTracker } from "#src/zbot-openzwork/tracking.js";
+import {
+  createZbotDelegationTracker,
+  type ZbotTrackerPorts,
+} from "#src/zbot-openzwork/tracking.js";
 import { createDiscussionPort } from "./discussion.js";
 import { collectDeliveryFiles } from "./delivery-files.js";
 import { startCoreTurn, type ZbotWorkspacePort, type ZbotProjectPort } from "./core-session.js";
@@ -72,13 +75,8 @@ export interface ZbotServiceDeps {
   appControl: () => AppControlServiceHandle | undefined;
   workspace: ZbotWorkspacePort;
   projects: ZbotProjectPort;
-  /** 读取对应命令回合的最终正文；读不到时返回 undefined。 */
-  readCommandReply: (
-    target: ZbotSessionRef,
-    commandId: string,
-    epoch: string,
-    signal: AbortSignal,
-  ) => Promise<string | undefined>;
+  /** 仅返回对应命令回合内已完成的助理正文。 */
+  readCommandReply: ZbotTrackerPorts["readCommandReply"];
   coreWorkspacePath: string;
   /** 模型候选与桌面默认模型（preferredSelection）；变化时重新计算助理的对话模型。 */
   models: { getView(): Promise<ModelSelectionView>; onDidChange: Event<ModelSelectionView> };

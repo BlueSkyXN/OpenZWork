@@ -18,6 +18,7 @@ import {
   type ZbotTrackerPorts,
 } from "../src/zbot-openzwork/tracking.js";
 import { ZbotStore } from "../src/zbot-openzwork/store.js";
+import { bindZbotReportSender } from "../src/zbot-openzwork/report-delivery.js";
 
 type Snapshot = OperationSnapshot<AppSessionRef>;
 type Target = { session: AppSessionRef; commandId: string };
@@ -371,8 +372,8 @@ it("相同会话中两条委托按命令取本轮最终正文，跨页、空回�
       "e",
       new AbortController().signal,
     );
-  expect(await read("first")).toBe(first);
-  expect(await read("second")).toBe("SECOND final");
+  expect(await read("first")).toEqual([{ text: "draft" }, { text: first }]);
+  expect(await read("second")).toEqual([{ text: "SECOND final" }]);
   expect(await read("empty")).toBeUndefined();
   expect(await read("missing")).toBeUndefined();
 
@@ -390,9 +391,105 @@ it("相同会话中两条委托按命令取本轮最终正文，跨页、空回�
   ).refresh();
   expect(store.getDelegation(id)?.preview).toBe(first.slice(0, 4000));
   expect(store.automatic.claim(60_001)).toMatchObject({
-    events: [{ commandId: "first", reply: "excerpt", detail: expect.stringMatching(/尚未验收$/) }],
+    events: [
+      {
+        commandId: "first",
+        reply: "excerpt",
+        detail: expect.stringMatching(/^draft\n\nFIRST final.*尚未验收$/s),
+        segmentCount: 2,
+        originalLength: first.length + "draft\n\n".length,
+      },
+    ],
   });
 
   olderEpoch = "replacement";
   expect(await read("first")).toBeUndefined();
+});
+
+it("ZB-41 同命令跨页交付不丢前段限制，工作台仍展示末段，长文可回查", async () => {
+  const { readCommandReply } = await import("../src/zbot-openzwork/command-reply.js");
+  const a = delegate("segments");
+  const b = delegate("long");
+  const recipient = { sourceServerId: "local", workspacePath: "/assistant", sessionId: "core" };
+  store.saveCore({ workspacePath: recipient.workspacePath, projectId: "p", now: 1 });
+  store.adoptSession("core", recipient, 1);
+  const long = "前".repeat(350) + "禁止发布" + "后".repeat(500);
+  const row = (rowId: number, turnId: string, text: string, state = "complete") => ({
+    kind: "assistantText",
+    rowId,
+    turnId,
+    text,
+    state,
+    assistantResponseId: `msg_${rowId}`,
+  });
+  const header = (id: string) => ({
+    kind: "turnHeader",
+    rowId: 1,
+    turnId: id,
+    state: "completedSuccess",
+    sourceCommandId: id,
+  });
+  const agent = {
+    conversationRowsRangeV4: async ({
+      beforeRowId,
+      sessionId,
+    }: {
+      beforeRowId?: number;
+      sessionId: string;
+    }) => {
+      const single = sessionId === "sess_long";
+      return {
+        atLogEpoch: "e",
+        hasMore: !single && !beforeRowId,
+        rows: single
+          ? [header("long"), row(2, "long", long)]
+          : beforeRowId
+            ? [
+                header("segments"),
+                row(2, "segments", "尚未验收"),
+                row(3, "segments", "未完成", "streaming"),
+              ]
+            : [row(4, "segments", " "), row(5, "segments", "已提交"), row(6, "other", "别的回合")],
+      };
+    },
+  };
+  await observe(
+    async (_ctx, query) => ({
+      status: "completed",
+      operations: query.operations.map((op) => snapshot(op, "completed")),
+    }),
+    store,
+    {
+      readCommandReply: (...args) => readCommandReply(agent as never, ...args),
+      now: () => 1,
+    },
+  ).refresh();
+  expect(store.getDelegation(a)?.preview).toBe("已提交");
+  expect(store.getDelegation(b)?.preview).toBe(long);
+  const batch = store.automatic.claim(60_001);
+  if (!batch || batch === "skipped") throw new Error("missing report");
+  const sendToSession = vi.fn(async (_ctx: unknown, _input: { prompt: string }) => ({
+    admission: "accepted",
+    operation: { commandId: "report" },
+  }));
+  const send = bindZbotReportSender(
+    { service: { control: { sendToSession } } } as never,
+    {} as never,
+  );
+  await send(batch, recipient, async () => store.automatic.beginSubmission(batch, 60_001));
+  const prompt = sendToSession.mock.calls[0]![1].prompt;
+  expect(prompt).toContain("ReadSession");
+  expect(JSON.parse(prompt.split("\n").at(-1)!)).toMatchObject([
+    { commandId: "segments", reply: "full", detail: "尚未验收\n\n已提交" },
+    {
+      commandId: "long",
+      sessionId: "sess_long",
+      reply: "excerpt",
+      segmentCount: 1,
+      firstMessageId: "msg_2",
+      lastMessageId: "msg_2",
+      originalLength: long.length,
+      detail: expect.stringContaining("中间已省略"),
+    },
+  ]);
 });

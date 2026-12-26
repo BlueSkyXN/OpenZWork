@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import type { CommandReply } from "./command-reply.js";
 import type {
   ZbotAutomaticSettings,
   ZbotAutomaticUsage,
@@ -50,9 +51,19 @@ export function localUsageDay(time: number): string {
   ].join("-");
 }
 
-export type CompletionReply = { reply: "missing" } | { reply: "full" | "excerpt"; detail: string };
+interface ReplyRange {
+  originalLength: number;
+  segmentCount: number;
+  firstMessageId?: string;
+  lastMessageId?: string;
+}
 
-interface ReportEvent {
+export type CompletionReply =
+  | { reply: "missing" }
+  | { reply: "full"; detail: string }
+  | ({ reply: "excerpt"; detail: string } & ReplyRange);
+
+interface ReportEvent extends Partial<ReplyRange> {
   title: string;
   sessionId: string;
   commandId: string;
@@ -63,14 +74,24 @@ interface ReportEvent {
 }
 
 /** 交付结论常在开头，限制和未完成项常在末尾。两处截点均避开拆开的代理对。 */
-export function completionReply(text?: string): CompletionReply {
+export function completionReply(body?: CommandReply): CompletionReply {
+  if (!body) return { reply: "missing" };
+  const parts = typeof body === "string" ? [{ text: body }] : body;
+  const text = parts.map((part) => part.text).join("\n\n");
   if (!text) return { reply: "missing" };
   if (text.length <= DETAIL_LIMIT) return { reply: "full", detail: text };
   const marker = "\n…（中间已省略）…\n";
   const available = DETAIL_LIMIT - marker.length;
   const head = text.slice(0, Math.ceil(available / 2)).replace(/[\uD800-\uDBFF]$/u, "");
   const tail = text.slice(-Math.floor(available / 2)).replace(/^[\uDC00-\uDFFF]/u, "");
-  return { reply: "excerpt", detail: head + marker + tail };
+  return {
+    reply: "excerpt",
+    detail: head + marker + tail,
+    originalLength: text.length,
+    segmentCount: parts.length,
+    firstMessageId: parts[0]?.messageId,
+    lastMessageId: parts.at(-1)?.messageId,
+  };
 }
 
 interface ReportPayload {

@@ -32,4 +32,4 @@ ZB-37、38 在 Zbot 桌面回放的隔离专属目录准备 Markdown 文件。�
 
 ZB-39 在桌面右栏的角色设置写入未保存内容，将窗口从 1280px 缩窄至 480px，确认项目侧栏自动收起后再恢复。核对同一个工作台的文字和分页保持不变，切换到模型设置后继续原有模型验证。桌面放宽后沿用收起状态，ZB-05 通过侧栏开关重新显示项目，再从项目行开始审批会话。ZB-29 沿用该会话进行多方请教。
 
-ZB-40 由 `apps/zcode-cli/packages/zbot-plugin/tests/hook.test.ts` 通过独立进程和 CLI 插件宿主检查决策提醒与角色资料。ZB-41 由 `zbotTracking-openzwork.test.ts`、`zbotReports-openzwork.test.ts` 和 `zbotNative-openzwork.test.ts` 检查按命令取回原文、长短回复和空回复、跨 Host 重试与实际发送的提示。人工验收时让使用者先讨论一种做法，再明确否决并给出适用范围；另让项目会话在长回复末尾注明尚未验证的事项。核对助理后续答复保留否决原因，说明未验项且没有超出授权。
+ZB-40 由 `apps/zcode-cli/packages/zbot-plugin/tests/hook.test.ts` 通过独立进程和 CLI 插件宿主检查决策提醒与角色资料。ZB-41 由 `zbotTracking-openzwork.test.ts`、`zbotReports-openzwork.test.ts` 和 `zbotNative-openzwork.test.ts` 检查按命令跨页收齐多段正文、节选的回查依据、长短回复和空回复、跨 Host 重试与实际发送的提示。人工验收时让使用者先讨论一种做法，再明确否决并给出适用范围；另让项目会话在长回复末尾注明尚未验证的事项。核对助理后续答复保留否决原因，说明未验项且没有超出授权。

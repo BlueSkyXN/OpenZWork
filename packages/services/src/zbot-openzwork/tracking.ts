@@ -15,6 +15,7 @@ import type {
 } from "#src/zbot-openzwork/contract.js";
 import { delegationStatusOf, toAppRef, toRef } from "#src/zbot-openzwork/session-refs.js";
 import { completionReply } from "#src/zbot-openzwork/automatic-store.js";
+import { finalReplyText, type CommandReply } from "./command-reply.js";
 import {
   PREVIEW_LIMIT,
   type ObservationUpdate,
@@ -39,7 +40,7 @@ export interface ZbotTrackerPorts {
     commandId: string,
     epoch: string,
     signal: AbortSignal,
-  ): Promise<string | undefined>;
+  ): Promise<CommandReply | undefined>;
   logger: Pick<ServiceLogger, "warn" | "debug">;
   now(): number;
   pollMs: number;
@@ -160,9 +161,9 @@ export function createZbotDelegationTracker(ports: ZbotTrackerPorts): ZbotDelega
       // 同一轮重复收到相同快照时直接沿用订阅。新版本仍由 SQLite 跨窗口仲裁。
       if (entry.observedEpoch === snapshot.epoch && entry.observedRevision === snapshot.revision)
         continue;
-      let preview: string | undefined;
+      let reply: CommandReply | undefined;
       if (status === "completed") {
-        preview = await ports
+        reply = await ports
           .readCommandReply(entry.target, entry.commandId, snapshot.epoch, signal)
           .catch(() => undefined);
         if (signal.aborted) break;
@@ -182,8 +183,11 @@ export function createZbotDelegationTracker(ports: ZbotTrackerPorts): ZbotDelega
             ? { kind: attention.kind, ...(attention.message ? { message: attention.message } : {}) }
             : null,
           ...(SETTLED.includes(status) ? { settledAt: time } : {}),
-          ...(preview
-            ? { preview: preview.slice(0, PREVIEW_LIMIT), completion: completionReply(preview) }
+          ...(reply
+            ? {
+                preview: finalReplyText(reply)?.slice(0, PREVIEW_LIMIT),
+                completion: completionReply(reply),
+              }
             : {}),
         },
       });
