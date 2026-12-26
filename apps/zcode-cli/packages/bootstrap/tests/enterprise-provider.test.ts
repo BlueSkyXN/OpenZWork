@@ -223,3 +223,53 @@ it("先启动的受管 Worker 经命令前刷新发现企业模型，启动时�
     await rm(root, { recursive: true, force: true });
   }
 });
+
+it("独立 CLI 的单项解密失败不影响其他模型，批量正常时只读一次", async () => {
+  const root = await mkdtemp(join(tmpdir(), "enterprise-partial-"));
+  const providers = ["healthy", "broken"].map((id) => ({
+    id,
+    name: id,
+    api: { type: "openai-responses" as const, baseUrl: "https://fixture.invalid/v1" },
+    models: [{ id: "demo", name: "Demo" }],
+  }));
+  const snapshot = {
+    generation: "one",
+    connectionId: "connected",
+    revision: "1",
+    name: "Org",
+    id: "org",
+    url: "https://fixture.invalid",
+    resources: { providers: { items: providers } },
+  };
+  const broken = enterpriseProviderCredentialKey(snapshot, providers[1]!);
+  let damaged = true;
+  const loadMany = vi.fn(async (keys: readonly string[]) => {
+    if (damaged && keys.includes(broken)) throw new Error("fixture");
+    return Object.fromEntries(keys.map((key) => [key, "fixture"]));
+  });
+  const runtime = new NodeProviderRegistryRuntime({
+    zcodeBuiltinFilePath: fileURLToPath(
+      new URL("../../../../../config/provider/zcode-builtin.json", import.meta.url),
+    ),
+    personalFilePath: join(root, "provider_config.json"),
+    watch: false,
+    personalPollingIntervalMs: false,
+    enterpriseCredentials: { loadMany },
+  });
+  try {
+    await mkdir(join(root, "enterprise"));
+    await writeFile(join(root, "enterprise", "current.json"), JSON.stringify(snapshot));
+    await runtime.start();
+    const list = () =>
+      runtime.registryService.listProviders().map((item) => item.enterprise?.metadata.id);
+    expect(list()).toEqual(["healthy"]);
+    damaged = false;
+    loadMany.mockClear();
+    await runtime.registryService.refresh("repaired");
+    expect(list()).toEqual(["healthy", "broken"]);
+    expect(loadMany).toHaveBeenCalledTimes(1);
+  } finally {
+    runtime.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});

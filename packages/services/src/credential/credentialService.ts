@@ -4,7 +4,7 @@ import {
   writeCredentialRecordLocked,
 } from "@zcode/shared/credential-security";
 import { readFile, writeFile } from "node:fs/promises";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import {
   atomicWritePrivateTextFile,
   backupCorruptFile,
@@ -123,10 +123,13 @@ export interface LocalCredentialService extends ICredentialService {
     },
   ): Promise<boolean>;
   loadMany(keys: readonly string[]): Promise<Record<string, string | null>>;
+  // OpenZWork(OZ-F017): Host 私有版本只用于本服务实例的乐观并发控制。
+  inspectMany(keys: readonly string[]): Promise<Record<string, { configured: boolean; revision: string }>>;
   updateMany(
     changes: Readonly<Record<string, string | null>>,
     options?: {
       expected?: Readonly<Record<string, string | null>>;
+      expectedRevisions?: Readonly<Record<string, string>>;
       assertCurrent?: () => void;
     },
   ): Promise<boolean>;
@@ -142,6 +145,12 @@ export interface LocalCredentialService extends ICredentialService {
 export function createCredentialService(
   dependencies: CredentialServiceDependencies = {},
 ): LocalCredentialService {
+  // OpenZWork(OZ-F017): 不能从“已配置”判断凭据有无被另一窗口替换。用实例私有随机密钥标记磁盘记录，
+  // 使旧格式的明文条目也不会在版本中暴露可离线比对的摘要。未配置与空字符串使用不同标记。
+  const revisionKey = randomBytes(32);
+  function entryRevision(key: string, value: string | undefined) {
+    return createHmac("sha256", revisionKey).update(JSON.stringify([key, value])).digest("hex");
+  }
   const ciphers = new Map<string, CredentialCipherProvider>();
   function cipherForFile(file: string): CredentialCipherProvider {
     if (dependencies.cipherProvider) return dependencies.cipherProvider;
@@ -284,6 +293,25 @@ export function createCredentialService(
       if (mutatedKeys) dependencies.onDidMutate?.({ operation: "batch", keys: mutatedKeys });
       return mutatedKeys !== null;
     },
+    // OpenZWork(OZ-F017): 同一份记录上逐项检查，单个解密失败只禁用对应模型，仍保留替换该条目的版本。
+    async inspectMany(keys) {
+      const file = getCredentialsFile();
+      const cipher = cipherForFile(file);
+      const creds = await readCurrent(file);
+      return Object.fromEntries(await Promise.all(keys.map(async (id) => {
+        const key = credentialKeySchema.parse(id);
+        const value = creds[key];
+        let configured = false;
+        if (value !== undefined) {
+          try {
+            configured = Boolean((await cipher.decrypt(value)).trim());
+          } catch {
+            // 设置只展示可用性，不能把凭据后端的原始错误传给界面。
+          }
+        }
+        return [key, { configured, revision: entryRevision(key, value) }] as const;
+      })));
+    },
     async loadMany(keys) {
       const credentialsFile = getCredentialsFile();
       const cipherProvider = cipherForFile(credentialsFile);
@@ -324,6 +352,10 @@ export function createCredentialService(
         );
         const committed = await withCredentialFileMutation(credentialsFile, async () => {
           const creds = await readCurrentLocked(credentialsFile);
+          // OpenZWork(OZ-F017): 锁外观察可能已过期，必须与写入共用凭据文件锁。
+          for (const [key, revision] of Object.entries(options?.expectedRevisions ?? {})) {
+            if (entryRevision(key, creds[credentialKeySchema.parse(key)]) !== revision) return false;
+          }
           // 比较与整组替换共用跨进程锁；旧网络结果不能覆盖另一进程已完成的新登录。
           for (const [key, value] of expected) {
             const current =
