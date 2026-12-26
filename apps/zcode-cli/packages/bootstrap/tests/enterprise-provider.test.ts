@@ -247,6 +247,9 @@ it("独立 CLI 的单项解密失败不影响其他模型，批量正常时只�
     if (damaged && keys.includes(broken)) throw new Error("fixture");
     return Object.fromEntries(keys.map((key) => [key, "fixture"]));
   });
+  const readonlyStore = { loadMany };
+  // 旧装配可能意外带有不支持版本校验的写方法，运行时也不能把它当作可写 Host。
+  Object.assign(readonlyStore, { updateMany: async () => true });
   const runtime = new NodeProviderRegistryRuntime({
     zcodeBuiltinFilePath: fileURLToPath(
       new URL("../../../../../config/provider/zcode-builtin.json", import.meta.url),
@@ -254,7 +257,7 @@ it("独立 CLI 的单项解密失败不影响其他模型，批量正常时只�
     personalFilePath: join(root, "provider_config.json"),
     watch: false,
     personalPollingIntervalMs: false,
-    enterpriseCredentials: { loadMany },
+    enterpriseCredentials: readonlyStore,
   });
   try {
     await mkdir(join(root, "enterprise"));
@@ -263,6 +266,7 @@ it("独立 CLI 的单项解密失败不影响其他模型，批量正常时只�
     const list = () =>
       runtime.registryService.listProviders().map((item) => item.enterprise?.metadata.id);
     expect(list()).toEqual(["healthy"]);
+    expect(runtime.registryService.listProviders()[0]?.enterprise?.setCredential).toBeUndefined();
     damaged = false;
     loadMany.mockClear();
     await runtime.registryService.refresh("repaired");

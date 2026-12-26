@@ -20,17 +20,26 @@ import type { EnterpriseProvider } from "@zcode/shared/enterprise-protocol";
 
 type CredentialState = { configured: boolean; revision?: string };
 
-export interface EnterpriseProviderCredentials {
-  loadMany(keys: readonly string[]): Promise<Record<string, string | null>>;
+interface ReadonlyCredentialStore {
+  /** 受管 CLI 启动时 Host 解密桥尚未就绪，只确认密文条目存在。 */
+  readonly deferredCredentialFile?: string;
+  inspectMany?: never;
+  updateMany?: never;
+}
+
+interface VersionedCredentialStore {
+  readonly deferredCredentialFile?: never;
   /** 本机 Host 对同一份记录逐项判定可用性，返回仅供原实例写入时复核的标记。 */
-  inspectMany?(keys: readonly string[]): Promise<Record<string, Required<CredentialState>>>;
-  updateMany?(
+  inspectMany(keys: readonly string[]): Promise<Record<string, Required<CredentialState>>>;
+  updateMany(
     changes: Readonly<Record<string, string | null>>,
     options: { assertCurrent: () => void; expectedRevisions: Readonly<Record<string, string>> },
   ): Promise<boolean>;
-  /** 受管 CLI 启动时 Host 解密桥尚未就绪，只确认密文条目存在。 */
-  readonly deferredCredentialFile?: string;
 }
+
+export type EnterpriseProviderCredentials = (ReadonlyCredentialStore | VersionedCredentialStore) & {
+  loadMany(keys: readonly string[]): Promise<Record<string, string | null>>;
+};
 
 export class EnterpriseProviderSource {
   readonly #listeners = new Set<(reason: string) => void>();
@@ -63,6 +72,7 @@ export class EnterpriseProviderSource {
     const states = await this.#credentialStates(keys);
     const bindings: Array<[string, boolean, string | undefined]> = [];
     const entries = new Map<string, EnterpriseProviderRegistration>();
+    const credentials = this.credentials;
     for (const item of active) {
       const providerId = "enterprise:" + current.id + ":" + item.id;
       const key = enterpriseProviderCredentialKey(current, item);
@@ -106,7 +116,7 @@ export class EnterpriseProviderSource {
           abortSignal?.throwIfAborted();
           return { apiKey: value };
         },
-        ...(credentialMode === "user-provided" && this.credentials.updateMany
+        ...(credentialMode === "user-provided" && revision && credentials.updateMany
           ? {
               setCredential: async (value: string | null, assertCurrent: () => void) => {
                 if (value !== null && (typeof value !== "string" || !/^[!-~]+$/.test(value.trim())))
@@ -116,8 +126,7 @@ export class EnterpriseProviderSource {
                   assertCurrent();
                   if (!(await this.#match(current, item)))
                     throw new Error("企业模型设置已变化，请刷新后重试");
-                  if (!revision) throw new Error("企业模型凭据不可读，请刷新后重试");
-                  const saved = await this.credentials.updateMany!(
+                  const saved = await credentials.updateMany(
                     { [key]: value?.trim() ?? null },
                     { assertCurrent, expectedRevisions: { [key]: revision } },
                   ).catch(() => {
