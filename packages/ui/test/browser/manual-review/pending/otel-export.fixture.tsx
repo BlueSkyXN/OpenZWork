@@ -3,6 +3,8 @@ import type { Locale } from "@zcode/shared";
 import { connectViaWebSocket } from "@zcode/client";
 import { ZCodeIntlProvider } from "@/i18n/IntlProvider.js";
 import { OtelSettings } from "@/otel-export/index.js";
+import { SettingsSearch } from "@/settings-search/index.js";
+import { createSettingsPageConfig } from "@/settings/settingsPageConfig.js";
 import "@/styles.css";
 
 const params = new URLSearchParams(location.search);
@@ -18,7 +20,23 @@ if (!service) throw new Error("普通 Web 缺少 OpenTelemetry 设置服务");
 createRoot(document.getElementById("root")!).render(
   <ZCodeIntlProvider initialLocale={(params.get("locale") ?? "zh-CN") as Locale}>
     <main className="mx-auto max-w-4xl p-4">
-      <OtelSettings service={service} />
+      {params.has("search") ? (
+        <SettingsSearch
+          sections={createSettingsPageConfig().settingsSections}
+          availability={{
+            desktop: false,
+            macDesktop: false,
+            windowsHost: false,
+            tray: false,
+            notWindows: true,
+            computerUse: false,
+            otel: params.get("search") === "local",
+          }}
+          onSelect={() => {}}
+        />
+      ) : (
+        <OtelSettings service={service} />
+      )}
     </main>
   </ZCodeIntlProvider>,
 );

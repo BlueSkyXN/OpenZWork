@@ -1,4 +1,4 @@
-import { createServer } from "node:http";
+import { createServer, type IncomingHttpHeaders } from "node:http";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,7 +24,7 @@ let root: string;
 let endpoint: string;
 let closeServer: () => Promise<void>;
 let counter: number;
-const requests: { url: string; json: string }[] = [];
+const requests: { url: string; json: string; headers: IncomingHttpHeaders }[] = [];
 const warning = vi.fn();
 const loadCredential = vi.fn(async (_key: string): Promise<string | null> => null);
 const options = (): OtelOptions => ({ root, fetch, loadCredential, warn: warning });
@@ -47,8 +47,18 @@ beforeEach(async () => {
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk);
-    requests.push({ url: req.url!, json: Buffer.concat(chunks).toString() });
+    requests.push({ url: req.url!, json: Buffer.concat(chunks).toString(), headers: req.headers });
     res.setHeader("content-type", "application/json");
+    if (req.url?.endsWith("/api/public/otel/v1/traces")) {
+      res.end(
+        JSON.stringify({
+          id: "123",
+          name: "otel-ingestion-job",
+          data: { name: "otel-ingestion-job", payload: { data: { fileKey: "private-object" } } },
+        }),
+      );
+      return;
+    }
     res.end("{}");
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -146,6 +156,93 @@ const attribute = (attrs: Attribute[], key: string) =>
   attrs.find((attr) => attr.key === key)?.value;
 
 describe("OZ-F018 Agent 实时 OTLP", () => {
+  it("OT-09 独立 Agent 只按个人配置中的布尔许可向非回环 HTTP 投递", async () => {
+    const send = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
+      Response.json({}),
+    );
+    const target = "http://collector.example.invalid/team";
+    for (const allowInsecureHttp of [undefined, false, "true", true, false]) {
+      send.mockClear();
+      await config({ endpoint: target, signals: ["traces"], allowInsecureHttp });
+      const observer = createOtelObserver({ ...options(), fetch: send });
+      [start(), request(), finish()].forEach(observer.onSessionEvent);
+      await observer.close();
+      expect(send).toHaveBeenCalledTimes(allowInsecureHttp === true ? 1 : 0);
+      if (allowInsecureHttp === true) {
+        expect(send.mock.calls[0]?.[0]).toBe(target + "/v1/traces");
+        expect(send.mock.calls[0]?.[1]?.body).toContain("invoke_agent");
+      }
+    }
+  });
+
+  it("OT-08 Langfuse 只投递链路，非空批次能识别摄取任务回执，不泄露凭据和正文", async () => {
+    const credentialId = "92748178-a780-4c43-9b85-6394b46f1489";
+    const langfuse = { projectId: "project-a" };
+    const target = { endpoint: endpoint + "/prefix", langfuse };
+    await config({ ...target, signals: ["traces"], credentialId });
+    loadCredential.mockResolvedValueOnce(JSON.stringify({ ...target, token: "fixture-secret" }));
+    const observer = createOtelObserver(options());
+    [
+      start(),
+      request(),
+      event("tool_call_result", { toolCallId: "internal-tool", duration: 4 }),
+      finish(),
+    ].forEach(observer.onSessionEvent);
+    await observer.close();
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.url).toBe("/prefix/api/public/otel/v1/traces");
+    expect(requests[0]!.json).not.toMatch(/internal-|private-|fixture-secret|project-a/);
+    expect(requests[0]!.headers).toMatchObject({
+      authorization: "Basic " + Buffer.from("project-a:fixture-secret").toString("base64"),
+      "langfuse-project-id": "project-a",
+      "x-langfuse-ingestion-version": "4",
+    });
+    const spans = body("traces").resourceSpans[0].scopeSpans[0].spans;
+    expect(spans.map((span: { name: string }) => span.name).sort()).toEqual([
+      "chat",
+      "execute_tool",
+      "invoke_agent",
+    ]);
+    expect(attribute(spans[0].attributes, "gen_ai.usage.input_tokens")).toEqual({ intValue: "25" });
+    expect(attribute(spans[0].attributes, "gen_ai.request.model")).toBeUndefined();
+    expect(warning).not.toHaveBeenCalled();
+  });
+
+  it("OT-08 直连不允许缺失或错误目标的凭据，通用接收端仍拒绝非标准应答", async () => {
+    const credentialId = "92748178-a780-4c43-9b85-6394b46f1489";
+    const direct = { langfuse: { projectId: "project-a" }, signals: ["traces"] };
+    for (const id of [undefined, credentialId]) {
+      await config({ ...direct, credentialId: id });
+      if (id)
+        loadCredential.mockResolvedValueOnce(
+          JSON.stringify({
+            endpoint,
+            langfuse: { projectId: "project-b" },
+            token: "wrong-target",
+          }),
+        );
+      const observer = createOtelObserver(options());
+      [start(), request(), finish()].forEach(observer.onSessionEvent);
+      await observer.close();
+      expect(requests).toHaveLength(0);
+      expect(warning).toHaveBeenCalledWith("credentials");
+      warning.mockClear();
+    }
+    await config({ signals: ["traces"] });
+    const collector = createOtelObserver({
+      ...options(),
+      fetch: async () =>
+        Response.json({
+          id: "123",
+          name: "otel-ingestion-job",
+          data: { name: "otel-ingestion-job" },
+        }),
+    });
+    [start(), request(), finish()].forEach(collector.onSessionEvent);
+    await collector.close();
+    expect(warning).toHaveBeenCalledWith("invalidResponse");
+  });
+
   it("OT-01 自定义模型文件不能带入相邻的导出目标，独立 Server 跟随自己的凭据目录", async () => {
     vi.stubEnv("ZCODE_DATA_BASE_DIR", root);
     vi.stubEnv("ZCODE_PERSONAL_PROVIDER_CONFIG_FILE", join(root, "provider_config.json"));

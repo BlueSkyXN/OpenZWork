@@ -2,6 +2,16 @@
 
 配置样例与验收见[用户接入规格](../../../../../docs/specs/otel-export-openzwork.md)。本功能不修改工具、模型协议或本地 usage 统计。只接受执行设备用户在个人数据目录中启用的 OTLP/HTTP JSON，保留现有 OTEL 环境清洗规则。
 
+## 目标与交付
+
+未指定 `langfuse` 的历史配置沿用 Collector 的基础地址、可选 Bearer 与所选信号。指定 `langfuse.projectId` 时，整个进程仍复用同一条队列。只编码 traces，发送到实例地址下的 `/api/public/otel/v1/traces`。Host 试连与 Agent 投递使用同一个传输入口。只有直连可接受 [Langfuse 的 OTLP 入队任务应答](https://github.com/langfuse/langfuse/blob/v4.105.0/web/src/server/otel/processOtelIngestion.ts#L272-L281)，普通 Collector 仍严格检查标准应答。任何模式都不记录服务端返回的正文。
+
+Langfuse 直连采用项目 ID 和 Secret Key 的 Basic 认证，并发送同一项目的 `langfuse-project-id` 和 `x-langfuse-ingestion-version: 4`。[Langfuse 的项目校验](https://github.com/langfuse/langfuse/blob/v4.105.0/web/src/__tests__/server/unit/public-api/enforceAuth.servertest.ts#L292-L338)会比对 Basic 用户名与密钥绑定的项目，仅通过 Bearer 和项目头指定目标时，单项目密钥可能忽略不一致的项目头。认证失败不改用其他方式重发。
+
+凭据引用与规范化的接收地址、接收方式、项目 ID 绑定。凭据缺失或不符时不发请求。更换项目与更换接收端使用同一配置版本屏障，不能在重试时把旧任务转投新项目。验收见 OT-07、OT-08。
+
+非回环 HTTP 由执行机器的用户选择。仅当个人配置 `allowInsecureHttp` 为布尔值 `true` 时可向此类地址投递，Collector 与 Langfuse 一致。默认只接受 HTTPS 和原有的回环 HTTP。试连不写入此选择，关闭并撤销后旧批次按配置版本失效。配置根、认证方式和禁止重定向的规则不变。验收见 OT-09。
+
 ## 实时事件
 
 ```text

@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { OtelConfig } from "@zcode/shared/otel-export";
+import { sameOtelTarget, type OtelConfig } from "@zcode/shared/otel-export";
+import { postOtlp } from "@zcode/shared/otel-export/node";
 import { ServiceCollection } from "../src/collection.js";
 import { IOtelExportService } from "../src/otel-export/index.js";
 import { createOtelExportService } from "../src/otel-export/node.js";
@@ -26,7 +27,14 @@ let root: string;
 let endpoint: string;
 let service: IOtelExportService;
 let close: () => Promise<void>;
-const requests: { url?: string; auth?: string; body: unknown; contentType?: string }[] = [];
+const requests: {
+  url?: string;
+  auth?: string;
+  body: unknown;
+  contentType?: string;
+  project?: string | string[];
+  ingestionVersion?: string | string[];
+}[] = [];
 const config = (): OtelConfig => ({
   endpoint,
   enabled: true,
@@ -46,9 +54,17 @@ beforeEach(async () => {
       body: JSON.parse(Buffer.concat(chunks).toString()),
       auth: req.headers.authorization,
       contentType: req.headers["content-type"],
+      project: req.headers["langfuse-project-id"],
+      ingestionVersion: req.headers["x-langfuse-ingestion-version"],
     });
     res.setHeader("content-type", "application/json");
-    if (req.url?.startsWith("/fault/")) {
+    if (req.url?.startsWith("/project-check/")) {
+      // v4.105.0 的单项目密钥会忽略冲突的项目头，但会拒绝不一致的 Basic 用户名。
+      const auth = req.headers.authorization ?? "";
+      if (auth.startsWith("Basic ") && Buffer.from(auth.slice(6), "base64").toString() !== "p1:s1")
+        res.statusCode = 403;
+      res.end("{}");
+    } else if (req.url?.startsWith("/fault/")) {
       if (req.url.endsWith("traces")) res.writeHead(307, { location: endpoint + "/redirected" });
       if (req.url.endsWith("metrics")) res.statusCode = 401;
       res.end(
@@ -75,6 +91,233 @@ afterEach(async () => {
 });
 
 describe("OZ-F018 本机导出设置", () => {
+  it.each([
+    { address: "http://192.0.2.10:4318/otel", langfuse: undefined },
+    { address: "http://monitor.example.invalid/team", langfuse: { projectId: "project-a" } },
+  ])("OT-09 非回环 HTTP 须明确允许，关闭后可撤销：$address", async ({ address, langfuse }) => {
+    const send = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
+      Response.json({}),
+    );
+    const host = createOtelExportService({ root, credentials, fetch: send });
+    const original = await host.getState();
+    const target: OtelConfig = { ...config(), endpoint: address, langfuse, signals: ["traces"] };
+    const draft = { config: target, revision: original.revision, token: "example-token" };
+    await expect(host.save(draft)).rejects.toThrow("otel.invalid");
+    await expect(host.testConnection(draft)).rejects.toThrow("otel.invalid");
+    await expect(
+      host.testConnection({ ...draft, config: { ...target, enabled: false } }),
+    ).rejects.toThrow("otel.invalid");
+    await expect(
+      postOtlp({ fetch: send, config: target, signal: "traces", token: draft.token, body: "{}" }),
+    ).rejects.toThrow("otel.invalid");
+    expect(send).not.toHaveBeenCalled();
+    const approved = { ...draft, config: { ...target, allowInsecureHttp: true } };
+    await expect(host.testConnection(approved)).resolves.toEqual([
+      { signal: "traces", result: "ok" },
+    ]);
+    expect(await host.getState()).toEqual(original);
+    const saved = await host.save(approved);
+    expect(saved.config.allowInsecureHttp).toBe(true);
+    const reopened = createOtelExportService({ root, credentials, fetch: send });
+    const { config: stored, revision } = await reopened.getState();
+    await reopened.testConnection({ config: stored, revision });
+    expect(send).toHaveBeenCalledTimes(2);
+    for (const [url, init] of send.mock.calls) {
+      expect(url).toBe(address + (langfuse ? "/api/public/otel" : "") + "/v1/traces");
+      expect(init).toMatchObject({ body: "{}", redirect: "manual" });
+      expect(new Headers(init?.headers).get("authorization")).toBe(
+        langfuse
+          ? "Basic " + Buffer.from("project-a:example-token").toString("base64")
+          : "Bearer example-token",
+      );
+    }
+    const unconfirmed = { ...stored, allowInsecureHttp: false };
+    await expect(reopened.save({ config: unconfirmed, revision })).rejects.toThrow("otel.invalid");
+    const off = await reopened.save({ config: { ...unconfirmed, enabled: false }, revision });
+    expect(off.config.allowInsecureHttp).not.toBe(true);
+    await expect(
+      reopened.testConnection({ config: off.config, revision: off.revision }),
+    ).rejects.toThrow("otel.invalid");
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it("OT-09 HTTPS 和本机回环不保留 HTTP 许可，勾选也不放开无效地址", async () => {
+    const initial = await service.getState();
+    for (const endpoint of [
+      "ftp://example.invalid",
+      "http://demo@host.invalid",
+      "http://host.invalid?q=1",
+      "http://host.invalid#demo",
+    ]) {
+      await expect(
+        service.save({
+          revision: initial.revision,
+          config: { ...config(), endpoint, allowInsecureHttp: true },
+        }),
+      ).rejects.toThrow("otel.invalid");
+    }
+    for (const endpoint of [
+      "https://example.invalid",
+      "http://127.0.0.1",
+      "http://localhost",
+      "http://[::1]",
+    ]) {
+      const state = await service.save({
+        revision: (await service.getState()).revision,
+        config: { ...config(), endpoint, allowInsecureHttp: true },
+      });
+      expect(state.config.allowInsecureHttp).toBeUndefined();
+      expect(state.config.endpoint).toBe(endpoint);
+    }
+    expect(requests).toHaveLength(0);
+  });
+
+  it("OT-07 直连保留路径前缀，试连不写入，切换模式和项目都不复用旧密钥", async () => {
+    const initial = await service.getState();
+    const collector = await service.save({
+      config: config(),
+      revision: initial.revision,
+      token: "collector-only",
+    });
+    const direct = {
+      ...config(),
+      signals: ["traces"] as ["traces"],
+      langfuse: { projectId: "fixture-project" },
+    };
+    expect(
+      sameOtelTarget(direct, { ...direct, langfuse: { projectId: " fixture-project " } }),
+    ).toBe(true);
+    const draft = { config: direct, revision: collector.revision };
+    const expectedAuth = "Basic " + Buffer.from("fixture-project:direct-only").toString("base64");
+    await expect(service.testConnection(draft)).rejects.toThrow("otel.credentials");
+    await expect(service.save(draft)).rejects.toThrow("otel.credentials");
+    expect(requests).toHaveLength(0);
+    for (const suffix of ["", "/", "/api/public/otel/", "/api/public/otel/v1/traces"]) {
+      const result = await service.testConnection({
+        ...draft,
+        config: { ...direct, endpoint: endpoint + suffix },
+        token: "direct-only",
+      });
+      expect(result).toEqual([{ signal: "traces", result: "ok" }]);
+      expect(requests.at(-1)).toMatchObject({
+        url: "/otel/api/public/otel/v1/traces",
+        project: "fixture-project",
+        auth: expectedAuth,
+        ingestionVersion: "4",
+        body: {},
+      });
+    }
+    expect(await service.getState()).toEqual(collector);
+    expect(secrets.size).toBe(1);
+    const saved = await service.save({
+      ...draft,
+      config: { ...direct, endpoint: endpoint + "/api/public/otel" },
+      token: "direct-only",
+    });
+    expect(saved.config).toEqual(direct);
+    expect(saved.hasToken).toBe(true);
+    expect(JSON.stringify(saved)).not.toContain("direct-only");
+    expect(await readFile(join(root, "otel.json"), "utf8")).not.toContain("direct-only");
+    expect(secrets.size).toBe(1);
+    const reuse = { config: saved.config, revision: saved.revision };
+    await service.testConnection(reuse);
+    expect(requests.at(-1)?.auth).toBe(expectedAuth);
+    const count = requests.length;
+    for (const patch of [{ langfuse: { projectId: "other" } }, { endpoint: endpoint + "/other" }]) {
+      const changed = { ...reuse, config: { ...direct, ...patch } };
+      await expect(service.testConnection(changed)).rejects.toThrow("otel.credentials");
+      await expect(service.save(changed)).rejects.toThrow("otel.credentials");
+    }
+    expect(requests).toHaveLength(count);
+    const back = { ...reuse, config: config() };
+    await service.testConnection(back);
+    expect(requests.slice(count)).toHaveLength(3);
+    for (const row of requests.slice(count)) {
+      expect(row.auth).toBeUndefined();
+      expect(row.project).toBeUndefined();
+      expect(row.ingestionVersion).toBeUndefined();
+      expect(row.url).toMatch(/^\/otel\/v1\/(traces|metrics|logs)$/);
+    }
+    const latest = await service.save(back);
+    expect(latest.hasToken).toBe(false);
+    expect(latest.config).toEqual(config());
+    expect(secrets.size).toBe(0);
+  });
+
+  it("OT-07 用项目 ID 认证，项目错配返回 403 时不再尝试其他认证方式", async () => {
+    const { revision } = await service.getState();
+    for (const projectId of ["p1", "p2"]) {
+      const result = await service.testConnection({
+        revision,
+        config: {
+          ...config(),
+          endpoint: endpoint.replace("/otel", "/project-check"),
+          langfuse: { projectId },
+          signals: ["traces"],
+        },
+        token: "s1",
+      });
+      expect(result).toEqual([
+        projectId === "p1"
+          ? { signal: "traces", result: "ok" }
+          : { signal: "traces", result: "http", status: 403 },
+      ]);
+    }
+    expect(requests).toHaveLength(2);
+    expect(secrets.size).toBe(0);
+  });
+
+  it("OT-07 拒绝越界信号、错误项目与改写后的凭据绑定，允许关闭后清除", async () => {
+    const { revision } = await service.getState();
+    const direct = {
+      ...config(),
+      signals: ["traces"] as ["traces"],
+      langfuse: { projectId: "p1" },
+    };
+    for (const patch of [
+      { signals: ["traces", "metrics"] },
+      { signals: ["logs"] },
+      { langfuse: { projectId: "" } },
+      { langfuse: { projectId: "a\r\nb" } },
+      { langfuse: { projectId: "p1", token: "inline" } },
+      { endpoint: endpoint + "/api/public/otel/v1/logs" },
+    ]) {
+      const invalid = {
+        revision,
+        config: { ...direct, ...patch } as OtelConfig,
+        token: "synthetic",
+      };
+      await expect(service.testConnection(invalid)).rejects.toThrow("otel.invalid");
+      await expect(service.save(invalid)).rejects.toThrow("otel.invalid");
+    }
+    const saved = await service.save({ revision, config: direct, token: "synthetic" });
+    const file = join(root, "otel.json");
+    const raw = JSON.parse(await readFile(file, "utf8"));
+    for (const langfuse of [{ projectId: "p2" }, undefined]) {
+      await writeFile(file, JSON.stringify({ ...raw, langfuse }));
+      const tampered = await service.getState();
+      await expect(
+        service.testConnection({ config: tampered.config, revision: tampered.revision }),
+      ).rejects.toThrow("otel.credentials");
+    }
+    await writeFile(file, JSON.stringify(raw));
+    const restored = await service.getState();
+    await expect(
+      service.save({ revision: restored.revision, config: direct, token: null }),
+    ).rejects.toThrow("otel.credentials");
+    const off = await service.save({
+      config: { ...saved.config, enabled: false },
+      token: null,
+      revision: restored.revision,
+    });
+    expect(off.hasToken).toBe(false);
+    await expect(
+      service.testConnection({ config: off.config, revision: off.revision }),
+    ).rejects.toThrow("otel.credentials");
+    expect(requests).toHaveLength(0);
+    expect(secrets.size).toBe(0);
+  });
+
   it("OT-01 默认关闭，阻止无效地址、额外字段、空信号和有控制字符的令牌", async () => {
     const initial = await service.getState();
     expect(initial.config).toMatchObject({ enabled: false, endpoint: "", includeModel: false });
