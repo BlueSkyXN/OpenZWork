@@ -339,7 +339,7 @@ jobs:
         if: matrix.lane == 'cli'
         run: |
           pnpm --filter @zcode/core exec vitest run tests/auxiliary-models-openzwork.test.ts tests/subagent-default-flash-model.test.ts tests/runtime-output-token-continuation-compact.test.ts
-          pnpm --filter @zcode/bootstrap exec vitest run tests/auxiliary-models-protocol-openzwork.test.ts tests/enterprise-provider.test.ts tests/enterprise-text.test.ts
+          pnpm --filter @zcode/bootstrap exec vitest run tests/auxiliary-models-protocol-openzwork.test.ts tests/enterprise-provider.test.ts tests/enterprise-text.test.ts tests/skills.test.ts
 
       - name: Local bundled plugins and metadata regression
         if: matrix.lane == 'cli'

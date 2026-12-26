@@ -36,6 +36,8 @@ import {
   type WorkflowSubmitPort,
 } from "@zcode/contracts";
 import { collectDisabledPaths } from "../skill-command-overrides.js";
+// OpenZWork(OZ-F017)：两种工作流子会话共用主会话的企业根解析。
+import { resolveSkillEnterpriseRoot } from "./dynamic-skill-catalog.js";
 import { parseProviderQualifiedModelSelection } from "./provider-registry-selection.js";
 import type { ZCodeAppOptions } from "./types.js";
 
@@ -294,6 +296,8 @@ export function createWorkflowChildSkillPort(
   return (
     deps.appOptions.skillPort ??
     createNodeSkillAdapter({
+      // OpenZWork(OZ-F017)：子会话重新扫描时沿用父会话的隔离配置。
+      enterpriseConfigRoot: resolveSkillEnterpriseRoot(deps.appOptions),
       extraRoots: deps.configResult.config.skills.roots,
       extraResolvedRoots: [...deps.pluginSkillRoots],
       // 脚本 workflow child runtime 不能绕过用户禁用的 SKILL.md 路径。

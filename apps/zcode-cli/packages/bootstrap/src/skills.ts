@@ -3,6 +3,8 @@ import { createConfigWithPluginMigrations, resolvePath } from "@zcode/adapters/c
 import { createNodeSkillAdapter } from "@zcode/adapters/skills";
 import type { Logger, SkillContent, SkillDiagnostic, SkillLoadOutcome } from "@zcode/contracts";
 import { resolveBundledSkillRoots } from "./app/bundled-skills.js";
+// OpenZWork(OZ-F017)：列表和正文都使用调用方的企业配置根。
+import { resolveSkillEnterpriseRoot } from "./app/dynamic-skill-catalog.js";
 import { getCliStorageRoot } from "./app/paths.js";
 import { filterVisualizeSkillRoots } from "./app/visualize-skill-gate.js";
 import { resolveZCodePlugins, type ResolveZCodePluginsOptions } from "./plugins.js";
@@ -128,6 +130,8 @@ async function createSkillDiscovery(options: ListZCodeSkillsOptions): Promise<
   return {
     enabled: true,
     skillPort: createNodeSkillAdapter({
+      // OpenZWork(OZ-F017)：不能让隔离查询回退到进程 HOME。
+      enterpriseConfigRoot: resolveSkillEnterpriseRoot(options),
       extraRoots: configResult.config.skills.roots,
       extraResolvedRoots: [
         ...filterVisualizeSkillRoots(pluginOutcome.skillRoots, options.includeVisualize),

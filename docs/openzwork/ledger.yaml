@@ -731,10 +731,14 @@ entries:
       - apps/zcode-cli/packages/adapters/src/skills/roots.ts
       - apps/zcode-cli/packages/adapters/src/watch/module.ts
       - apps/zcode-cli/packages/bootstrap/src/app/create-app.ts
+      - apps/zcode-cli/packages/bootstrap/src/app/dynamic-skill-catalog.ts
       - apps/zcode-cli/packages/bootstrap/src/app/process-provider-registry-runtime.ts
       - apps/zcode-cli/packages/bootstrap/src/app/provider-registry-model-runtime.ts
+      - apps/zcode-cli/packages/bootstrap/src/app/script-workflow-child-runtime.ts
+      - apps/zcode-cli/packages/bootstrap/src/app/workflow-facade.ts
       - apps/zcode-cli/packages/bootstrap/src/custom-commands.ts
       - apps/zcode-cli/packages/bootstrap/src/plugins.ts
+      - apps/zcode-cli/packages/bootstrap/src/skills.ts
       - apps/zcode-cli/packages/bootstrap/src/zcode-protocol-entrypoint.ts
       - apps/zcode-cli/packages/bootstrap/src/zcode-protocol/plugins.ts
       - apps/zcode-cli/packages/cli/src/tui-prompt-handler.ts
@@ -786,6 +790,7 @@ entries:
       - apps/zcode-cli/packages/bootstrap/tests/enterprise-provider.test.ts
       - apps/zcode-cli/packages/cli/tests/tui-model-selection.test.ts
       - apps/zcode-cli/packages/bootstrap/tests/enterprise-text.test.ts
+      - apps/zcode-cli/packages/bootstrap/tests/skills.test.ts
       - apps/zcode-cli/packages/bootstrap/tests/plugins-protocol.test.ts
       - packages/services/test/enterprise-cli.test.ts
       - packages/services/test/enterprise-resources.test.ts

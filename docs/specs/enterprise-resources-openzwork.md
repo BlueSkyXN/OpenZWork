@@ -38,6 +38,8 @@ OZ-F017。企业同步服务拥有本机应用配置目录下的 `enterprise/cur
 
 仅发布快照中 installedSkills 指定的当前版本生效。可选技能需手动安装，自动技能由同步服务安装。管理员重新发布旧版本即可回滚。退出或撤销只移除生效引用，缓存目录不参与普通扫描。Agent 用限定名 `enterprise-<id>/<name>` 定位企业技能，个人同名原路径保留。设置视图提供企业来源 ID 与版本。企业项由同步服务统一维护，禁止通过个人技能入口复制、移除或删除。单项开关沿用 SKILL.md 路径，对当前安装版本生效。
 
+Agent 主会话、工作流子会话和技能查询接口按同一份用户配置选择企业快照。跳过用户配置或指定独立文件时，技能发现和正文加载均关闭企业来源，个人和项目技能仍遵循原有配置。
+
 ### 技能缓存修复
 
 已发布版本的目录或 SKILL.md 丢失时，只暂停该技能和直接、间接依赖它的技能。其他已安装技能继续可用。同步或手动重装按磁盘检查决定能否复用当前版本。同一版本目录仍有零散文件时，在版本锁内用经过校验的完整目录替换，发布失败则恢复原目录。并发重装只激活一次。覆盖见 `packages/services/test/enterprise-resources.test.ts`。
@@ -50,6 +52,7 @@ OZ-F017。企业同步服务拥有本机应用配置目录下的 `enterprise/cur
 | 多窗口替换、跨进程冲突、单项凭据损坏与修复                       | 同文件通过独立 Host 凭据服务、共享磁盘记录和禁用监听的设置视图验证                                             |
 | 编辑期间其他窗口替换凭据，拒绝旧草稿保存或清除，重读后可重新提交 | `packages/ui/test/enterpriseSettings-openzwork.test.ts`、桌面候选用例 `enterprise-source.test.ts`              |
 | ZIP 校验、依赖、安装、升级、回滚和解除                           | 同文件通过真实安装器、设置列表和 Agent 发现与加载验证                                                          |
+| 跳过用户配置、独立配置、不同用户目录和数据根的技能隔离           | `apps/zcode-cli/packages/bootstrap/tests/skills.test.ts` 的 OZ-F017 用例通过真实快照验证发现和加载             |
 | 企业模型真实请求、移除后旧句柄不可发送                           | `apps/zcode-cli/packages/bootstrap/tests/enterprise-provider.test.ts` 连接注册表、工厂与 SDK，替换测试网络传输 |
 
 ## 企业推荐的市场和插件
