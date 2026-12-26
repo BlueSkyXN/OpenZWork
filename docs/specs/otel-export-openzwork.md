@@ -4,7 +4,7 @@
 
 在「设置 → 常规 → OpenTelemetry」选择 Collector 或 Langfuse。每次只使用一个目标。已有配置继续使用 Collector，不会自动改投 Langfuse。Collector 使用 **OTLP/HTTP 基础地址**，例如 `http://127.0.0.1:4318`，按需填写 Bearer 令牌并选择信号。点击「测试连接」只发送空的 OTLP 请求，不保存配置。打开导出并保存后，下一轮 Agent 任务开始采集。在接收端按 `service.name`（默认 `openzwork-agent`）查找记录。关闭后保存即可停止；已发出的请求无法收回。
 
-- Collector 支持 [OTLP/HTTP JSON](https://opentelemetry.io/docs/specs/otlp/) 的 `/v1/traces`、`/v1/metrics`、`/v1/logs`。保留反向代理路径前缀，基础地址不要填写具体信号路径。两种模式均不接受 gRPC 地址、查询串、片段或 URL 凭据。网络接收端使用 HTTPS，本机回环地址也可用 HTTP。
+- Collector 支持 [OTLP/HTTP JSON](https://opentelemetry.io/docs/specs/otlp/) 的 `/v1/traces`、`/v1/metrics`、`/v1/logs`。保留反向代理路径前缀，基础地址不要填写具体信号路径。两种模式均不接受 gRPC 地址、查询串、片段或 URL 凭据。
 - 仅选中并启用的信号出站。链路显示每轮执行、实际模型尝试和工具执行。指标包括耗时、输入与输出 Token 分布和调用结果。日志只有结构化结束事件，沿用相同链路标识。模型名称单独选择，默认隐藏。模型未返回用量时保留未知。缓存和推理 Token 是明细，不能再累加到总量中。
 - 不发送提示词、响应、代码、路径、文件名、命令、工具名称或参数、工具输出、模型请求头、错误原文、模型地址、账号、设备标识或内部会话 ID。为区分同时运行的 Agent，每个导出实例生成一个随机 `service.instance.id`，进程重启或切换配置时更换，不落盘。诊断日志、用量库与统计页继续留在本地。没有预设接收地址，没有历史补传和项目配置覆盖。保留 OZ-D001 的上游遥测裁剪。
 - 独立 CLI 也读取当前数据根下的 `v2/otel.json`（默认 `~/.openzwork/v2/otel.json`）。若同机 Server 启用了独立凭据库，Web 只管理该库旁的 `server/credentials/otel.json`，与桌面和独立 CLI 隔离。模型配置路径不决定导出目标。本地匿名 Collector 的最小配置如下。已有界面配置时优先在界面中修改，以保留认证关联。需要其他鉴权、gRPC 或不同的后端时，可让本地 Collector 转发。
@@ -19,6 +19,14 @@
 }
 ```
 
+## 在客户端选择是否允许 HTTP
+
+建议使用 HTTPS。对于 `localhost`、`127.0.0.1` 和 `[::1]`，可以直接使用 HTTP。填写其他 HTTP 地址时，Collector 和 Langfuse 都会在地址下方显示确认框。内网和公网的域名、IP 地址均可使用。HTTP 不加密传输，试连也会发送配置的凭据。仅在信任网络和接收端时勾选。
+
+确认后可以试连，保存后才记住选择。切换接收方式、更改规范化后的地址或 Langfuse 项目 ID 时，需要重新确认。若想保留地址并撤销许可，关闭导出、取消勾选并保存。未确认时即使已关闭导出也不能试连。原有 HTTPS 和回环 HTTP 配置无需修改。
+
+独立 CLI 读取同一份个人配置。手动配置时，非回环 HTTP 需要在 `otel.json` 中明确设置 `"allowInsecureHttp": true`。此项只适用于该文件中的目标。项目文件和环境变量不能开启此选项。
+
 ## 直连 Langfuse
 
 1. 选择 Langfuse，填写实例地址、项目 ID 和有权向此项目写入链路的 Secret Key。直连使用 [Langfuse v4 的 Basic 认证](https://github.com/langfuse/langfuse/blob/v4.105.0/fern/apis/server/definition/api.yml#L7-L12)，用户名为项目 ID，密码为 Secret Key。请勿把 Public Key 填入项目 ID。客户端没有预设服务地址，也不会读取项目目录或环境变量中的 Langfuse 凭据。
@@ -29,7 +37,7 @@
 
 ## 通过 Collector 接入 Langfuse
 
-1. 在 OpenZWork 里填写 Collector 的 OTLP/HTTP 基础地址。与 Agent 同机时可以使用 `http://127.0.0.1:4318`，其他机器上的接收端须提供 HTTPS。若 Collector 需要 Bearer 令牌，此处填它的入站令牌。
+1. 在 OpenZWork 里填写 Collector 的 OTLP/HTTP 基础地址。与 Agent 同机时可以使用 `http://127.0.0.1:4318`。若 Collector 需要 Bearer 令牌，此处填它的入站令牌。
 2. 如果唯一的下游是 Langfuse，只勾选「链路」。[Langfuse 只存储 traces](https://langfuse.com/faq/all/opentelemetry-logs-metrics-span-links)。需要保留指标或日志时，在 Collector 为它们配置其他存储后端。
 3. 在 Collector 的 traces 管道配置 OTLP/HTTP 导出器。按 [Langfuse 接入说明](https://langfuse.com/integrations/native/opentelemetry) 填写目标实例的基础路径 `/api/public/otel`，或为单独的 traces 地址填写完整路径 `/api/public/otel/v1/traces`。在 Collector 侧管理项目凭据和 `langfuse-project-id` 请求头。使用 v4 实时摄取时，另设 `x-langfuse-ingestion-version: 4`。
 4. 测试连接并保存后，执行一轮允许上报的任务。在对应的 Langfuse 项目中核对时间、调用次数和模型实际返回的 Token 用量。空请求只能检查第一跳。链路中没有对话正文、工具参数或持久会话 ID。模型名默认隐藏，需要按模型估算费用时再选择包含模型名，并检查后端价格配置。
@@ -86,6 +94,7 @@ Agent 实时事件 → 轮次读取已提交配置 → 白名单摘要 → 有�
 | OT-06 | 桌面和普通 Web 编辑、试连、取消、保存、重新打开、关闭，检查窄屏、主题、键盘和长翻译    | 可发现、可操作，状态与保存一致；远控管理通道被拒         | `packages/ui/test/browser/manual-review/pending/otel-export.test.mjs`、同一 Host 回归                                  |
 | OT-07 | 从旧 Collector 配置切到直连，试连、保存、重开、换项目、移除密钥、切回 Collector        | 无凭据串用，直连只发链路，普通 Web 与桌面使用同一校验    | 同一 Host 回归与浏览器验收                                                                                             |
 | OT-08 | 真实编码批次经本机回环接收，分别返回 OTLP 应答、Langfuse 入队确认、部分拒收或无关 JSON | 仅直连接受入队回执，路径、认证、项目、用量与开关正确     | 同一 Agent 回归                                                                                                        |
+| OT-09 | 在两种模式中选择非回环 HTTP，试连、重开、换目标、停用后撤销许可                        | 未许可时无请求，许可随本机配置生效，凭据仍按目标隔离     | 同一 Host、Agent 回归与浏览器验收                                                                                      |
 
 OT-06 的普通 Web 断线场景由 `packages/client/test/websocketDisconnect-openzwork.test.ts` 验证初始化前和请求发出后的终止行为，浏览器用例另覆盖服务端已提交但回执丢失时的提示、草稿和关闭操作。
 

@@ -14,3 +14,9 @@ export const directLangfuse: OtelConfig = {
   langfuse: { projectId: "example-project" },
   signals: ["traces"],
 };
+
+export const approvedHttpCollector: OtelConfig = {
+  ...localCollector,
+  endpoint: "http://collector.example.invalid:4318",
+  allowInsecureHttp: true,
+};

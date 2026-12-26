@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sameOtelTarget, type OtelConfig } from "@zcode/shared/otel-export";
+import { postOtlp } from "@zcode/shared/otel-export/node";
 import { ServiceCollection } from "../src/collection.js";
 import { IOtelExportService } from "../src/otel-export/index.js";
 import { createOtelExportService } from "../src/otel-export/node.js";
@@ -90,6 +91,87 @@ afterEach(async () => {
 });
 
 describe("OZ-F018 本机导出设置", () => {
+  it.each([
+    { address: "http://192.0.2.10:4318/otel", langfuse: undefined },
+    { address: "http://monitor.example.invalid/team", langfuse: { projectId: "project-a" } },
+  ])("OT-09 非回环 HTTP 须明确允许，关闭后可撤销：$address", async ({ address, langfuse }) => {
+    const send = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
+      Response.json({}),
+    );
+    const host = createOtelExportService({ root, credentials, fetch: send });
+    const original = await host.getState();
+    const target: OtelConfig = { ...config(), endpoint: address, langfuse, signals: ["traces"] };
+    const draft = { config: target, revision: original.revision, token: "example-token" };
+    await expect(host.save(draft)).rejects.toThrow("otel.invalid");
+    await expect(host.testConnection(draft)).rejects.toThrow("otel.invalid");
+    await expect(
+      host.testConnection({ ...draft, config: { ...target, enabled: false } }),
+    ).rejects.toThrow("otel.invalid");
+    await expect(
+      postOtlp({ fetch: send, config: target, signal: "traces", token: draft.token, body: "{}" }),
+    ).rejects.toThrow("otel.invalid");
+    expect(send).not.toHaveBeenCalled();
+    const approved = { ...draft, config: { ...target, allowInsecureHttp: true } };
+    await expect(host.testConnection(approved)).resolves.toEqual([
+      { signal: "traces", result: "ok" },
+    ]);
+    expect(await host.getState()).toEqual(original);
+    const saved = await host.save(approved);
+    expect(saved.config.allowInsecureHttp).toBe(true);
+    const reopened = createOtelExportService({ root, credentials, fetch: send });
+    const { config: stored, revision } = await reopened.getState();
+    await reopened.testConnection({ config: stored, revision });
+    expect(send).toHaveBeenCalledTimes(2);
+    for (const [url, init] of send.mock.calls) {
+      expect(url).toBe(address + (langfuse ? "/api/public/otel" : "") + "/v1/traces");
+      expect(init).toMatchObject({ body: "{}", redirect: "manual" });
+      expect(new Headers(init?.headers).get("authorization")).toBe(
+        langfuse
+          ? "Basic " + Buffer.from("project-a:example-token").toString("base64")
+          : "Bearer example-token",
+      );
+    }
+    const unconfirmed = { ...stored, allowInsecureHttp: false };
+    await expect(reopened.save({ config: unconfirmed, revision })).rejects.toThrow("otel.invalid");
+    const off = await reopened.save({ config: { ...unconfirmed, enabled: false }, revision });
+    expect(off.config.allowInsecureHttp).not.toBe(true);
+    await expect(
+      reopened.testConnection({ config: off.config, revision: off.revision }),
+    ).rejects.toThrow("otel.invalid");
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it("OT-09 HTTPS 和本机回环不保留 HTTP 许可，勾选也不放开无效地址", async () => {
+    const initial = await service.getState();
+    for (const endpoint of [
+      "ftp://example.invalid",
+      "http://demo@host.invalid",
+      "http://host.invalid?q=1",
+      "http://host.invalid#demo",
+    ]) {
+      await expect(
+        service.save({
+          revision: initial.revision,
+          config: { ...config(), endpoint, allowInsecureHttp: true },
+        }),
+      ).rejects.toThrow("otel.invalid");
+    }
+    for (const endpoint of [
+      "https://example.invalid",
+      "http://127.0.0.1",
+      "http://localhost",
+      "http://[::1]",
+    ]) {
+      const state = await service.save({
+        revision: (await service.getState()).revision,
+        config: { ...config(), endpoint, allowInsecureHttp: true },
+      });
+      expect(state.config.allowInsecureHttp).toBeUndefined();
+      expect(state.config.endpoint).toBe(endpoint);
+    }
+    expect(requests).toHaveLength(0);
+  });
+
   it("OT-07 直连保留路径前缀，试连不写入，切换模式和项目都不复用旧密钥", async () => {
     const initial = await service.getState();
     const collector = await service.save({

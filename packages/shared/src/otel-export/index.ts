@@ -14,10 +14,10 @@ export const langfuseProjectIdSchema = z
 export const langfuseTargetSchema = z.strictObject({ projectId: langfuseProjectIdSchema });
 
 /** 保存基础路径。直连允许粘贴官方的 OTLP 地址，发送时只追加一次信号路径。 */
-export function normalizeOtelEndpoint(
+function parseOtelEndpoint(
   value: string,
   langfuse?: OtelConfig["langfuse"],
-): string | undefined {
+): { endpoint: string; needsConsent: boolean } | undefined {
   const base = value.trim();
   if (!/^https?:\/\/[^/]/iu.test(base) || /[\s\\?#]/u.test(base) || base.length > 2048)
     return undefined;
@@ -29,8 +29,6 @@ export function normalizeOtelEndpoint(
     return undefined;
   }
   if (url.username || url.password) return undefined;
-  if (url.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))
-    return undefined;
   if (langfuse) {
     url.pathname = url.pathname.replace(/\/api\/public\/otel(?:\/v1\/traces)?\/*$/u, "");
     // 双后缀不能在每次读盘时继续缩短，否则凭据会绑定到另一个路径。
@@ -38,10 +36,36 @@ export function normalizeOtelEndpoint(
   }
   if (/\/v1\/(?:traces|metrics|logs)\/*$/iu.test(url.pathname)) return undefined;
   const normalized = url.href.replace(/\/+$/u, "");
-  return normalized.length <= 2048 ? normalized : undefined;
+  if (normalized.length > 2048) return undefined;
+  return {
+    endpoint: normalized,
+    needsConsent:
+      url.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname),
+  };
 }
 
 type Target = Pick<OtelConfig, "endpoint" | "langfuse">;
+
+/** 比较地址和凭据身份时不依赖 HTTP 开关，允许在关闭导出后保留地址。 */
+export function normalizeOtelEndpoint(
+  value: string,
+  langfuse?: OtelConfig["langfuse"],
+): string | undefined {
+  return parseOtelEndpoint(value, langfuse)?.endpoint;
+}
+
+export function requiresOtelHttpConsent(value: string, langfuse?: OtelConfig["langfuse"]): boolean {
+  return parseOtelEndpoint(value, langfuse)?.needsConsent === true;
+}
+
+/** 试连可在关闭导出时进行，必须和实际投递一样在发送前检查本机选择。 */
+export function otelDeliveryEndpoint(
+  config: Target & Pick<OtelConfig, "allowInsecureHttp">,
+): string | undefined {
+  const target = parseOtelEndpoint(config.endpoint, config.langfuse);
+  if (target?.needsConsent && config.allowInsecureHttp !== true) return undefined;
+  return target?.endpoint;
+}
 
 /** 地址相同也不能在 Collector 与 Langfuse 之间，或跨项目转用旧凭据。 */
 export function sameOtelTarget(a: Target, b: Target): boolean {
@@ -63,6 +87,7 @@ export const otelConfigSchema = z
   .strictObject({
     enabled: z.boolean().default(false),
     endpoint: z.string().trim().default(""),
+    allowInsecureHttp: z.boolean().optional(),
     langfuse: langfuseTargetSchema.optional(),
     serviceName: z
       .string()
@@ -78,18 +103,32 @@ export const otelConfigSchema = z
     includeModel: z.boolean().default(false),
   })
   .transform((config, ctx): OtelConfig => {
-    const endpoint = normalizeOtelEndpoint(config.endpoint, config.langfuse);
+    const target = parseOtelEndpoint(config.endpoint, config.langfuse);
+    const { allowInsecureHttp, ...settings } = config;
     const signals: OtelConfig["signals"] =
       config.signals ?? (config.langfuse ? ["traces"] : ["traces", "metrics"]);
-    if (!endpoint && (config.enabled || config.endpoint || config.langfuse)) {
+    if (!target && (config.enabled || config.endpoint || config.langfuse)) {
       ctx.addIssue({ code: "custom", path: ["endpoint"], message: "Invalid endpoint" });
+      return z.NEVER;
+    }
+    if (config.enabled && target?.needsConsent && !allowInsecureHttp) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["allowInsecureHttp"],
+        message: "HTTP requires consent",
+      });
       return z.NEVER;
     }
     if (config.langfuse && (signals.length !== 1 || signals[0] !== "traces")) {
       ctx.addIssue({ code: "custom", path: ["signals"], message: "Langfuse accepts traces only" });
       return z.NEVER;
     }
-    return { ...config, signals, endpoint: endpoint ?? "" };
+    return {
+      ...settings,
+      signals,
+      endpoint: target?.endpoint ?? "",
+      ...(target?.needsConsent && allowInsecureHttp ? { allowInsecureHttp: true } : {}),
+    };
   });
 
 export const otelEditSchema = z

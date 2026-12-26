@@ -156,6 +156,25 @@ const attribute = (attrs: Attribute[], key: string) =>
   attrs.find((attr) => attr.key === key)?.value;
 
 describe("OZ-F018 Agent 实时 OTLP", () => {
+  it("OT-09 独立 Agent 只按个人配置中的布尔许可向非回环 HTTP 投递", async () => {
+    const send = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
+      Response.json({}),
+    );
+    const target = "http://collector.example.invalid/team";
+    for (const allowInsecureHttp of [undefined, false, "true", true, false]) {
+      send.mockClear();
+      await config({ endpoint: target, signals: ["traces"], allowInsecureHttp });
+      const observer = createOtelObserver({ ...options(), fetch: send });
+      [start(), request(), finish()].forEach(observer.onSessionEvent);
+      await observer.close();
+      expect(send).toHaveBeenCalledTimes(allowInsecureHttp === true ? 1 : 0);
+      if (allowInsecureHttp === true) {
+        expect(send.mock.calls[0]?.[0]).toBe(target + "/v1/traces");
+        expect(send.mock.calls[0]?.[1]?.body).toContain("invoke_agent");
+      }
+    }
+  });
+
   it("OT-08 Langfuse 只投递链路，非空批次能识别摄取任务回执，不泄露凭据和正文", async () => {
     const credentialId = "92748178-a780-4c43-9b85-6394b46f1489";
     const langfuse = { projectId: "project-a" };

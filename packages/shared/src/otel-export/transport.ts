@@ -1,4 +1,5 @@
 import { withoutNetworkCapture } from "@zcode/shared/node";
+import { otelDeliveryEndpoint } from "./index.js";
 import type { OtelConfig, OtelResult, OtelSignal } from "./contract.js";
 
 const MAX_RESPONSE_BYTES = 64 * 1024;
@@ -72,19 +73,20 @@ async function acceptance(
 
 export async function postOtlp(input: {
   fetch: typeof globalThis.fetch;
-  config: Pick<OtelConfig, "endpoint" | "langfuse">;
+  config: Pick<OtelConfig, "endpoint" | "langfuse" | "allowInsecureHttp">;
   signal: OtelSignal;
   token?: string;
   body: string;
   abort?: AbortSignal;
 }): Promise<Delivery> {
   const {
-    config: { endpoint, langfuse },
+    config: { langfuse },
     signal,
     token,
     body,
   } = input;
-  if (langfuse && (!token || signal !== "traces")) throw new Error("otel.invalid");
+  const endpoint = otelDeliveryEndpoint(input.config);
+  if (!endpoint || (langfuse && (!token || signal !== "traces"))) throw new Error("otel.invalid");
   const path = langfuse ? "/api/public/otel/v1/traces" : "/v1/" + signal;
   const timeout = AbortSignal.timeout(3000);
   const abort = input.abort ? AbortSignal.any([timeout, input.abort]) : timeout;

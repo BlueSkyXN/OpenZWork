@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { atomicWritePrivateTextFile, withFileLock } from "@zcode/shared/node";
 import {
+  otelDeliveryEndpoint,
   otelEditSchema,
   sameOtelTarget,
   type OtelEdit,
@@ -97,7 +98,7 @@ export function createOtelExportService(options: {
     },
     async testConnection(edit) {
       const { old, config, token, keep } = await prepare(edit);
-      if (!config.endpoint) throw new SettingsError("invalid");
+      if (!otelDeliveryEndpoint(config)) throw new SettingsError("invalid");
       const secret = keep
         ? await readOtelToken(old, load).catch(() => {
             throw new SettingsError("credentials");
