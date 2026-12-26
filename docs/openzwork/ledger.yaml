@@ -805,6 +805,7 @@ entries:
       - otel-export-service
       - otel-export-ui
     paths:
+      - packages/client/test/otelWebSocketFixture.ts
       - packages/ui/test/browser/manual-review/pending/otel-export.fixture.tsx
     hooks:
       - architecture-policy.yaml
@@ -842,6 +843,7 @@ entries:
       - packages/ui/src/i18n/locales/tr-TR.ts
       - packages/ui/src/i18n/locales/zh-CN.ts
     tests:
+      - packages/client/test/websocketDisconnect-openzwork.test.ts
       - packages/desktop/test/otelExportAccess-openzwork.test.ts
       - packages/services/test/otel-export.test.ts
       - apps/zcode-cli/packages/bootstrap/tests/otel-export.test.ts

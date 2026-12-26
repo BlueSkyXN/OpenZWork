@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { WebSocketServer } from "ws";
 import { chromium } from "playwright-core";
 import { createServer } from "vite";
 import react from "@vitejs/plugin-react";
@@ -13,7 +14,8 @@ const root = fileURLToPath(new URL("../../../../../../", import.meta.url));
 const entry = "/packages/ui/test/browser/manual-review/pending/otel-export.fixture.tsx";
 const artifacts = join(root, "local", "otel", "output", "playwright");
 const received = [];
-let server, browser, origin, service, data;
+let server, browser, origin, service, data, sockets;
+let saves = 0;
 before(async () => {
   data = await mkdtemp(join(tmpdir(), "oz-otel-ui-"));
   await mkdir(artifacts, { recursive: true });
@@ -48,19 +50,7 @@ before(async () => {
               res.end("{}");
               return;
             }
-            if (!req.url.startsWith("/otel-fixture/")) return next();
-            const method = req.url.split("/").at(-1);
-            if (!["save", "getState", "testConnection"].includes(method)) return next();
-            try {
-              const chunks = [];
-              for await (const chunk of req) chunks.push(chunk);
-              const value = await service[method](JSON.parse(Buffer.concat(chunks).toString()));
-              res.setHeader("content-type", "application/json");
-              res.end(JSON.stringify(value));
-            } catch (error) {
-              res.statusCode = 400;
-              res.end(error.message);
-            }
+            next();
           });
         },
       },
@@ -81,12 +71,31 @@ before(async () => {
       },
     },
   });
+  const { serveOtel } = await server.ssrLoadModule("/packages/client/test/otelWebSocketFixture.ts");
+  sockets = new WebSocketServer({ noServer: true });
+  server.httpServer.on("upgrade", (request, stream, head) => {
+    const url = new URL(request.url, origin);
+    if (url.pathname !== "/otel-fixture") return;
+    sockets.handleUpgrade(request, stream, head, (socket) => {
+      const disconnect = url.searchParams.get("disconnect");
+      serveOtel(socket, {
+        ...service,
+        async save(edit) {
+          saves++;
+          const state = await service.save(edit);
+          if (disconnect === "save") socket.close();
+          return state;
+        },
+      });
+    });
+  });
   await server.listen();
   origin = server.resolvedUrls.local[0];
   browser = await chromium.launch({ channel: "chrome", headless: true });
 });
 after(async () => {
   await browser?.close();
+  sockets?.close();
   await server?.close();
   if (data) await rm(data, { recursive: true, force: true });
 });
@@ -184,6 +193,47 @@ test("OT-06 缺少 URL.parse 时也能读取、编辑和校验接收地址", asy
     await dialog.getByRole("button", { name: "保存", exact: true }).click();
     await dialog.waitFor({ state: "hidden" });
     assert.equal((await service.getState()).config.endpoint, "https://example.org/otlp");
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+});
+
+test("OT-06 普通 Web 保存已提交但回执丢失时，可核对草稿、退出并重新读取", async () => {
+  const page = await browser.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.setDefaultTimeout(12000);
+  const beforeSave = saves;
+  try {
+    await page.goto(origin + "fixture?disconnect=save");
+    const trigger = page.locator('[data-settings-search-id="settings.otel"]').getByRole("button");
+    await trigger.click();
+    const dialog = page.getByRole("dialog");
+    const name = dialog.getByLabel("服务名称");
+    await name.fill("pending-receipt");
+    const save = dialog.getByRole("button", { name: "保存", exact: true });
+    await save.click();
+    await dialog
+      .getByRole("alert")
+      .filter({ hasText: /无法确认.*刷新页面/ })
+      .waitFor();
+    assert.equal(await name.inputValue(), "pending-receipt");
+    assert.equal(await save.isEnabled(), true);
+    assert.equal(await dialog.getByRole("button", { name: "测试连接" }).isEnabled(), true);
+    await dialog.getByRole("button", { name: "取消" }).click();
+    await dialog.waitFor({ state: "hidden" });
+    await trigger.click();
+    await dialog
+      .getByRole("alert")
+      .filter({ hasText: /检查连接.*刷新页面/ })
+      .waitFor();
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    await page.reload();
+    await trigger.click();
+    assert.equal(await name.inputValue(), "pending-receipt");
+    assert.equal(saves, beforeSave + 1);
     assert.deepEqual(errors, []);
   } finally {
     await page.close();

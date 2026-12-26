@@ -39,6 +39,8 @@ const trTR: Record<string, string> = {
   "settings.otel.reload": "Yeniden yükle",
   "settings.otel.credentials": "Kimlik bilgisi deposunu kontrol edin veya belirteci yeniden girin.",
   "settings.otel.storage": "otel.json dosyasının biçimini ve izinlerini kontrol edin.",
+  "settings.otel.connection": "Bağlantınızı kontrol edip sayfayı yenileyin.",
+  "settings.otel.saveUnconfirmed": "Ayarların kaydedilip kaydedilmediği doğrulanamadı. Bağlantı yeniden kurulduğunda sayfayı yenileyip ayarları kontrol edin.",
   "settings.otel.unavailable": "Ayarlar kullanılamıyor",
   "preinstalledTools.purpose.python":
     "Belge eklentilerinin betiklerini çalıştırır ve elektronik tablo, Word ve PDF işlemleri için kitaplıklar sağlar",

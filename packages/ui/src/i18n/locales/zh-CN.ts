@@ -41,6 +41,8 @@ const zhCN: Record<string, string> = {
   "settings.otel.reload": "重新加载",
   "settings.otel.credentials": "无法使用已存凭据，请检查凭据库或重新填写令牌。",
   "settings.otel.storage": "无法读写 otel.json，请检查文件格式和权限。",
+  "settings.otel.connection": "请检查连接并刷新页面。",
+  "settings.otel.saveUnconfirmed": "无法确认配置是否已保存。请在连接恢复后刷新页面，核对配置。",
   "settings.otel.unavailable": "配置不可用",
   // OpenZWork(OZ-F017)
   "enterprise.title": "企业服务",

@@ -39,6 +39,8 @@ const koKR: Record<string, string> = {
   "settings.otel.reload": "다시 로드",
   "settings.otel.credentials": "자격 증명 저장소를 확인하거나 토큰을 다시 입력하세요.",
   "settings.otel.storage": "otel.json의 형식과 권한을 확인하세요.",
+  "settings.otel.connection": "연결을 확인하고 페이지를 새로고침하세요.",
+  "settings.otel.saveUnconfirmed": "설정이 저장되었는지 확인할 수 없습니다. 다시 연결한 후 페이지를 새로고침하여 확인하세요.",
   "settings.otel.unavailable": "설정을 사용할 수 없음",
   "chat.error.copy.heading": "OpenZWork 오류 정보",
   "chat.error.copy.summary": "오류 요약",

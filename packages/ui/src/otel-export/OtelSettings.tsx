@@ -39,7 +39,7 @@ export function OtelSettings({ service }: OtelSettingsProps) {
   const [state, setState] = useState<OtelState>();
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [readError, setReadError] = useState(false);
+  const [readError, setReadError] = useState<"storage" | "connection">();
   const [reload, setReload] = useState(0);
 
   useEffect(() => {
@@ -49,8 +49,13 @@ export function OtelSettings({ service }: OtelSettingsProps) {
       .then((next) => {
         if (current) setState(next);
       })
-      .catch(() => {
-        if (current) setReadError(true);
+      .catch((reason) => {
+        if (!current) return;
+        setReadError(
+          reason instanceof Error && reason.message.includes("otel.storage")
+            ? "storage"
+            : "connection",
+        );
       });
     return () => {
       current = false;
@@ -58,7 +63,7 @@ export function OtelSettings({ service }: OtelSettingsProps) {
   }, [service, open, reload]);
 
   function refresh() {
-    setReadError(false);
+    setReadError(undefined);
     setState(undefined);
     setReload((value) => value + 1);
   }
@@ -98,7 +103,7 @@ export function OtelSettings({ service }: OtelSettingsProps) {
               {readError ? (
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p role="alert" className="text-ui-base text-destructive">
-                    {t("storage")}
+                    {t(readError)}
                   </p>
                   <Button variant="outline" onClick={refresh}>
                     {t("common.retry")}
@@ -192,7 +197,8 @@ function Editor({
       const known = ["conflict", "credentials", "invalid", "storage"].find((key) =>
         message.includes("otel." + key),
       );
-      setError(known ?? "unavailable");
+      // 服务端可能已经写入配置，只是回执未到。保留草稿，由用户重连后确认结果。
+      setError(known ?? (action === "save" ? "saveUnconfirmed" : "connection"));
     } finally {
       if (action === "save") onSaving(false);
       setBusy(undefined);

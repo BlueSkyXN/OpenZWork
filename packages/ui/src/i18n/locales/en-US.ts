@@ -41,6 +41,8 @@ const enUS: Record<string, string> = {
   "settings.otel.reload": "Reload",
   "settings.otel.credentials": "Check the credential store or enter the token again.",
   "settings.otel.storage": "Cannot read or write otel.json. Check its format and permissions.",
+  "settings.otel.connection": "Check your connection and refresh the page.",
+  "settings.otel.saveUnconfirmed": "Could not confirm whether the settings were saved. Reconnect and refresh the page to check them.",
   "settings.otel.unavailable": "Settings unavailable",
   // OpenZWork(OZ-F017)
   "enterprise.title": "Enterprise",

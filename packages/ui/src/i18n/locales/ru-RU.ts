@@ -39,6 +39,8 @@ const ruRU: Record<string, string> = {
   "settings.otel.reload": "Обновить",
   "settings.otel.credentials": "Проверьте хранилище учётных данных или введите токен повторно.",
   "settings.otel.storage": "Проверьте формат файла otel.json и права доступа.",
+  "settings.otel.connection": "Проверьте подключение и обновите страницу.",
+  "settings.otel.saveUnconfirmed": "Не удалось подтвердить сохранение настроек. После восстановления соединения обновите страницу и проверьте настройки.",
   "settings.otel.unavailable": "Настройки недоступны",
   "chat.error.copy.heading": "Ошибка OpenZWork",
   "chat.error.copy.summary": "Описание ошибки",

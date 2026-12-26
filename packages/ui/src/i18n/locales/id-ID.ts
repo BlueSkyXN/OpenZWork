@@ -39,6 +39,8 @@ const idID: Record<string, string> = {
   "settings.otel.reload": "Muat ulang",
   "settings.otel.credentials": "Periksa penyimpanan kredensial atau masukkan kembali token.",
   "settings.otel.storage": "Periksa format dan izin otel.json.",
+  "settings.otel.connection": "Periksa koneksi dan muat ulang halaman.",
+  "settings.otel.saveUnconfirmed": "Belum dapat dipastikan apakah pengaturan telah disimpan. Setelah terhubung kembali, muat ulang halaman untuk memeriksanya.",
   "settings.otel.unavailable": "Pengaturan tidak tersedia",
   "preinstalledTools.purpose.python":
     "Menjalankan skrip plugin dokumen dan menyediakan pustaka spreadsheet, Word, dan PDF",

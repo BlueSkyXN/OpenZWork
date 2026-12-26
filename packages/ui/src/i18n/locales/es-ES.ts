@@ -39,6 +39,8 @@ const esES: Record<string, string> = {
   "settings.otel.reload": "Recargar",
   "settings.otel.credentials": "Revisa las credenciales o introduce de nuevo el token.",
   "settings.otel.storage": "Comprueba el formato y los permisos de otel.json.",
+  "settings.otel.connection": "Comprueba la conexión y actualiza la página.",
+  "settings.otel.saveUnconfirmed": "No se pudo confirmar si se guardó la configuración. Cuando recuperes la conexión, actualiza la página para comprobarlo.",
   "settings.otel.unavailable": "Configuración no disponible",
   "preinstalledTools.purpose.python":
     "Ejecuta los scripts de los plugins de documentos y proporciona bibliotecas para hojas de cálculo, Word y PDF",

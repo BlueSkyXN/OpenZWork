@@ -39,6 +39,8 @@ const hiIN: Record<string, string> = {
   "settings.otel.reload": "फिर से लोड करें",
   "settings.otel.credentials": "क्रेडेंशियल स्टोर जाँचें या टोकन फिर से डालें।",
   "settings.otel.storage": "otel.json का फ़ॉर्मैट और अनुमतियाँ जाँचें।",
+  "settings.otel.connection": "कनेक्शन जाँचें और पेज रीफ़्रेश करें।",
+  "settings.otel.saveUnconfirmed": "सेटिंग सेव हुई हैं या नहीं, इसकी पुष्टि नहीं हो सकी। कनेक्शन बहाल होने पर पेज रीफ़्रेश करके जाँचें।",
   "settings.otel.unavailable": "सेटिंग उपलब्ध नहीं है",
   "preinstalledTools.purpose.python":
     "दस्तावेज़ प्लगइन की स्क्रिप्ट चलाता है और स्प्रेडशीट, Word और PDF के लिए लाइब्रेरी उपलब्ध कराता है",

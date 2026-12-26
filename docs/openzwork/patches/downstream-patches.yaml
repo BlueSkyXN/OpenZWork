@@ -1795,3 +1795,21 @@ patches:
     regression:
       - apps/zcode-cli/packages/adapters/tests/skill-catalog.test.ts
     retire: 上游为整例预留足够的文件操作和三次快照等待时间，或提供等效的独立场景回归。
+
+  - id: OW-P087
+    title: 普通 Web 断开连接后未结束等待中的 RPC
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: WebSocket 已打开，在收到 Initialize 之前或发出请求但尚未收到响应时发生关闭或错误。
+    impact: 该连接上的读取和写入请求持续等待，依赖保存结束才能关闭的对话框无法退出。
+    cause: 普通 Web 的 SocketProtocol 只接收数据，直连入口没有把套接字的终止事件传给 connectViaProtocol 的 signal，ChannelClient 未释放。
+    evidence: 上游 4.2.0 的直连入口只传入 SocketProtocol。回环 WebSocket 回归在修复前的初始化前关闭、保存后关闭和单独触发 error 三种场景均超时。
+    fix: 每条直连用独立的 AbortController 订阅套接字终止事件，复用 ChannelClient.dispose 拒绝未完成请求。保留原关闭回调和远控桥接的生命周期。
+    files:
+      - packages/client/src/websocket.ts
+    regression:
+      - packages/client/test/websocketDisconnect-openzwork.test.ts
+    retire: 上游直连在关闭或错误时能结束初始化前和已发出的请求，且不重复调用关闭回调、不重放请求。
+    refs:
+      - docs/specs/otel-export-openzwork.md

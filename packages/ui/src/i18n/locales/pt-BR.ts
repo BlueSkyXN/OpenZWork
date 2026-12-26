@@ -39,6 +39,8 @@ const ptBR: Record<string, string> = {
   "settings.otel.reload": "Recarregar",
   "settings.otel.credentials": "Verifique o armazenamento de credenciais ou digite o token novamente.",
   "settings.otel.storage": "Verifique o formato e as permissões de otel.json.",
+  "settings.otel.connection": "Verifique a conexão e atualize a página.",
+  "settings.otel.saveUnconfirmed": "Não foi possível confirmar se as configurações foram salvas. Reconecte-se e atualize a página para conferir.",
   "settings.otel.unavailable": "Configurações indisponíveis",
   "preinstalledTools.purpose.python":
     "Executa scripts de plugins de documentos e fornece bibliotecas para planilhas, Word e PDF",

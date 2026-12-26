@@ -39,6 +39,8 @@ const jaJP: Record<string, string> = {
   "settings.otel.reload": "再読み込み",
   "settings.otel.credentials": "資格情報ストアを確認するか、トークンを再入力してください。",
   "settings.otel.storage": "otel.json の形式とアクセス権を確認してください。",
+  "settings.otel.connection": "接続を確認し、ページを再読み込みしてください。",
+  "settings.otel.saveUnconfirmed": "設定が保存されたか確認できません。再接続後にページを再読み込みして設定を確認してください。",
   "settings.otel.unavailable": "設定を取得できません",
   "chat.error.copy.heading": "OpenZWork エラー情報",
   "chat.error.copy.summary": "エラーの概要",

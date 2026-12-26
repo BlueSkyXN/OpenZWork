@@ -4,6 +4,7 @@
     {
       "capability": "otel-export",
       "files": [
+        "packages/client/test/websocketDisconnect-openzwork.test.ts",
         "packages/services/test/otel-export.test.ts",
         "packages/desktop/test/otelExportAccess-openzwork.test.ts"
       ]
