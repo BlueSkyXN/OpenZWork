@@ -179,7 +179,13 @@ export async function isEnterpriseSkillInstalled(
 
 export async function readEnterpriseSkillRoots(
   root: string,
-): Promise<{ path: string; namespace: string; id: string; version: string }[]> {
+  options: {
+    isDisabled?: (path: string) => Promise<boolean>;
+    includeDisabled?: boolean;
+  } = {},
+): Promise<
+  { path: string; namespace: string; id: string; version: string; dependencyBlocked?: true }[]
+> {
   const current = await readEnterpriseResources(root);
   if (!current?.installedSkills.length) return [];
   const installed = new Set(current.installedSkills);
@@ -187,12 +193,33 @@ export async function readEnterpriseSkillRoots(
     if (installed.has(item.id) && !(await isEnterpriseSkillInstalled(root, item)))
       installed.delete(item.id);
   }
-  const active = resolvableSkillIds(current.skills, installed);
+  // 本机开关属于当前安装路径。以前在依赖解析之后才剔除关闭项，直接和间接依赖仍能加载。
+  const disabled = new Set<string>();
+  if (options.isDisabled) {
+    for (const item of current.skills) {
+      if (
+        installed.has(item.id) &&
+        (await options.isDisabled(join(enterpriseSkillDirectory(root, item), "SKILL.md")))
+      )
+        disabled.add(item.id);
+    }
+  }
+  const enabled = new Set(installed);
+  for (const id of disabled) enabled.delete(id);
+  const active = resolvableSkillIds(current.skills, enabled);
+  // 设置保留可管理项及原开关。管理员停用、缺失目录及其依赖沿用原有可见范围。
+  const visible =
+    options.includeDisabled && disabled.size
+      ? resolvableSkillIds(current.skills, installed)
+      : active;
   return current.skills
-    .filter((item) => active.has(item.id))
+    .filter((item) => visible.has(item.id))
     .map((skill) => ({
       path: enterpriseSkillDirectory(root, skill),
       namespace: "enterprise-" + skill.id,
+      ...(!active.has(skill.id) && !disabled.has(skill.id)
+        ? { dependencyBlocked: true as const }
+        : {}),
       id: skill.id,
       version: skill.version,
     }));

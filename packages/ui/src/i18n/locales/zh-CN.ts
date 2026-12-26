@@ -5,6 +5,7 @@ const zhCN: Record<string, string> = {
   // OpenZWork(OZ-F017)
   "enterprise.title": "企业服务",
   "enterprise.origin": "企业提供",
+  "enterprise.skillPaused": "依赖已停用，技能暂停使用",
   "enterprise.connectTitle": "连接企业资源",
   "enterprise.intro": "填写管理员提供的清单地址，同步企业模型、技能和工具。连接后会自动获取标为自动安装的技能。",
   "enterprise.url": "企业清单地址",
@@ -63,7 +64,9 @@ const zhCN: Record<string, string> = {
   "enterprise.copy": "复制正文",
   "enterprise.copied": "已复制正文",
   "enterprise.download": "打开下载地址",
-  "enterprise.noUpdates": "本机版本 {version}，当前渠道没有可用更新。",
+  "enterprise.desktopUpdates": "桌面更新",
+  "enterprise.otherDownloads": "其他产品下载",
+  "enterprise.noUpdates": "当前桌面版本为 {version}，此渠道暂无桌面更新。",
   "enterprise.requiresVersion": "需要客户端 {version} 或更高版本",
   "enterprise.workflow": "动态工作流",
   "enterprise.updateChannel": "更新渠道",

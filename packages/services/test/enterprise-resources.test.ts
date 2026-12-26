@@ -448,3 +448,59 @@ it("单个密文损坏不影响其他企业模型，修复仍需校验记录版�
     await rm(current);
   }
 });
+
+it("本机停用只暂停依赖链，恢复、升级及回滚沿用每个版本的独立选择", async () => {
+  const pack = await makeSkill("local-v1");
+  const items = ["base", "client", "consumer", "manual", "independent"].map((id) => ({
+    ...pack.skill,
+    id,
+    dependencies:
+      id === "client" ? ["base", "base"] : ["consumer", "manual"].includes(id) ? ["client"] : [],
+  }));
+  for (const skill of items) await prepareEnterpriseSkill({ ...pack, skill });
+  const publishItems = (selected: EnterpriseSkill[]) =>
+    publish(
+      { skills: { items: selected } },
+      selected.map((item) => item.id),
+    );
+  await publishItems(items);
+  const service = createSkillsService({ isDesktopRuntime: true });
+  const list = async () => (await service.list({ workspacePath: home })).skills;
+  const find = async (id: string) => (await list()).find((item) => item.enterprise?.id === id);
+  const toggle = async (id: string, enabled: boolean) =>
+    service.setEnabled({ workspacePath: home, skillId: (await find(id))!.id, enabled });
+  const active = async () =>
+    (await list())
+      .filter((item) => item.enterprise && item.enabled)
+      .map((item) => item.enterprise!.id);
+  const configPath = join(home, ".openzwork", "cli", "config.json");
+  const before = await readFile(current, "utf8");
+  await toggle("base", false);
+  expect(await active()).toEqual(["independent"]);
+  expect((await find("client"))?.enterprise?.dependencyBlocked).toBe(true);
+  expect((await find("consumer"))?.enterprise?.dependencyBlocked).toBe(true);
+  expect((await find("base"))?.enterprise?.dependencyBlocked).toBeUndefined();
+  expect(Object.keys(JSON.parse(await readFile(configPath, "utf8")).skills)).toHaveLength(1);
+  await toggle("manual", false);
+  await toggle("base", true);
+  expect(await active()).toEqual(["base", "client", "consumer", "independent"]);
+  expect(await readFile(current, "utf8")).toBe(before);
+  await toggle("base", false);
+  const next = await makeSkill("local-v2");
+  const updated = { ...next.skill, id: "base" };
+  await prepareEnterpriseSkill({ ...next, skill: updated });
+  await publishItems([updated, ...items.slice(1)]);
+  expect(await active()).toEqual(["base", "client", "consumer", "independent"]);
+  await publishItems(items);
+  expect(await active()).toEqual(["independent"]);
+  await toggle("base", true);
+  await publishItems([{ ...items[0]!, enabled: false }, ...items.slice(1)]);
+  expect(await active()).toEqual(["independent"]);
+  expect(await find("base")).toBeUndefined();
+  await publishItems(items);
+  await rm(join(enterpriseSkillDirectory(root, items[0]!), "SKILL.md"));
+  expect(await active()).toEqual(["independent"]);
+  await prepareEnterpriseSkill({ ...pack, skill: items[0]! });
+  expect(await active()).toEqual(["base", "client", "consumer", "independent"]);
+  await rm(current);
+});

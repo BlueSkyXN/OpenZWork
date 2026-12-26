@@ -1,6 +1,19 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { enterpriseCurrentPath, enterpriseSkillDirectory } from "@zcode/shared/enterprise-node";
+import {
+  isIsolatedE2EHomeDir,
+  resolveE2EHomeDir,
+  resolveE2EStorageRoot,
+} from "#e2e/helpers/e2e-runtime-paths";
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { TID_SETTINGS_SECTION_NAV, TID_TASK_SETTINGS_BUTTON, testId } from "@zcode/shared/test-ids";
+import {
+  TID_SETTINGS_BACK_BUTTON,
+  TID_SETTINGS_SECTION_NAV,
+  TID_TASK_SETTINGS_BUTTON,
+  testId,
+} from "@zcode/shared/test-ids";
 import { clearAppData, clickTestIdByDom, pinE2ELocale } from "#e2e/helpers/desktop-app";
 import { openSubagentHostWindow } from "#e2e/helpers/subagent-host-window";
 import { prepareV4ConversationE2E } from "#e2e/helpers/v4-conversation";
@@ -34,6 +47,22 @@ describe("OZ-F017 企业服务", () => {
         );
         return;
       }
+      if (req.url === "/updates") {
+        const items = [
+          { product: "desktop", version: revision === 1 ? "999.0.0" : "0.0.1" },
+          { product: "cli", version: "1.0.0" },
+          { product: "server", version: "1000.0.0" },
+        ].map((item) => ({
+          ...item,
+          id: item.product,
+          platform: process.platform,
+          arch: process.arch,
+          channel: "beta",
+          downloadUrl: "./" + item.product,
+        }));
+        res.end(JSON.stringify({ schemaVersion: 1, items }));
+        return;
+      }
       const items =
         req.url === "/commands"
           ? [{ id: "review", name: "E2E Review", content: "Review only" }]
@@ -62,6 +91,7 @@ describe("OZ-F017 企业服务", () => {
             providers: { revision: "1", url: "./providers" },
             commands: { revision: "1", url: "./commands" },
             features: { revision: "1", url: "./features" },
+            updates: { revision: String(revision), url: "./updates" },
             settings: { revision: "1", url: "./settings" },
           },
         }),
@@ -96,9 +126,27 @@ describe("OZ-F017 企业服务", () => {
       for (const section of sections) expect(section).toMatch(/仅供查看|View only/);
       expect(sections.join(" ")).toMatch(/推荐关闭|Recommended off/);
       expect(sections.join(" ")).toContain("beta");
+      const readUpdates = () =>
+        browser.execute(() => {
+          const section = [...document.querySelectorAll("details")].find((element) =>
+            element.textContent?.includes("1000.0.0"),
+          );
+          if (!section) throw new Error("Missing enterprise downloads");
+          if (!section.open) section.querySelector("summary")?.click();
+          return section.innerText;
+        });
+      const mixed = await readUpdates();
+      expect(mixed).toMatch(/桌面更新|Desktop updates/);
+      expect(mixed).toMatch(
+        /999\.0\.0[\s\S]*(其他产品下载|Other product downloads)[\s\S]*1\.0\.0[\s\S]*1000\.0\.0/,
+      );
       revision++;
       await clickTestIdByDom("enterprise-sync");
       await browser.waitUntil(async () => (await name().getText()) === "E2E Enterprise 2");
+      const downloads = await readUpdates();
+      expect(downloads).not.toContain("999.0.0");
+      expect(downloads).toMatch(/暂无桌面更新|No desktop updates/);
+      expect(downloads).toMatch(/其他产品下载|Other product downloads/);
       // 刷新后仍能通过本机 RPC 采用当前连接展示的命令。
       await browser.execute(() => {
         const summary = [...document.querySelectorAll("summary")].find(
@@ -178,9 +226,68 @@ describe("OZ-F017 企业服务", () => {
       if (viewport >= 800) expect(width).toBeLessThan(viewport * 0.8);
       await clickTestIdByDom("enterprise-confirm-disconnect");
       await source().waitForDisplayed();
+      await clickTestIdByDom(TID_SETTINGS_BACK_BUTTON);
     } finally {
       server.close();
       server.closeAllConnections();
     }
+  });
+
+  it("停用企业依赖时保留各项开关，恢复时尊重单独停用的选择", async function () {
+    this.timeout(120_000);
+    await prepareV4ConversationE2E({ skipProvider: true });
+    const home = resolveE2EHomeDir();
+    if (!isIsolatedE2EHomeDir(home)) throw new Error("企业技能夹具需要隔离 HOME");
+    const root = join(resolveE2EStorageRoot(home), "v2");
+    const items = ["base", "client", "consumer"].map((id, index, ids) => ({
+      id,
+      name: id,
+      version: "1",
+      downloadUrl: "./demo.zip",
+      sha256: "a".repeat(64),
+      dependencies: index ? [ids[index - 1]!] : [],
+    }));
+    for (const item of items) {
+      const dir = enterpriseSkillDirectory(root, item);
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, "SKILL.md"), "---\nname: demo\ndescription: E2E demo\n---\nDemo");
+    }
+    await writeFile(
+      enterpriseCurrentPath(root),
+      JSON.stringify({
+        id: "org",
+        name: "Org",
+        revision: "1",
+        generation: "1",
+        url: "https://example.invalid/",
+        connectionId: "test",
+        resources: { skills: { items } },
+        installedSkills: items.map((item) => item.id),
+      }),
+    );
+    await clickTestIdByDom(TID_TASK_SETTINGS_BUTTON);
+    await clickTestIdByDom(testId(TID_SETTINGS_SECTION_NAV, "skill"));
+    const scope = $('[data-testid="plugin-settings-scope-trigger"]');
+    await scope.waitForDisplayed();
+    if ((await scope.getAttribute("data-plugin-scope-key")) !== "user") {
+      await scope.click();
+      await clickTestIdByDom("plugin-settings-scope-user-option");
+    }
+    const row = (id: string) => $(`[data-enterprise-skill="${id}"]`);
+    const toggle = (id: string) => row(id).$('[role="switch"]');
+    const paused = async (id: string) =>
+      /依赖已停用|Dependency disabled/.test(await row(id).getText());
+    await row("base").waitForDisplayed();
+    await toggle("base").click();
+    await browser.waitUntil(async () => (await paused("client")) && (await paused("consumer")));
+    expect(await toggle("consumer").getAttribute("aria-checked")).toBe("true");
+    await toggle("consumer").click();
+    await browser.waitUntil(
+      async () => (await toggle("consumer").getAttribute("aria-checked")) === "false",
+    );
+    await toggle("base").click();
+    await browser.waitUntil(async () => !(await paused("client")));
+    expect(await toggle("client").getAttribute("aria-checked")).toBe("true");
+    expect(await toggle("consumer").getAttribute("aria-checked")).toBe("false");
   });
 });

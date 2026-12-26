@@ -799,6 +799,8 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
     // 新建的 Model 才看得到，child 不各自冻结一份。
     const modelFactory = providerModelRuntime.modelFactory;
     const scriptWorkflowFacade = createScriptWorkflowBridge({
+      // OpenZWork(OZ-F017)：工作流与主会话共用实时开关。
+      readDisabledPaths: catalogSkillPort?.readDisabledPaths,
       appOptions: options,
       appVersion,
       artifactStore,
@@ -878,6 +880,8 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
                 },
                 deps: {
                   appOptions: options,
+                  // OpenZWork(OZ-F017)：工作流与主会话共用实时开关。
+                  readDisabledPaths: catalogSkillPort?.readDisabledPaths,
                   appVersion,
                   artifactStore,
                   configResult,
@@ -1143,6 +1147,8 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
       traceContext,
     });
     const workflowFacade = createWorkflowFacade({
+      // OpenZWork(OZ-F017)：工作流与主会话共用实时开关。
+      readDisabledPaths: catalogSkillPort?.readDisabledPaths,
       appOptions: options,
       appVersion,
       artifactStore,

@@ -12,7 +12,7 @@ import { useServices } from "@/hooks/useServices.js";
 import { useProviderSettingsServiceView } from "@/hooks/useProviderSettingsView.js";
 import type { ActionProps, Current, EnterpriseSyncState, Operation } from "./contract.js";
 import { errorText, useEnterpriseMessage } from "./useEnterpriseSync.js";
-import { availableUpdates, isUpdateChannel } from "./updates.js";
+import { availableUpdates, isUpdateChannel, otherProductDownloads } from "./updates.js";
 
 type SectionProps = ActionProps & { current: Current; state: EnterpriseSyncState };
 function Row({
@@ -259,6 +259,12 @@ function PluginAction({
   );
 }
 
+const productNames = new Map([
+  ["desktop", "OpenZWork"],
+  ["cli", "OpenZWork CLI"],
+  ["server", "OpenZWork Server"],
+]);
+
 function Items({
   category,
   state,
@@ -427,12 +433,14 @@ function Items({
         );
       });
     case "updates": {
-      const list = availableUpdates(state, resources);
-      return list.length ? (
-        list.map((item) => (
+      const desktop = availableUpdates(state, resources);
+      const downloads = otherProductDownloads(state, resources);
+      const renderPackage = (item: (typeof desktop)[number]) => {
+        const product = productNames.get(item.product) ?? item.product;
+        return (
           <Row
             key={item.id}
-            title={item.product + " · " + item.version}
+            title={product + " · " + item.version}
             detail={
               <>
                 {item.releaseNotes}
@@ -445,11 +453,29 @@ function Items({
               <ExternalLink aria-hidden="true" />
             </Button>
           </Row>
-        ))
-      ) : (
-        <p className="border-t border-border px-4 py-3 text-ui-sm text-foreground-subtle">
-          {t("noUpdates", { version: state.appVersion })}
-        </p>
+        );
+      };
+      return (
+        <>
+          <h4 className="border-t border-border bg-surface px-4 py-2 font-medium">
+            {t("desktopUpdates")}
+          </h4>
+          {desktop.length ? (
+            desktop.map(renderPackage)
+          ) : (
+            <p className="border-t border-border px-4 py-3 text-ui-sm text-foreground-subtle">
+              {t("noUpdates", { version: state.appVersion })}
+            </p>
+          )}
+          {downloads.length > 0 && (
+            <>
+              <h4 className="border-t border-border bg-surface px-4 py-2 font-medium">
+                {t("otherDownloads")}
+              </h4>
+              {downloads.map(renderPackage)}
+            </>
+          )}
+        </>
       );
     }
     case "features":
@@ -517,9 +543,11 @@ export function EnterpriseResources(props: SectionProps) {
                 className="size-4 text-foreground-subtle group-open:rotate-90"
               />
               <span className="font-medium">{t("kind." + category)}</span>
-              <span className="ml-auto text-ui-sm tabular-nums text-foreground-subtle">
-                {current.resources[category]?.items.length ?? 0}
-              </span>
+              {category !== "updates" && (
+                <span className="ml-auto text-ui-sm tabular-nums text-foreground-subtle">
+                  {current.resources[category]?.items.length ?? 0}
+                </span>
+              )}
             </summary>
             {error && (
               <p className="border-t border-border px-4 py-2 text-ui-sm text-destructive">

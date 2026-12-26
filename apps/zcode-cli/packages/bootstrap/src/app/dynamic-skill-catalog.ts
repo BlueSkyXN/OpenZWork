@@ -4,6 +4,8 @@ import {
   type CatalogSkillPort,
 } from "@zcode/adapters/skills/catalog";
 import { resolvePath, type ConfigResult } from "@zcode/adapters/config";
+// OpenZWork(OZ-F017)：会话、工作流和嵌入式查询共用企业配置解析。
+import { resolveEnterpriseConfigRoot } from "@zcode/shared/enterprise-node";
 import { discoverWorkspaceHookConfigPathsAsync } from "@zcode/shared/workspace-hook-discovery";
 import type { Logger, PluginLoadOutcome, SkillRoot } from "@zcode/contracts";
 import type { ZCodeAppOptions } from "./types.js";
@@ -13,6 +15,14 @@ import {
   OFFICIAL_VISUALIZE_PLUGIN_ID,
 } from "./official-plugin-definitions.js";
 import { collectDynamicWorkflowDisabledSkillPaths } from "./dynamic-workflow-gate.js";
+
+// OpenZWork(OZ-F017)：未指定适配器根会回退到进程 HOME，隔离配置必须显式传 null。
+export function resolveSkillEnterpriseRoot(
+  options: Pick<ZCodeAppOptions, "env" | "skipUserConfig" | "userConfigPath">,
+): string | null {
+  const { env, skipUserConfig, userConfigPath } = options;
+  return skipUserConfig ? null : resolveEnterpriseConfigRoot({ env, userConfigPath }) ?? null;
+}
 
 /**
  * 会话的 skill 端口读进程级实时目录（规则见根目录 docs/skills-live-catalog.md）。
@@ -40,6 +50,10 @@ export async function createAppSkillPort(input: {
     additionalDirectories: options.additionalDirectories,
     configPaths: [...projectPaths.map((ref) => ref.path), ...(userPath ? [userPath] : [])],
     userConfigPath: userPath,
+    // OpenZWork(OZ-F017)：以宿主注入的环境解析，目录只接收最终根。
+    enterpriseConfigRoot: resolveSkillEnterpriseRoot({
+      env: options.env, skipUserConfig: options.skipUserConfig, userConfigPath: userPath,
+    }),
     pluginStorageRoot: options.pluginStorageRoot ?? getPluginStorageRoot(input.cliStorageRoot),
     pluginRoots: input.pluginOutcome.plugins,
     defaultEnabledPlugins: new Set(DEFAULT_ENABLED_OFFICIAL_PLUGIN_IDS),
