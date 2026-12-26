@@ -323,13 +323,19 @@ it("已配置的凭据被另一窗口替换，刷新前后都拒绝旧表单，�
     expect(after.revision).not.toBe(before.revision);
     await expect(
       b.settings.setEnterpriseProviderCredential(id, null, other.revision),
-    ).rejects.toThrow("刷新");
+    ).rejects.toMatchObject({
+      code: "enterprise.stale",
+      message: "企业模型设置已变化，请刷新后重试",
+    });
     const fresh = await b.settings.refresh("enterprise");
     expect(fresh.revision).not.toBe(other.revision);
     expect((await b.settings.refresh("enterprise")).revision).toBe(fresh.revision);
     await expect(
       b.settings.setEnterpriseProviderCredential(id, "fixture-late", other.revision),
-    ).rejects.toThrow("刷新");
+    ).rejects.toMatchObject({
+      code: "enterprise.stale",
+      message: "企业模型设置已变化，请刷新后重试",
+    });
     expect((await a.credentials.loadMany([key]))[key]).toBe("fixture-second");
     const persisted = JSON.parse(await readFile(join(root, "credentials.json"), "utf8"));
     const visible = JSON.stringify([

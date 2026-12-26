@@ -73,7 +73,8 @@ function ProviderRow({
   busy: boolean;
 }) {
   const t = useEnterpriseMessage();
-  const [editing, setEditing] = useState(false);
+  // 后台通知会更新列表。编辑开始后必须保留当时的来源与版本，不能把旧输入提交到新视图。
+  const [editing, setEditing] = useState<{ providerId: string; revision: number } | "stale">();
   const [key, setKey] = useState("");
   const { providerSettingsService } = useServices();
   const view = read.state.status === "ready" ? read.state.view : undefined;
@@ -84,21 +85,30 @@ function ProviderRow({
       item.effectiveConfig.api?.type === provider.api.type,
   );
   const ready = match?.enterprise?.credentialConfigured;
+  function stale(): never {
+    setEditing("stale");
+    throw new Error("enterprise.stale");
+  }
   const save = async (value: string | null) => {
-    if (!match || !view) return;
-    const done = await run(
-      async () =>
+    if (!editing || editing === "stale") return;
+    const done = await run(async () => {
+      if (editing.providerId !== match?.providerId || editing.revision !== view?.revision) stale();
+      try {
         read.commit(
           await providerSettingsService.setEnterpriseProviderCredential(
-            match.providerId,
+            editing.providerId,
             value,
-            view.revision,
+            editing.revision,
           ),
-        ),
-      "saved",
-    );
+        );
+      } catch (error) {
+        // 另一窗口可能已写入，但更新通知还没到。Host 在锁内拒绝时也要让用户重新确认。
+        if (error instanceof Error && "code" in error && error.code === "enterprise.stale") stale();
+        throw error;
+      }
+    }, "saved");
     setKey("");
-    if (done) setEditing(false);
+    if (done) setEditing(undefined);
   };
   return (
     <Row
@@ -114,6 +124,19 @@ function ProviderRow({
         <span>{t("disabled")}</span>
       ) : provider.credentialMode === "none" ? (
         <span className="text-ui-sm text-foreground-subtle">{t("noKey")}</span>
+      ) : editing === "stale" ? (
+        <Button
+          variant="outline"
+          disabled={busy}
+          onClick={() =>
+            void run(async () => {
+              read.commit(await providerSettingsService.refresh("enterprise-credential"));
+              setEditing(undefined);
+            })
+          }
+        >
+          {t("reloadProvider")}
+        </Button>
       ) : editing ? (
         <form
           className="flex w-full flex-wrap gap-2"
@@ -147,7 +170,7 @@ function ProviderRow({
             disabled={busy}
             onClick={() => {
               setKey("");
-              setEditing(false);
+              setEditing(undefined);
             }}
           >
             {t("cancel")}
@@ -158,7 +181,8 @@ function ProviderRow({
           variant="outline"
           disabled={busy}
           onClick={() => {
-            if (match) setEditing(true);
+            if (match && view)
+              setEditing({ providerId: match.providerId, revision: view.revision });
             else read.reload();
           }}
         >

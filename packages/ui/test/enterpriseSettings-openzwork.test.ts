@@ -8,6 +8,7 @@ import type { EnterpriseSyncState, IEnterpriseSyncService } from "@zcode/service
 const mocks = vi.hoisted(() => ({
   openExternal: vi.fn(),
   setCredential: vi.fn(),
+  refreshProviders: vi.fn(),
   marketplace: vi.fn(),
   updateMarket: vi.fn(),
   installPlugin: vi.fn(),
@@ -19,7 +20,10 @@ vi.mock("@/hooks/usePlatform.js", () => ({
 }));
 vi.mock("@/hooks/useServices.js", () => ({
   useServices: () => ({
-    providerSettingsService: { setEnterpriseProviderCredential: mocks.setCredential },
+    providerSettingsService: {
+      setEnterpriseProviderCredential: mocks.setCredential,
+      refresh: mocks.refreshProviders,
+    },
     pluginManagementService: {
       addPluginMarketplace: mocks.marketplace,
       updatePluginMarketplace: mocks.updateMarket,
@@ -150,8 +154,12 @@ function show(resources: Directory = {}) {
       .mockResolvedValue({ ...state, current: { ...state.current, enabledMcpIds: ["web"] } }),
     setTextResourceEnabled: vi.fn(),
   } satisfies IEnterpriseSyncService;
-  render(createElement(EnterpriseSettings, { service }));
-  return { service, state };
+  const { rerender } = render(createElement(EnterpriseSettings, { service }));
+  return {
+    service,
+    state,
+    rerender: () => rerender(createElement(EnterpriseSettings, { service })),
+  };
 }
 
 it("仅对已接入的设置显示推荐值和渠道，保留其他键的原值与最低版本", async () => {
@@ -309,6 +317,74 @@ it("切换同址的连接时清除密钥草稿，再绑定新连接的模型引�
   await screen.findByText("enterprise.saved");
   expect(mocks.setCredential).toHaveBeenCalledWith("enterprise:managed", "synthetic-input", "r2");
   expect(commit).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ["save", true],
+  ["removeKey", true],
+  ["save", false],
+  ["removeKey", false],
+] as const)("另一窗口替换凭据后旧表单不能 %s，已收到通知：%s", async (action, notified) => {
+  mocks.setCredential.mockReset();
+  const api = { type: "openai-responses", baseUrl: "https://models.example.org/v1" } as const;
+  const providerId = "enterprise:a:managed";
+  const providers = [
+    {
+      providerId,
+      enterprise: { id: "managed", credentialConfigured: true },
+      effectiveConfig: { api },
+    },
+  ];
+  const commit = vi.fn();
+  const view = (revision: number) => ({ revision, providers });
+  const publish = (revision: number) =>
+    mocks.readProviders.mockReturnValue({
+      state: { status: "ready", view: view(revision) },
+      commit,
+    });
+  publish(1);
+  const { rerender } = show({
+    providers: {
+      revision: "1",
+      items: [{ id: "managed", name: "Provider", api, models: [{ id: "a", name: "Model" }] }],
+    },
+  });
+  fireEvent.click(await screen.findByText("enterprise.editKey"));
+  fireEvent.change(screen.getByLabelText("enterprise.modelKey"), {
+    target: { value: "fixture-old" },
+  });
+  if (notified) {
+    publish(2);
+    rerender();
+  } else {
+    mocks.setCredential.mockRejectedValueOnce(
+      Object.assign(new Error("企业模型设置已变化，请刷新后重试"), { code: "enterprise.stale" }),
+    );
+  }
+  fireEvent.click(screen.getByText("enterprise." + action));
+  await screen.findByText("enterprise.error.stale");
+  if (notified) expect(mocks.setCredential).not.toHaveBeenCalled();
+  else
+    expect(mocks.setCredential).toHaveBeenCalledWith(
+      providerId,
+      action === "save" ? "fixture-old" : null,
+      1,
+    );
+  expect(screen.queryByLabelText("enterprise.modelKey")).toBeNull();
+  mocks.refreshProviders.mockResolvedValueOnce(view(2));
+  fireEvent.click(screen.getByText("enterprise.reloadProvider"));
+  await waitFor(() => expect(commit).toHaveBeenCalledWith(view(2)));
+  publish(2);
+  rerender();
+  fireEvent.click(await screen.findByText("enterprise.editKey"));
+  const field = screen.getByLabelText("enterprise.modelKey") as HTMLInputElement;
+  expect(field.value).toBe("");
+  fireEvent.change(field, { target: { value: "fixture-new" } });
+  mocks.setCredential.mockResolvedValueOnce(view(3));
+  fireEvent.click(screen.getByText("enterprise.save"));
+  await screen.findByText("enterprise.saved");
+  expect(mocks.setCredential).toHaveBeenLastCalledWith(providerId, "fixture-new", 2);
+  expect(mocks.setCredential).toHaveBeenCalledTimes(notified ? 1 : 2);
 });
 
 it("插件只在确认后使用实际市场标识，指定版本未匹配时不报告安装成功", async () => {

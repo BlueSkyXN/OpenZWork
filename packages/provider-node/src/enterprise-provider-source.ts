@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   ApiKeyAccessConfig,
+  EnterpriseCredentialStaleError,
   ProviderApiConfig,
   ProviderConfig,
   type EnterpriseProviderLayer,
@@ -125,14 +126,18 @@ export class EnterpriseProviderSource {
                 await withFileLock(enterpriseCurrentPath(this.root), async () => {
                   assertCurrent();
                   if (!(await this.#match(current, item)))
-                    throw new Error("企业模型设置已变化，请刷新后重试");
-                  const saved = await credentials.updateMany(
-                    { [key]: value?.trim() ?? null },
-                    { assertCurrent, expectedRevisions: { [key]: revision } },
-                  ).catch(() => {
-                    throw new Error("企业模型凭据保存失败");
-                  });
-                  if (!saved) throw new Error("企业模型设置已变化，请刷新后重试");
+                    throw new EnterpriseCredentialStaleError();
+                  const saved = await credentials
+                    .updateMany(
+                      { [key]: value?.trim() ?? null },
+                      { assertCurrent, expectedRevisions: { [key]: revision } },
+                    )
+                    .catch((error) => {
+                      // 锁内 assertCurrent 也会发现过期，不能将它改报为凭据库故障。
+                      if (error instanceof EnterpriseCredentialStaleError) throw error;
+                      throw new Error("企业模型凭据保存失败");
+                    });
+                  if (!saved) throw new EnterpriseCredentialStaleError();
                 });
               },
             }

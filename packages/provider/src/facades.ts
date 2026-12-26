@@ -231,6 +231,14 @@ export interface ModelSelectionView extends Partial<EffectiveModelSelectionResul
   readonly preferredSelection?: ModelSelection;
 }
 
+// OpenZWork(OZ-F017): 不同层检查出同一凭据冲突时，RPC 透传固定错误码，原有调用方仍能读取原消息。
+export class EnterpriseCredentialStaleError extends Error {
+  readonly code = "enterprise.stale";
+  constructor() {
+    super("企业模型设置已变化，请刷新后重试");
+  }
+}
+
 export class ProviderSettingsFacade {
   readonly #source: ProviderRegistryFacadeSource;
   readonly #mutations?: ProviderSettingsMutationTarget;
@@ -353,9 +361,9 @@ export class ProviderSettingsFacade {
     const snapshot = requireSnapshot(this.#source);
     const entry = snapshot.resolution.resolvedProviders.find(item => item.providerId === providerId)?.enterprise;
     if (!entry?.setCredential || snapshot.registry.revision !== basedOnRevision)
-      throw new Error("企业模型设置已变化，请刷新后重试");
+      throw new EnterpriseCredentialStaleError();
     await entry.setCredential(apiKey, () => {
-      if (this.#source.getSnapshot() !== snapshot) throw new Error("企业模型设置已变化，请刷新后重试");
+      if (this.#source.getSnapshot() !== snapshot) throw new EnterpriseCredentialStaleError();
     });
     return this.refresh("enterprise-credential");
   }

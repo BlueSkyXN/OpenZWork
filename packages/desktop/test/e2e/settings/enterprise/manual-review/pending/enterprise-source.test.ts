@@ -1,7 +1,8 @@
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { TID_SETTINGS_SECTION_NAV, TID_TASK_SETTINGS_BUTTON, testId } from "@zcode/shared/test-ids";
-import { clearAppData, clickTestIdByDom } from "#e2e/helpers/desktop-app";
+import { clearAppData, clickTestIdByDom, pinE2ELocale } from "#e2e/helpers/desktop-app";
+import { openSubagentHostWindow } from "#e2e/helpers/subagent-host-window";
 import { prepareV4ConversationE2E } from "#e2e/helpers/v4-conversation";
 
 describe("OZ-F017 企业服务", () => {
@@ -17,6 +18,22 @@ describe("OZ-F017 企业服务", () => {
     const server = createServer((req, res) => {
       requests++;
       res.writeHead(200, { "content-type": "application/json" });
+      if (req.url === "/providers") {
+        res.end(
+          JSON.stringify({
+            schemaVersion: 1,
+            items: [
+              {
+                id: "demo",
+                name: "E2E Provider",
+                api: { type: "openai-responses", baseUrl: "http://" + req.headers.host + "/v1" },
+                models: [{ id: "demo", name: "Demo" }],
+              },
+            ],
+          }),
+        );
+        return;
+      }
       const items =
         req.url === "/commands"
           ? [{ id: "review", name: "E2E Review", content: "Review only" }]
@@ -42,6 +59,7 @@ describe("OZ-F017 企业服务", () => {
           name: "E2E Enterprise " + revision,
           revision: String(revision),
           resources: {
+            providers: { revision: "1", url: "./providers" },
             commands: { revision: "1", url: "./commands" },
             features: { revision: "1", url: "./features" },
             settings: { revision: "1", url: "./settings" },
@@ -55,6 +73,7 @@ describe("OZ-F017 企业服务", () => {
       const address = server.address();
       if (!address || typeof address === "string") throw new Error("Missing fixture port");
       await prepareV4ConversationE2E({ skipProvider: true });
+      await pinE2ELocale("zh-CN");
       await clickTestIdByDom(TID_TASK_SETTINGS_BUTTON);
       await clickTestIdByDom(testId(TID_SETTINGS_SECTION_NAV, "enterprise"));
       const source = () => $('[data-testid="enterprise-url"]');
@@ -102,6 +121,55 @@ describe("OZ-F017 企业服务", () => {
           ),
         ),
       );
+      // 旧窗口保持编辑。第二个真实 Host 首次写入后，旧表单不应有权清除这条新凭据。
+      const key = () => $('input[name="enterprise-model"]');
+      const action = async (label: string) => {
+        await browser.waitUntil(async () =>
+          browser.execute((text) => {
+            const button = [...document.querySelectorAll("details button")].find(
+              (item) =>
+                item instanceof HTMLButtonElement &&
+                !item.disabled &&
+                item.textContent?.trim() === text,
+            );
+            if (!(button instanceof HTMLButtonElement)) return false;
+            button.click();
+            return true;
+          }, label),
+        );
+      };
+      const add = "填写 API Key";
+      const remove = "清除本机密钥";
+      const first = await browser.getWindowHandle();
+      await action(add);
+      await key().setValue("fixture-draft");
+      const second = await openSubagentHostWindow();
+      try {
+        await pinE2ELocale("zh-CN");
+        await clickTestIdByDom(TID_TASK_SETTINGS_BUTTON, { timeout: 30000 });
+        await clickTestIdByDom(testId(TID_SETTINGS_SECTION_NAV, "enterprise"));
+        await action(add);
+        await key().setValue("fixture-other-host");
+        await action("保存");
+        await key().waitForExist({ reverse: true });
+        await browser.switchToWindow(first);
+        await action(remove);
+        await browser.waitUntil(async () =>
+          /资源已变化|Resources have changed/.test(await $('[role="alert"]').getText()),
+        );
+        await action("重新读取模型");
+        await action("更换 API Key");
+        expect(await key().getValue()).toBe("");
+        await action(remove);
+        await key().waitForExist({ reverse: true });
+        await action(add);
+      } finally {
+        await browser.electron.execute(
+          (electron, id) => electron.BrowserWindow.fromId(id)?.close(),
+          second.windowId,
+        );
+        await browser.switchToWindow(first);
+      }
       await clickTestIdByDom("enterprise-disconnect");
       const confirmation = $('[role="dialog"]:has([data-testid="enterprise-confirm-disconnect"])');
       await confirmation.waitForDisplayed();
