@@ -12,6 +12,7 @@ import {
 } from "@zcode/shared/enterprise-protocol";
 import type { EnterpriseBinding, EnterpriseResources } from "./contract.js";
 export type * from "./contract.js";
+export { watchSnapshot } from "./watch.js";
 
 export const providerCredentialIdsSchema = z
   .record(enterpriseProviderSchema.shape.id, z.uuid())

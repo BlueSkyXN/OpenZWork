@@ -2,11 +2,11 @@ import { randomUUID } from "node:crypto";
 import { readFile, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import { watchSnapshot } from "./watch.js";
 import { reportBatches } from "./report.js";
 import { atomicWritePrivateTextFile, withFileLock } from "@zcode/shared/node";
 import {
   enterpriseCurrentPath,
+  watchSnapshot,
   isEnterpriseSkillInstalled,
   enterpriseProviderCredentialKey,
 } from "@zcode/shared/enterprise-node";

@@ -1,8 +1,7 @@
 import { createHash } from "node:crypto";
 import { withFileLock } from "@zcode/shared/node";
-import { watch, type FSWatcher } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { join } from "node:path";
 import {
   ApiKeyAccessConfig,
   ProviderApiConfig,
@@ -14,6 +13,7 @@ import {
   enterpriseCurrentPath,
   enterpriseProviderCredentialKey,
   readEnterpriseResources,
+  watchSnapshot,
   type EnterpriseResources,
 } from "@zcode/shared/enterprise-node";
 import type { EnterpriseProvider } from "@zcode/shared/enterprise-protocol";
@@ -34,7 +34,8 @@ export interface EnterpriseProviderCredentials {
 
 export class EnterpriseProviderSource {
   readonly #listeners = new Set<(reason: string) => void>();
-  readonly #watchers = new Map<string, FSWatcher>();
+  #stopSnapshot?: () => void;
+  #stopCredentials?: () => void;
   #disposed = false;
   constructor(
     private readonly root: string,
@@ -48,12 +49,13 @@ export class EnterpriseProviderSource {
   }
 
   async read(): Promise<EnterpriseProviderLayer | undefined> {
+    // 独立 TUI 没有 Host 广播。首次接入和重连也要收到通知，所以先监听再读取，退出时保留发布点。
+    this.#stopSnapshot ??= this.#watch(enterpriseCurrentPath(this.root));
     const current = await readEnterpriseResources(this.root);
     if (!current) {
-      this.#stopWatching();
+      this.#stopWatchingCredentials();
       return undefined;
     }
-    this.#watch(enterpriseCurrentPath(this.root));
     const active = current.providers.filter((provider) => provider.enabled !== false);
     const keys = active
       .filter((item) => item.credentialMode !== "none")
@@ -154,9 +156,12 @@ export class EnterpriseProviderSource {
   }
 
   async #credentialStates(keys: string[]): Promise<Record<string, CredentialState>> {
-    if (!keys.length) return {};
+    if (!keys.length) {
+      this.#stopWatchingCredentials();
+      return {};
+    }
     const file = this.credentials.deferredCredentialFile;
-    this.#watch(file ?? join(this.root, "credentials.json"));
+    this.#stopCredentials ??= this.#watch(file ?? join(this.root, "credentials.json"));
     try {
       if (!file && this.credentials.inspectMany) return await this.credentials.inspectMany(keys);
       // 受管 Worker 的桥可能还未启动，只有真正发送请求时才允许解密。
@@ -190,30 +195,21 @@ export class EnterpriseProviderSource {
   }
 
   #watch(file: string) {
-    if (this.#disposed || !this.watchEnabled || this.#watchers.has(file)) return;
-    try {
-      const watcher = watch(dirname(file), { persistent: false }, (_event, name) => {
-        if (name && name !== basename(file)) return;
-        for (const listener of this.#listeners) listener("changed");
-      });
-      this.#watchers.set(file, watcher);
-      watcher.on("error", () => {
-        watcher.close();
-        this.#watchers.delete(file);
-      });
-    } catch {
-      // 目录尚未创建时，由下一次显式刷新重新绑定。
-    }
+    if (this.#disposed || !this.watchEnabled) return;
+    return watchSnapshot(file, () => {
+      for (const listener of this.#listeners) listener("changed");
+    });
   }
 
-  #stopWatching() {
-    for (const watcher of this.#watchers.values()) watcher.close();
-    this.#watchers.clear();
+  #stopWatchingCredentials() {
+    this.#stopCredentials?.();
+    this.#stopCredentials = undefined;
   }
 
   dispose() {
     this.#disposed = true;
-    this.#stopWatching();
+    this.#stopSnapshot?.();
+    this.#stopWatchingCredentials();
     this.#listeners.clear();
   }
 }

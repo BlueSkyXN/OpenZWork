@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -270,6 +270,74 @@ it("独立 CLI 的单项解密失败不影响其他模型，批量正常时只�
     expect(loadMany).toHaveBeenCalledTimes(1);
   } finally {
     runtime.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("独立 TUI 启动时不创建企业目录，首次接入、退出和重连均自动刷新", async () => {
+  const root = await mkdtemp(join(tmpdir(), "enterprise-tui-"));
+  const directory = join(root, "enterprise");
+  const current = join(directory, "current.json");
+  const processRuntime = await startProcessProviderRegistryRuntime(
+    {
+      ZCODE_PERSONAL_PROVIDER_CONFIG_FILE: join(root, "provider_config.json"),
+      ZCODE_BUILTIN_PROVIDER_CONFIG_FILE: fileURLToPath(
+        new URL("../../../../../config/provider/zcode-builtin.json", import.meta.url),
+      ),
+      ZCODE_CREDENTIALS_FILE: join(root, "credentials.json"),
+    },
+    { standalone: {} },
+  );
+  const registry = processRuntime.runtime.registryService;
+  const ids = () => registry.listProviders().map((item) => item.enterprise?.metadata.id);
+  const transition = async (expected: string[], change: () => Promise<void>) => {
+    const observed = Promise.withResolvers<void>();
+    const stop = registry.onDidChange(() => {
+      if (ids().join() === expected.join()) observed.resolve();
+    });
+    try {
+      await change();
+      await observed.promise;
+      expect(ids()).toEqual(expected);
+    } finally {
+      stop();
+    }
+  };
+  const publish = async (id: string) => {
+    await mkdir(directory, { recursive: true });
+    const provider = {
+      id,
+      name: id,
+      api: { type: "openai-responses", baseUrl: "https://fixture.invalid/v1" },
+      credentialMode: "none",
+      models: [{ id: "demo", name: "Demo" }],
+    };
+    const staging = join(directory, "next.json");
+    await writeFile(
+      staging,
+      JSON.stringify({
+        generation: id,
+        connectionId: id,
+        revision: "1",
+        name: "Org",
+        id: "org",
+        url: "https://fixture.invalid",
+        resources: { providers: { items: [provider] } },
+      }),
+    );
+    await rename(staging, current);
+  };
+  try {
+    expect(ids()).toEqual([]);
+    await expect(stat(directory)).rejects.toMatchObject({ code: "ENOENT" });
+    await transition(["first"], () => publish("first"));
+    await transition(["updated"], () => publish("updated"));
+    await transition([], () => rm(current));
+    await transition(["second"], () => publish("second"));
+    await transition([], () => rm(directory, { recursive: true }));
+    await transition(["third"], () => publish("third"));
+  } finally {
+    processRuntime.dispose();
     await rm(root, { recursive: true, force: true });
   }
 });

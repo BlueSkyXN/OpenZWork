@@ -1,3 +1,4 @@
+import { enterpriseCurrentPath, watchSnapshot } from "./index.js";
 import type { EnterpriseBinding } from "./contract.js";
 
 export const exampleBinding: EnterpriseBinding = {
@@ -5,3 +6,9 @@ export const exampleBinding: EnterpriseBinding = {
   id: "example",
   url: "https://example.invalid/manifest",
 };
+
+export function observePublication(root: string, refresh: () => void) {
+  const stop = watchSnapshot(enterpriseCurrentPath(root), refresh);
+  refresh();
+  return stop;
+}
