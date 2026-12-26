@@ -1163,7 +1163,7 @@ modules:
       - apps/zcode-cli/packages/core/src/runtime/helpers/conversation-quotes.ts
       - apps/zcode-cli/packages/core/tests/conversation-quote-context
     managed: true
-    requires: [zcode-cli]
+    requires: [zcode-cli, shared] # OW-P091：按共享的 Zbot 插件 ID 区分扩展代建。
     publicEntrypoints:
       - apps/zcode-cli/packages/core/src/runtime/conversation-quote-context/contract.ts
       - apps/zcode-cli/packages/core/src/runtime/helpers/conversation-quotes.ts

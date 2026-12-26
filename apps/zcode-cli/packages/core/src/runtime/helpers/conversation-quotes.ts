@@ -1,4 +1,5 @@
 import type { TurnInputIntentMetadata } from "@zcode/contracts";
+import { ZBOT_PLUGIN_ID } from "@zcode/shared";
 import type { RuntimeMessageMetadata } from "../../agent/message-history.js";
 
 // OW-P091：实时输入、冷恢复和提取门槛共用结构化来源，不能从 user 角色或正文前缀推测发言人。
@@ -8,11 +9,12 @@ export function memoryInputText(intent: unknown, input?: string): string | undef
     delivery?: { requested?: TurnInputIntentMetadata["requestedDelivery"] };
   };
   const source = value.source;
-  // 普通助理首发请求 startNow，首发请教另带 textOnly。自动回流和手动返工都请求 queue，实际空闲时可以直接起轮。
+  // OW-P091：扩展代建也请求 startNow。仅 Zbot 普通首发来自本人，首次请教带 textOnly，返工和回流请求 queue。
   const requested = value.delivery?.requested ?? value.requestedDelivery;
   if (
     source?.kind === "session" ||
-    (source?.kind === "extension" && (source.textOnly || requested !== "startNow"))
+    (source?.kind === "extension" &&
+      (source.pluginId !== ZBOT_PLUGIN_ID || source.textOnly || requested !== "startNow"))
   ) {
     return "";
   }

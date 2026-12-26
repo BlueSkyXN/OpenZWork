@@ -61,11 +61,20 @@ describe("AgentRuntime background Memory extraction", () => {
     };
   }
 
+  // OW-P091：createSession 的首条消息都请求 startNow，同名插件也要按完整的来源 ID 区分。
+  const firstDelivery = { requestedDelivery: "startNow", admittedDelivery: "startNow" } as const;
+  const otherFirst = turnIntent({
+    ...firstDelivery,
+    source: { kind: "extension", pluginId: "zbot@fixture" },
+  });
   it.each([
+    ["其他扩展代建", forwarded, otherFirst],
+    ["首次请教", forwarded, turnIntent({ ...firstDelivery, source: { ...extension, textOnly: true } })],
     ["请教", ZBOT_DISCUSSION_PREFIX + JSON.stringify({ question: forwarded }),
       turnIntent({ source: { ...extension, textOnly: true } })],
     ["跨会话委派", forwarded, turnIntent({ source: { kind: "session", sessionId: "other" } })],
     ["自动回流", forwarded, turnIntent({ source: extension })],
+    ["空闲时立即执行的手动返工", forwarded, turnIntent({ source: extension, admittedDelivery: "startNow" })],
     ["带长引文的简短回复", "好", turnIntent({ conversationQuotes: [{ text: forwarded }] })],
   ] as const)("%s 不写入记忆，下一轮只提取本人正文", async (_name, input, intent) => {
     const extracted: string[] = [];
@@ -117,7 +126,11 @@ describe("AgentRuntime background Memory extraction", () => {
     expect(extracted[0]).not.toContain(forwarded);
   });
 
-  it("本人通过助理首发的要求和普通输入不因内容像请教而被跳过", async () => {
+  it.each([
+    ["Zbot 普通首发", extension],
+    ["插件 UI", { kind: "pluginUi", pluginId: "zbot@fixture", toolCallId: "tool" }],
+    ["交互视图", { kind: "genUi", path: "report.html" }],
+  ] as const)("%s 的本人要求和内容像请教的普通输入仍可提取", async (_name, source) => {
     const extracted: string[] = [];
     const runtime = createExtractionRuntime({
       async generateText(request) {
@@ -126,7 +139,7 @@ describe("AgentRuntime background Memory extraction", () => {
       },
     });
     await runtime.executeTurn(own, undefined, {
-      intent: turnIntent({ source: extension, requestedDelivery: "startNow", admittedDelivery: "startNow" }),
+      intent: turnIntent({ ...firstDelivery, source }),
     });
     await runtime.drainMemoryExtractions();
     await runtime.executeTurn(ZBOT_DISCUSSION_PREFIX + forwarded);
@@ -134,7 +147,10 @@ describe("AgentRuntime background Memory extraction", () => {
     expect(extracted).toEqual([expect.stringContaining(own), expect.stringContaining(forwarded)]);
   });
 
-  it("冷恢复后的首条本人偏好不会带回代发轮，主对话仍能看见原文", async () => {
+  it.each([
+    ["会话委派", turnIntent({ source: { kind: "session", sessionId: "other" } })],
+    ["扩展代建", otherFirst],
+  ] as const)("%s 冷恢复后的首条本人偏好不会带回代发轮，主对话仍能看见原文", async (_name, intent) => {
     const sessionStore = createMemorySessionStore();
     const extracted: string[] = [];
     const first = createExtractionRuntime({
@@ -143,9 +159,7 @@ describe("AgentRuntime background Memory extraction", () => {
         return textResult(request, "委派回复，仅供参考");
       },
     });
-    await first.executeTurn(forwarded, undefined, {
-      intent: turnIntent({ source: { kind: "session", sessionId: "other" } }),
-    });
+    await first.executeTurn(forwarded, undefined, { intent });
     await first.drainMemoryExtractions();
     const resumed = createExtractionRuntime({
       sessionStore,
@@ -168,6 +182,7 @@ describe("AgentRuntime background Memory extraction", () => {
 
   it.each([false, true])("压缩摘要只在记忆提取时隔离转述，冷恢复=%s", async (resume) => {
     for (const intent of [
+      otherFirst,
       turnIntent({ source: { ...extension, textOnly: true } }),
       turnIntent({ source: { kind: "session", sessionId: "other" } }),
       turnIntent({ conversationQuotes: [{ text: forwarded }] }),
