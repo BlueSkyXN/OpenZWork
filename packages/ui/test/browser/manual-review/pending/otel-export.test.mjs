@@ -13,7 +13,7 @@ import tailwindcss from "@tailwindcss/vite";
 const root = fileURLToPath(new URL("../../../../../../", import.meta.url));
 const entry = "/packages/ui/test/browser/manual-review/pending/otel-export.fixture.tsx";
 const artifacts = join(root, "local", "otel", "output", "playwright");
-const received = [];
+const probes = [];
 let server, browser, origin, service, data, sockets;
 let saves = 0;
 before(async () => {
@@ -24,7 +24,7 @@ before(async () => {
     configFile: false,
     resolve: { alias: { "@": root + "packages/ui/src" } },
     server: { host: "127.0.0.1", port: 0, watch: null, hmr: false },
-    optimizeDeps: { entries: [entry.slice(1)] },
+    optimizeDeps: { entries: [entry.slice(1)], include: ["@radix-ui/react-radio-group"] },
     plugins: [
       react(),
       tailwindcss(),
@@ -44,8 +44,17 @@ before(async () => {
               );
               return;
             }
-            if (req.url.startsWith("/collector/v1/")) {
-              received.push(req.url);
+            if (req.url.startsWith("/collector/v1/") || req.url.startsWith("/proxy/")) {
+              let body = "";
+              for await (const chunk of req) body += chunk;
+              probes.push({
+                path: req.url,
+                body,
+                project: req.headers["langfuse-project-id"],
+                version: req.headers["x-langfuse-ingestion-version"],
+                hasAuth: !!req.headers.authorization,
+                usesDirectKey: req.headers.authorization === "Bearer fixture-direct",
+              });
               res.setHeader("content-type", "application/json");
               res.end("{}");
               return;
@@ -126,7 +135,10 @@ test("OT-06 配置、校验、试连、放弃草稿、保存与关闭", async ()
       .getByText(/测试通过/)
       .first()
       .waitFor();
-    assert.deepEqual(received.sort(), ["/collector/v1/metrics", "/collector/v1/traces"]);
+    assert.deepEqual(probes.map((probe) => probe.path).sort(), [
+      "/collector/v1/metrics",
+      "/collector/v1/traces",
+    ]);
     assert.equal((await service.getState()).config.enabled, false);
     await dialog.getByRole("button", { name: "保存", exact: true }).click();
     await dialog.waitFor({ state: "hidden" });
@@ -141,7 +153,7 @@ test("OT-06 配置、校验、试连、放弃草稿、保存与关闭", async ()
     );
     await page.screenshot({ path: join(artifacts, "settings-light.png") });
     await endpoint.fill("https://new.example.org");
-    await dialog.getByText("新地址不会沿用原令牌。").waitFor();
+    await dialog.getByText(/目标已更改/).waitFor();
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
     await open();
@@ -240,6 +252,174 @@ test("OT-06 普通 Web 保存已提交但回执丢失时，可核对草稿、退
   }
 });
 
+test("OT-07 搜索 Langfuse 与 Collector 定位同一设置行，缺少管理能力时隐藏", async () => {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(12000);
+  try {
+    for (const mode of ["local", "remote"]) {
+      await page.goto(origin + "fixture?search=" + mode);
+      await page.getByTestId("settings-search-open").click();
+      for (const query of ["langfuse", "Collector"]) {
+        await page.getByTestId("settings-search-input").fill(query);
+        if (mode === "remote") await page.getByTestId("settings-search-empty").waitFor();
+        else await page.locator('[data-settings-search-result="settings.otel"]').waitFor();
+      }
+    }
+  } finally {
+    await page.close();
+  }
+});
+
+test("OT-07 切换目标隔离令牌，直连试连、重开、换项目、停用和切回 Collector", async () => {
+  const current = await service.getState();
+  const stored = await service.save({
+    revision: current.revision,
+    config: {
+      ...current.config,
+      enabled: true,
+      endpoint: origin + "collector",
+      signals: ["logs"],
+      serviceName: "openzwork-agent",
+    },
+    token: "fixture-collector",
+  });
+  const page = await browser.newPage({ viewport: { width: 1200, height: 850 } });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.setDefaultTimeout(12000);
+  const count = probes.length;
+  try {
+    await page.goto(origin + "fixture?theme=light");
+    const open = () =>
+      page.locator('[data-settings-search-id="settings.otel"]').getByRole("button").click();
+    await open();
+    const dialog = page.getByRole("dialog");
+    const collector = dialog.getByRole("radio", { name: "Collector" });
+    const direct = dialog.getByRole("radio", { name: "Langfuse" });
+    const enabled = dialog.getByRole("switch");
+    const endpoint = dialog.getByLabel("Langfuse 实例地址", { exact: true });
+    const project = dialog.getByLabel("项目 ID", { exact: true });
+    const secret = dialog.getByLabel("Secret Key", { exact: true });
+    const connect = () => dialog.getByRole("button", { name: "测试连接" }).click();
+    const save = () => dialog.getByRole("button", { name: "保存", exact: true }).click();
+    const close = () => dialog.waitFor({ state: "hidden" });
+    const passed = () => dialog.getByText("测试通过").waitFor();
+    assert.equal(await collector.isChecked(), true);
+    await dialog.getByLabel("Bearer 令牌", { exact: true }).fill("fixture-draft");
+    await direct.click();
+    assert.equal(await endpoint.inputValue(), "");
+    assert.equal(await secret.inputValue(), "");
+    assert.equal(await secret.getAttribute("type"), "password");
+    assert.equal(await dialog.getByRole("checkbox").count(), 1);
+    await endpoint.fill(origin + "proxy/api/public/otel/v1/traces");
+    await project.fill("invalid project");
+    await connect();
+    await dialog.getByRole("alert").filter({ hasText: "项目 ID" }).waitFor();
+    await project.fill("project-a");
+    await save();
+    await dialog.getByRole("alert").filter({ hasText: "Secret Key" }).waitFor();
+    await secret.fill("fixture-discard");
+    await project.fill("project-b");
+    assert.equal(await secret.inputValue(), "");
+    await secret.fill("fixture-discard");
+    await endpoint.fill(origin + "another");
+    assert.equal(await secret.inputValue(), "");
+    await connect();
+    await dialog.getByRole("alert").filter({ hasText: "Secret Key" }).waitFor();
+    await endpoint.fill(origin + "proxy/api/public/otel/v1/traces");
+    await secret.fill("fixture-discard");
+    await collector.click();
+    assert.equal(await dialog.getByLabel("Bearer 令牌", { exact: true }).inputValue(), "");
+    assert.equal(await dialog.getByRole("checkbox", { name: "日志" }).isChecked(), true);
+    assert.equal(await dialog.getByRole("checkbox", { name: "指标" }).isChecked(), false);
+    await direct.click();
+    assert.equal(await project.inputValue(), "project-b");
+    assert.equal(await secret.inputValue(), "");
+    await enabled.click();
+    await connect();
+    await dialog.getByRole("alert").filter({ hasText: "Secret Key" }).waitFor();
+    assert.equal(probes.length, count);
+    await enabled.click();
+    await secret.fill("fixture-direct");
+    await connect();
+    await passed();
+    assert.deepEqual(probes.slice(count), [
+      {
+        path: "/proxy/api/public/otel/v1/traces",
+        body: "{}",
+        project: "project-b",
+        version: "4",
+        hasAuth: true,
+        usesDirectKey: true,
+      },
+    ]);
+    assert.equal((await service.getState()).revision, stored.revision);
+    await save();
+    await close();
+    const saved = await service.getState();
+    assert.equal(saved.hasToken, true);
+    assert.deepEqual(saved.config.signals, ["traces"]);
+    assert.deepEqual(saved.config.langfuse, { projectId: "project-b" });
+    assert.equal(saved.config.endpoint, origin + "proxy");
+    await page.reload();
+    await open();
+    assert.equal(await direct.isChecked(), true);
+    assert.equal(await secret.inputValue(), "");
+    await endpoint.fill(origin + "proxy/api/public/otel");
+    await project.fill(" project-b ");
+    await connect();
+    await passed();
+    assert.deepEqual(probes[count + 1], probes[count]);
+    await page.screenshot({ path: join(artifacts, "langfuse-saved-light.png") });
+    await project.fill("project-c");
+    await connect();
+    await dialog.getByRole("alert").filter({ hasText: "Secret Key" }).waitFor();
+    assert.equal(probes.length, count + 2);
+    await project.fill("project-b");
+    await dialog.getByRole("button", { name: "移除已存密钥" }).click();
+    await save();
+    await dialog.getByRole("alert").filter({ hasText: "Secret Key" }).waitFor();
+    await dialog.getByRole("button", { name: "保留已存密钥" }).click();
+    await enabled.click();
+    await save();
+    await close();
+    assert.equal((await service.getState()).hasToken, true);
+    await open();
+    await enabled.click();
+    await save();
+    await close();
+    assert.equal((await service.getState()).config.enabled, true);
+    await open();
+    await enabled.click();
+    await dialog.getByRole("button", { name: "移除已存密钥" }).click();
+    await save();
+    await close();
+    assert.equal((await service.getState()).hasToken, false);
+    await open();
+    await secret.fill("fixture-direct");
+    await collector.click();
+    await dialog.getByLabel("接收地址", { exact: true }).fill(origin + "proxy");
+    await connect();
+    await dialog.getByText("测试通过").first().waitFor();
+    const switched = probes.slice(count + 2);
+    assert.ok(switched.length > 0);
+    for (const probe of switched) {
+      assert.match(probe.path, /^\/proxy\/v1\/(traces|metrics|logs)$/);
+      assert.equal(probe.hasAuth, false);
+      assert.equal(probe.version, undefined);
+      assert.equal(probe.project, undefined);
+    }
+    await save();
+    await close();
+    const generic = await service.getState();
+    assert.equal(generic.config.langfuse, undefined);
+    assert.deepEqual(generic.config.signals, ["traces", "metrics"]);
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+});
+
 for (const [theme, locale, width] of [
   ["dark", "en-US", 390],
   ["light", "ru-RU", 360],
@@ -255,20 +435,34 @@ for (const [theme, locale, width] of [
       await page.keyboard.press("Enter");
       const dialog = page.getByRole("dialog");
       await dialog.getByRole("switch").waitFor();
+      await dialog.getByRole("radio", { name: "Collector" }).click();
       await dialog.evaluate((el) =>
         Promise.all(el.getAnimations().map((animation) => animation.finished)),
       );
       await page.evaluate(() => document.fonts.ready);
-      assert.equal(
-        await dialog.evaluate(
-          (el) =>
-            el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().width <= innerWidth,
-        ),
-        true,
-      );
+      const overflow = () =>
+        dialog.evaluate((el) =>
+          [el, ...el.querySelectorAll("form, form > div")]
+            .filter(
+              (part) =>
+                part.scrollWidth > part.clientWidth + 1 ||
+                part.getBoundingClientRect().width > innerWidth,
+            )
+            .map((part) => [part.className, part.scrollWidth, part.clientWidth]),
+        );
+      assert.deepEqual(await overflow(), []);
       assert.equal(await dialog.getByRole("checkbox").count(), 4);
       assert.doesNotMatch(await dialog.innerText(), /settings\.otel\./);
       await page.screenshot({ path: join(artifacts, "settings-" + theme + "-" + locale + ".png") });
+      await dialog.getByRole("radio", { name: "Collector" }).focus();
+      // Radix 在方向键按下期间移动焦点并选中目标，等待可观察的选中状态后再松开。
+      await page.keyboard.down("ArrowRight");
+      await dialog.getByRole("radio", { name: "Langfuse", checked: true }).waitFor();
+      await page.keyboard.up("ArrowRight");
+      assert.equal(await dialog.getByRole("checkbox").count(), 1);
+      assert.doesNotMatch(await dialog.innerText(), /settings\.otel\./);
+      await page.screenshot({ path: join(artifacts, "langfuse-" + theme + "-" + locale + ".png") });
+      assert.deepEqual(await overflow(), []);
       await page.keyboard.press("Escape");
       await dialog.waitFor({ state: "hidden" });
       assert.equal(await trigger.evaluate((el) => el === document.activeElement), true);
