@@ -339,13 +339,13 @@ jobs:
         if: matrix.lane == 'cli'
         run: |
           pnpm --filter @zcode/core exec vitest run tests/auxiliary-models-openzwork.test.ts tests/subagent-default-flash-model.test.ts tests/runtime-output-token-continuation-compact.test.ts
-          pnpm --filter @zcode/bootstrap exec vitest run tests/auxiliary-models-protocol-openzwork.test.ts tests/enterprise-provider.test.ts tests/enterprise-text.test.ts tests/skills.test.ts
+          pnpm --filter @zcode/bootstrap exec vitest run tests/auxiliary-models-protocol-openzwork.test.ts tests/enterprise-provider.test.ts tests/enterprise-text.test.ts
 
       - name: Local bundled plugins and metadata regression
         if: matrix.lane == 'cli'
-        # Windows 两次在不同冷缓存用例超过默认 5 秒；真实目录播种/清理沿用 30 秒集成预算。
-        # 只调整本步骤的测试期限，保留单 worker、全部断言及首次失败即停止。
-        run: pnpm --filter @zcode/bootstrap exec vitest run tests/plugins.test.ts tests/plugins-protocol.test.ts --no-file-parallelism --maxWorkers=1 --testTimeout=30000 --bail=1
+        # 内置技能发现也会向空目录复制整套插件。Windows 上与企业 App 并行时两例超过 5 秒，
+        # 随插件集成串行运行，沿用冷缓存的 30 秒预算、全部断言及首次失败即停止。
+        run: pnpm --filter @zcode/bootstrap exec vitest run tests/plugins.test.ts tests/plugins-protocol.test.ts tests/skills.test.ts --no-file-parallelism --maxWorkers=1 --testTimeout=30000 --bail=1
 
       - name: OpenZWork bundled plugin identity and cache upgrade
         if: matrix.lane == 'cli'
