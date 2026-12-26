@@ -78,7 +78,8 @@ export function mergeMetrics(
     unknownUsageCount: (a?.unknownUsageCount ?? 0) + b.unknownUsageCount,
     usage: mergeMetricsUsage(a?.usage, b.usage),
     failedUsage: mergeMetricsUsage(a?.failedUsage, b.failedUsage),
-    latest: b.latest,
+    // 仅排队即取消的步骤没有实际请求，合并时保留上一条真实请求的计时。
+    latest: b.requestCount === 0 ? a?.latest : b.latest,
   };
 }
 

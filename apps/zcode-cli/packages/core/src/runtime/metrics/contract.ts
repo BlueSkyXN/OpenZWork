@@ -12,31 +12,24 @@ export function buildModelStepMetrics(
   status: "completed" | "error" | "cancelled",
   fallbackUsage?: ModelUsage,
 ): ConversationMetrics {
-  const terminals = new Map<
-    string,
-    Extract<ModelNetworkStatusEvent, { type: "model_request_completed" | "model_request_failed" }>
-  >();
+  const attempts = new Map<string, "queued" | "admitted" | "settled">();
+  let sawTerminal = false;
+  let summary: ConversationMetrics = { requestCount: 0, failureCount: 0, unknownUsageCount: 0 };
   for (const event of events) {
     if (event.querySource !== undefined && event.querySource !== querySource) continue;
-    if (event.type !== "model_request_completed" && event.type !== "model_request_failed") continue;
     const key = `${event.requestId}:${event.attempt}`;
-    if (!terminals.has(key)) terminals.set(key, event);
-  }
-  let summary: ConversationMetrics = { requestCount: 0, failureCount: 0, unknownUsageCount: 0 };
-  const values = [...terminals.values()];
-  if (values.length === 0) {
-    const usage = metricsUsageSchema.safeParse(fallbackUsage);
-    return {
-      requestCount: 1,
-      failureCount: status === "completed" ? 0 : 1,
-      unknownUsageCount: usage.success ? 0 : 1,
-      ...(usage.success
-        ? { usage: usage.data, ...(status !== "completed" ? { failedUsage: usage.data } : {}) }
-        : {}),
-      latest: { status: status === "completed" ? "completed" : "failed" },
-    };
-  }
-  for (const event of values) {
+    const state = attempts.get(key);
+    if (state === "settled") continue;
+    if (event.type === "model_request_queued" && !state) attempts.set(key, "queued");
+    if (event.type === "model_request_admitted" || event.type === "model_request_started")
+      attempts.set(key, "admitted");
+    if (event.type !== "model_request_completed" && event.type !== "model_request_failed") continue;
+
+    // 两种 runner 都把等待准入时的取消报成失败。先结算去重，避免唯一的取消终态被兜底补成一次请求。
+    attempts.set(key, "settled");
+    sawTerminal = true;
+    if (state === "queued" && event.type === "model_request_failed" && event.reason === "cancelled")
+      continue;
     const completed = event.type === "model_request_completed";
     const usage = metricsUsageSchema.safeParse(event.usage);
     summary = mergeMetrics(summary, {
@@ -59,7 +52,17 @@ export function buildModelStepMetrics(
       },
     });
   }
-  return summary;
+  if (sawTerminal) return summary;
+  const usage = metricsUsageSchema.safeParse(fallbackUsage);
+  return {
+    requestCount: 1,
+    failureCount: status === "completed" ? 0 : 1,
+    unknownUsageCount: usage.success ? 0 : 1,
+    ...(usage.success
+      ? { usage: usage.data, ...(status !== "completed" ? { failedUsage: usage.data } : {}) }
+      : {}),
+    latest: { status: status === "completed" ? "completed" : "failed" },
+  };
 }
 function validDuration(value: number | undefined): value is number {
   return value !== undefined && Number.isFinite(value) && value >= 0;
