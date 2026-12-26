@@ -4,8 +4,10 @@ import { join } from "node:path";
 import { z } from "zod";
 import {
   OTEL_CREDENTIAL_PREFIX,
+  langfuseTargetSchema,
   otelConfigSchema,
   otelTokenSchema,
+  sameOtelTarget,
   type OtelState,
 } from "./index.js";
 
@@ -55,10 +57,18 @@ export async function readOtelToken(
   snapshot: OtelSnapshot,
   load: (key: string) => Promise<string | null>,
 ): Promise<string | undefined> {
-  if (!snapshot.credentialId) return undefined;
+  if (!snapshot.credentialId) {
+    if (snapshot.config.langfuse) throw new Error("otel.credentials");
+    return undefined;
+  }
   const raw = await load(otelCredentialKey(snapshot.credentialId));
   const record = z
-    .strictObject({ endpoint: z.literal(snapshot.config.endpoint), token: otelTokenSchema })
+    .strictObject({
+      endpoint: z.string(),
+      langfuse: langfuseTargetSchema.optional(),
+      token: otelTokenSchema,
+    })
     .parse(JSON.parse(raw ?? "null"));
+  if (!sameOtelTarget(record, snapshot.config)) throw new Error("otel.credentials");
   return record.token;
 }

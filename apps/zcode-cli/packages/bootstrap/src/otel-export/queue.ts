@@ -59,7 +59,7 @@ export function createQueue(options: OtelOptions) {
     const send = () =>
       postOtlp({
         fetch: options.fetch,
-        endpoint: snapshot.config.endpoint,
+        config: snapshot.config,
         signal,
         token,
         body,

@@ -1,9 +1,15 @@
-import { createServer } from "node:http";
+import { createServer, type IncomingHttpHeaders } from "node:http";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createToolCallId, type SessionEvent } from "@zcode/contracts";
+import {
+  createToolCallId,
+  ModelErrorCode,
+  runWithModelInvocationContext,
+  type ModelNetworkStatusEvent,
+  type SessionEvent,
+} from "@zcode/contracts";
 import {
   builtInTools,
   createToolExecutor,
@@ -12,12 +18,13 @@ import {
 } from "@zcode/core";
 import { createOtelObserver, createProcessOtelObserver } from "../src/otel-export/index.js";
 import type { OtelOptions } from "../src/otel-export/contract.js";
+import { createFaultModelFactory, FAULT_MODEL_SELECTION } from "./helpers/fault-provider-model.js";
 
 let root: string;
 let endpoint: string;
 let closeServer: () => Promise<void>;
 let counter: number;
-const requests: { url: string; json: string }[] = [];
+const requests: { url: string; json: string; headers: IncomingHttpHeaders }[] = [];
 const warning = vi.fn();
 const loadCredential = vi.fn(async (_key: string): Promise<string | null> => null);
 const options = (): OtelOptions => ({ root, fetch, loadCredential, warn: warning });
@@ -40,8 +47,18 @@ beforeEach(async () => {
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk);
-    requests.push({ url: req.url!, json: Buffer.concat(chunks).toString() });
+    requests.push({ url: req.url!, json: Buffer.concat(chunks).toString(), headers: req.headers });
     res.setHeader("content-type", "application/json");
+    if (req.url?.endsWith("/api/public/otel/v1/traces")) {
+      res.end(
+        JSON.stringify({
+          id: "123",
+          name: "otel-ingestion-job",
+          data: { name: "otel-ingestion-job", payload: { data: { fileKey: "private-object" } } },
+        }),
+      );
+      return;
+    }
     res.end("{}");
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -139,6 +156,93 @@ const attribute = (attrs: Attribute[], key: string) =>
   attrs.find((attr) => attr.key === key)?.value;
 
 describe("OZ-F018 Agent 实时 OTLP", () => {
+  it("OT-09 独立 Agent 只按个人配置中的布尔许可向非回环 HTTP 投递", async () => {
+    const send = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
+      Response.json({}),
+    );
+    const target = "http://collector.example.invalid/team";
+    for (const allowInsecureHttp of [undefined, false, "true", true, false]) {
+      send.mockClear();
+      await config({ endpoint: target, signals: ["traces"], allowInsecureHttp });
+      const observer = createOtelObserver({ ...options(), fetch: send });
+      [start(), request(), finish()].forEach(observer.onSessionEvent);
+      await observer.close();
+      expect(send).toHaveBeenCalledTimes(allowInsecureHttp === true ? 1 : 0);
+      if (allowInsecureHttp === true) {
+        expect(send.mock.calls[0]?.[0]).toBe(target + "/v1/traces");
+        expect(send.mock.calls[0]?.[1]?.body).toContain("invoke_agent");
+      }
+    }
+  });
+
+  it("OT-08 Langfuse 只投递链路，非空批次能识别摄取任务回执，不泄露凭据和正文", async () => {
+    const credentialId = "92748178-a780-4c43-9b85-6394b46f1489";
+    const langfuse = { projectId: "project-a" };
+    const target = { endpoint: endpoint + "/prefix", langfuse };
+    await config({ ...target, signals: ["traces"], credentialId });
+    loadCredential.mockResolvedValueOnce(JSON.stringify({ ...target, token: "fixture-secret" }));
+    const observer = createOtelObserver(options());
+    [
+      start(),
+      request(),
+      event("tool_call_result", { toolCallId: "internal-tool", duration: 4 }),
+      finish(),
+    ].forEach(observer.onSessionEvent);
+    await observer.close();
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.url).toBe("/prefix/api/public/otel/v1/traces");
+    expect(requests[0]!.json).not.toMatch(/internal-|private-|fixture-secret|project-a/);
+    expect(requests[0]!.headers).toMatchObject({
+      authorization: "Basic " + Buffer.from("project-a:fixture-secret").toString("base64"),
+      "langfuse-project-id": "project-a",
+      "x-langfuse-ingestion-version": "4",
+    });
+    const spans = body("traces").resourceSpans[0].scopeSpans[0].spans;
+    expect(spans.map((span: { name: string }) => span.name).sort()).toEqual([
+      "chat",
+      "execute_tool",
+      "invoke_agent",
+    ]);
+    expect(attribute(spans[0].attributes, "gen_ai.usage.input_tokens")).toEqual({ intValue: "25" });
+    expect(attribute(spans[0].attributes, "gen_ai.request.model")).toBeUndefined();
+    expect(warning).not.toHaveBeenCalled();
+  });
+
+  it("OT-08 直连不允许缺失或错误目标的凭据，通用接收端仍拒绝非标准应答", async () => {
+    const credentialId = "92748178-a780-4c43-9b85-6394b46f1489";
+    const direct = { langfuse: { projectId: "project-a" }, signals: ["traces"] };
+    for (const id of [undefined, credentialId]) {
+      await config({ ...direct, credentialId: id });
+      if (id)
+        loadCredential.mockResolvedValueOnce(
+          JSON.stringify({
+            endpoint,
+            langfuse: { projectId: "project-b" },
+            token: "wrong-target",
+          }),
+        );
+      const observer = createOtelObserver(options());
+      [start(), request(), finish()].forEach(observer.onSessionEvent);
+      await observer.close();
+      expect(requests).toHaveLength(0);
+      expect(warning).toHaveBeenCalledWith("credentials");
+      warning.mockClear();
+    }
+    await config({ signals: ["traces"] });
+    const collector = createOtelObserver({
+      ...options(),
+      fetch: async () =>
+        Response.json({
+          id: "123",
+          name: "otel-ingestion-job",
+          data: { name: "otel-ingestion-job" },
+        }),
+    });
+    [start(), request(), finish()].forEach(collector.onSessionEvent);
+    await collector.close();
+    expect(warning).toHaveBeenCalledWith("invalidResponse");
+  });
+
   it("OT-01 自定义模型文件不能带入相邻的导出目标，独立 Server 跟随自己的凭据目录", async () => {
     vi.stubEnv("ZCODE_DATA_BASE_DIR", root);
     vi.stubEnv("ZCODE_PERSONAL_PROVIDER_CONFIG_FILE", join(root, "provider_config.json"));
@@ -282,6 +386,114 @@ describe("OZ-F018 Agent 实时 OTLP", () => {
       spans.map((span: { spanId: string }) => span.spanId),
     );
     expect(logs[0].severityNumber).toBe(17);
+  });
+
+  it.each(["http", "sse"])("OT-04 %s 在准入队列中取消，不产生任何模型信号", async (transport) => {
+    await config();
+    const observer = createOtelObserver(options());
+    const controller = new AbortController();
+    const statuses: ModelNetworkStatusEvent[] = [];
+    const factory = createFaultModelFactory({
+      apiFormat: "openai-chat-completions",
+      baseURL: endpoint,
+      statusSink: { publish: (status) => void statuses.push(status) },
+    });
+    try {
+      const model = factory.modelFactory({ selection: FAULT_MODEL_SELECTION });
+      const input = {
+        messages: [{ role: "user" as const, content: "private-input" }],
+        options: { maxOutputTokens: 1024 },
+        abortSignal: controller.signal,
+      };
+      const pending = runWithModelInvocationContext(
+        {
+          modelRequestAdmission: {
+            tryAcquire: () => undefined,
+            async acquire() {
+              controller.abort();
+              throw controller.signal.reason;
+            },
+          },
+        },
+        () =>
+          transport === "http"
+            ? model.generateText(input)
+            : model.streamText(input)[Symbol.asyncIterator]().next(),
+      );
+      await expect(pending).rejects.toMatchObject({ code: ModelErrorCode.ModelRequestCancelled });
+    } finally {
+      factory.dispose();
+    }
+    expect(statuses).toMatchObject([
+      { transport, type: "model_request_queued" },
+      { transport, type: "model_request_failed", reason: "cancelled", errorPhase: "connect" },
+    ]);
+    for (const status of [...statuses, statuses[1]!]) {
+      observer.onSessionEvent(event("model_network_status", status));
+    }
+    await observer.close();
+    expect(requests).toHaveLength(0);
+    expect(warning).not.toHaveBeenCalled();
+  });
+
+  it("OT-04 排队取消不影响已开始的取消、普通错误、重试和直接终态", async () => {
+    await config();
+    const observer = createOtelObserver(options());
+    const queued = (attempt: number) => request({ type: "model_request_queued", attempt });
+    const cancel = (attempt: number) =>
+      request({
+        type: "model_request_failed",
+        reason: "cancelled",
+        durationMs: undefined,
+        usage: undefined,
+        attempt,
+      });
+    [
+      start(),
+      queued(1),
+      cancel(1),
+      cancel(1),
+      queued(2),
+      request({ type: "model_request_admitted", queuedMs: 100, attempt: 2 }),
+      request({ type: "model_request_started", attempt: 2 }),
+      queued(2),
+      cancel(2),
+      queued(3),
+      request({
+        type: "model_request_failed",
+        reason: "server_error",
+        attempt: 3,
+        usage: undefined,
+      }),
+      request({ attempt: 4 }),
+      finish(),
+    ].forEach(observer.onSessionEvent);
+    await observer.close();
+    const spans = body("traces").resourceSpans[0].scopeSpans[0].spans;
+    const logs = body("logs").resourceLogs[0].scopeLogs[0].logRecords;
+    const metrics = body("metrics").resourceMetrics[0].scopeMetrics[0].metrics;
+    const duration = metrics.find(
+      (m: { name: string }) => m.name === "gen_ai.client.operation.duration",
+    );
+    for (const records of [spans, logs]) {
+      expect(records).toHaveLength(4);
+      expect(
+        records.map(
+          (r: { attributes: Attribute[] }) =>
+            attribute(r.attributes, "openzwork.attempt")?.intValue,
+        ),
+      ).toEqual(["2", "3", "4", undefined]);
+    }
+    expect(duration.histogram.dataPoints).toMatchObject([
+      { count: "1", sum: 0.2 },
+      { count: "1", sum: 0.06 },
+      { count: "1", sum: 0.06 },
+    ]);
+    for (const records of [spans, logs, duration.histogram.dataPoints]) {
+      expect(attribute(records[0].attributes, "openzwork.outcome")?.stringValue).toBe("cancelled");
+      expect(attribute(records[1].attributes, "error.type")?.stringValue).toBe("server_error");
+      expect(attribute(records[2].attributes, "openzwork.outcome")?.stringValue).toBe("completed");
+    }
   });
 
   it("OT-04 父会话镜像与重复终态不增加子工具的 span、日志和耗时计数", async () => {
@@ -479,6 +691,7 @@ describe("OZ-F018 Agent 实时 OTLP", () => {
       request(),
       peer(request()),
       background({ type: "model_request_started", requestId: "background" }),
+      background({ type: "model_request_queued", requestId: "waiting" }),
       finish(),
       peer(finish()),
     ].forEach(observer.onSessionEvent);
@@ -491,6 +704,11 @@ describe("OZ-F018 Agent 实时 OTLP", () => {
     expect(spans[1].parentSpanId).toBe(spans[3].spanId);
     await config({ signals: ["traces"], endpoint: endpoint + "/next" });
     observer.onSessionEvent(background({ requestId: "background" }));
+    observer.onSessionEvent(
+      background({ type: "model_request_admitted", requestId: "waiting", queuedMs: 10 }),
+    );
+    observer.onSessionEvent(background({ type: "model_request_started", requestId: "waiting" }));
+    observer.onSessionEvent(background({ requestId: "waiting" }));
     observer.onSessionEvent(background({ requestId: "new" }));
     await observer.close();
     const after = JSON.parse(requests[1]!.json).resourceSpans[0];

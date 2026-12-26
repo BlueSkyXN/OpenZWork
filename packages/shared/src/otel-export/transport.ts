@@ -1,5 +1,6 @@
 import { withoutNetworkCapture } from "@zcode/shared/node";
-import type { OtelResult, OtelSignal } from "./contract.js";
+import { otelDeliveryEndpoint } from "./index.js";
+import type { OtelConfig, OtelResult, OtelSignal } from "./contract.js";
 
 const MAX_RESPONSE_BYTES = 64 * 1024;
 const REJECTED = {
@@ -9,7 +10,11 @@ const REJECTED = {
 };
 export type Delivery = OtelResult & { retryAfterMs?: number };
 
-async function acceptance(response: Response, signal: OtelSignal): Promise<OtelResult["result"]> {
+async function acceptance(
+  response: Response,
+  signal: OtelSignal,
+  direct: boolean,
+): Promise<OtelResult["result"]> {
   // 有些反向代理会用 200 和 HTML 登录页应答。只接受 OTLP JSON，且不保留返回的错误原文。
   if (
     !response.body ||
@@ -37,6 +42,17 @@ async function acceptance(response: Response, signal: OtelSignal): Promise<OtelR
   }
   try {
     const data = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    // Langfuse v4 非空批次可能返回摄取任务。仅在直连时识别这一回执，不能把任意 200 JSON 当作成功。
+    if (
+      direct &&
+      data?.name === "otel-ingestion-job" &&
+      data.data?.name === data.name &&
+      typeof data.id === "string" &&
+      data.id.length > 0 &&
+      !("error" in data) &&
+      !("partialSuccess" in data)
+    )
+      return "ok";
     if (
       !data ||
       typeof data !== "object" ||
@@ -57,25 +73,43 @@ async function acceptance(response: Response, signal: OtelSignal): Promise<OtelR
 
 export async function postOtlp(input: {
   fetch: typeof globalThis.fetch;
-  endpoint: string;
+  config: Pick<OtelConfig, "endpoint" | "langfuse" | "allowInsecureHttp">;
   signal: OtelSignal;
   token?: string;
   body: string;
   abort?: AbortSignal;
 }): Promise<Delivery> {
-  const { endpoint, signal, token, body } = input;
+  const {
+    config: { langfuse },
+    signal,
+    token,
+    body,
+  } = input;
+  const endpoint = otelDeliveryEndpoint(input.config);
+  if (!endpoint || (langfuse && (!token || signal !== "traces"))) throw new Error("otel.invalid");
+  const path = langfuse ? "/api/public/otel/v1/traces" : "/v1/" + signal;
   const timeout = AbortSignal.timeout(3000);
   const abort = input.abort ? AbortSignal.any([timeout, input.abort]) : timeout;
   try {
     const response = await withoutNetworkCapture(() =>
-      input.fetch(endpoint + "/v1/" + signal, {
+      input.fetch(endpoint + path, {
         method: "POST",
         redirect: "manual",
         credentials: "omit",
         signal: abort,
         headers: {
           "content-type": "application/json",
-          ...(token ? { authorization: "Bearer " + token } : {}),
+          ...(langfuse
+            ? {
+                // 单项目密钥可能忽略冲突的项目头。把项目 ID 用作 Basic 用户名，服务端才会核对绑定关系。
+                authorization:
+                  "Basic " + Buffer.from(langfuse.projectId + ":" + token).toString("base64"),
+                "langfuse-project-id": langfuse.projectId,
+                "x-langfuse-ingestion-version": "4",
+              }
+            : token
+              ? { authorization: "Bearer " + token }
+              : {}),
         },
         body,
       }),
@@ -92,7 +126,7 @@ export async function postOtlp(input: {
         ...(typeof delay === "number" && delay > 0 ? { retryAfterMs: delay } : {}),
       };
     }
-    return { signal, result: await acceptance(response, signal) };
+    return { signal, result: await acceptance(response, signal, !!langfuse) };
   } catch (error) {
     return {
       signal,
