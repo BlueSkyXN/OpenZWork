@@ -5,6 +5,7 @@ import {
   type EnterpriseProvider,
   type EnterpriseResourceKind,
 } from "@zcode/shared/enterprise-protocol";
+import type { ProviderSettingsProviderView } from "@zcode/provider";
 import { Button } from "@/components/ui/button.js";
 import { Input } from "@/components/ui/input.js";
 import { usePlatform } from "@/hooks/usePlatform.js";
@@ -50,24 +51,41 @@ function ProviderRows({
 }) {
   const { providerSettingsService } = useServices();
   const read = useProviderSettingsServiceView(providerSettingsService);
-  return providers.map((item) => (
-    <ProviderRow
-      key={JSON.stringify([item.id, item.api])}
-      provider={item}
-      read={read}
-      run={run}
-      busy={busy}
-    />
-  ));
+  const view = read.state.status === "ready" ? read.state.view : undefined;
+  return providers.map((provider) => {
+    const match = view?.providers.find(
+      (item) =>
+        item.enterprise?.id === provider.id &&
+        item.effectiveConfig.api?.baseUrl === provider.api.baseUrl &&
+        item.effectiveConfig.api?.type === provider.api.type,
+    );
+    // 失去写入能力时卸载旧表单并丢弃密钥。普通版本变化仍由表单按打开时的版本处理。
+    const writable =
+      provider.enabled !== false &&
+      provider.credentialMode !== "none" &&
+      match?.enterprise?.credentialWritable;
+    return (
+      <ProviderRow
+        key={JSON.stringify([provider.id, provider.api, writable])}
+        provider={provider}
+        match={match}
+        read={read}
+        run={run}
+        busy={busy}
+      />
+    );
+  });
 }
 
 function ProviderRow({
   provider,
+  match,
   read,
   run,
   busy,
 }: {
   provider: EnterpriseProvider;
+  match: ProviderSettingsProviderView | undefined;
   read: ReturnType<typeof useProviderSettingsServiceView>;
   run: Operation;
   busy: boolean;
@@ -78,12 +96,7 @@ function ProviderRow({
   const [key, setKey] = useState("");
   const { providerSettingsService } = useServices();
   const view = read.state.status === "ready" ? read.state.view : undefined;
-  const match = view?.providers.find(
-    (item) =>
-      item.enterprise?.id === provider.id &&
-      item.effectiveConfig.api?.baseUrl === provider.api.baseUrl &&
-      item.effectiveConfig.api?.type === provider.api.type,
-  );
+  const unavailable = match && !match.enterprise?.credentialWritable;
   const ready = match?.enterprise?.credentialConfigured;
   function stale(): never {
     setEditing("stale");
@@ -117,6 +130,11 @@ function ProviderRow({
         <>
           <div>{provider.api.baseUrl}</div>
           <div>{provider.models.map((m) => m.name).join(" · ")}</div>
+          {unavailable && provider.enabled !== false && provider.credentialMode !== "none" && (
+            <div role="alert" className="text-destructive">
+              {t("error.credentials")}
+            </div>
+          )}
         </>
       }
     >
@@ -124,7 +142,7 @@ function ProviderRow({
         <span>{t("disabled")}</span>
       ) : provider.credentialMode === "none" ? (
         <span className="text-ui-sm text-foreground-subtle">{t("noKey")}</span>
-      ) : editing === "stale" ? (
+      ) : unavailable || editing === "stale" ? (
         <Button
           variant="outline"
           disabled={busy}

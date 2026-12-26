@@ -346,7 +346,7 @@ it("切换同址的连接时清除密钥草稿，再绑定新连接的模型引�
         providers: [
           {
             providerId: "enterprise:managed",
-            enterprise: { id: "managed" },
+            enterprise: { id: "managed", credentialWritable: true },
             effectiveConfig: { api },
           },
         ],
@@ -381,6 +381,68 @@ it("切换同址的连接时清除密钥草稿，再绑定新连接的模型引�
   expect(commit).toHaveBeenCalledOnce();
 });
 
+it("凭据库不可读时关闭编辑并丢弃旧输入，重读恢复后只能重新填写", async () => {
+  mocks.setCredential.mockReset();
+  mocks.refreshProviders.mockReset();
+  const api = { type: "openai-responses", baseUrl: "https://models.example.org/v1" } as const;
+  const provider = { id: "managed", name: "Provider", api, models: [{ id: "a", name: "Model" }] };
+  const view = (revision: number, credentialWritable: boolean) => ({
+    revision,
+    providers: [
+      {
+        providerId: "enterprise:a:managed",
+        enterprise: { id: provider.id, credentialConfigured: revision === 1, credentialWritable },
+        effectiveConfig: { api },
+      },
+    ],
+  });
+  const commit = vi.fn();
+  const publish = (revision: number, writable: boolean) =>
+    mocks.readProviders.mockReturnValue({
+      state: { status: "ready", view: view(revision, writable) },
+      commit,
+    });
+  publish(1, true);
+  const { rerender } = show({
+    providers: {
+      revision: "1",
+      items: [provider, { ...provider, id: "public", name: "Public", credentialMode: "none" }],
+    },
+  });
+  fireEvent.click(await screen.findByText("enterprise.editKey"));
+  fireEvent.change(screen.getByLabelText("enterprise.modelKey"), {
+    target: { value: "fixture-old" },
+  });
+  publish(2, false);
+  rerender();
+  expect(screen.queryByLabelText("enterprise.modelKey")).toBeNull();
+  for (const action of ["save", "removeKey", "editKey", "addKey", "error.stale"]) {
+    expect(screen.queryByText("enterprise." + action)).toBeNull();
+  }
+  expect(screen.getByText("enterprise.error.credentials")).toBeDefined();
+  expect(screen.getByText("enterprise.noKey")).toBeDefined();
+  mocks.refreshProviders.mockResolvedValueOnce(view(3, true));
+  fireEvent.click(screen.getByText("enterprise.reloadProvider"));
+  await waitFor(() => expect(commit).toHaveBeenCalledWith(view(3, true)));
+  expect(mocks.refreshProviders).toHaveBeenCalledExactlyOnceWith("enterprise-credential");
+  publish(3, true);
+  rerender();
+  expect(screen.queryByText("enterprise.error.credentials")).toBeNull();
+  fireEvent.click(screen.getByText("enterprise.addKey"));
+  const field = screen.getByLabelText("enterprise.modelKey") as HTMLInputElement;
+  expect(field.value).toBe("");
+  expect(mocks.setCredential).not.toHaveBeenCalled();
+  fireEvent.change(field, { target: { value: "fixture-new" } });
+  mocks.setCredential.mockResolvedValueOnce(view(4, true));
+  fireEvent.click(screen.getByText("enterprise.save"));
+  await screen.findByText("enterprise.saved");
+  expect(mocks.setCredential).toHaveBeenCalledExactlyOnceWith(
+    "enterprise:a:managed",
+    "fixture-new",
+    3,
+  );
+});
+
 it.each([
   ["save", true],
   ["removeKey", true],
@@ -393,7 +455,7 @@ it.each([
   const providers = [
     {
       providerId,
-      enterprise: { id: "managed", credentialConfigured: true },
+      enterprise: { id: "managed", credentialConfigured: true, credentialWritable: true },
       effectiveConfig: { api },
     },
   ];

@@ -176,7 +176,10 @@ export interface ProviderSettingsProviderView extends Pick<
   ProviderConfigRule,
   "providerName" | "templateId"
 > {
-  readonly enterprise?: import("./sources.js").EnterpriseProviderMetadata;
+  // OpenZWork(OZ-F017): 仅设置页需要知道当前 Host 是否能安全写入，不向模型选择视图传递该能力。
+  readonly enterprise?: import("./sources.js").EnterpriseProviderMetadata & {
+    readonly credentialWritable: boolean;
+  };
   readonly enabled: boolean;
   readonly providerId: ProviderId;
   /** 当前 Effective Config 是否已经进入 Registry，可用于模型选择和创建。 */
@@ -678,7 +681,15 @@ function createProviderSettingsView(input: {
         ? { effectiveBuiltinConfig: provider.effectiveBuiltinConfig.toJSON() }
         : {}),
       ...(personalConfig ? { personalConfig: personalConfig.toJSON() } : {}),
-      ...(provider.enterprise ? { enterprise: provider.enterprise.metadata } : {}),
+      // OpenZWork(OZ-F017): 整库不可读与单个凭据损坏都可能显示未配置，能否写入以实际注册的方法为准。
+      ...(provider.enterprise
+        ? {
+            enterprise: {
+              ...provider.enterprise.metadata,
+              credentialWritable: typeof provider.enterprise.setCredential === "function",
+            },
+          }
+        : {}),
       effectiveConfig: provider.enterprise ? { ...provider.config.toJSON(), access: { type: "api-key" as const } } : provider.config.toJSON(),
       issues: provider.providerIssues,
       models: Object.freeze(

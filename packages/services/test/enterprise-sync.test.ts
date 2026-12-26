@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, rmdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -270,6 +270,87 @@ describe("企业同步服务", () => {
       expect(secrets.has(old)).toBe(false);
     },
   );
+
+  it("设置视图按注册能力区分整库不可读、单项损坏和匿名来源，恢复后可重新填写", async () => {
+    const { createProviderRuntime } = await import("../src/model-provider/providerRuntime.js");
+    const { createCredentialCipherProvider } =
+      await import("../src/credential/providers/credentialCipherProvider.js");
+    const provider = {
+      id: "work",
+      name: "Work",
+      api: { type: "openai-responses", baseUrl: "https://models.example.org/v1" },
+      models: [{ id: "chat", name: "Chat" }],
+    };
+    const { service, root } = await fixture(async (input) =>
+      String(input) === url
+        ? json({ ...manifest, resources: { providers: { revision: "1", url: "providers" } } })
+        : json({
+            schemaVersion: 1,
+            items: [provider, { ...provider, id: "public", credentialMode: "none" }],
+          }),
+    );
+    await service.connect({ url });
+    const current = (await readEnterpriseResources(root))!;
+    const key = enterpriseProviderCredentialKey(current, current.providers[0]!);
+    const file = join(root, "credentials.json");
+    // 只操作临时目录。与桌面夹具一样，用同名目录触发读取错误，避开系统钥匙串。
+    vi.stubEnv("ZCODE_CREDENTIALS_FILE", file);
+    cleanup.push(() => {
+      vi.unstubAllEnvs();
+    });
+    await mkdir(file);
+    const credentials = createCredentialService({
+      cipherProvider: createCredentialCipherProvider({ env: {} }),
+    });
+    const runtime = createProviderRuntime({
+      zcodeBuiltinFilePath: fileURLToPath(
+        new URL("../../../config/provider/zcode-builtin.json", import.meta.url),
+      ),
+      personalFilePath: join(root, "provider_config.json"),
+      enterpriseCredentials: credentials,
+      personalPollingIntervalMs: false,
+      watch: false,
+    });
+    cleanup.push(() => runtime.dispose());
+    const settings = runtime.providerSettings;
+    const blocked = await settings.getView();
+    const id = blocked.providers.find((item) => item.enterprise?.id === "work")!.providerId;
+    const entry = (view: typeof blocked) => view.providers.find((item) => item.providerId === id)!;
+    expect(entry(blocked).enterprise).toMatchObject({
+      credentialConfigured: false,
+      credentialWritable: false,
+    });
+    expect(blocked.providers.find((item) => item.enterprise?.id === "public")).toMatchObject({
+      executable: true,
+      enterprise: { credentialMode: "none", credentialWritable: false },
+    });
+    await rmdir(file);
+    await writeFile(file, JSON.stringify({ [key]: "enc:invalid-fixture" }));
+    const restored = await settings.refresh("enterprise-credential");
+    expect(entry(restored).enterprise).toMatchObject({
+      credentialConfigured: false,
+      credentialWritable: true,
+    });
+    expect(JSON.stringify(restored)).not.toContain("enc:invalid-fixture");
+    const saved = await settings.setEnterpriseProviderCredential(
+      id,
+      "fixture-repaired",
+      restored.revision,
+    );
+    expect(entry(saved).enterprise).toMatchObject({
+      credentialConfigured: true,
+      credentialWritable: true,
+    });
+    const selection = await runtime.modelSelection.getView();
+    const metadata = selection.providers.find((item) => item.providerId === id)?.enterprise;
+    expect(metadata).not.toHaveProperty("credentialWritable");
+    expect(entry(saved).enterprise).toEqual({ ...metadata, credentialWritable: true });
+    expect(JSON.stringify([selection, saved])).not.toContain("fixture-repaired");
+    await expect(
+      settings.setEnterpriseProviderCredential(id, null, blocked.revision),
+    ).rejects.toMatchObject({ code: "enterprise.stale" });
+    expect((await credentials.loadMany([key]))[key]).toBe("fixture-repaired");
+  });
 
   it("小型静态服务同时只能承接三类请求时完整读取所有目录", async () => {
     const resources = Object.fromEntries(

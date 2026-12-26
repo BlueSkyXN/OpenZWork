@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rmdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { enterpriseCurrentPath, enterpriseSkillDirectory } from "@zcode/shared/enterprise-node";
 import {
@@ -218,6 +218,33 @@ describe("OZ-F017 企业服务", () => {
         );
         await browser.switchToWindow(first);
       }
+      // 仅在隔离 HOME 中移开测试凭据，用同名空目录模拟整库读取失败，原件不作改写。
+      const home = resolveE2EHomeDir();
+      if (!isIsolatedE2EHomeDir(home)) throw new Error("企业凭据夹具需要隔离 HOME");
+      const root = join(resolveE2EStorageRoot(home), "v2");
+      const file = join(root, "credentials.json");
+      const backup = await mkdtemp(join(root, "enterprise-e2e-"));
+      const saved = join(backup, "store");
+      await key().setValue("fixture-discarded");
+      await rename(file, saved);
+      try {
+        await mkdir(file);
+        try {
+          await browser.waitUntil(async () =>
+            browser.execute(() => document.body.innerText.includes("无法使用本机凭据存储")),
+          );
+          await key().waitForExist({ reverse: true });
+          await action("重新读取模型");
+          expect(await key().isExisting()).toBe(false);
+        } finally {
+          await rmdir(file);
+        }
+      } finally {
+        await rename(saved, file);
+        await rmdir(backup);
+      }
+      await action(add);
+      expect(await key().getValue()).toBe("");
       await clickTestIdByDom("enterprise-disconnect");
       const confirmation = $('[role="dialog"]:has([data-testid="enterprise-confirm-disconnect"])');
       await confirmation.waitForDisplayed();
