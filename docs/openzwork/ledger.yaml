@@ -728,6 +728,7 @@ entries:
       - apps/zcode-cli/packages/adapters/src/model/runner.ts
       - apps/zcode-cli/packages/adapters/src/plugins/marketplace.ts
       - apps/zcode-cli/packages/adapters/src/skills/catalog.ts
+      - apps/zcode-cli/packages/adapters/src/skills/index.ts
       - apps/zcode-cli/packages/adapters/src/skills/roots.ts
       - apps/zcode-cli/packages/adapters/src/watch/module.ts
       - apps/zcode-cli/packages/bootstrap/src/app/create-app.ts

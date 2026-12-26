@@ -5,6 +5,7 @@ const zhCN: Record<string, string> = {
   // OpenZWork(OZ-F017)
   "enterprise.title": "企业服务",
   "enterprise.origin": "企业提供",
+  "enterprise.skillPaused": "依赖已停用，技能暂停使用",
   "enterprise.connectTitle": "连接企业资源",
   "enterprise.intro": "填写管理员提供的清单地址，同步企业模型、技能和工具。连接后会自动获取标为自动安装的技能。",
   "enterprise.url": "企业清单地址",

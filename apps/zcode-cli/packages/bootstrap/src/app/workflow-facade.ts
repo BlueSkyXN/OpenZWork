@@ -44,6 +44,8 @@ import { createWorkflowMethods, type WorkflowFacade } from "./workflow-methods.j
 
 interface CreateWorkflowFacadeDeps {
   appOptions: ZCodeAppOptions;
+  /** OpenZWork(OZ-F017)：使用父目录采纳的技能开关。 */
+  readDisabledPaths?: () => readonly string[];
   appVersion: string;
   artifactStore?: ToolArtifactStorePort;
   cliStorageRoot: string;
@@ -334,6 +336,7 @@ async function createWorkflowChildRuntime(
         appOptions: deps.appOptions,
         configResult: deps.configResult,
         pluginSkillRoots: [],
+        readDisabledPaths: deps.readDisabledPaths,
       }),
       ...childMcp.deps,
       eventSink: deps.eventSink,

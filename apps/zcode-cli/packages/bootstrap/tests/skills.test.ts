@@ -231,4 +231,92 @@ describe("OZ-F017 enterprise skill configuration", () => {
       await rm(home, { force: true, recursive: true });
     }
   });
+
+  it("OZ-F017 applies dependency changes to existing and new workflow ports, lists and loads", async () => {
+    const home = await mkdtemp(join(tmpdir(), "enterprise-dependencies-"));
+    const root = join(home, ".openzwork", "v2");
+    const userConfigPath = join(home, ".openzwork", "cli", "config.json");
+    const workingDirectory = join(home, "project");
+    const options = { env: { ZCODE_STORAGE_DIR: join(home, "storage") }, userConfigPath };
+    const query = { ...options, workingDirectory, pluginPreparation };
+    const items = ["base", "client", "consumer", "manual", "independent"].map((id) => ({
+      id, name: id, version: "1", downloadUrl: "demo.zip", sha256: "a".repeat(64),
+      dependencies: id === "client" ? ["base", "base"] : ["consumer", "manual"].includes(id) ? ["client"] : [],
+    }));
+    const path = (index: number) => join(enterpriseSkillDirectory(root, items[index]!), "SKILL.md");
+    const publishItems = (enabled: boolean) => writeFile(enterpriseCurrentPath(root), JSON.stringify({
+      id: "org", name: "Org", revision: "1", generation: "1", url: "https://example.invalid/",
+      connectionId: "test", resources: { skills: { items: [{ ...items[0], enabled }, ...items.slice(1)] } },
+      installedSkills: items.map((item) => item.id),
+    }));
+    const disable = (...indices: number[]) => writeFile(userConfigPath, JSON.stringify({
+      skills: Object.fromEntries(indices.map((index) => [path(index), { enable: false }])),
+    }));
+    let live: CatalogSkillPort | undefined;
+    try {
+      vi.stubEnv("HOME", home);
+      vi.stubEnv("USERPROFILE", home);
+      vi.stubEnv("ZCODE_DATA_BASE_DIR", undefined);
+      await mkdir(workingDirectory);
+      await mkdir(join(home, ".openzwork", "cli"), { recursive: true });
+      for (const [index, item] of items.entries()) {
+        await mkdir(enterpriseSkillDirectory(root, item), { recursive: true });
+        await writeFile(path(index), `---\nname: demo\ndescription: ${item.id}\n---\n${item.id}`);
+      }
+      await publishItems(true);
+      await disable(3);
+      const configResult = createConfig({ ...options, workingDirectory });
+      live = await createAppSkillPort({
+        options, configResult, pluginOutcome: plugins, bundledSkillRoots: [],
+        cliStorageRoot: options.env.ZCODE_STORAGE_DIR, workingDirectory,
+        logger: createNodeLoggerFactory({ env: options.env }).createLogger("skills"),
+      });
+      const child = () => createWorkflowChildSkillPort({
+        appOptions: options, configResult, pluginSkillRoots: [], readDisabledPaths: live!.readDisabledPaths,
+      })!;
+      const oldChild = child();
+      const check = async (available: boolean) => {
+        const name = "enterprise-consumer/demo";
+        const request = { name, workingDirectory };
+        const listed = await listZCodeSkills(query);
+        expect(listed.skills.some((entry) => entry.qualifiedName === name)).toBe(available);
+        const inspect = inspectZCodeSkill({ ...query, name });
+        if (available) expect((await inspect).skill.content).toBe("consumer");
+        else await expect(inspect).rejects.toThrow("Skill not found");
+        for (const port of [live!, oldChild, child()]) {
+          const result = port.loadSkill(request);
+          if (available) expect((await result).content).toBe("consumer");
+          else await expect(result).rejects.toBeInstanceOf(SkillNotFoundError);
+          const found = await port.discoverSkills({ workingDirectory });
+          const names = found.skills.map((entry) => entry.qualifiedName);
+          expect(names.includes(name)).toBe(available);
+          expect(names).toContain("enterprise-independent/demo");
+          expect(names).not.toContain("enterprise-manual/demo");
+        }
+      };
+      await check(true);
+      await disable(0, 3);
+      // 不先调用父端口的 loadSkill 触发刷新，验证配置监听能独立传递给既有和新建的子会话。
+      const consumer = { name: "enterprise-consumer/demo", workingDirectory };
+      await vi.waitFor(() => expect(live!.currentCatalog().skills.some(
+        (skill) => skill.qualifiedName === consumer.name,
+      )).toBe(false), { timeout: 3000 });
+      for (const port of [oldChild, child()]) {
+        await expect(port.loadSkill(consumer)).rejects.toBeInstanceOf(SkillNotFoundError);
+      }
+      await check(false);
+      await disable(3);
+      await check(true);
+      await publishItems(false);
+      await check(false);
+      await publishItems(true);
+      await check(true);
+      await rm(path(0));
+      await check(false);
+    } finally {
+      live?.close();
+      vi.unstubAllEnvs();
+      await rm(home, { recursive: true, force: true });
+    }
+  });
 });

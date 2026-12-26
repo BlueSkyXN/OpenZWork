@@ -5,6 +5,7 @@ const enUS: Record<string, string> = {
   // OpenZWork(OZ-F017)
   "enterprise.title": "Enterprise",
   "enterprise.origin": "Enterprise",
+  "enterprise.skillPaused": "Dependency disabled. Skill paused.",
   "enterprise.connectTitle": "Connect to enterprise resources",
   "enterprise.intro": "Use the manifest URL from your administrator to sync models, skills, and tools. Skills marked for automatic installation will be downloaded when you connect.",
   "enterprise.url": "Manifest URL",

@@ -39,7 +39,7 @@ import {
 // OpenZWork(OZ-F017): 目录与 MCP 共用提交点核对。
 import { createEnterpriseEntry, type EnterpriseEntry } from "../watch/enterprise-source.js";
 import { enterpriseCurrentPath, resolveEnterpriseConfigRoot } from "@zcode/shared/enterprise-node";
-import { findWorktreeRoot, resolveDefaultSkillRoots } from "./roots.js";
+import { findWorktreeRoot } from "./roots.js";
 
 // OpenZWork(OZ-C001)：用户级技能目录位于 ~/.openzwork/skills（或自定义数据根 <dataRoot>/skills）。
 const AGENTS_DIR = ".agents";
@@ -70,6 +70,8 @@ export interface SkillCatalogSourceOptions {
 /** 会话持有的 view：快照只读，多个会话共用同一对象。 */
 export interface SkillCatalogSource {
   getSnapshot(): SkillLoadOutcome;
+  /** OpenZWork(OZ-F017)：工作流使用本次目录已采纳的开关，不单独监听。 */
+  readDisabledPaths?(): readonly string[];
   /** OpenZWork(OZ-F017): 仅在企业提交变化时重读。 */
   refreshEnterprise?(): Promise<void>;
   /** 跳过去抖立即全量重读，等到结果被采纳。 */
@@ -86,10 +88,13 @@ export interface SkillCatalogSourceRegistry {
 /** 读实时目录的端口：discover 与 currentCatalog 只读内存，loadSkill 只读命中项的正文。 */
 export interface CatalogSkillPort extends SkillPort {
   currentCatalog(): SkillLoadOutcome;
+  /** OpenZWork(OZ-F017)：子会话保留自己的插件根，复用父目录的禁用路径。 */
+  readDisabledPaths?(): readonly string[];
   close(): void;
 }
 
 interface LoadedSkillCatalog extends WatchedLoad {
+  disabledPaths: readonly string[];
   outcome: SkillLoadOutcome;
 }
 
@@ -130,14 +135,17 @@ export function createCatalogSkillPort(source: SkillCatalogSource): CatalogSkill
       return source.getSnapshot();
     },
     currentCatalog: () => source.getSnapshot(),
+    readDisabledPaths: source.readDisabledPaths,
     async loadSkill(request, options) {
       throwIfAborted(options);
-      // OpenZWork(OZ-F017): 已撤回的缓存目录仍可能存在，命中旧快照前先确认当前版本。
+      // OpenZWork(OZ-F017)：本机关闭依赖或入口文件丢失不会替换 current.json。
+      // 命中企业项时也要越过去抖窗口，按最新配置和依赖目录重新确认后再读取正文。
       let listed = find(request.name);
       if (listed?.qualifiedName?.startsWith("enterprise-")) {
-        await source.refreshEnterprise?.();
+        await source.flush();
         throwIfAborted(options);
         listed = find(request.name);
+        if (!listed) throw new SkillNotFoundError(request.name);
       }
       const content = listed && (await readListedSkill(listed, request.maxBytes));
       if (content) return content;
@@ -226,6 +234,7 @@ function createCatalogView(
       if (!closed) void entry.checkEnterprise?.(false);
       return entry.current().outcome;
     },
+    readDisabledPaths: () => entry.current().disabledPaths,
     refreshEnterprise: async () => {
       if (!closed) await entry.checkEnterprise?.(true);
     },
@@ -344,8 +353,9 @@ export function createSkillCatalogLoader(
     };
     // OpenZWork(OZ-F017): 安装、回滚或退出通过同一个发布点使会话目录失效。
     if (enterpriseFile) pass.files.add(enterpriseFile);
-    const roots = await resolveDefaultSkillRoots(options.workingDirectory, adapterOptions);
-    const outcome = await new NodeSkillAdapter(adapterOptions).discoverSkills({
+    const adapter = new NodeSkillAdapter(adapterOptions);
+    const roots = await adapter.resolveDefaultRoots(options.workingDirectory);
+    const outcome = await adapter.discoverSkills({
       workingDirectory: options.workingDirectory,
       roots,
     });
@@ -362,6 +372,7 @@ export function createSkillCatalogLoader(
       pass.warnings.push(["Skill catalog diagnostic", { ...diagnostic }]);
     return {
       outcome,
+      disabledPaths: adapterOptions.disabledPaths,
       files: pass.files,
       directories,
       commit() {
