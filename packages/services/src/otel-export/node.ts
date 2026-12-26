@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { atomicWritePrivateTextFile, withFileLock } from "@zcode/shared/node";
-import { otelEditSchema, type OtelEdit, type OtelState } from "@zcode/shared/otel-export";
+import {
+  otelEditSchema,
+  sameOtelTarget,
+  type OtelEdit,
+  type OtelState,
+} from "@zcode/shared/otel-export";
 import {
   otelFile,
   otelCredentialKey,
@@ -43,7 +48,9 @@ export function createOtelExportService(options: {
     const old = await read();
     const { config, revision, token } = parsed.data;
     if (old.revision !== revision) throw new SettingsError("conflict");
-    const keep = token === undefined && config.endpoint === old.config.endpoint;
+    const keep = token === undefined && sameOtelTarget(config, old.config);
+    if (config.langfuse && config.enabled && !token && !(keep && old.hasToken))
+      throw new SettingsError("credentials");
     return { old, config, token, keep };
   }
   return {
@@ -60,6 +67,7 @@ export function createOtelExportService(options: {
               const ok = await credentials.updateMany({
                 [otelCredentialKey(credentialId)]: JSON.stringify({
                   endpoint: config.endpoint,
+                  langfuse: config.langfuse,
                   token,
                 }),
               });
@@ -95,12 +103,13 @@ export function createOtelExportService(options: {
             throw new SettingsError("credentials");
           })
         : (token ?? undefined);
+      if (config.langfuse && !secret) throw new SettingsError("credentials");
       if (keep && (await read()).revision !== old.revision) throw new SettingsError("conflict");
       return Promise.all(
         config.signals.map(async (signal) => {
           const { result, status } = await postOtlp({
             fetch: options.fetch,
-            endpoint: config.endpoint,
+            config,
             token: secret,
             signal,
             body: "{}",

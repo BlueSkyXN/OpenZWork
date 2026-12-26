@@ -26,7 +26,14 @@ let root: string;
 let endpoint: string;
 let service: IOtelExportService;
 let close: () => Promise<void>;
-const requests: { url?: string; auth?: string; body: unknown; contentType?: string }[] = [];
+const requests: {
+  url?: string;
+  auth?: string;
+  body: unknown;
+  contentType?: string;
+  project?: string | string[];
+  ingestionVersion?: string | string[];
+}[] = [];
 const config = (): OtelConfig => ({
   endpoint,
   enabled: true,
@@ -46,6 +53,8 @@ beforeEach(async () => {
       body: JSON.parse(Buffer.concat(chunks).toString()),
       auth: req.headers.authorization,
       contentType: req.headers["content-type"],
+      project: req.headers["langfuse-project-id"],
+      ingestionVersion: req.headers["x-langfuse-ingestion-version"],
     });
     res.setHeader("content-type", "application/json");
     if (req.url?.startsWith("/fault/")) {
@@ -75,6 +84,125 @@ afterEach(async () => {
 });
 
 describe("OZ-F018 本机导出设置", () => {
+  it("OT-07 直连保留路径前缀，试连不写入，切换模式和项目都不复用旧密钥", async () => {
+    const initial = await service.getState();
+    const collector = await service.save({
+      config: config(),
+      revision: initial.revision,
+      token: "collector-only",
+    });
+    const direct = {
+      ...config(),
+      signals: ["traces"] as ["traces"],
+      langfuse: { projectId: "fixture-project" },
+    };
+    const draft = { config: direct, revision: collector.revision };
+    await expect(service.testConnection(draft)).rejects.toThrow("otel.credentials");
+    await expect(service.save(draft)).rejects.toThrow("otel.credentials");
+    expect(requests).toHaveLength(0);
+    for (const suffix of ["", "/", "/api/public/otel/", "/api/public/otel/v1/traces"]) {
+      const result = await service.testConnection({
+        ...draft,
+        config: { ...direct, endpoint: endpoint + suffix },
+        token: "direct-only",
+      });
+      expect(result).toEqual([{ signal: "traces", result: "ok" }]);
+      expect(requests.at(-1)).toMatchObject({
+        url: "/otel/api/public/otel/v1/traces",
+        project: "fixture-project",
+        auth: "Bearer direct-only",
+        ingestionVersion: "4",
+        body: {},
+      });
+    }
+    expect(await service.getState()).toEqual(collector);
+    expect(secrets.size).toBe(1);
+    const saved = await service.save({
+      ...draft,
+      config: { ...direct, endpoint: endpoint + "/api/public/otel" },
+      token: "direct-only",
+    });
+    expect(saved.config).toEqual(direct);
+    expect(saved.hasToken).toBe(true);
+    expect(JSON.stringify(saved)).not.toContain("direct-only");
+    expect(await readFile(join(root, "otel.json"), "utf8")).not.toContain("direct-only");
+    expect(secrets.size).toBe(1);
+    const reuse = { config: saved.config, revision: saved.revision };
+    await service.testConnection(reuse);
+    expect(requests.at(-1)?.auth).toBe("Bearer direct-only");
+    const count = requests.length;
+    for (const patch of [{ langfuse: { projectId: "other" } }, { endpoint: endpoint + "/other" }]) {
+      const changed = { ...reuse, config: { ...direct, ...patch } };
+      await expect(service.testConnection(changed)).rejects.toThrow("otel.credentials");
+      await expect(service.save(changed)).rejects.toThrow("otel.credentials");
+    }
+    expect(requests).toHaveLength(count);
+    const back = { ...reuse, config: config() };
+    await service.testConnection(back);
+    expect(requests.slice(count)).toHaveLength(3);
+    for (const row of requests.slice(count)) {
+      expect(row.auth).toBeUndefined();
+      expect(row.project).toBeUndefined();
+      expect(row.ingestionVersion).toBeUndefined();
+      expect(row.url).toMatch(/^\/otel\/v1\/(traces|metrics|logs)$/);
+    }
+    const latest = await service.save(back);
+    expect(latest.hasToken).toBe(false);
+    expect(latest.config).toEqual(config());
+    expect(secrets.size).toBe(0);
+  });
+
+  it("OT-07 拒绝越界信号、错误项目与改写后的凭据绑定，允许关闭后清除", async () => {
+    const { revision } = await service.getState();
+    const direct = {
+      ...config(),
+      signals: ["traces"] as ["traces"],
+      langfuse: { projectId: "p1" },
+    };
+    for (const patch of [
+      { signals: ["traces", "metrics"] },
+      { signals: ["logs"] },
+      { langfuse: { projectId: "" } },
+      { langfuse: { projectId: "a\r\nb" } },
+      { langfuse: { projectId: "p1", token: "inline" } },
+      { endpoint: endpoint + "/api/public/otel/v1/logs" },
+    ]) {
+      const invalid = {
+        revision,
+        config: { ...direct, ...patch } as OtelConfig,
+        token: "synthetic",
+      };
+      await expect(service.testConnection(invalid)).rejects.toThrow("otel.invalid");
+      await expect(service.save(invalid)).rejects.toThrow("otel.invalid");
+    }
+    const saved = await service.save({ revision, config: direct, token: "synthetic" });
+    const file = join(root, "otel.json");
+    const raw = JSON.parse(await readFile(file, "utf8"));
+    for (const langfuse of [{ projectId: "p2" }, undefined]) {
+      await writeFile(file, JSON.stringify({ ...raw, langfuse }));
+      const tampered = await service.getState();
+      await expect(
+        service.testConnection({ config: tampered.config, revision: tampered.revision }),
+      ).rejects.toThrow("otel.credentials");
+    }
+    await writeFile(file, JSON.stringify(raw));
+    const restored = await service.getState();
+    await expect(
+      service.save({ revision: restored.revision, config: direct, token: null }),
+    ).rejects.toThrow("otel.credentials");
+    const off = await service.save({
+      config: { ...saved.config, enabled: false },
+      token: null,
+      revision: restored.revision,
+    });
+    expect(off.hasToken).toBe(false);
+    await expect(
+      service.testConnection({ config: off.config, revision: off.revision }),
+    ).rejects.toThrow("otel.credentials");
+    expect(requests).toHaveLength(0);
+    expect(secrets.size).toBe(0);
+  });
+
   it("OT-01 默认关闭，阻止无效地址、额外字段、空信号和有控制字符的令牌", async () => {
     const initial = await service.getState();
     expect(initial.config).toMatchObject({ enabled: false, endpoint: "", includeModel: false });

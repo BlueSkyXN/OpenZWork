@@ -2,6 +2,12 @@
 
 配置样例与验收见[用户接入规格](../../../../../docs/specs/otel-export-openzwork.md)。本功能不修改工具、模型协议或本地 usage 统计。只接受执行设备用户在个人数据目录中启用的 OTLP/HTTP JSON，保留现有 OTEL 环境清洗规则。
 
+## 目标与交付
+
+未指定 `langfuse` 的历史配置沿用 Collector 的基础地址、可选 Bearer 与所选信号。指定 `langfuse.projectId` 时，整个进程仍复用同一条队列。只编码 traces，发送到实例地址下的 `/api/public/otel/v1/traces`，认证使用 Bearer Secret Key、`langfuse-project-id` 和 `x-langfuse-ingestion-version: 4`。Host 试连与 Agent 投递使用同一个传输入口。只有直连可接受 [Langfuse 的 OTLP 入队任务应答](https://github.com/langfuse/langfuse/blob/v4.105.0/web/src/server/otel/processOtelIngestion.ts#L272-L281)，普通 Collector 仍严格检查标准应答。任何模式都不记录服务端返回的正文。
+
+凭据引用与规范化的接收地址、接收方式、项目 ID 绑定。凭据缺失或不符时不发请求。更换项目与更换接收端使用同一配置版本屏障，不能在重试时把旧任务转投新项目。验收见 OT-07、OT-08。
+
 ## 实时事件
 
 ```text

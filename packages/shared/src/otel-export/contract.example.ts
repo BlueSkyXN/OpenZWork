@@ -7,3 +7,10 @@ export const localCollector: OtelConfig = {
   signals: ["traces", "metrics"],
   includeModel: false,
 };
+
+export const directLangfuse: OtelConfig = {
+  ...localCollector,
+  endpoint: "https://observability.example.org",
+  langfuse: { projectId: "example-project" },
+  signals: ["traces"],
+};
