@@ -3,10 +3,12 @@ import { promisify } from "node:util";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as sharedNode from "@zcode/shared/node";
+import { NodeProviderRegistryRuntime } from "@zcode/provider-node";
 import { exposeWindowHostAttachmentServices } from "../../desktop/src/host/windowHostAttachmentRpcPolicy.js";
 import { ServiceCollection } from "../src/collection.js";
 import {
@@ -225,6 +227,22 @@ describe("企业同步服务", () => {
       await service.sync();
       expect(await key()).toBe(old);
       expect(secrets.get(old)).toBe("synthetic-key");
+      const runtime = new NodeProviderRegistryRuntime({
+        zcodeBuiltinFilePath: fileURLToPath(
+          new URL("../../../config/provider/zcode-builtin.json", import.meta.url),
+        ),
+        personalFilePath: join(root, "provider_config.json"),
+        enterpriseCredentials: { loadMany: credentials.loadMany },
+        personalPollingIntervalMs: false,
+        watch: false,
+      });
+      cleanup.push(() => runtime.dispose());
+      await runtime.start();
+      const handle = () =>
+        runtime.registryService.listProviders().find((entry) => entry.enterprise)?.enterprise;
+      const previous = handle()!;
+      const request = { modelId: "chat" };
+      await expect(previous.resolve(request)).resolves.toEqual({ apiKey: "synthetic-key" });
       vi.spyOn(credentials, "updateMany").mockResolvedValueOnce(false);
       revision = "2";
       await expect(service.sync()).rejects.toThrow("enterprise.credentials");
@@ -241,6 +259,11 @@ describe("企业同步服务", () => {
       expect(JSON.stringify(state)).not.toContain("providerCredentialIds");
       expect(await disk()).not.toContain("synthetic-key");
       secrets.set(replacement, "replacement");
+      // 旧句柄与新句柄指向相同模型和地址，只有连续的授权身份能区分这两次发布。
+      await expect(previous.resolve(request)).resolves.toBeUndefined();
+      await runtime.registryService.refresh("republished");
+      await expect(handle()!.resolve(request)).resolves.toEqual({ apiKey: "replacement" });
+      await expect(previous.resolve(request)).resolves.toBeUndefined();
       await service.sync();
       expect(await key()).toBe(replacement);
       expect(secrets.get(replacement)).toBe("replacement");
