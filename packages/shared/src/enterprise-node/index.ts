@@ -5,6 +5,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { OPENZWORK_DATA_DIR_NAME } from "../productIdentity.js";
 import { z } from "zod";
 import {
+  enterpriseProviderSchema,
   enterpriseResourceSchemas,
   type EnterpriseProvider,
   type EnterpriseSkill,
@@ -12,7 +13,12 @@ import {
 import type { EnterpriseBinding, EnterpriseResources } from "./contract.js";
 export type * from "./contract.js";
 
+export const providerCredentialIdsSchema = z
+  .record(enterpriseProviderSchema.shape.id, z.uuid())
+  .optional();
+
 const currentSchema = z.object({
+  providerCredentialIds: providerCredentialIdsSchema,
   connectionId: z.string().min(1),
   id: z.string().min(1),
   name: z.string().min(1),
@@ -86,6 +92,7 @@ export function enterpriseProviderCredentialKey(
   binding: EnterpriseBinding,
   provider: EnterpriseProvider,
 ): string {
+  const credentialId = binding.providerCredentialIds?.[provider.id];
   const scope = JSON.stringify([
     binding.connectionId,
     binding.id,
@@ -93,6 +100,8 @@ export function enterpriseProviderCredentialKey(
     provider.id,
     provider.api.type,
     provider.api.baseUrl,
+    // 旧快照按原数组计算。合法 ID 也可能是 constructor 等原型属性。
+    ...(typeof credentialId === "string" ? [credentialId] : []),
   ]);
   return (
     "openzwork:host-private:enterprise:provider:" + createHash("sha256").update(scope).digest("hex")

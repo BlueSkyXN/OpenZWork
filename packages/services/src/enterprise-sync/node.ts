@@ -127,13 +127,15 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
       throw new EnterpriseError("credentials");
     }
   }
+  // 只重试本 Host 在成功发布后生成的清理请求，不能从外部快照接受待删除的凭据键。
+  const retired = new Set<string>();
   async function retire(old: Snapshot | undefined, next?: Snapshot) {
-    if (!old) return;
     const keep = new Set(providerKeys(next));
-    const changes: Record<string, null> = {};
-    for (const key of providerKeys(old)) if (!keep.has(key)) changes[key] = null;
-    if (old.hasToken && old.connectionId !== next?.connectionId) changes[tokenKey(old)] = null;
-    await updateCredentials(changes);
+    for (const key of providerKeys(old)) if (!keep.has(key)) retired.add(key);
+    if (old?.hasToken && old.connectionId !== next?.connectionId) retired.add(tokenKey(old));
+    const pending = [...retired];
+    await updateCredentials(Object.fromEntries(pending.map((key) => [key, null])));
+    for (const key of pending) retired.delete(key);
   }
   async function transportFor(snapshot: Snapshot, signal: AbortSignal) {
     let token: string | undefined;

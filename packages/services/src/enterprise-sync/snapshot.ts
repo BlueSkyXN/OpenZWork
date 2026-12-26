@@ -15,6 +15,7 @@ import {
 import {
   assertEnterpriseSkillDependencies,
   isEnterpriseSkillInstalled,
+  providerCredentialIdsSchema,
 } from "@zcode/shared/enterprise-node";
 import {
   address,
@@ -33,6 +34,7 @@ const stateSchema = z.strictObject({
   revision: enterpriseManifestSchema.shape.revision,
   url: z.string(),
   connectionId: z.uuid(),
+  providerCredentialIds: providerCredentialIdsSchema,
   generation: z.uuid(),
   syncInterval: z.int().min(60).max(86400),
   hasToken: z.boolean(),
@@ -205,6 +207,29 @@ async function loadCategories(load: (kind: EnterpriseResourceKind) => Promise<vo
   await Promise.all([worker(), worker(), worker()]);
 }
 
+// 删除旧凭据可能在发布后失败。只继承上一次仍然有效的绑定，撤下再恢复必须使用新身份。
+function providerCredentialIds(resources: Resources, previous?: Snapshot) {
+  const prior = new Map(previous?.resources.providers?.items.map((item) => [item.id, item]));
+  const ids: [string, string][] = [];
+  for (const item of resources.providers?.items ?? []) {
+    if (item.enabled === false || item.credentialMode === "none") continue;
+    const old = prior.get(item.id);
+    if (
+      old &&
+      old.enabled !== false &&
+      old.credentialMode !== "none" &&
+      old.api.type === item.api.type &&
+      old.api.baseUrl === item.api.baseUrl
+    ) {
+      const id = previous?.providerCredentialIds?.[item.id];
+      if (typeof id === "string") ids.push([item.id, id]);
+    } else {
+      ids.push([item.id, randomUUID()]);
+    }
+  }
+  return Object.fromEntries(ids);
+}
+
 export async function loadSnapshot(input: {
   root: string;
   url: string;
@@ -298,6 +323,7 @@ export async function loadSnapshot(input: {
     });
   }
   const snapshot: Snapshot = {
+    providerCredentialIds: providerCredentialIds(resources, previous),
     enabledAgentIds: retainedText("agents", previous?.enabledAgentIds),
     enabledCommandIds: retainedText("commands", previous?.enabledCommandIds),
     enabledMcpIds,

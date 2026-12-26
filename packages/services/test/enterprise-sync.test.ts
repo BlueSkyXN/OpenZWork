@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
@@ -8,6 +8,11 @@ import { once } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { exposeWindowHostAttachmentServices } from "../../desktop/src/host/windowHostAttachmentRpcPolicy.js";
 import { ServiceCollection } from "../src/collection.js";
+import {
+  enterpriseCurrentPath,
+  enterpriseProviderCredentialKey,
+  readEnterpriseResources,
+} from "@zcode/shared/enterprise-node";
 import { enterpriseResourceKinds, type EnterpriseReport } from "@zcode/shared/enterprise-protocol";
 import { IProviderSettingsService } from "../src/model-provider/providerFacadeServices.js";
 import { IEnterpriseSyncService } from "../src/enterprise-sync/index.js";
@@ -64,6 +69,7 @@ async function fixture(fetch: typeof globalThis.fetch) {
     host,
     service: host.service,
     secrets,
+    credentials,
     prepareSkill,
     onApplied,
     disk: () => readFile(join(root, "enterprise/current.json"), "utf8"),
@@ -176,6 +182,70 @@ describe("企业同步服务", () => {
     revision = "";
     expect((await service.sync()).current?.resources).toEqual({});
   });
+
+  it.each(["撤下", "停用", "改址", "匿名"] as const)(
+    "模型%s后，即使旧凭据清理失败也不能在同一连接内复用",
+    async (change) => {
+      const provider = {
+        id: "work",
+        name: "Work",
+        api: { type: "openai-responses", baseUrl: "https://models.example.org/v1" },
+        models: [{ id: "chat", name: "Chat" }],
+      } as const;
+      let revision = "1";
+      const { service, root, credentials, secrets, disk, start } = await fixture(async (input) => {
+        if (String(input) === url)
+          return json({ ...manifest, resources: { providers: { revision, url: "providers" } } });
+        const replacements = {
+          撤下: [],
+          停用: [{ ...provider, enabled: false }],
+          改址: [{ ...provider, api: { ...provider.api, baseUrl: "https://new.example.org" } }],
+          匿名: [{ ...provider, credentialMode: "none" }],
+        };
+        return json({
+          schemaVersion: 1,
+          items: revision === "2" ? replacements[change] : [provider],
+        });
+      });
+      await service.connect({ url });
+      const key = async () => {
+        const current = (await readEnterpriseResources(root))!;
+        return enterpriseProviderCredentialKey(current, current.providers[0]!);
+      };
+      const initial = await key();
+      await service.sync();
+      expect(await key()).toBe(initial);
+      // 旧版本已经写入的密钥，升级后应继续可用，直到这一轮授权中断。
+      const legacy = JSON.parse(await disk());
+      delete legacy.providerCredentialIds;
+      await writeFile(enterpriseCurrentPath(root), JSON.stringify(legacy));
+      const old = await key();
+      secrets.set(old, "synthetic-key");
+      await service.sync();
+      expect(await key()).toBe(old);
+      expect(secrets.get(old)).toBe("synthetic-key");
+      vi.spyOn(credentials, "updateMany").mockResolvedValueOnce(false);
+      revision = "2";
+      await expect(service.sync()).rejects.toThrow("enterprise.credentials");
+      expect((await service.getState()).current!.resources.providers!.revision).toBe("2");
+      expect(secrets.has(old)).toBe(true);
+      revision = "3";
+      const other = start();
+      await other.ready;
+      const state = await other.service.sync();
+      const replacement = await key();
+      expect(replacement).not.toBe(old);
+      expect(secrets.has(replacement)).toBe(false);
+      expect(secrets.has(old)).toBe(true);
+      expect(JSON.stringify(state)).not.toContain("providerCredentialIds");
+      expect(await disk()).not.toContain("synthetic-key");
+      secrets.set(replacement, "replacement");
+      await service.sync();
+      expect(await key()).toBe(replacement);
+      expect(secrets.get(replacement)).toBe("replacement");
+      expect(secrets.has(old)).toBe(false);
+    },
+  );
 
   it("小型静态服务同时只能承接三类请求时完整读取所有目录", async () => {
     const resources = Object.fromEntries(
