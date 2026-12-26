@@ -148,6 +148,8 @@ export function createEventObserver(
         | ToolCallStartedPayload
         | ToolCallResultPayload
         | ToolCallErrorPayload;
+      // 父运行时已转发原事件，展示镜像改写了会话、轮次和调用 ID。若再绑定，父轮结束后还会误选新接收端。
+      if ("source" in p && p.source === "subagent") return;
       activityKey = JSON.stringify(["tool", key, p.toolCallId]);
       if (event.type === Type.ToolCallStarted) {
         const started = (p as ToolCallStartedPayload).startedAt;

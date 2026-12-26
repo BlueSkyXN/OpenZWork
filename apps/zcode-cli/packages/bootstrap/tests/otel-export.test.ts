@@ -90,6 +90,42 @@ const finish = () =>
     duration: 1200,
     toolCallCount: 1,
   });
+const child = (e: SessionEvent): SessionEvent => ({
+  ...e,
+  sessionId: "internal-child" as never,
+  turnId: "internal-child-turn" as never,
+});
+
+// 对应 core 的 mirrorSubagentToolEvent：父 sink 依次收到原事件和改写了会话、轮次及调用 ID 的镜像。
+function childToolEvents(background: boolean) {
+  const toolCallId = "internal-call";
+  const original = [
+    child(event("tool_call_started", { toolCallId, toolName: "Read" })),
+    child(
+      event("tool_call_result", {
+        toolCallId,
+        result: { success: true, content: "private-result" },
+        duration: 5,
+      }),
+    ),
+  ];
+  return original.flatMap((raw) => [
+    raw,
+    event(raw.type, {
+      ...(raw.payload as object),
+      source: "subagent",
+      childSessionId: raw.sessionId,
+      childToolCallId: toolCallId,
+      toolCallId: "tool_subagent_agent_1_internal-call",
+      agentId: "agent_1",
+      agentType: "Explore",
+      parentToolCallId: "internal-parent-call",
+      description: "private-description",
+      toolName: "Read",
+      ...(background ? { background: true } : {}),
+    }),
+  ]);
+}
 const body = (signal: string) =>
   JSON.parse(requests.find((row) => row.url.endsWith("/" + signal))!.json);
 type Attribute = { key: string; value: { stringValue?: string; intValue?: string } };
@@ -135,7 +171,14 @@ describe("OZ-F018 Agent 实时 OTLP", () => {
     ]) {
       if (input) await writeFile(join(root, "otel.json"), input);
       const observer = createOtelObserver(options());
-      [start(), request(), finish()].forEach(observer.onSessionEvent);
+      [
+        start(),
+        child(start()),
+        request(),
+        ...childToolEvents(true),
+        child(finish()),
+        finish(),
+      ].forEach(observer.onSessionEvent);
       await observer.close();
     }
     expect(requests).toHaveLength(0);
@@ -233,6 +276,65 @@ describe("OZ-F018 Agent 实时 OTLP", () => {
       spans.map((span: { spanId: string }) => span.spanId),
     );
     expect(logs[0].severityNumber).toBe(17);
+  });
+
+  it("OT-04 父会话镜像与重复终态不增加子工具的 span、日志和耗时计数", async () => {
+    await config();
+    const observer = createOtelObserver(options());
+    const events = childToolEvents(false);
+    [start(), child(start()), ...events, ...events.slice(2), child(finish()), finish()].forEach(
+      observer.onSessionEvent,
+    );
+    await observer.close();
+    expect(requests).toHaveLength(3);
+    const spans = body("traces").resourceSpans[0].scopeSpans[0].spans;
+    expect(spans.map((span: { name: string }) => span.name)).toEqual([
+      "execute_tool",
+      "invoke_agent",
+      "invoke_agent",
+    ]);
+    expect(spans[0].parentSpanId).toBe(spans[1].spanId);
+    expect(spans[0].traceId).toBe(spans[1].traceId);
+    expect(spans[0].traceId).not.toBe(spans[2].traceId);
+    const logs = body("logs").resourceLogs[0].scopeLogs[0].logRecords;
+    expect(logs).toHaveLength(3);
+    expect(logs[0].spanId).toBe(spans[0].spanId);
+    const metrics = body("metrics").resourceMetrics[0].scopeMetrics[0].metrics;
+    const duration = metrics.find((m: { name: string }) => m.name === "openzwork.tool.duration");
+    expect(duration.histogram.dataPoints).toMatchObject([{ count: "1", sum: 0.005 }]);
+    expect(JSON.stringify(requests)).not.toMatch(/private-|internal-/);
+  });
+
+  it("OT-05 父轮结束后切换接收端，只有新启动的独立后台工具可发往新地址", async () => {
+    await config({ signals: ["traces"] });
+    const observer = createOtelObserver(options());
+    [start(), child(start()), finish()].forEach(observer.onSessionEvent);
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    await config({ endpoint: endpoint + "/next" });
+    [...childToolEvents(true), child(finish())].forEach(observer.onSessionEvent);
+    // 普通调用即使 ID 与镜像相似，也要按自身来源处理。
+    const toolCallId = "tool_subagent_agent_2_independent";
+    for (const e of [
+      event("tool_call_started", { toolCallId }),
+      event("tool_call_result", { toolCallId, duration: 17, result: { success: true } }),
+    ])
+      observer.onSessionEvent({ ...e, turnId: undefined });
+    await observer.close();
+    expect(requests[0]?.url).toBe("/v1/traces");
+    expect(
+      requests
+        .slice(1)
+        .map((r) => r.url)
+        .sort(),
+    ).toEqual(["/next/v1/logs", "/next/v1/metrics", "/next/v1/traces"]);
+    const next = requests.find((r) => r.url === "/next/v1/traces")!;
+    const spans = JSON.parse(next.json).resourceSpans[0].scopeSpans[0].spans;
+    expect(spans).toHaveLength(1);
+    expect(spans[0].parentSpanId).toBeUndefined();
+    expect(attribute(spans[0].attributes, "openzwork.duration_ms")?.intValue).toBe("17");
+    expect(body("logs").resourceLogs[0].scopeLogs[0].logRecords).toHaveLength(1);
+    const metrics = body("metrics").resourceMetrics[0].scopeMetrics[0].metrics;
+    expect(metrics[0].histogram.dataPoints).toMatchObject([{ count: "1", sum: 0.017 }]);
   });
 
   it("OT-04 只发选定信号，模型名需显式选择，取消和失败保留不同结果", async () => {
