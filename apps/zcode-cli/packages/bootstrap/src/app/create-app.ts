@@ -1158,6 +1158,7 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
       traceContext,
     });
     const workflowFacade = createWorkflowFacade({
+      otelObserver, // OpenZWork(OZ-F018)：独立 CLI 的导出器由根 App 创建，不一定来自 options。
       // OpenZWork(OZ-F017)：工作流与主会话共用实时开关。
       readDisabledPaths: catalogSkillPort?.readDisabledPaths,
       appOptions: options,

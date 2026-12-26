@@ -44,6 +44,7 @@ import { createWorkflowMethods, type WorkflowFacade } from "./workflow-methods.j
 
 interface CreateWorkflowFacadeDeps {
   appOptions: ZCodeAppOptions;
+  otelObserver?: ZCodeAppOptions["otelObserver"];
   /** OpenZWork(OZ-F017)：使用父目录采纳的技能开关。 */
   readDisabledPaths?: () => readonly string[];
   appVersion: string;
@@ -113,6 +114,10 @@ export function createWorkflowFacade(deps: CreateWorkflowFacadeDeps): WorkflowFa
       const unsubscribe = request.onEvent
         ? childRuntime.subscribeEvents({ onSessionEvent: request.onEvent })
         : undefined;
+      // OpenZWork(OZ-F018)：专家工作流不向主 runtime 转发事件，需单独订阅，结束时只退订。
+      const unsubscribeOtel = deps.otelObserver
+        ? childRuntime.subscribeEvents(deps.otelObserver)
+        : undefined;
 
       try {
         const result = await childRuntime.executeTurn(request.prompt, undefined, {
@@ -131,6 +136,7 @@ export function createWorkflowFacade(deps: CreateWorkflowFacadeDeps): WorkflowFa
           turnId: result.turnId,
         };
       } finally {
+        unsubscribeOtel?.();
         unsubscribe?.();
       }
     },

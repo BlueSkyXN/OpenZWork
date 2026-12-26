@@ -68,6 +68,8 @@ Agent 实时事件 → 轮次读取已提交配置 → 白名单摘要 → 有�
                                               └─ Langfuse  → /api/public/otel/v1/traces
 ```
 
+导出以运行时发布的实时会话事件为准。传统 `/expert` 工作流的每个独立子运行时在执行前订阅同一观察器，结束时退订。普通子代理和脚本工作流已向父运行时转发事件，保持单次采集。MCP App 内部的模型采样不发布这类事件，不在导出范围内。排队期间取消且尚未准入或开始的尝试不计为模型请求。活动过载时保留在途请求的目标，丢弃无法确定归属的事件，禁止向当前接收端补发。
+
 浏览器输入或加载已存基础地址时，与 Host 使用同一套校验和规范化规则。浏览器缺少静态方法 `URL.parse` 时也能编辑合法地址，并在地址不完整或格式错误时显示校验提示。
 
 普通 Web 的每条直连 WebSocket 拥有独立的 RPC 生命周期，断开时只结束该连接的请求。服务端可能已经提交设置，客户端不能据此判断写入失败。保留对话框内的草稿并恢复操作，提示用户恢复连接后刷新页面核对结果。不得自动重发或用计时器推断断线。远控 Web 仍由原有桥接会话管理连接与恢复。
@@ -98,4 +100,4 @@ Agent 实时事件 → 轮次读取已提交配置 → 白名单摘要 → 有�
 
 OT-06 的普通 Web 断线场景由 `packages/client/test/websocketDisconnect-openzwork.test.ts` 验证初始化前和请求发出后的终止行为，浏览器用例另覆盖服务端已提交但回执丢失时的提示、草稿和关闭操作。
 
-OT-05 还由 `apps/zcode-cli/packages/bootstrap/tests/protocol-runtime-shutdown.test.ts` 验证协议共用队列在其他关闭步骤超时时仍有且仅有一次关闭机会，并受剩余退出期限限制。OT-06 的桌面通道由 `packages/desktop/test/otelExportAccess-openzwork.test.ts` 使用实际 MessagePort 和连接发布策略验证。浏览器验收保留待人工复核状态，协议和服务回归进入核心 CI。
+OT-04 另由 `apps/zcode-cli/packages/bootstrap/tests/workflow-effective-selection.test.ts` 核对真实专家工作流中每个子轮次的开始与结束各观察一次。OT-05 覆盖在途活动超过容量后切换目标、排队取消与迟到终态，并由 `apps/zcode-cli/packages/bootstrap/tests/protocol-runtime-shutdown.test.ts` 验证协议共用队列在其他关闭步骤超时时仍有且仅有一次关闭机会，并受剩余退出期限限制。OT-06 的桌面通道由 `packages/desktop/test/otelExportAccess-openzwork.test.ts` 使用实际 MessagePort 和连接发布策略验证。浏览器验收保留待人工复核状态，协议和服务回归进入核心 CI。

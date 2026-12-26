@@ -28,9 +28,17 @@ describe("Workflow 内显式 Subagent 的有效选择", () => {
       const effective = { ...original, providerId: "new-account" };
       const resolve = vi.fn(() => ({ effectiveSelection: effective }));
       const executed: string[] = [];
+      // OpenZWork(OZ-F018)：独立专家会话未向主 runtime 转发事件，即使没有界面监听也要被观察一次。
+      const observed: { sessionId: string; turnId?: string; type: string }[] = [];
       let requestedChild = false;
       const execution = vi.spyOn(executionAdapters, "createNodeExecutionAdapter");
       const app = await createRegistryBackedTestApp({
+        otelObserver: {
+          onSessionEvent({ sessionId, turnId, type }) {
+            if (type === "turn_started" || type === "turn_complete")
+              observed.push({ sessionId, turnId, type });
+          },
+        },
         env: { ZCODE_HOME: root },
         skipUserConfig: true,
         sessionStore: store,
@@ -86,7 +94,13 @@ describe("Workflow 内显式 Subagent 的有效选择", () => {
         },
       });
       try {
-        await app.runExpertWorkflow({ task: "Research with the researcher." });
+        const result = await app.runExpertWorkflow({ task: "Research with the researcher." });
+        const turns = result.snapshot?.activities.filter((item) => item.turnId) ?? [];
+        expect(turns.length).toBeGreaterThan(0);
+        for (const { sessionId, turnId } of turns) {
+          const events = observed.filter((e) => e.sessionId === sessionId && e.turnId === turnId);
+          expect(events.map((e) => e.type)).toEqual(["turn_started", "turn_complete"]);
+        }
         expect(execution.mock.calls.length).toBeGreaterThanOrEqual(2);
         for (const [options] of execution.mock.calls) {
           expect(options?.bashOutputTempDir).toBe(tmpdir());

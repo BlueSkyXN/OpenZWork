@@ -816,6 +816,7 @@ entries:
       - otel-export-service
       - otel-export-ui
     paths:
+      - apps/zcode-cli/packages/bootstrap/tests/helpers/otel-activity-capacity.ts
       - packages/client/test/otelWebSocketFixture.ts
       - packages/ui/test/browser/manual-review/pending/otel-export.fixture.tsx
     hooks:
@@ -823,6 +824,7 @@ entries:
       - apps/zcode-cli/packages/adapters/src/http/index.ts
       - apps/zcode-cli/packages/adapters/src/auth/shared-credentials.ts
       - apps/zcode-cli/packages/bootstrap/src/app/create-app.ts
+      - apps/zcode-cli/packages/bootstrap/src/app/workflow-facade.ts
       - apps/zcode-cli/packages/bootstrap/src/app/types.ts
       - apps/zcode-cli/packages/bootstrap/src/zcode-protocol-entrypoint.ts
       - apps/zcode-cli/packages/contracts/src/events/session.events.ts
@@ -859,6 +861,7 @@ entries:
       - packages/services/test/otel-export.test.ts
       - apps/zcode-cli/packages/bootstrap/tests/otel-export.test.ts
       - apps/zcode-cli/packages/bootstrap/tests/protocol-runtime-shutdown.test.ts
+      - apps/zcode-cli/packages/bootstrap/tests/workflow-effective-selection.test.ts
       - packages/ui/test/settingsLocaleCoverage.test.ts
       - packages/ui/test/browser/manual-review/pending/otel-export.test.mjs
     source: docs/specs/otel-export-openzwork.md

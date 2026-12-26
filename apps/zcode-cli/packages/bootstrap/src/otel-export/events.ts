@@ -39,6 +39,7 @@ interface Turn {
   traceId: string;
   spanId: string;
   started: number;
+  dropUnbound?: boolean;
 }
 
 type ActivityState = "queued" | "admitted" | { started: number };
@@ -49,11 +50,7 @@ interface Activity {
 }
 
 const failureReasons = new Set<string>(Object.values(ModelFailureReason));
-const MAX_RECENT = 1024;
-function remember<T>(map: Map<string, T>, key: string, value: T) {
-  map.set(key, value);
-  if (map.size > MAX_RECENT) map.delete(map.keys().next().value!);
-}
+const MAX_RECORDS = 1024;
 function count(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
@@ -89,11 +86,24 @@ export function createEventObserver(
 ) {
   const turns = new Map<string, Turn>();
   const activities = new Map<string, Activity>();
-  const seen = new Map<string, true>();
+  const seen = new Set<string>();
+  const rejected = new Set<string>();
+  let dropUnbound = false;
   function duplicate(key: string) {
     if (seen.has(key)) return true;
-    remember(seen, key, true);
+    seen.add(key);
+    if (seen.size > MAX_RECORDS) seen.delete(seen.values().next().value!);
     return false;
+  }
+  function reject(key: string, turn?: Turn) {
+    // 被拒绝的排队请求可能在空位释放后才开始。保留标识到终态，不能和近期去重键一起滚动淘汰。
+    if (rejected.size < MAX_RECORDS) {
+      rejected.add(key);
+      return;
+    }
+    // 标识也记不下时，独立事件和该轮未绑定的活动已无法区分新旧。已有绑定及后续新轮次仍可用。
+    dropUnbound = true;
+    if (turn) turn.dropUnbound = true;
   }
   return (event: SessionEvent) => {
     switch (event.type) {
@@ -112,10 +122,13 @@ export function createEventObserver(
     const end = event.timestamp.getTime();
     if (!Number.isSafeInteger(end) || end <= 0) return;
     const turn = turns.get(key);
+    const rejectedTurn = rejected.has(key) || seen.has("rejected:" + key);
     if (event.type === Type.TurnStarted) {
-      if (duplicate("start:" + key)) return;
+      // 长轮次的开始键可能已滚出去重窗口。活跃绑定只在终态释放，不允许重复开始或新请求覆盖。
+      if (turn || rejectedTurn || duplicate("start:" + key)) return;
+      if (turns.size >= MAX_RECORDS) return reject(key);
       const p = event.payload as TurnStartedPayload;
-      remember(turns, key, {
+      turns.set(key, {
         traceId: randomBytes(16).toString("hex"),
         spanId: randomBytes(8).toString("hex"),
         started: count(p.executionStartedAt) ?? end,
@@ -124,7 +137,10 @@ export function createEventObserver(
       return;
     }
     if (event.type === Type.TurnComplete || event.type === Type.TurnError) {
-      if (!turn) return;
+      if (!turn) {
+        if (rejected.delete(key)) duplicate("rejected:" + key);
+        return;
+      }
       turns.delete(key);
       const p = event.payload as TurnCompletePayload;
       const failed = event.type === Type.TurnError || p.resultType?.startsWith("error");
@@ -180,6 +196,7 @@ export function createEventObserver(
       }
     }
     const activity = activities.get(activityKey);
+    const ambiguous = turn ? turn.dropUnbound : dropUnbound;
     if (state !== undefined) {
       // 排队与执行共用首次绑定的轮次和配置，重复通知不能把已准入或已开始的请求退回排队状态。
       if (activity) {
@@ -188,8 +205,9 @@ export function createEventObserver(
           (activity.state === "admitted" && typeof state === "object")
         )
           activity.state = state;
-      } else if (!seen.has(activityKey)) {
-        remember(activities, activityKey, {
+      } else if (!ambiguous && !seen.has(activityKey) && !rejected.has(activityKey)) {
+        if (rejectedTurn || activities.size >= MAX_RECORDS) return reject(activityKey, turn);
+        activities.set(activityKey, {
           turn,
           selection: turn?.selection ?? select(),
           state,
@@ -198,6 +216,7 @@ export function createEventObserver(
       return;
     }
     if (!fields || duplicate(activityKey)) return;
+    if (!activity && (rejected.delete(activityKey) || rejectedTurn || ambiguous)) return;
     activities.delete(activityKey);
     // 两种 runner 都把等待准入时的取消报成 failed，流式还带排队耗时。先去重，再排除未发出的请求。
     if (activity?.state === "queued" && fields.outcome === "cancelled") return;

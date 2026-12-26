@@ -19,6 +19,7 @@ import {
 import { createOtelObserver, createProcessOtelObserver } from "../src/otel-export/index.js";
 import type { OtelOptions } from "../src/otel-export/contract.js";
 import { createFaultModelFactory, FAULT_MODEL_SELECTION } from "./helpers/fault-provider-model.js";
+import { checkOtelActivityCapacity } from "./helpers/otel-activity-capacity.js";
 
 let root: string;
 let endpoint: string;
@@ -156,6 +157,8 @@ const attribute = (attrs: Attribute[], key: string) =>
   attrs.find((attr) => attr.key === key)?.value;
 
 describe("OZ-F018 Agent 实时 OTLP", () => {
+  checkOtelActivityCapacity(event);
+
   it("OT-09 独立 Agent 只按个人配置中的布尔许可向非回环 HTTP 投递", async () => {
     const send = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
       Response.json({}),
