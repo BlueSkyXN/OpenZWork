@@ -10,13 +10,14 @@ export function normalizeOtelEndpoint(value: string): string | undefined {
   const base = value.trim();
   if (!/^https?:\/\/[^/]/iu.test(base) || /[\s\\?#]/u.test(base) || base.length > 2048)
     return undefined;
-  const url = URL.parse(base);
-  if (
-    !url ||
-    url.username ||
-    url.password ||
-    /\/v1\/(?:traces|metrics|logs)\/*$/iu.test(url.pathname)
-  )
+  // 部分浏览器没有 URL.parse。构造器的解析规则相同，输入未完成时按无效地址处理。
+  let url: URL;
+  try {
+    url = new URL(base);
+  } catch {
+    return undefined;
+  }
+  if (url.username || url.password || /\/v1\/(?:traces|metrics|logs)\/*$/iu.test(url.pathname))
     return undefined;
   if (url.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))
     return undefined;

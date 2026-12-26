@@ -159,6 +159,37 @@ test("OT-06 配置、校验、试连、放弃草稿、保存与关闭", async ()
   }
 });
 
+test("OT-06 缺少 URL.parse 时也能读取、编辑和校验接收地址", async () => {
+  const current = await service.getState();
+  await service.save({
+    revision: current.revision,
+    config: { ...current.config, endpoint: origin + "collector/" },
+  });
+  const page = await browser.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.setDefaultTimeout(12000);
+  try {
+    await page.addInitScript(() => Reflect.deleteProperty(URL, "parse"));
+    await page.goto(origin + "fixture?theme=light");
+    assert.equal(await page.evaluate(() => typeof URL.parse), "undefined");
+    await page.locator('[data-settings-search-id="settings.otel"]').getByRole("button").click();
+    const dialog = page.getByRole("dialog");
+    const endpoint = dialog.getByLabel("接收地址", { exact: true });
+    assert.equal(await endpoint.inputValue(), origin + "collector");
+    await endpoint.fill("https://[");
+    await dialog.getByRole("button", { name: "保存", exact: true }).click();
+    await dialog.getByRole("alert").waitFor();
+    await endpoint.fill("https://example.org/otlp/");
+    await dialog.getByRole("button", { name: "保存", exact: true }).click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal((await service.getState()).config.endpoint, "https://example.org/otlp");
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+});
+
 for (const [theme, locale, width] of [
   ["dark", "en-US", 390],
   ["light", "ru-RU", 360],
