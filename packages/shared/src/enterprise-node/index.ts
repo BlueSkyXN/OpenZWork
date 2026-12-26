@@ -5,6 +5,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { OPENZWORK_DATA_DIR_NAME } from "../productIdentity.js";
 import { z } from "zod";
 import {
+  ENTERPRISE_URL_MAX_LENGTH,
   enterpriseProviderSchema,
   enterpriseResourceSchemas,
   type EnterpriseProvider,
@@ -18,6 +19,9 @@ export const providerCredentialIdsSchema = z
   .record(enterpriseProviderSchema.shape.id, z.uuid())
   .optional();
 
+// 入口或分类地址超限的历史快照只供同步服务退出或换源。旧的精简快照可省略分类地址。
+const publishedAddress = z.string().min(1).max(ENTERPRISE_URL_MAX_LENGTH);
+const catalog = z.object({ url: publishedAddress.optional() });
 const currentSchema = z.object({
   providerCredentialIds: providerCredentialIdsSchema,
   connectionId: z.string().min(1),
@@ -25,19 +29,27 @@ const currentSchema = z.object({
   name: z.string().min(1),
   revision: z.string().min(1),
   generation: z.string().min(1),
-  url: z.string().min(1),
+  url: publishedAddress,
   installedSkills: z.array(z.string()).default([]),
   enabledAgentIds: z.array(z.string()).default([]),
   enabledCommandIds: z.array(z.string()).default([]),
   enabledMcpIds: z.array(z.string()).default([]),
-  resources: z.object({
-    providers: z.object({ items: enterpriseResourceSchemas.providers.shape.items }).optional(),
-    skills: z.object({ items: enterpriseResourceSchemas.skills.shape.items }).optional(),
-    agents: z.object({ items: enterpriseResourceSchemas.agents.shape.items }).optional(),
-    commands: z.object({ items: enterpriseResourceSchemas.commands.shape.items }).optional(),
-    mcp: z.object({ items: enterpriseResourceSchemas.mcp.shape.items }).optional(),
-    features: z.object({ items: enterpriseResourceSchemas.features.shape.items }).optional(),
-  }),
+  resources: z
+    .object({
+      providers: catalog
+        .extend({ items: enterpriseResourceSchemas.providers.shape.items })
+        .optional(),
+      skills: catalog.extend({ items: enterpriseResourceSchemas.skills.shape.items }).optional(),
+      agents: catalog.extend({ items: enterpriseResourceSchemas.agents.shape.items }).optional(),
+      commands: catalog
+        .extend({ items: enterpriseResourceSchemas.commands.shape.items })
+        .optional(),
+      mcp: catalog.extend({ items: enterpriseResourceSchemas.mcp.shape.items }).optional(),
+      features: catalog
+        .extend({ items: enterpriseResourceSchemas.features.shape.items })
+        .optional(),
+    })
+    .catchall(catalog),
 });
 
 /** 只从同一用户配置根发现企业快照。自定义配置不可隐式读回进程用户的目录。 */

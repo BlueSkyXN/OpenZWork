@@ -796,6 +796,7 @@ describe("企业同步服务", () => {
     });
     expect(state.lastError).toBe("enterprise.partial");
     expect(state.current!.resources).toEqual({ prompts: first.current!.resources.prompts });
+    expect((await readEnterpriseResources(root))?.id).toBe(manifest.id);
     expect(await disk()).toBe(legacy);
     expect((await other.service.sync()).current!.resources).toEqual(first.current!.resources);
     expect(await disk()).not.toContain(long);
@@ -813,6 +814,7 @@ describe("企业同步服务", () => {
     const { service, root, secrets, disk } = await fixture(request);
     const { connectionId } = (await service.connect({ url, token: "test-only" })).current!;
     const data = JSON.parse(await disk());
+    expect((await readEnterpriseResources(root))?.connectionId).toBe(connectionId);
     const target = field === "入口" ? data : data.resources.prompts;
     target.url = new URL("文".repeat(460), url).href;
     await writeFile(enterpriseCurrentPath(root), JSON.stringify(data));
@@ -822,11 +824,16 @@ describe("企业同步服务", () => {
       current: { connectionId, resources: {} },
     });
     expect(Object.keys(state.current!.resources)).toEqual([]);
+    expect(await readEnterpriseResources(root)).toBeUndefined();
     await expect(service.sync()).rejects.toThrow("enterprise.url");
     await expect(service.disconnect("other")).rejects.toThrow("enterprise.stale");
     expect(request).toHaveBeenCalledTimes(2);
     if (field === "入口") await service.disconnect(connectionId);
-    else expect((await service.connect({ url })).current!.connectionId).not.toBe(connectionId);
+    else {
+      const next = (await service.connect({ url })).current!;
+      expect(next.connectionId).not.toBe(connectionId);
+      expect((await readEnterpriseResources(root))?.connectionId).toBe(next.connectionId);
+    }
     expect(secrets.size).toBe(0);
   });
 

@@ -1,4 +1,7 @@
-import { enterpriseReceiptSchema } from "@zcode/shared/enterprise-protocol";
+import {
+  ENTERPRISE_URL_MAX_LENGTH,
+  enterpriseReceiptSchema,
+} from "@zcode/shared/enterprise-protocol";
 import type { z } from "zod";
 
 type Code =
@@ -29,8 +32,6 @@ export function safeError(error: unknown, fallback: Code = "storage"): Enterpris
   return error instanceof EnterpriseError ? error : new EnterpriseError(fallback);
 }
 
-const MAX_URL_LENGTH = 4096;
-
 function normalizedAddress(value: string, base?: string): string {
   const target = URL.parse(value, base);
   // 妙搭试点与稳定渠道共用入口路径。只接受这两种完整查询串，禁止夹带凭据或重复渠道。
@@ -54,17 +55,18 @@ function normalizedAddress(value: string, base?: string): string {
 }
 
 export function address(value: string, base?: string): string {
-  if (value.length > MAX_URL_LENGTH) throw new EnterpriseError("url");
+  if (value.length > ENTERPRISE_URL_MAX_LENGTH) throw new EnterpriseError("url");
   const href = normalizedAddress(value, base);
   // 相对路径拼接和非 ASCII 编码都可能使原本合规的链接超出快照读取上限。
-  if (href.length > MAX_URL_LENGTH) throw new EnterpriseError("url");
+  if (href.length > ENTERPRISE_URL_MAX_LENGTH) throw new EnterpriseError("url");
   return href;
 }
 
 // 旧版本落盘的是 URL.href。只识别已规范化的绝对地址，保留协议、来源与渠道检查。
 export function oversizedStoredAddress(value: string, base?: string): boolean {
   const href = normalizedAddress(value, base);
-  if (value.length <= MAX_URL_LENGTH && href.length <= MAX_URL_LENGTH) return false;
+  if (value.length <= ENTERPRISE_URL_MAX_LENGTH && href.length <= ENTERPRISE_URL_MAX_LENGTH)
+    return false;
   if (value !== href) throw new EnterpriseError("url");
   return true;
 }
