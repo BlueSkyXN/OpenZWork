@@ -3,7 +3,13 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createToolCallId, type SessionEvent } from "@zcode/contracts";
+import {
+  createToolCallId,
+  ModelErrorCode,
+  runWithModelInvocationContext,
+  type ModelNetworkStatusEvent,
+  type SessionEvent,
+} from "@zcode/contracts";
 import {
   builtInTools,
   createToolExecutor,
@@ -12,6 +18,7 @@ import {
 } from "@zcode/core";
 import { createOtelObserver, createProcessOtelObserver } from "../src/otel-export/index.js";
 import type { OtelOptions } from "../src/otel-export/contract.js";
+import { createFaultModelFactory, FAULT_MODEL_SELECTION } from "./helpers/fault-provider-model.js";
 
 let root: string;
 let endpoint: string;
@@ -284,6 +291,114 @@ describe("OZ-F018 Agent 实时 OTLP", () => {
     expect(logs[0].severityNumber).toBe(17);
   });
 
+  it.each(["http", "sse"])("OT-04 %s 在准入队列中取消，不产生任何模型信号", async (transport) => {
+    await config();
+    const observer = createOtelObserver(options());
+    const controller = new AbortController();
+    const statuses: ModelNetworkStatusEvent[] = [];
+    const factory = createFaultModelFactory({
+      apiFormat: "openai-chat-completions",
+      baseURL: endpoint,
+      statusSink: { publish: (status) => void statuses.push(status) },
+    });
+    try {
+      const model = factory.modelFactory({ selection: FAULT_MODEL_SELECTION });
+      const input = {
+        messages: [{ role: "user" as const, content: "private-input" }],
+        options: { maxOutputTokens: 1024 },
+        abortSignal: controller.signal,
+      };
+      const pending = runWithModelInvocationContext(
+        {
+          modelRequestAdmission: {
+            tryAcquire: () => undefined,
+            async acquire() {
+              controller.abort();
+              throw controller.signal.reason;
+            },
+          },
+        },
+        () =>
+          transport === "http"
+            ? model.generateText(input)
+            : model.streamText(input)[Symbol.asyncIterator]().next(),
+      );
+      await expect(pending).rejects.toMatchObject({ code: ModelErrorCode.ModelRequestCancelled });
+    } finally {
+      factory.dispose();
+    }
+    expect(statuses).toMatchObject([
+      { transport, type: "model_request_queued" },
+      { transport, type: "model_request_failed", reason: "cancelled", errorPhase: "connect" },
+    ]);
+    for (const status of [...statuses, statuses[1]!]) {
+      observer.onSessionEvent(event("model_network_status", status));
+    }
+    await observer.close();
+    expect(requests).toHaveLength(0);
+    expect(warning).not.toHaveBeenCalled();
+  });
+
+  it("OT-04 排队取消不影响已开始的取消、普通错误、重试和直接终态", async () => {
+    await config();
+    const observer = createOtelObserver(options());
+    const queued = (attempt: number) => request({ type: "model_request_queued", attempt });
+    const cancel = (attempt: number) =>
+      request({
+        type: "model_request_failed",
+        reason: "cancelled",
+        durationMs: undefined,
+        usage: undefined,
+        attempt,
+      });
+    [
+      start(),
+      queued(1),
+      cancel(1),
+      cancel(1),
+      queued(2),
+      request({ type: "model_request_admitted", queuedMs: 100, attempt: 2 }),
+      request({ type: "model_request_started", attempt: 2 }),
+      queued(2),
+      cancel(2),
+      queued(3),
+      request({
+        type: "model_request_failed",
+        reason: "server_error",
+        attempt: 3,
+        usage: undefined,
+      }),
+      request({ attempt: 4 }),
+      finish(),
+    ].forEach(observer.onSessionEvent);
+    await observer.close();
+    const spans = body("traces").resourceSpans[0].scopeSpans[0].spans;
+    const logs = body("logs").resourceLogs[0].scopeLogs[0].logRecords;
+    const metrics = body("metrics").resourceMetrics[0].scopeMetrics[0].metrics;
+    const duration = metrics.find(
+      (m: { name: string }) => m.name === "gen_ai.client.operation.duration",
+    );
+    for (const records of [spans, logs]) {
+      expect(records).toHaveLength(4);
+      expect(
+        records.map(
+          (r: { attributes: Attribute[] }) =>
+            attribute(r.attributes, "openzwork.attempt")?.intValue,
+        ),
+      ).toEqual(["2", "3", "4", undefined]);
+    }
+    expect(duration.histogram.dataPoints).toMatchObject([
+      { count: "1", sum: 0.2 },
+      { count: "1", sum: 0.06 },
+      { count: "1", sum: 0.06 },
+    ]);
+    for (const records of [spans, logs, duration.histogram.dataPoints]) {
+      expect(attribute(records[0].attributes, "openzwork.outcome")?.stringValue).toBe("cancelled");
+      expect(attribute(records[1].attributes, "error.type")?.stringValue).toBe("server_error");
+      expect(attribute(records[2].attributes, "openzwork.outcome")?.stringValue).toBe("completed");
+    }
+  });
+
   it("OT-04 父会话镜像与重复终态不增加子工具的 span、日志和耗时计数", async () => {
     await config();
     const observer = createOtelObserver(options());
@@ -479,6 +594,7 @@ describe("OZ-F018 Agent 实时 OTLP", () => {
       request(),
       peer(request()),
       background({ type: "model_request_started", requestId: "background" }),
+      background({ type: "model_request_queued", requestId: "waiting" }),
       finish(),
       peer(finish()),
     ].forEach(observer.onSessionEvent);
@@ -491,6 +607,11 @@ describe("OZ-F018 Agent 实时 OTLP", () => {
     expect(spans[1].parentSpanId).toBe(spans[3].spanId);
     await config({ signals: ["traces"], endpoint: endpoint + "/next" });
     observer.onSessionEvent(background({ requestId: "background" }));
+    observer.onSessionEvent(
+      background({ type: "model_request_admitted", requestId: "waiting", queuedMs: 10 }),
+    );
+    observer.onSessionEvent(background({ type: "model_request_started", requestId: "waiting" }));
+    observer.onSessionEvent(background({ requestId: "waiting" }));
     observer.onSessionEvent(background({ requestId: "new" }));
     await observer.close();
     const after = JSON.parse(requests[1]!.json).resourceSpans[0];

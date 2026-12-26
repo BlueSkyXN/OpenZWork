@@ -41,6 +41,13 @@ interface Turn {
   started: number;
 }
 
+type ActivityState = "queued" | "admitted" | { started: number };
+interface Activity {
+  turn?: Turn;
+  selection: Selection;
+  state: ActivityState;
+}
+
 const failureReasons = new Set<string>(Object.values(ModelFailureReason));
 const MAX_RECENT = 1024;
 function remember<T>(map: Map<string, T>, key: string, value: T) {
@@ -81,7 +88,7 @@ export function createEventObserver(
   enqueue: (selection: Selection, fact: Observation) => void,
 ) {
   const turns = new Map<string, Turn>();
-  const activities = new Map<string, { turn?: Turn; selection: Selection; started: number }>();
+  const activities = new Map<string, Activity>();
   const seen = new Map<string, true>();
   function duplicate(key: string) {
     if (seen.has(key)) return true;
@@ -135,12 +142,14 @@ export function createEventObserver(
     }
 
     let activityKey: string;
-    let startedAt: number | undefined;
+    let state: ActivityState | undefined;
     let fields: Partial<Observation> | undefined;
     if (event.type === Type.ModelNetworkStatus) {
       const p = event.payload as ModelNetworkStatusEvent;
       activityKey = JSON.stringify(["model", key, p.requestId, p.attempt]);
-      if (p.type === "model_request_started") startedAt = end;
+      if (p.type === "model_request_queued") state = "queued";
+      else if (p.type === "model_request_admitted") state = "admitted";
+      else if (p.type === "model_request_started") state = { started: end };
       else if (p.type === "model_request_completed" || p.type === "model_request_failed")
         fields = modelFields(p);
       else return;
@@ -154,7 +163,7 @@ export function createEventObserver(
       activityKey = JSON.stringify(["tool", key, p.toolCallId]);
       if (event.type === Type.ToolCallStarted) {
         const started = (p as ToolCallStartedPayload).startedAt;
-        startedAt = started instanceof Date ? started.getTime() : end;
+        state = { started: started instanceof Date ? started.getTime() : end };
       } else {
         const result = p as ToolCallResultPayload;
         const failed = event.type === Type.ToolCallError || result.result?.success === false;
@@ -170,19 +179,28 @@ export function createEventObserver(
         };
       }
     }
-    // 后台任务可能没有轮次，或者在父轮次结束后才完成。按开始时的目标投递，切换后丢弃旧请求。
-    if (startedAt !== undefined) {
-      if (!activities.has(activityKey) && !seen.has(activityKey))
+    const activity = activities.get(activityKey);
+    if (state !== undefined) {
+      // 排队与执行共用首次绑定的轮次和配置，重复通知不能把已准入或已开始的请求退回排队状态。
+      if (activity) {
+        if (
+          activity.state === "queued" ||
+          (activity.state === "admitted" && typeof state === "object")
+        )
+          activity.state = state;
+      } else if (!seen.has(activityKey)) {
         remember(activities, activityKey, {
           turn,
           selection: turn?.selection ?? select(),
-          started: startedAt,
+          state,
         });
+      }
       return;
     }
     if (!fields || duplicate(activityKey)) return;
-    const activity = activities.get(activityKey);
     activities.delete(activityKey);
+    // 两种 runner 都把等待准入时的取消报成 failed，流式还带排队耗时。先去重，再排除未发出的请求。
+    if (activity?.state === "queued" && fields.outcome === "cancelled") return;
     const parent = activity ? activity.turn : turn;
     enqueue(activity?.selection ?? parent?.selection ?? select(), {
       traceId: parent?.traceId ?? randomBytes(16).toString("hex"),
@@ -192,7 +210,9 @@ export function createEventObserver(
       outcome: "completed",
       end,
       ...fields,
-      duration: fields.duration ?? (activity && count(end - activity.started)),
+      duration:
+        fields.duration ??
+        (typeof activity?.state === "object" ? count(end - activity.state.started) : undefined),
     });
   };
 }

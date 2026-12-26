@@ -8,6 +8,8 @@
 AgentRuntime.appendEvent → notifyEventSinks → 当前 App 的只读观察器
 子工具原始事件 → 按子会话和子轮次处理；同次调用的父会话展示镜像 → 观察器忽略
 TurnStarted → 绑定该轮配置与随机 trace/span ID
+模型 queued → failed(cancelled) 且未准入、未开始 → 仅结束排队，不导出模型尝试
+模型 queued → admitted → started → completed / failed → 按实际尝试计量
 ModelNetworkStatus 终态 / ToolCallResult、ToolCallError → 子 span
 TurnComplete、TurnError → 根 span，释放轮次状态
 App.close → 解除本会话订阅
@@ -16,6 +18,7 @@ App.close → 解除本会话订阅
 
 - 每个 App 在 bootstrap 装配一次订阅，不挂在 Renderer、传输或回放层。按会话和轮次隔离父子关系，进程内仅用原始标识做匹配，出站使用新生成的随机 ID。无对应轮次的后台请求用独立链路。相同模型请求的不同尝试分别记录；只消费真实请求终态，不再叠加 ModelComplete、ModelMetricsSettled、turn 用量或数据库快照。工具只在结束时记录。按有界近期事件键去重。
 - OT-04、OT-05：父运行时先转发子工具原始事件，再向父会话发送带 `payload.source = "subagent"` 的镜像。观察器在记录开始、选择接收端和处理终态前忽略工具镜像，单次执行只产生一个 span、一条日志和一次耗时测量。父轮结束后启动的子工具仍沿用子轮配置，切换接收端后旧轮数据失效。没有镜像的调用和独立后台调用照常处理。
+- OT-04、OT-05：按会话、轮次、请求 ID 和尝试序号关联模型准入事件。流式和非流式请求仅在排队时取消，即使携带耗时也不产生模型 span、日志或指标。已准入或已开始的取消、普通失败、重试和没有排队记录的直接终态仍按原规则处理。排队和执行共用最多 1024 条活动记录，独立后台请求从首次排队或开始时绑定接收端，实际开始时间用于补算耗时。迟到的排队事件不能重置已开始的尝试，重复终态沿用近期去重规则。
 - OT-04：执行器通过 `ToolCallError` 上报工具取消。仅当结构化错误类型为 `tool_cancelled` 时，将工具结果记为 `cancelled`，保留耗时，span 状态为 Unset，日志为 INFO，三类信号均省略 `error.type`。普通工具失败仍记为 `error` 和 `tool_error`，不解析错误正文。
 - 采用 [GenAI 属性](https://opentelemetry.io/docs/specs/semconv/registry/attributes/gen-ai/) 和 [OTLP 传输规则](https://opentelemetry.io/docs/specs/otlp/)。对话和错误正文、网络明细和身份字段不进入导出队列。仅白名单状态、计数、耗时和显式允许的模型名可出站。取消单独标识。未报告的用量不补零。
 - 按轮次异步取个人配置，独立后台调用在开始时绑定目标。投递和重试前复核版本。配置与当前用户凭据库同目录，采用原进程的装配环境，不能跟随项目 .env 或个人模型文件重定向。新配置从下一轮使用，变更前的批次失效。无配置、关闭和校验失败时不联网。仅为已绑定的令牌读取凭据，Host Agent 用现有解密桥，独立 CLI 用本机凭据库。
