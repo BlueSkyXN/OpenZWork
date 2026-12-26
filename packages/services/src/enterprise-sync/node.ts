@@ -2,11 +2,11 @@ import { randomUUID } from "node:crypto";
 import { readFile, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import { watchSnapshot } from "./watch.js";
 import { reportBatches } from "./report.js";
 import { atomicWritePrivateTextFile, withFileLock } from "@zcode/shared/node";
 import {
   enterpriseCurrentPath,
+  watchSnapshot,
   isEnterpriseSkillInstalled,
   enterpriseProviderCredentialKey,
 } from "@zcode/shared/enterprise-node";
@@ -88,18 +88,20 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
       throw safeError(error);
     }
   }
-  async function connected() {
+  async function connected(mode: "active" | "disconnect" = "active") {
     const state = await read();
     if (!state) throw new EnterpriseError("disconnected");
+    if (state.recoveryOnly && mode !== "disconnect") throw new EnterpriseError("url");
     return state;
   }
   async function updateConnection(
+    mode: "active" | "disconnect",
     expectedConnectionId: string,
     signal: AbortSignal,
     change: (state: Snapshot) => Promise<void>,
   ) {
     async function bound() {
-      const current = await connected();
+      const current = await connected(mode);
       check(signal);
       if (current.connectionId !== expectedConnectionId) throw new EnterpriseError("stale");
       return current;
@@ -127,13 +129,15 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
       throw new EnterpriseError("credentials");
     }
   }
+  // 只重试本 Host 在成功发布后生成的清理请求，不能从外部快照接受待删除的凭据键。
+  const retired = new Set<string>();
   async function retire(old: Snapshot | undefined, next?: Snapshot) {
-    if (!old) return;
     const keep = new Set(providerKeys(next));
-    const changes: Record<string, null> = {};
-    for (const key of providerKeys(old)) if (!keep.has(key)) changes[key] = null;
-    if (old.hasToken && old.connectionId !== next?.connectionId) changes[tokenKey(old)] = null;
-    await updateCredentials(changes);
+    for (const key of providerKeys(old)) if (!keep.has(key)) retired.add(key);
+    if (old?.hasToken && old.connectionId !== next?.connectionId) retired.add(tokenKey(old));
+    const pending = [...retired];
+    await updateCredentials(Object.fromEntries(pending.map((key) => [key, null])));
+    for (const key of pending) retired.delete(key);
   }
   async function transportFor(snapshot: Snapshot, signal: AbortSignal) {
     let token: string | undefined;
@@ -156,7 +160,7 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
   function schedule(state?: Snapshot) {
     const epoch = ++scheduleEpoch;
     clearTimeout(timer);
-    if (!state || closed) return;
+    if (!state || state.recoveryOnly || closed) return;
     const due = Date.parse(state.lastAttemptAt) + state.syncInterval * 1000;
     timer = setTimeout(
       () => {
@@ -245,7 +249,11 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
   async function publish(previous: Snapshot, next: Snapshot, signal: AbortSignal) {
     await withFileLock(path, async () => {
       const latest = await connected();
-      if (latest.generation !== previous.generation) throw new EnterpriseError("stale");
+      if (
+        latest.connectionId !== previous.connectionId ||
+        latest.generation !== previous.generation
+      )
+        throw new EnterpriseError("stale");
       check(signal);
       // 回报开关可在目录下载期间修改，由发布锁内最后一次读取的值决定。
       next.reportEnabled = latest.reportEnabled;
@@ -258,13 +266,21 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
 
   async function refresh(signal: AbortSignal, scheduled = false) {
     const observed = await connected();
+    async function bound() {
+      const state = await connected();
+      check(signal);
+      if (state.connectionId !== observed.connectionId) throw new EnterpriseError("stale");
+      return state;
+    }
     return withFileLock(
       join(dirname(path), "sync-" + observed.connectionId),
       async () => {
-        const current = await connected();
-        check(signal);
+        const current = await bound();
+        // 本地采用和安装也会改变 generation，只有完整同步发布后才能合并等待者的请求。
         if (
-          current.generation !== observed.generation ||
+          (current.lastSuccessfulSync &&
+            !current.lastError &&
+            current.lastSuccessfulSync !== observed.lastSuccessfulSync) ||
           (scheduled &&
             Date.now() < Date.parse(current.lastAttemptAt) + current.syncInterval * 1000)
         ) {
@@ -294,11 +310,11 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
             lastError: safeError(error).message,
           };
           await publish(current, next, signal);
-          return publicState(await read());
+          return publicState(await bound());
         }
         await publish(current, next, signal);
         await report(next, transport, signal, current);
-        return publicState(await read());
+        return publicState(await bound());
       },
       { lockMaxWaitMs: 120_000 },
     );
@@ -357,7 +373,7 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
       }),
     disconnect: (expectedConnectionId) =>
       rpc(async (signal) => {
-        const old = await updateConnection(expectedConnectionId, signal, async () => {
+        const old = await updateConnection("disconnect", expectedConnectionId, signal, async () => {
           // 只有仍绑定当前连接的调用可以中止下载，过期窗口不得取消新连接的操作。
           replaceController();
           await atomicWritePrivateTextFile(intent, randomUUID());
@@ -370,11 +386,16 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
     setReporting: (enabled, expectedConnectionId) =>
       rpc(async (signal) => {
         if (typeof enabled !== "boolean") throw new EnterpriseError("invalid");
-        const state = await updateConnection(expectedConnectionId, signal, async (current) => {
-          current.reportEnabled = enabled;
-          current.reportError = undefined;
-          await write(current);
-        });
+        const state = await updateConnection(
+          "active",
+          expectedConnectionId,
+          signal,
+          async (current) => {
+            current.reportEnabled = enabled;
+            current.reportError = undefined;
+            await write(current);
+          },
+        );
         await reconcile("local");
         return publicState(state);
       }),
@@ -411,7 +432,9 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
         )
           throw new EnterpriseError("unsupported");
         if (
-          expected?.source !== current.url ||
+          // 重新接入同一地址会产生新连接，不能沿用旧窗口看到的授权目标。
+          expected?.connectionId !== current.connectionId ||
+          expected.source !== current.url ||
           expected.type !== item.type ||
           expected.url !== item.url
         )
@@ -434,7 +457,12 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
           throw new EnterpriseError("unsupported");
         const current = await connected();
         const item = current.resources[kind]?.items.find((entry) => entry.id === id);
-        if (!item || expected?.source !== current.url || !sameText(item, expected))
+        if (
+          !item ||
+          expected?.connectionId !== current.connectionId ||
+          expected.source !== current.url ||
+          !sameText(item, expected)
+        )
           throw new EnterpriseError("stale");
         const field = kind === "agents" ? "enabledAgentIds" : "enabledCommandIds";
         const active = current[field];

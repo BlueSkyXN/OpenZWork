@@ -1,5 +1,5 @@
 // OpenZWork(OZ-F017): 列表、检查和执行共用企业只读命令来源。
-import { withEnterpriseCommands } from "./enterprise-text/index.js";
+import { assertEnterpriseCommandComplete, withEnterpriseCommands } from "./enterprise-text/index.js";
 import { resolve } from "node:path";
 import { createConfigWithPluginMigrations } from "@zcode/adapters/config";
 import { createNodeCustomCommandAdapter } from "@zcode/adapters/commands";
@@ -70,10 +70,13 @@ export async function loadZCodeCustomCommand(
   options: InspectZCodeCustomCommandOptions,
 ): Promise<CustomCommandContent> {
   const discovery = await createCustomCommandDiscovery(options);
-  return await discovery.adapter.loadCommand({
+  const command = await discovery.adapter.loadCommand({
     name: normalizeCommandName(options.name),
     workingDirectory: discovery.workingDirectory,
   });
+  // OpenZWork(OZ-F017): App、TUI 和非交互 CLI 在展开前统一检查，inspect 仍可读取预览。
+  assertEnterpriseCommandComplete(command);
+  return command;
 }
 
 async function createCustomCommandDiscovery(options: ListZCodeCustomCommandsOptions) {

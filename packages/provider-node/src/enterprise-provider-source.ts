@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import { withFileLock } from "@zcode/shared/node";
-import { watch, type FSWatcher } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { join } from "node:path";
 import {
   ApiKeyAccessConfig,
+  EnterpriseCredentialStaleError,
   ProviderApiConfig,
   ProviderConfig,
   type EnterpriseProviderLayer,
@@ -14,23 +14,38 @@ import {
   enterpriseCurrentPath,
   enterpriseProviderCredentialKey,
   readEnterpriseResources,
+  watchSnapshot,
   type EnterpriseResources,
 } from "@zcode/shared/enterprise-node";
 import type { EnterpriseProvider } from "@zcode/shared/enterprise-protocol";
 
-export interface EnterpriseProviderCredentials {
-  loadMany(keys: readonly string[]): Promise<Record<string, string | null>>;
-  updateMany?(
-    changes: Readonly<Record<string, string | null>>,
-    options: { assertCurrent: () => void },
-  ): Promise<boolean>;
+type CredentialState = { configured: boolean; revision?: string };
+
+interface ReadonlyCredentialStore {
   /** 受管 CLI 启动时 Host 解密桥尚未就绪，只确认密文条目存在。 */
   readonly deferredCredentialFile?: string;
+  inspectMany?: never;
+  updateMany?: never;
 }
+
+interface VersionedCredentialStore {
+  readonly deferredCredentialFile?: never;
+  /** 本机 Host 对同一份记录逐项判定可用性，返回仅供原实例写入时复核的标记。 */
+  inspectMany(keys: readonly string[]): Promise<Record<string, Required<CredentialState>>>;
+  updateMany(
+    changes: Readonly<Record<string, string | null>>,
+    options: { assertCurrent: () => void; expectedRevisions: Readonly<Record<string, string>> },
+  ): Promise<boolean>;
+}
+
+export type EnterpriseProviderCredentials = (ReadonlyCredentialStore | VersionedCredentialStore) & {
+  loadMany(keys: readonly string[]): Promise<Record<string, string | null>>;
+};
 
 export class EnterpriseProviderSource {
   readonly #listeners = new Set<(reason: string) => void>();
-  readonly #watchers = new Map<string, FSWatcher>();
+  #stopSnapshot?: () => void;
+  #stopCredentials?: () => void;
   #disposed = false;
   constructor(
     private readonly root: string,
@@ -44,23 +59,29 @@ export class EnterpriseProviderSource {
   }
 
   async read(): Promise<EnterpriseProviderLayer | undefined> {
+    // 独立 TUI 没有 Host 广播。首次接入和重连也要收到通知，所以先监听再读取，退出时保留发布点。
+    this.#stopSnapshot ??= this.#watch(enterpriseCurrentPath(this.root));
     const current = await readEnterpriseResources(this.root);
     if (!current) {
-      this.#stopWatching();
+      this.#stopWatchingCredentials();
       return undefined;
     }
-    this.#watch(enterpriseCurrentPath(this.root));
     const active = current.providers.filter((provider) => provider.enabled !== false);
     const keys = active
       .filter((item) => item.credentialMode !== "none")
       .map((item) => enterpriseProviderCredentialKey(current, item));
-    const configured = await this.#configuredKeys(keys);
+    const states = await this.#credentialStates(keys);
+    const bindings: Array<[string, boolean, string | undefined]> = [];
     const entries = new Map<string, EnterpriseProviderRegistration>();
+    const credentials = this.credentials;
     for (const item of active) {
       const providerId = "enterprise:" + current.id + ":" + item.id;
       const key = enterpriseProviderCredentialKey(current, item);
       const credentialMode = item.credentialMode ?? "user-provided";
-      const credentialConfigured = credentialMode === "none" || configured.has(key);
+      const credentialConfigured = credentialMode === "none" || Boolean(states[key]?.configured);
+      const revision = states[key]?.revision;
+      // 未填 Key 时也要区分撤回后重新发布的绑定，避免注册表复用旧句柄。
+      bindings.push([key, credentialConfigured, revision]);
       const registration: EnterpriseProviderRegistration = {
         metadata: {
           id: item.id,
@@ -96,7 +117,7 @@ export class EnterpriseProviderSource {
           abortSignal?.throwIfAborted();
           return { apiKey: value };
         },
-        ...(credentialMode === "user-provided" && this.credentials.updateMany
+        ...(credentialMode === "user-provided" && revision && credentials.updateMany
           ? {
               setCredential: async (value: string | null, assertCurrent: () => void) => {
                 if (value !== null && (typeof value !== "string" || !/^[!-~]+$/.test(value.trim())))
@@ -105,12 +126,18 @@ export class EnterpriseProviderSource {
                 await withFileLock(enterpriseCurrentPath(this.root), async () => {
                   assertCurrent();
                   if (!(await this.#match(current, item)))
-                    throw new Error("企业模型设置已变化，请刷新后重试");
-                  const saved = await this.credentials.updateMany!(
-                    { [key]: value?.trim() ?? null },
-                    { assertCurrent },
-                  ).catch(() => false);
-                  if (!saved) throw new Error("企业模型凭据保存失败");
+                    throw new EnterpriseCredentialStaleError();
+                  const saved = await credentials
+                    .updateMany(
+                      { [key]: value?.trim() ?? null },
+                      { assertCurrent, expectedRevisions: { [key]: revision } },
+                    )
+                    .catch((error) => {
+                      // 锁内 assertCurrent 也会发现过期，不能将它改报为凭据库故障。
+                      if (error instanceof EnterpriseCredentialStaleError) throw error;
+                      throw new Error("企业模型凭据保存失败");
+                    });
+                  if (!saved) throw new EnterpriseCredentialStaleError();
                 });
               },
             }
@@ -119,9 +146,7 @@ export class EnterpriseProviderSource {
       entries.set(providerId, registration);
     }
     const revision = createHash("sha256")
-      .update(
-        JSON.stringify([current.connectionId, current.id, current.url, active, [...configured]]),
-      )
+      .update(JSON.stringify([current.connectionId, current.id, current.url, active, bindings]))
       .digest("hex");
     return { revision, entries };
   }
@@ -144,46 +169,61 @@ export class EnterpriseProviderSource {
     return item;
   }
 
-  async #configuredKeys(keys: string[]) {
-    if (!keys.length) return new Set<string>();
+  async #credentialStates(keys: string[]): Promise<Record<string, CredentialState>> {
+    if (!keys.length) {
+      this.#stopWatchingCredentials();
+      return {};
+    }
     const file = this.credentials.deferredCredentialFile;
-    this.#watch(file ?? join(this.root, "credentials.json"));
+    this.#stopCredentials ??= this.#watch(file ?? join(this.root, "credentials.json"));
     try {
+      if (!file && this.credentials.inspectMany) return await this.credentials.inspectMany(keys);
+      // 受管 Worker 的桥可能还未启动，只有真正发送请求时才允许解密。
       const record: Record<string, unknown> = file
         ? JSON.parse(await readFile(file, "utf8"))
-        : await this.credentials.loadMany(keys);
-      return new Set(keys.filter((key) => typeof record[key] === "string" && record[key].trim()));
+        : await this.credentials.loadMany(keys).catch(async () => {
+            // 独立 CLI 的批量读取也可能因一条坏记录失败，按项重读以保留其余模型。
+            if (keys.length === 1) return {};
+            return Object.fromEntries(
+              await Promise.all(
+                keys.map(async (key) => {
+                  const value = await this.credentials.loadMany([key]).then(
+                    (items) => items[key],
+                    () => null,
+                  );
+                  return [key, value] as const;
+                }),
+              ),
+            );
+          });
+      return Object.fromEntries(
+        keys.map((key) => [
+          key,
+          { configured: typeof record[key] === "string" && Boolean(record[key].trim()) },
+        ]),
+      );
     } catch {
-      // 凭据暂不可读时仅禁用需要凭据的企业连接，个人目录继续可用。
-      return new Set<string>();
+      // 整库不可读时没有可用于写入的版本，个人目录继续可用。
+      return {};
     }
   }
 
   #watch(file: string) {
-    if (this.#disposed || !this.watchEnabled || this.#watchers.has(file)) return;
-    try {
-      const watcher = watch(dirname(file), { persistent: false }, (_event, name) => {
-        if (name && name !== basename(file)) return;
-        for (const listener of this.#listeners) listener("changed");
-      });
-      this.#watchers.set(file, watcher);
-      watcher.on("error", () => {
-        watcher.close();
-        this.#watchers.delete(file);
-      });
-    } catch {
-      // 目录尚未创建时，由下一次显式刷新重新绑定。
-    }
+    if (this.#disposed || !this.watchEnabled) return;
+    return watchSnapshot(file, () => {
+      for (const listener of this.#listeners) listener("changed");
+    });
   }
 
-  #stopWatching() {
-    for (const watcher of this.#watchers.values()) watcher.close();
-    this.#watchers.clear();
+  #stopWatchingCredentials() {
+    this.#stopCredentials?.();
+    this.#stopCredentials = undefined;
   }
 
   dispose() {
     this.#disposed = true;
-    this.#stopWatching();
+    this.#stopSnapshot?.();
+    this.#stopWatchingCredentials();
     this.#listeners.clear();
   }
 }

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "example-full",
   "name": "示例资源目录",
-  "revision": "1",
+  "revision": "2",
   "resources": {
     "providers": {
       "revision": "1",
@@ -17,7 +17,7 @@
       "url": "./mcp.json"
     },
     "plugins": {
-      "revision": "1",
+      "revision": "2",
       "url": "./plugins.json"
     },
     "marketplaces": {

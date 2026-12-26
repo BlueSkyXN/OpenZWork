@@ -58,6 +58,7 @@ const enUS: Record<string, string> = {
   // OpenZWork(OZ-F017)
   "enterprise.title": "Enterprise",
   "enterprise.origin": "Enterprise",
+  "enterprise.skillPaused": "Dependency disabled. Skill paused.",
   "enterprise.connectTitle": "Connect to enterprise resources",
   "enterprise.intro": "Use the manifest URL from your administrator to sync models, skills, and tools. Skills marked for automatic installation will be downloaded when you connect.",
   "enterprise.url": "Manifest URL",
@@ -116,7 +117,9 @@ const enUS: Record<string, string> = {
   "enterprise.copy": "Copy text",
   "enterprise.copied": "Text copied",
   "enterprise.download": "Open download link",
-  "enterprise.noUpdates": "Current version {version}. No updates available on this channel.",
+  "enterprise.desktopUpdates": "Desktop updates",
+  "enterprise.otherDownloads": "Other product downloads",
+  "enterprise.noUpdates": "You’re using desktop version {version}. No desktop updates on this channel.",
   "enterprise.requiresVersion": "Requires client version {version} or later",
   "enterprise.workflow": "Dynamic workflow",
   "enterprise.updateChannel": "Update channel",

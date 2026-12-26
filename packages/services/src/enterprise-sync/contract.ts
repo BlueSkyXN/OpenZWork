@@ -57,13 +57,19 @@ export interface IEnterpriseSyncService {
   setMcpEnabled(
     id: string,
     enabled: boolean,
-    expected: { url: string; type: "http" | "sse"; source: string },
+    expected: { connectionId: string; url: string; type: "http" | "sse"; source: string },
   ): Promise<EnterpriseSyncState>;
   setTextResourceEnabled(
     kind: "agents" | "commands",
     id: string,
     enabled: boolean,
-    expected: { name: string; content: string; description?: string; source: string },
+    expected: {
+      connectionId: string;
+      name: string;
+      content: string;
+      description?: string;
+      source: string;
+    },
   ): Promise<EnterpriseSyncState>;
   contribute(input: EnterpriseContribution, expectedGeneration: string): Promise<EnterpriseReceipt>;
 }

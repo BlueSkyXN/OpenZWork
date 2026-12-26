@@ -5,7 +5,6 @@ import { createNodeContextSourceAdapter } from "@zcode/adapters/context";
 import { createNodeExecutionAdapter } from "@zcode/adapters/exec";
 import { createNodeFileSystemAdapter } from "@zcode/adapters/fs";
 import { createNodeWebFetchHttpClientAdapter } from "@zcode/adapters/http";
-import { createNodeSkillAdapter } from "@zcode/adapters/skills";
 import type { ConfigResult } from "@zcode/adapters/config";
 import { createInMemorySessionEventStore } from "@zcode/adapters/storage";
 import {
@@ -38,12 +37,15 @@ import {
   type TraceContext,
   type WorkflowDefinition,
 } from "@zcode/contracts";
-import { collectDisabledPaths } from "../skill-command-overrides.js";
+// OpenZWork(OZ-F017)：复用工作流子会话的技能开关、禁用路径和企业配置根。
+import { createWorkflowChildSkillPort } from "./script-workflow-child-runtime.js";
 import type { PrepareUserExecutionBoundary, ZCodeAppOptions } from "./types.js";
 import { createWorkflowMethods, type WorkflowFacade } from "./workflow-methods.js";
 
 interface CreateWorkflowFacadeDeps {
   appOptions: ZCodeAppOptions;
+  /** OpenZWork(OZ-F017)：使用父目录采纳的技能开关。 */
+  readDisabledPaths?: () => readonly string[];
   appVersion: string;
   artifactStore?: ToolArtifactStorePort;
   cliStorageRoot: string;
@@ -329,15 +331,13 @@ async function createWorkflowChildRuntime(
       contextSourcePort:
         deps.appOptions.contextSourcePort ??
         createNodeContextSourceAdapter({ env: deps.appOptions.env }),
-      skillPort:
-        deps.configResult.config.features.skill && deps.configResult.config.skills.enabled
-          ? (deps.appOptions.skillPort ??
-            createNodeSkillAdapter({
-              extraRoots: deps.configResult.config.skills.roots,
-              // workflow 子 agent 复用同一套 skill 发现逻辑，也必须继承主配置里的禁用路径。
-              disabledPaths: collectDisabledPaths(deps.configResult.config.skillOverrides),
-            }))
-          : undefined,
+      // OpenZWork(OZ-F017)：专家工作流原本不注入插件根，保留这个边界。
+      skillPort: createWorkflowChildSkillPort({
+        appOptions: deps.appOptions,
+        configResult: deps.configResult,
+        pluginSkillRoots: [],
+        readDisabledPaths: deps.readDisabledPaths,
+      }),
       ...childMcp.deps,
       eventSink: deps.eventSink,
       modelFactory: deps.modelFactory,

@@ -39,7 +39,7 @@ import {
 // OpenZWork(OZ-F017): 目录与 MCP 共用提交点核对。
 import { createEnterpriseEntry, type EnterpriseEntry } from "../watch/enterprise-source.js";
 import { enterpriseCurrentPath, resolveEnterpriseConfigRoot } from "@zcode/shared/enterprise-node";
-import { findWorktreeRoot, resolveDefaultSkillRoots } from "./roots.js";
+import { findWorktreeRoot } from "./roots.js";
 
 // OpenZWork(OZ-C001)：用户级技能目录位于 ~/.openzwork/skills（或自定义数据根 <dataRoot>/skills）。
 const AGENTS_DIR = ".agents";
@@ -52,6 +52,8 @@ export interface SkillCatalogSourceOptions {
   /** 项目配置路径（缺失的也登记）与用户配置路径，与 MCP 配置源同一份。 */
   configPaths: string[];
   userConfigPath?: string;
+  /** OpenZWork(OZ-F017)：宿主已解析的企业根，null 表示显式隔离。 */
+  enterpriseConfigRoot?: string | null;
   pluginStorageRoot: string;
   /** 启动时发现的插件；只使用官方插件根目录。 */
   pluginRoots: LivePluginCandidate[];
@@ -68,6 +70,8 @@ export interface SkillCatalogSourceOptions {
 /** 会话持有的 view：快照只读，多个会话共用同一对象。 */
 export interface SkillCatalogSource {
   getSnapshot(): SkillLoadOutcome;
+  /** OpenZWork(OZ-F017)：工作流使用本次目录已采纳的开关，不单独监听。 */
+  readDisabledPaths?(): readonly string[];
   /** OpenZWork(OZ-F017): 仅在企业提交变化时重读。 */
   refreshEnterprise?(): Promise<void>;
   /** 跳过去抖立即全量重读，等到结果被采纳。 */
@@ -84,10 +88,13 @@ export interface SkillCatalogSourceRegistry {
 /** 读实时目录的端口：discover 与 currentCatalog 只读内存，loadSkill 只读命中项的正文。 */
 export interface CatalogSkillPort extends SkillPort {
   currentCatalog(): SkillLoadOutcome;
+  /** OpenZWork(OZ-F017)：子会话保留自己的插件根，复用父目录的禁用路径。 */
+  readDisabledPaths?(): readonly string[];
   close(): void;
 }
 
 interface LoadedSkillCatalog extends WatchedLoad {
+  disabledPaths: readonly string[];
   outcome: SkillLoadOutcome;
 }
 
@@ -128,14 +135,17 @@ export function createCatalogSkillPort(source: SkillCatalogSource): CatalogSkill
       return source.getSnapshot();
     },
     currentCatalog: () => source.getSnapshot(),
+    readDisabledPaths: source.readDisabledPaths,
     async loadSkill(request, options) {
       throwIfAborted(options);
-      // OpenZWork(OZ-F017): 已撤回的缓存目录仍可能存在，命中旧快照前先确认当前版本。
+      // OpenZWork(OZ-F017)：本机关闭依赖或入口文件丢失不会替换 current.json。
+      // 命中企业项时也要越过去抖窗口，按最新配置和依赖目录重新确认后再读取正文。
       let listed = find(request.name);
       if (listed?.qualifiedName?.startsWith("enterprise-")) {
-        await source.refreshEnterprise?.();
+        await source.flush();
         throwIfAborted(options);
         listed = find(request.name);
+        if (!listed) throw new SkillNotFoundError(request.name);
       }
       const content = listed && (await readListedSkill(listed, request.maxBytes));
       if (content) return content;
@@ -175,6 +185,14 @@ async function readListedSkill(
   });
 }
 
+// OpenZWork(OZ-F017)：共享键和加载器必须使用同一配置根，未指定用户配置的目录不读企业快照。
+function catalogEnterpriseRoot(options: SkillCatalogSourceOptions): string | null {
+  if (!options.userConfigPath) return null;
+  return options.enterpriseConfigRoot === undefined
+    ? resolveEnterpriseConfigRoot(options) ?? null
+    : options.enterpriseConfigRoot;
+}
+
 /** key 与加载器输入取自同一份 options；Set 和无序列表先排序。 */
 function catalogKey(options: SkillCatalogSourceOptions): string {
   return createHash("sha256")
@@ -185,6 +203,8 @@ function catalogKey(options: SkillCatalogSourceOptions): string {
         [...(options.additionalDirectories ?? [])].map((path) => resolve(path)).toSorted(),
         options.configPaths,
         options.userConfigPath ?? null,
+        // OpenZWork(OZ-F017)：同一配置文件可由不同宿主环境指向不同数据根。
+        catalogEnterpriseRoot(options),
         options.pluginStorageRoot,
         // 修复原因：已信任的项目目录插件也是加载器输入。键里只有官方根目录时，信任前后创建的
         // 会话共用同一个源，信任后的新会话仍拿不到插件的 MCP 与技能（WPL-014 运行时日志确认）。
@@ -214,6 +234,7 @@ function createCatalogView(
       if (!closed) void entry.checkEnterprise?.(false);
       return entry.current().outcome;
     },
+    readDisabledPaths: () => entry.current().disabledPaths,
     refreshEnterprise: async () => {
       if (!closed) await entry.checkEnterprise?.(true);
     },
@@ -263,7 +284,7 @@ export function createSkillCatalogLoader(
   options: SkillCatalogSourceOptions & { homeDirectory: string },
 ) {
   // OpenZWork(OZ-F017)：跳过个人配置的会话也跳过企业快照，读取和监听必须指向相同的根。
-  const enterpriseConfigRoot = options.userConfigPath ? resolveEnterpriseConfigRoot(options) : undefined;
+  const enterpriseConfigRoot = catalogEnterpriseRoot(options);
   const enterpriseFile = enterpriseConfigRoot ? enterpriseCurrentPath(enterpriseConfigRoot) : undefined;
   const reader = createLiveFileReader({
     label: "Skill catalog",
@@ -317,7 +338,7 @@ export function createSkillCatalogLoader(
       pass.warnings.push(["Plugin skill configuration diagnostic", { ...diagnostic }]);
 
     const adapterOptions = {
-      enterpriseConfigRoot: enterpriseConfigRoot ?? null,
+      enterpriseConfigRoot,
       homeDirectory: options.homeDirectory,
       additionalDirectories: options.additionalDirectories,
       extraRoots: merged.skills?.roots ?? [],
@@ -332,8 +353,9 @@ export function createSkillCatalogLoader(
     };
     // OpenZWork(OZ-F017): 安装、回滚或退出通过同一个发布点使会话目录失效。
     if (enterpriseFile) pass.files.add(enterpriseFile);
-    const roots = await resolveDefaultSkillRoots(options.workingDirectory, adapterOptions);
-    const outcome = await new NodeSkillAdapter(adapterOptions).discoverSkills({
+    const adapter = new NodeSkillAdapter(adapterOptions);
+    const roots = await adapter.resolveDefaultRoots(options.workingDirectory);
+    const outcome = await adapter.discoverSkills({
       workingDirectory: options.workingDirectory,
       roots,
     });
@@ -350,6 +372,7 @@ export function createSkillCatalogLoader(
       pass.warnings.push(["Skill catalog diagnostic", { ...diagnostic }]);
     return {
       outcome,
+      disabledPaths: adapterOptions.disabledPaths,
       files: pass.files,
       directories,
       commit() {

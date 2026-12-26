@@ -600,6 +600,7 @@ export function SkillsSection({
     return (
       <div
         key={skill.id}
+        data-enterprise-skill={skill.enterprise?.id}
         className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 transition-colors hover:bg-hover"
       >
         {skill.scope === "plugin" && pluginIconItem ? (
@@ -629,6 +630,7 @@ export function SkillsSection({
             {skill.enterprise && (
               <span className="text-ui-xs text-foreground-subtle">
                 {intl.formatMessage({ id: "enterprise.origin" })} · {skill.enterprise.version}
+                {skill.enterprise.dependencyBlocked && ` · ${intl.formatMessage({ id: "enterprise.skillPaused" })}`}
               </span>
             )}
           </div>
@@ -643,7 +645,8 @@ export function SkillsSection({
           {skill.scope === "plugin" ? null : (
             <>
               <Switch
-                checked={skill.enabled}
+                // OpenZWork(OZ-F017)：依赖暂停只改变可用性，开关显示用户自己的选择。
+                checked={skill.enabled || Boolean(skill.enterprise?.dependencyBlocked)}
                 onCheckedChange={(checked) => {
                   void setEnabled(skill.id, checked);
                 }}
@@ -928,7 +931,9 @@ export function SkillsSection({
                       id: "settings.skills.detail.status",
                     })}
                     value={
-                      detailSkill.enabled
+                      detailSkill.enterprise?.dependencyBlocked
+                        ? intl.formatMessage({ id: "enterprise.skillPaused" })
+                        : detailSkill.enabled
                         ? intl.formatMessage({
                             id: "settings.skills.detail.enabled",
                           })

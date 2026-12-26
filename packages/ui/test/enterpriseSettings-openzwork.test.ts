@@ -8,6 +8,7 @@ import type { EnterpriseSyncState, IEnterpriseSyncService } from "@zcode/service
 const mocks = vi.hoisted(() => ({
   openExternal: vi.fn(),
   setCredential: vi.fn(),
+  refreshProviders: vi.fn(),
   marketplace: vi.fn(),
   updateMarket: vi.fn(),
   installPlugin: vi.fn(),
@@ -19,7 +20,10 @@ vi.mock("@/hooks/usePlatform.js", () => ({
 }));
 vi.mock("@/hooks/useServices.js", () => ({
   useServices: () => ({
-    providerSettingsService: { setEnterpriseProviderCredential: mocks.setCredential },
+    providerSettingsService: {
+      setEnterpriseProviderCredential: mocks.setCredential,
+      refresh: mocks.refreshProviders,
+    },
     pluginManagementService: {
       addPluginMarketplace: mocks.marketplace,
       updatePluginMarketplace: mocks.updateMarket,
@@ -113,6 +117,8 @@ it("只选择同一渠道和本机架构的更高版本，按数字比较 OpenZW
         { ...update, id: "arch", arch: "x64" as const },
         { ...update, id: "beta", channel: "beta" },
         { ...update, id: "unknown", version: "nightly" },
+        { ...update, id: "cli", product: "cli", version: "999.0.0" },
+        { ...update, id: "server", product: "server", version: "1.0.0" },
       ],
     },
   };
@@ -150,9 +156,73 @@ function show(resources: Directory = {}) {
       .mockResolvedValue({ ...state, current: { ...state.current, enabledMcpIds: ["web"] } }),
     setTextResourceEnabled: vi.fn(),
   } satisfies IEnterpriseSyncService;
-  render(createElement(EnterpriseSettings, { service }));
-  return { service, state };
+  const { rerender } = render(createElement(EnterpriseSettings, { service }));
+  return {
+    service,
+    state,
+    rerender: () => rerender(createElement(EnterpriseSettings, { service })),
+  };
 }
+
+it("桌面更新与其他产品分组，只打开所选下载链接，保留清单中的产品顺序", async () => {
+  mocks.openExternal.mockClear();
+  const entry = (product: string, version: string) => ({
+    id: product,
+    product,
+    version,
+    platform: "darwin" as const,
+    arch: "arm64" as const,
+    channel: "beta",
+    downloadUrl: "https://example.org/" + product,
+  });
+  const cli = entry("cli", "1.0.0");
+  const server = entry("server", "99.0.0");
+  const desktop = entry("desktop", "4.2.0+openzwork.10");
+  const { service, state } = show({
+    settings: { revision: "1", items: [{ id: "updates.channel", value: "beta" }] },
+    updates: {
+      revision: "1",
+      items: [
+        cli,
+        desktop,
+        server,
+        entry("tools", "preview"),
+        { ...cli, id: "wrongPlatform", platform: "win32" },
+        { ...server, id: "wrongArch", arch: "x64" },
+        { ...cli, id: "wrongChannel", channel: "stable" },
+      ],
+    },
+  });
+  fireEvent.click(await screen.findByText("enterprise.kind.updates"));
+  const summary = screen.getByText("enterprise.kind.updates").closest("details")!;
+  expect(summary.textContent).toMatch(
+    /desktopUpdates.*openzwork\.10.*otherDownloads.*1\.0\.0.*99\.0\.0.*tools.*preview/,
+  );
+  expect(screen.queryByText("enterprise.noUpdates")).toBeNull();
+  expect(mocks.openExternal).not.toHaveBeenCalled();
+  const buttons = screen.getAllByText("enterprise.download");
+  expect(buttons).toHaveLength(4);
+  fireEvent.click(buttons[2]!);
+  expect(mocks.openExternal).toHaveBeenCalledExactlyOnceWith(server.downloadUrl);
+  expect(service.install).not.toHaveBeenCalled();
+
+  const sync = (updates: Directory["updates"]) => {
+    service.sync.mockResolvedValue({
+      ...state,
+      current: { ...state.current, resources: { ...state.current.resources, updates } },
+    });
+    fireEvent.click(screen.getByTestId("enterprise-sync"));
+  };
+  sync({ revision: "2", items: [cli] });
+  await screen.findByText("enterprise.noUpdates");
+  expect(screen.getByText("enterprise.otherDownloads")).toBeTruthy();
+  expect(screen.getAllByText("enterprise.download")).toHaveLength(1);
+  sync({ revision: "3", items: [desktop] });
+  await waitFor(() => expect(screen.queryByText("enterprise.otherDownloads")).toBeNull());
+  expect(screen.getByText("enterprise.desktopUpdates")).toBeTruthy();
+  sync({ revision: "4", items: [] });
+  await waitFor(() => expect(screen.queryByText("enterprise.kind.updates")).toBeNull());
+});
 
 it("仅对已接入的设置显示推荐值和渠道，保留其他键的原值与最低版本", async () => {
   show({
@@ -228,6 +298,19 @@ it("回报开关只作用于看到的连接，技能用当前代次安装，MCP 
     type: "http",
     url: "https://example.org/mcp",
     source: connected.url,
+    connectionId: "first-connection",
+  });
+});
+
+it.each(["agents", "commands"] as const)("采用 %s 时提交所见连接和正文", async (kind) => {
+  const item = { id: "review", name: "Review", description: "Demo", content: "Read" };
+  const { service } = show({ [kind]: { revision: "1", items: [item] } });
+  fireEvent.click(await screen.findByText("Review"));
+  fireEvent.click(screen.getByText("enterprise.enable"));
+  expect(service.setTextResourceEnabled).toHaveBeenCalledWith(kind, item.id, true, {
+    ...item,
+    source: connected.url,
+    connectionId: "first-connection",
   });
 });
 
@@ -296,6 +379,74 @@ it("切换同址的连接时清除密钥草稿，再绑定新连接的模型引�
   await screen.findByText("enterprise.saved");
   expect(mocks.setCredential).toHaveBeenCalledWith("enterprise:managed", "synthetic-input", "r2");
   expect(commit).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ["save", true],
+  ["removeKey", true],
+  ["save", false],
+  ["removeKey", false],
+] as const)("另一窗口替换凭据后旧表单不能 %s，已收到通知：%s", async (action, notified) => {
+  mocks.setCredential.mockReset();
+  const api = { type: "openai-responses", baseUrl: "https://models.example.org/v1" } as const;
+  const providerId = "enterprise:a:managed";
+  const providers = [
+    {
+      providerId,
+      enterprise: { id: "managed", credentialConfigured: true },
+      effectiveConfig: { api },
+    },
+  ];
+  const commit = vi.fn();
+  const view = (revision: number) => ({ revision, providers });
+  const publish = (revision: number) =>
+    mocks.readProviders.mockReturnValue({
+      state: { status: "ready", view: view(revision) },
+      commit,
+    });
+  publish(1);
+  const { rerender } = show({
+    providers: {
+      revision: "1",
+      items: [{ id: "managed", name: "Provider", api, models: [{ id: "a", name: "Model" }] }],
+    },
+  });
+  fireEvent.click(await screen.findByText("enterprise.editKey"));
+  fireEvent.change(screen.getByLabelText("enterprise.modelKey"), {
+    target: { value: "fixture-old" },
+  });
+  if (notified) {
+    publish(2);
+    rerender();
+  } else {
+    mocks.setCredential.mockRejectedValueOnce(
+      Object.assign(new Error("企业模型设置已变化，请刷新后重试"), { code: "enterprise.stale" }),
+    );
+  }
+  fireEvent.click(screen.getByText("enterprise." + action));
+  await screen.findByText("enterprise.error.stale");
+  if (notified) expect(mocks.setCredential).not.toHaveBeenCalled();
+  else
+    expect(mocks.setCredential).toHaveBeenCalledWith(
+      providerId,
+      action === "save" ? "fixture-old" : null,
+      1,
+    );
+  expect(screen.queryByLabelText("enterprise.modelKey")).toBeNull();
+  mocks.refreshProviders.mockResolvedValueOnce(view(2));
+  fireEvent.click(screen.getByText("enterprise.reloadProvider"));
+  await waitFor(() => expect(commit).toHaveBeenCalledWith(view(2)));
+  publish(2);
+  rerender();
+  fireEvent.click(await screen.findByText("enterprise.editKey"));
+  const field = screen.getByLabelText("enterprise.modelKey") as HTMLInputElement;
+  expect(field.value).toBe("");
+  fireEvent.change(field, { target: { value: "fixture-new" } });
+  mocks.setCredential.mockResolvedValueOnce(view(3));
+  fireEvent.click(screen.getByText("enterprise.save"));
+  await screen.findByText("enterprise.saved");
+  expect(mocks.setCredential).toHaveBeenLastCalledWith(providerId, "fixture-new", 2);
+  expect(mocks.setCredential).toHaveBeenCalledTimes(notified ? 1 : 2);
 });
 
 it("插件只在确认后使用实际市场标识，指定版本未匹配时不报告安装成功", async () => {

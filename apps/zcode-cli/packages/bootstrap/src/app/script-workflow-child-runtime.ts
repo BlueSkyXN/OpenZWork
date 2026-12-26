@@ -36,6 +36,8 @@ import {
   type WorkflowSubmitPort,
 } from "@zcode/contracts";
 import { collectDisabledPaths } from "../skill-command-overrides.js";
+// OpenZWork(OZ-F017)：两种工作流子会话共用主会话的企业根解析。
+import { resolveSkillEnterpriseRoot } from "./dynamic-skill-catalog.js";
 import { parseProviderQualifiedModelSelection } from "./provider-registry-selection.js";
 import type { ZCodeAppOptions } from "./types.js";
 
@@ -58,6 +60,8 @@ export interface ScriptWorkflowAgentRuntimeDeps {
    * 那里只有 dynamic-workflows，子代理不能起工作流。
    */
   pluginSkillRoots: readonly SkillRoot[];
+  /** OpenZWork(OZ-F017)：只读父会话实时目录采纳的开关。 */
+  readDisabledPaths?: () => readonly string[];
   runtime: AgentRuntime;
   runtimeConfig: AgentRuntimeConfig;
   sessionId: SessionId;
@@ -286,18 +290,23 @@ function createRuntimeDeps(
  * child 这边漂掉了——dwf 子代理看不见 browser-use 的 control-browser，只能自己翻插件目录摸索。
  */
 export function createWorkflowChildSkillPort(
-  deps: Pick<ScriptWorkflowAgentRuntimeDeps, "appOptions" | "configResult" | "pluginSkillRoots">,
+  deps: Pick<ScriptWorkflowAgentRuntimeDeps, "appOptions" | "configResult" | "pluginSkillRoots" | "readDisabledPaths">,
 ): SkillPort | undefined {
   if (!deps.configResult.config.features.skill || !deps.configResult.config.skills.enabled) {
     return undefined;
   }
-  return (
-    deps.appOptions.skillPort ??
-    createNodeSkillAdapter({
-      extraRoots: deps.configResult.config.skills.roots,
-      extraResolvedRoots: [...deps.pluginSkillRoots],
-      // 脚本 workflow child runtime 不能绕过用户禁用的 SKILL.md 路径。
-      disabledPaths: collectDisabledPaths(deps.configResult.config.skillOverrides),
-    })
-  );
+  if (deps.appOptions.skillPort) return deps.appOptions.skillPort;
+  // OpenZWork(OZ-F017)：启动配置里的开关会过期。子会话发现和实际加载都取父目录当前已采纳的路径。
+  const enterpriseConfigRoot = resolveSkillEnterpriseRoot(deps.appOptions);
+  const adapter = () => createNodeSkillAdapter({
+    enterpriseConfigRoot,
+    extraRoots: deps.configResult.config.skills.roots,
+    extraResolvedRoots: [...deps.pluginSkillRoots],
+    disabledPaths: deps.readDisabledPaths?.() ?? collectDisabledPaths(deps.configResult.config.skillOverrides),
+  });
+  if (!deps.readDisabledPaths) return adapter();
+  return {
+    discoverSkills: (request, options) => adapter().discoverSkills(request, options),
+    loadSkill: (request, options) => adapter().loadSkill(request, options),
+  };
 }

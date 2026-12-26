@@ -313,7 +313,14 @@ export function createTuiSubmitPrompt(
     workflowMode,
   });
 
+  // OpenZWork(OZ-F017): macOS 在 watcher 返回后仍可能漏掉首次接入，只在用户请求模型目录时补读。
+  const refreshModels = async () => {
+    const runtime = await processRuntime.providerRegistryRuntimePromise;
+    await runtime?.runtime.registryService.refresh?.("tui-model");
+  };
   const submitPrompt: TuiPromptHandler = async (input, options) => {
+    const command = parseSlashCommand(typeof input === "string" ? input : input.text);
+    if (command?.type === "known" && command.name === "model") await refreshModels();
     const result = await commandCenter(input, options);
     return app ? { ...result, ...(await readTuiSessionMetadata(await getApp())) } : result;
   };
@@ -355,7 +362,7 @@ export function createTuiSubmitPrompt(
     );
   };
 
-  attachTuiAppQueries(submitPrompt, getApp);
+  attachTuiAppQueries(submitPrompt, getApp, refreshModels);
 
   submitPrompt.subscribeSessionEvents = (sink: (event: SessionEvent) => void) => {
     const unsubscribe = sessionEventRelay.addSink(sink);

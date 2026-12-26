@@ -15,10 +15,12 @@ import {
 import {
   assertEnterpriseSkillDependencies,
   isEnterpriseSkillInstalled,
+  providerCredentialIdsSchema,
 } from "@zcode/shared/enterprise-node";
 import {
   address,
   EnterpriseError,
+  oversizedStoredAddress,
   parse,
   safeError,
   sameOriginEndpoint,
@@ -33,7 +35,9 @@ const stateSchema = z.strictObject({
   revision: enterpriseManifestSchema.shape.revision,
   url: z.string(),
   connectionId: z.uuid(),
+  providerCredentialIds: providerCredentialIdsSchema,
   generation: z.uuid(),
+  lastSuccessfulSync: z.uuid().optional(),
   syncInterval: z.int().min(60).max(86400),
   hasToken: z.boolean(),
   reportEnabled: z.boolean(),
@@ -60,7 +64,11 @@ type Resources = {
     items: EnterpriseResourceItem<K>[];
   };
 };
-export type Snapshot = Omit<z.infer<typeof stateSchema>, "resources"> & { resources: Resources };
+export type Snapshot = Omit<z.infer<typeof stateSchema>, "resources"> & {
+  resources: Resources;
+  /** 仅在读旧文件时设置，禁止调度或重新发布。 */
+  recoveryOnly?: true;
+};
 export type PrepareSkill = (input: {
   root: string;
   skill: EnterpriseSkill;
@@ -76,17 +84,51 @@ export async function readSnapshot(path: string): Promise<Snapshot | undefined> 
     throw new EnterpriseError("storage");
   }
   const data = parse(stateSchema, JSON.parse(raw));
-  address(data.url);
+  let recoveryOnly = oversizedStoredAddress(data.url);
   for (const kind of enterpriseResourceKinds) {
     const resource = data.resources[kind];
-    if (resource) {
-      address(resource.url, data.url);
-      if (
-        !enterpriseResourceSchemas[kind].safeParse({ schemaVersion: 1, items: resource.items })
-          .success
-      )
-        throw new EnterpriseError("storage");
-    }
+    if (!resource) continue;
+    if (oversizedStoredAddress(resource.url, data.url)) recoveryOnly = true;
+    const result = enterpriseResourceSchemas[kind].safeParse({
+      schemaVersion: 1,
+      items: resource.items,
+    });
+    if (result.success) continue;
+    // 旧版只对这两个字段展开链接后再落盘。任何其他字段或校验错误都不能借此跳过。
+    const field =
+      kind === "updates" ? "downloadUrl" : kind === "marketplaces" ? "source" : undefined;
+    if (
+      !field ||
+      !result.error.issues.every((issue) => {
+        const [items, index, key] = issue.path;
+        if (
+          issue.code !== "too_big" ||
+          issue.path.length !== 3 ||
+          items !== "items" ||
+          typeof index !== "number" ||
+          key !== field
+        )
+          return false;
+        const item = resource.items[index] as Record<string, unknown>;
+        const link = item[field];
+        return typeof link === "string" && oversizedStoredAddress(link, resource.url);
+      })
+    )
+      throw new EnterpriseError("storage");
+    delete data.resources[kind];
+    data.categoryErrors[kind] = "enterprise.url";
+    data.lastError = "enterprise.partial";
+  }
+  if (recoveryOnly) {
+    // 保留退出清理所需的 Provider 身份，不暴露可操作的资源和端点。
+    return {
+      ...(data as Snapshot),
+      recoveryOnly: true,
+      reportEnabled: false,
+      report: undefined,
+      contribute: undefined,
+      lastError: "enterprise.url",
+    };
   }
   return data as Snapshot;
 }
@@ -117,10 +159,9 @@ export function publicState(snapshot?: Snapshot): EnterpriseSyncState {
     installedSkills,
   } = snapshot;
   const resources = Object.fromEntries(
-    Object.entries(snapshot.resources).map(([key, { items, revision }]) => [
-      key,
-      { items, revision },
-    ]),
+    Object.entries(snapshot.recoveryOnly ? {} : snapshot.resources).map(
+      ([key, { items, revision }]) => [key, { items, revision }],
+    ),
   );
   return {
     ...runtime,
@@ -203,6 +244,29 @@ async function loadCategories(load: (kind: EnterpriseResourceKind) => Promise<vo
     for (const kind of pending) await load(kind);
   }
   await Promise.all([worker(), worker(), worker()]);
+}
+
+// 删除旧凭据可能在发布后失败。只继承上一次仍然有效的绑定，撤下再恢复必须使用新身份。
+function providerCredentialIds(resources: Resources, previous?: Snapshot) {
+  const prior = new Map(previous?.resources.providers?.items.map((item) => [item.id, item]));
+  const ids: [string, string][] = [];
+  for (const item of resources.providers?.items ?? []) {
+    if (item.enabled === false || item.credentialMode === "none") continue;
+    const old = prior.get(item.id);
+    if (
+      old &&
+      old.enabled !== false &&
+      old.credentialMode !== "none" &&
+      old.api.type === item.api.type &&
+      old.api.baseUrl === item.api.baseUrl
+    ) {
+      const id = previous?.providerCredentialIds?.[item.id];
+      if (typeof id === "string") ids.push([item.id, id]);
+    } else {
+      ids.push([item.id, randomUUID()]);
+    }
+  }
+  return Object.fromEntries(ids);
 }
 
 export async function loadSnapshot(input: {
@@ -297,7 +361,9 @@ export async function loadSnapshot(input: {
       return item && old && sameText(item, old);
     });
   }
+  const generation = randomUUID();
   const snapshot: Snapshot = {
+    providerCredentialIds: providerCredentialIds(resources, previous),
     enabledAgentIds: retainedText("agents", previous?.enabledAgentIds),
     enabledCommandIds: retainedText("commands", previous?.enabledCommandIds),
     enabledMcpIds,
@@ -306,7 +372,8 @@ export async function loadSnapshot(input: {
     revision: manifest.revision,
     url,
     connectionId,
-    generation: randomUUID(),
+    generation,
+    lastSuccessfulSync: partial ? previous?.lastSuccessfulSync : generation,
     syncInterval: Math.min(86400, Math.max(60, manifest.syncInterval ?? 3600)),
     hasToken,
     reportEnabled,

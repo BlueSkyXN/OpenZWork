@@ -27,7 +27,8 @@ function validUrl(value: string, relative: boolean): boolean {
   );
 }
 
-const address = z.string().min(1).max(4096);
+export const ENTERPRISE_URL_MAX_LENGTH = 4096;
+const address = z.string().min(1).max(ENTERPRISE_URL_MAX_LENGTH);
 const link = address
   .refine((value) => validUrl(value, true))
   .describe("HTTPS 或回环 HTTP 地址，允许相对当前文档的引用");

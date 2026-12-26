@@ -6,6 +6,8 @@ import type {
 
 export interface EnterpriseBinding {
   readonly connectionId: string;
+  /** 同一连接内仅连续授权的模型服务沿用该标识。旧快照按原绑定读取。 */
+  readonly providerCredentialIds?: Readonly<Record<string, string>>;
   readonly id: string;
   readonly url: string;
 }

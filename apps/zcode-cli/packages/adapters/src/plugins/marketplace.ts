@@ -19,6 +19,7 @@ import {
   sanitizeZCodeRuntimeEnv,
 } from "@zcode/shared";
 import { loadPluginMcpServerDefinitions, resolvePluginMcpServers } from "./mcp.js";
+import { pluginManifestName } from "./discovery/index.js";
 import {
   appendPluginSourceCleanupError,
   cleanupPluginSourceBestEffort,
@@ -1382,6 +1383,10 @@ async function cacheMarketplacePlugin(input: {
   storageRoot: string;
 }): Promise<CachedMarketplacePluginResult> {
   throwIfPluginOperationAborted(input.signal);
+  // OW-P090：安装记录的名称也是运行时的发现键，展示名不能用作技术名，合成清单也须遵守。
+  if (pluginManifestName(input.entry) !== input.entry.name) {
+    throw new Error(`Invalid plugin name: ${input.entry.name}`);
+  }
   const sourceRoot = await resolvePluginSourceRoot({
     entry: input.entry,
     marketplace: input.marketplace,
@@ -1739,7 +1744,15 @@ async function ensureMarketplaceEntryManifest(input: {
   entry: PluginMarketplaceEntry;
   target: string;
 }): Promise<void> {
-  if (findPluginManifestPath(input.target)) return;
+  const manifestPath = findPluginManifestPath(input.target);
+  if (manifestPath) {
+    // OW-P090：目录源也要在激活前检查实际暂存的文件，失败后沿用旧安装。
+    const manifest: unknown = JSON.parse(await readFile(manifestPath, "utf8"));
+    if (pluginManifestName(manifest) !== input.entry.name) {
+      throw new Error(`Plugin manifest name must match marketplace entry '${input.entry.name}'`);
+    }
+    return;
+  }
   if (input.entry.strict !== false) return;
   const manifestDir = join(input.target, ".claude-plugin");
   await mkdir(manifestDir, { recursive: true });

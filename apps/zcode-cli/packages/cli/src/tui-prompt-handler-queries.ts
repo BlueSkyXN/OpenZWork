@@ -21,6 +21,7 @@ export async function readTuiSessionMetadata(app: CommandCenterApp): Promise<Tui
 export const attachTuiAppQueries = (
   submitPrompt: TuiPromptHandler,
   getApp: () => Promise<CommandCenterApp>,
+  refreshModels: () => Promise<void>, // OpenZWork(OZ-F017): 只在打开选择器时补读，普通元数据读取不触发 I/O。
 ): void => {
   submitPrompt.readSubagents = async (input) => {
     const app = await getApp();
@@ -50,6 +51,7 @@ export const attachTuiAppQueries = (
 
   submitPrompt.listModelOptions = async () => {
     const activeApp = await getApp();
+    await refreshModels();
     return activeApp.listModels?.() ?? [];
   };
 
