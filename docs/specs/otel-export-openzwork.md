@@ -27,13 +27,6 @@
 
 直连配置在 `otel.json` 中使用 `langfuse: { projectId }`。缺省表示 Collector。Host 将 Secret Key 单独存放在原有凭据库，配置文件只保存引用。密钥绑定接收方式、规范化的实例地址及项目 ID。修改其中任一项后都要为新目标重新输入密钥。停用导出后可移除密钥。切回 Collector 时不沿用 Langfuse 的密钥、请求头或路径。缺少凭据、凭据与目标不符时不发送请求。直连模式不支持向任意地址添加自定义请求头。
 
-```text
-设置页选择目标 → Host 验证配置和旧版本 → 私有凭据库 → 原子发布配置
-Agent 新轮次 → 绑定发布版本 → 投递前复核版本与凭据
-                            ├─ Collector → 所选信号各自的 /v1 路径
-                            └─ Langfuse → /api/public/otel/v1/traces
-```
-
 ## 通过 Collector 接入 Langfuse
 
 1. 在 OpenZWork 里填写 Collector 的 OTLP/HTTP 基础地址。与 Agent 同机时可以使用 `http://127.0.0.1:4318`，其他机器上的接收端须提供 HTTPS。若 Collector 需要 Bearer 令牌，此处填它的入站令牌。
@@ -46,8 +39,8 @@ Agent 新轮次 → 绑定发布版本 → 投递前复核版本与凭据
 ## 如何检查接收结果
 
 1. 测试通过后保存，提交一条需要调用模型的任务。测试请求本身不在后端产生业务记录。使用代理时，请把本机接收地址加入网络设置的「不使用代理的地址」。
-2. 在链路中查找 `invoke_agent`，展开 `chat` 和 `execute_tool` 查看每次模型尝试和工具执行。独立后台模型请求有自己的链路。日志使用同一组 trace ID 和 span ID。
-3. 在指标中按 `openzwork.outcome` 区分完成、失败和取消。模型耗时见 `gen_ai.client.operation.duration`，首段内容耗时见 `openzwork.model.time_to_first_content`，单位均为秒。按 `gen_ai.token.type` 分组查看 `gen_ai.client.token.usage`，用直方图的 sum 汇总输入和输出 Token，count 是上报了对应数值的请求数。
+2. 在链路中查找 `invoke_agent`，展开 `chat` 和 `execute_tool` 查看每次模型尝试和工具执行。独立后台模型请求有自己的链路。若 Collector 同时接收日志，可用相同的 trace ID 和 span ID 关联事件。
+3. 若已为 Collector 启用指标，在指标后端按 `openzwork.outcome` 区分完成、失败和取消。模型耗时见 `gen_ai.client.operation.duration`，首段内容耗时见 `openzwork.model.time_to_first_content`，单位均为秒。按 `gen_ai.token.type` 分组查看 `gen_ai.client.token.usage`，用直方图的 sum 汇总输入和输出 Token，count 是上报了对应数值的请求数。
 
 ## 入口、所有者和时序
 
@@ -59,11 +52,12 @@ Agent 新轮次 → 绑定发布版本 → 投递前复核版本与凭据
 | Agent 和独立 CLI | 只读执行机器的用户配置。缺失、损坏、未启用或凭据不可用时停止发送 | 只订阅运行时新事件，项目、远端同步、企业清单和环境中的旧遥测变量不能静默启用    |
 
 ```text
-设置页草稿 → Host 校验版本与地址 → 加密凭据库 → 原子替换用户配置
+设置页草稿 → Host 校验版本与目标 → 加密凭据库 → 原子替换用户配置
                    └→ 测试所选路径 → 每种信号的结果（不写配置）
 Agent 实时事件 → 轮次读取已提交配置 → 白名单摘要 → 有界内存队列
-    └→ 原有持久化和前端交付                         ↓ 发送前复核配置
-桌面 continuous / 手机 replayable              用户的 Collector
+    └→ 原有持久化和前端交付                         ↓ 发送前复核版本与凭据
+桌面 continuous / 手机 replayable              ├─ Collector → 所选信号的 /v1 路径
+                                              └─ Langfuse  → /api/public/otel/v1/traces
 ```
 
 浏览器输入或加载已存基础地址时，与 Host 使用同一套校验和规范化规则。浏览器缺少静态方法 `URL.parse` 时也能编辑合法地址，并在地址不完整或格式错误时显示校验提示。
@@ -76,7 +70,7 @@ Agent 实时事件 → 轮次读取已提交配置 → 白名单摘要 → 有�
                                                    └→ 解锁编辑器 → 用户刷新后重读
 ```
 
-凭据仅以不可回显的引用关联到原基础地址。更改地址时清除旧关联，测试和保存都不允许把旧凭据发给新目标。禁止跟随重定向。并发写入在文件锁内核对版本；每次保存生成新的代次，关闭后重新开启同一地址也不恢复旧批次。新令牌写入或配置提交失败时保留旧配置，清理未发布凭据。接收器的错误正文、凭据和地址不进入错误提示。失败和过载只影响导出。详见 [Agent 事件与交付](../../apps/zcode-cli/docs/design/v2/otel-export-openzwork.md)。
+凭据引用绑定到接收方式、规范化地址和项目 ID。更改目标时清除旧关联，试连和实际投递均禁止跟随重定向。并发写入在文件锁内核对版本，每次保存生成新的代次，关闭后重新开启同一地址也不恢复旧批次。新凭据写入或配置提交失败时保留旧配置，清理未发布凭据。接收器的错误正文、凭据和地址不进入错误提示。失败和过载只影响导出。详见 [Agent 事件与交付](../../apps/zcode-cli/docs/design/v2/otel-export-openzwork.md)。
 
 ## 影响和验收
 
