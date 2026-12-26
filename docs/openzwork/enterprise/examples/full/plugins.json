@@ -3,7 +3,7 @@
   "items": [
     {
       "id": "review",
-      "name": "变更检查",
+      "name": "review",
       "marketplaceId": "tools",
       "version": "1.0.0",
       "installMode": "optional"

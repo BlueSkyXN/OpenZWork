@@ -1795,3 +1795,19 @@ patches:
     regression:
       - apps/zcode-cli/packages/adapters/tests/skill-catalog.test.ts
     retire: 上游为整例预留足够的文件操作和三次快照等待时间，或提供等效的独立场景回归。
+
+  - id: OW-P088
+    title: 目录源插件安装成功后因名称无效无法加载
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 市场或目录源的插件清单把中文展示名用作插件技术名。
+    impact: 安装回执显示成功，运行时找不到插件，插件提供的技能无法使用。
+    cause: ZIP 源检查安装根，目录源在已有清单时跳过名称校验，直接写入安装记录。
+    evidence: 临时市场中，指定版本和未指定版本的同名中文插件，以及英文条目配中文包名，修复前均返回一条安装记录。
+    fix: 在解析来源前校验市场条目技术名，在激活前按运行时发现规则复核暂存清单的名称。
+    files:
+      - apps/zcode-cli/packages/adapters/src/plugins/marketplace.ts
+    regression:
+      - apps/zcode-cli/packages/bootstrap/tests/plugins-protocol.test.ts
+    retire: 上游所有安装来源在写入记录前均按运行时发现规则验证插件名与市场条目一致。

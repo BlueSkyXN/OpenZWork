@@ -54,6 +54,7 @@ import {
   setPluginEnabled,
   setPluginWorkspaceTrust,
   updatePlugin,
+  updatePluginMarketplace,
 } from "../src/zcode-protocol/plugins.js";
 import { withPluginStorageLock } from "../src/lib/plugin-storage-lock.js";
 import { type ZCodeProtocolAgentServerContext } from "../src/zcode-protocol/server-types.js";
@@ -337,6 +338,67 @@ describe("plugins protocol contracts", () => {
     } finally {
       if (previousStorageDir === undefined) delete process.env.ZCODE_STORAGE_DIR;
       else process.env.ZCODE_STORAGE_DIR = previousStorageDir;
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+
+  // OW-P088：目录源也必须能被运行时发现，不能仅凭相同的展示名和版本返回安装成功。
+  it.each([
+    ["变更检查", "变更检查", "1.0.0"],
+    ["变更检查", "变更检查", undefined],
+    ["review", "变更检查", undefined],
+  ] as const)("refuses an undiscoverable plugin before activation (%s, %s, %s)", async (name, packagedName, expectedVersion) => {
+    const root = await mkdtemp(join(tmpdir(), "enterprise-plugin-name-"));
+    const env = { ...process.env, ZCODE_STORAGE_DIR: join(root, "storage") };
+    const context = { deps: { env } } as ZCodeProtocolAgentServerContext;
+    const workspace = { workspacePath: root, workspaceKey: root };
+    const source = join(root, "market");
+    try {
+      await writeTestFile(join(source, "marketplace.json"), JSON.stringify({
+        name: "team", plugins: [{ name, source: "./plugin" }],
+      }));
+      await writeTestFile(join(source, "plugin", ".claude-plugin", "plugin.json"),
+        JSON.stringify({ name: packagedName, version: "1.0.0" }));
+      const marketplace = (await addPluginMarketplace(context, { workspace, source })).marketplace!.id;
+      const result = await installPlugin(context, { workspace, marketplace, pluginName: name, expectedVersion, scope: "user" });
+      expect(result.installedPlugins).toHaveLength(0);
+      expect(result.diagnostics[0]?.severity).toBe("error");
+      const overview = await getPluginsOverview(context, { workspace });
+      expect(overview.installedPlugins.some((item) => item.marketplace === marketplace)).toBe(false);
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+
+  it("keeps the working enterprise example when a replacement has an invalid name", async () => {
+    const root = await mkdtemp(join(tmpdir(), "enterprise-plugin-replace-"));
+    const env = { ...process.env, ZCODE_STORAGE_DIR: join(root, "storage") };
+    const context = { deps: { env } } as ZCodeProtocolAgentServerContext;
+    const workspace = { workspacePath: root, workspaceKey: root };
+    const source = join(root, "market");
+    const file = join(source, "plugin", ".claude-plugin", "plugin.json");
+    const userConfigPath = join(FAKE_HOME, ".openzwork", "cli", "config.json");
+    try {
+      const example = new URL("../../../../../docs/openzwork/enterprise/examples/full/plugins.json", import.meta.url);
+      const { name, version } = JSON.parse(await readFile(example, "utf8")).items[0];
+      await writeTestFile(join(source, "marketplace.json"), JSON.stringify({
+        name: "team", plugins: [{ name, source: "./plugin" }],
+      }));
+      await writeTestFile(file, JSON.stringify({ name, version }));
+      const marketplace = (await addPluginMarketplace(context, { workspace, source })).marketplace!.id;
+      const request = { workspace, marketplace, pluginName: name, scope: "user" as const };
+      const id = `${name}@${marketplace}`;
+      const first = await installPlugin(context, { ...request, expectedVersion: version });
+      expect(first.installedPlugins[0]).toMatchObject({ id, version });
+      await writeTestFile(file, JSON.stringify({ name: "变更检查", version }));
+      await updatePluginMarketplace(context, { workspace, marketplace });
+      const failed = await installPlugin(context, request);
+      expect(failed.installedPlugins).toHaveLength(0);
+      expect(failed.diagnostics[0]?.severity).toBe("error");
+      const runtime = await resolveZCodePlugins({ workingDirectory: root, env });
+      expect(runtime.plugins.find((item) => item.id === id)).toMatchObject({ enabled: true, version });
+    } finally {
+      await rm(userConfigPath, { force: true });
       await rm(root, { force: true, recursive: true });
     }
   });
