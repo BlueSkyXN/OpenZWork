@@ -9,6 +9,8 @@
     ".": "./src/index.ts",
     "./enterprise-protocol": "./src/enterprise-protocol/index.ts",
     "./enterprise-node": "./src/enterprise-node/index.ts",
+    "./otel-export": "./src/otel-export/index.ts",
+    "./otel-export/node": "./src/otel-export/node.ts",
     "./runtime-env": "./src/runtimeEnv.ts",
     "./test-ids": "./src/test-ids.ts",
     "./mcp": "./src/mcp.ts",

@@ -158,6 +158,7 @@ export function exposeWindowHostAttachmentServices(params: {
       // 只有本机桌面 MessagePort 具备恢复权限；远端、手机和未知 scope 均默认拒绝。
       ...(params.clientMode === "desktop-continuous" && params.attachmentScope?.kind === "local"
         ? { enterpriseManagement: "local-desktop" as const, // OpenZWork(OZ-F017): 只在本机基础连接发布。
+            otelManagement: true, // OpenZWork(OZ-F018): 远控 attachment 不接管导出目标。
             credentialStoreRecovery: "local-desktop" as const, zbotGrantManagement: "local-desktop" as const } // OpenZWork(OZ-F015)
         : {}),
     },

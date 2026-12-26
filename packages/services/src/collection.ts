@@ -6,6 +6,7 @@ import { IEnterpriseSyncService } from "./enterprise-sync/index.js"; // OpenZWor
 import { IZbotGrantService } from "./zbot-openzwork/contract.js"; // OpenZWork(OZ-F015)
 
 export interface ServiceExposurePolicy {
+  readonly otelManagement?: boolean; // OpenZWork(OZ-F018): 远控和远端工作区默认不发布。
   readonly enterpriseManagement?: "local-desktop"; // OpenZWork(OZ-F017)
   readonly zbotGrantManagement?: "local-desktop"; // OpenZWork(OZ-F015)
   readonly allowedChannels?: ReadonlySet<string>;
@@ -45,6 +46,7 @@ export class ServiceCollection {
     exposurePolicy?: ServiceExposurePolicy,
   ): void {
     for (const [channelName, instance] of this._services) {
+      if (channelName === ServiceChannels.OtelExport && !exposurePolicy?.otelManagement) continue; // OpenZWork(OZ-F018)
       if (channelName === IEnterpriseSyncService.channelName && exposurePolicy?.enterpriseManagement !== "local-desktop") continue; // OpenZWork(OZ-F017)
       if (channelName === IZbotGrantService.channelName && exposurePolicy?.zbotGrantManagement !== "local-desktop") continue; // OpenZWork(OZ-F015)
       if (exposurePolicy?.allowedChannels && !exposurePolicy.allowedChannels.has(channelName))

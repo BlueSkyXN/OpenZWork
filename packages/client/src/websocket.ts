@@ -94,14 +94,18 @@ export function connectViaWebSocket(
       settled = true;
       options?.onOpenSocket?.(ws);
       const socket = wrapBrowserWebSocket(ws);
-      resolve(connectViaProtocol(new SocketProtocol(socket)));
+      // OW-P089：SocketProtocol 只转发数据。直连的 close 和 error 都要结束本连接的 RPC，包括尚在等 Initialize 的请求。
+      const lifetime = new AbortController();
+      socket.onClose(() => lifetime.abort());
+      // OpenZWork(OZ-F018): 直连独立 Web Server 才能管理导出，远控走独立的 protocol。
+      resolve(connectViaProtocol(new SocketProtocol(socket), { otelManagement: true, signal: lifetime.signal }));
     });
   });
 }
 
 export function connectViaProtocol(
   protocol: IMessagePassingProtocol,
-  options: { windowProjectDirectory?: boolean; signal?: AbortSignal } = {},
+  options: { windowProjectDirectory?: boolean; signal?: AbortSignal; otelManagement?: boolean } = {}, // OpenZWork(OZ-F018)
 ): IServiceAccessor {
   const client = new ChannelClient(protocol);
   // bridge 只释放传输时，旧 RPC 会永久等待，发送前已 claim 的草稿也无法进入失败恢复。

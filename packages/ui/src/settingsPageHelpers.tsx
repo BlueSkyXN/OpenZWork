@@ -143,6 +143,7 @@ export function TaskAutoArchiveSettings({
 }
 
 export function GeneralSectionContent({
+  otelSettings, // OpenZWork(OZ-F018)
   localePreference,
   interfaceMode = "coding",
   setInterfaceMode = () => {},
@@ -189,6 +190,7 @@ export function GeneralSectionContent({
   onModelIoFullRetentionEnabledChange = async () => {},
   onOpenOnboardingDialog,
 }: {
+  otelSettings?: React.ReactNode; // OpenZWork(OZ-F018)
   localePreference: LocalePreference;
   interfaceMode?: InterfaceMode;
   setInterfaceMode?: (mode: InterfaceMode) => void;
@@ -612,6 +614,8 @@ export function GeneralSectionContent({
           }
         />
       </SettingsGroupCard>
+
+      {otelSettings /* OpenZWork(OZ-F018): 在网络设置之后展示本机导出入口。 */}
 
       <SettingsGroupCard>
         {isDesktop ? (

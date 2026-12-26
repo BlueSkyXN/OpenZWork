@@ -68,7 +68,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { preinstalledToolsAgentAvailability } from "@zcode/shared/preinstalled-tools/node";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path"; // OpenZWork(OZ-F018): 跟随本进程的凭据目录。
 import type { IChannel } from "@zcode/rpc";
 import type { DynamicWorkflowMode } from "@zcode/shared";
 import type { PluginSandboxHandle, PluginSandboxRegisterInput } from "@zcode/shared/mcp-apps";
@@ -353,6 +353,9 @@ import { IMcpSyncService } from "./mcp-sync/mcpSync.js";
 import { IPluginSyncService } from "./plugin-sync/pluginSync.js";
 // OpenZWork(OZ-F017): 本机企业资源投影和管理入口。
 import { IEnterpriseSyncService } from "./enterprise-sync/index.js";
+// OpenZWork(OZ-F018): 设置和凭据留在执行设备。
+import { IOtelExportService } from "./otel-export/index.js";
+import { createOtelExportService } from "./otel-export/node.js";
 import { createEnterpriseSyncService } from "./enterprise-sync/node.js";
 import { prepareEnterpriseSkill } from "./skills/enterpriseSkillInstaller.js";
 // OpenZWork(OZ-F014): 只在桌面本机装配配置包，并复用已注册分类的实例。
@@ -1526,6 +1529,12 @@ export function createLocalServices(options: {
   if (pluginUserOptionsReader) pluginUserOptionsReaders.set(services, pluginUserOptionsReader);
 
   providerRuntimes.set(services, providerRuntime);
+  // OpenZWork(OZ-F018): 只有管理连接能配置本机 Agent 的接收端。
+  if (options.serviceAuthorityMode === "desktop-local" || options.serviceAuthorityMode === "standalone-server") {
+    services.register(IOtelExportService, createOtelExportService({
+      root: dirname(getCredentialsFilePath()), credentials: credentialService, fetch: hostApiNetworkTransport.fetch,
+    }));
+  }
   // OpenZWork(OZ-F017): 共享 Host 的网络出口、凭据和释放链，其他窗口按已发布文件刷新。
   if (enterpriseLocal) {
     const enterprise = createEnterpriseSyncService({

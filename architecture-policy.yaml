@@ -157,6 +157,45 @@ modules:
     publicEntrypoints: [packages/shared/src/enterprise-protocol/index.ts, packages/shared/src/enterprise-protocol/contract.ts]
     layers: {domain: .}
     owner: enterprise
+  # OpenZWork(OZ-F018): 用户指定的 OTLP 目标、Host 管理和 Agent 实时导出。
+  - id: otel-export
+    roots: [packages/shared/src/otel-export]
+    managed: true
+    requires: [shared]
+    publicEntrypoints:
+      - packages/shared/src/otel-export/index.ts
+      - packages/shared/src/otel-export/contract.ts
+      - packages/shared/src/otel-export/node.ts
+    layers: {adapters: .}
+    owner: observability
+  - id: otel-export-service
+    roots: [packages/services/src/otel-export]
+    managed: true
+    requires: [otel-export, services, shared]
+    publicEntrypoints:
+      - packages/services/src/otel-export/index.ts
+      - packages/services/src/otel-export/contract.ts
+      - packages/services/src/otel-export/node.ts
+    layers: {adapters: .}
+    owner: desktop-settings
+  - id: otel-export-agent
+    roots: [apps/zcode-cli/packages/bootstrap/src/otel-export]
+    managed: true
+    requires: [otel-export, provider-node, shared, zcode-cli]
+    publicEntrypoints:
+      - apps/zcode-cli/packages/bootstrap/src/otel-export/index.ts
+      - apps/zcode-cli/packages/bootstrap/src/otel-export/contract.ts
+    layers: {adapters: .}
+    owner: agent
+  - id: otel-export-ui
+    roots: [packages/ui/src/otel-export]
+    managed: true
+    requires: [otel-export, services, ui]
+    publicEntrypoints:
+      - packages/ui/src/otel-export/index.ts
+      - packages/ui/src/otel-export/contract.ts
+    layers: {contract: contract.ts, ui: .}
+    owner: desktop-settings
   - id: shared
     roots: [packages/shared/src]
     managed: false

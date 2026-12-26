@@ -4,6 +4,7 @@
 
 import http from "node:http";
 import https from "node:https";
+export { createNetworkProxyFetch } from "../network/proxy-fetch.js"; // OpenZWork(OZ-F018): 与既有网络出口共用代理和证书策略。
 import { ProxyAgent } from "proxy-agent";
 import {
   createHttpClientError,

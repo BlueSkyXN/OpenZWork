@@ -8,6 +8,7 @@ import ruRU from "../src/i18n/locales/ru-RU.js";
 import zhCN from "../src/i18n/locales/zh-CN.js";
 
 const sections = [
+  "settings.otel", // OpenZWork(OZ-F018)
   "settings.usage.",
   "metrics.display.",
   "chat.error.copy.",
@@ -38,6 +39,9 @@ it.each(Object.entries({ jaJP, koKR, ruRU, zhCN }))(
 // 部分语言允许英文回退。对全部语言核对实际显示的路径、追踪号和插值参数。
 it.each(SUPPORTED_LOCALES)("%s 的设置页使用活动数据根并保留所有参数", (locale) => {
   const messages = LOCALE_MESSAGES[locale];
+  // OpenZWork(OZ-F018)：设置搜索按说明匹配两种接收方式。
+  expect(messages["settings.otel.description"]).toContain("Collector");
+  expect(messages["settings.otel.description"]).toContain("Langfuse");
   for (const id of ids) {
     expect(messages[id]?.trim(), id).toBeTruthy();
     expect(parameters(messages[id]!), id).toEqual(parameters(enUS[id]!));

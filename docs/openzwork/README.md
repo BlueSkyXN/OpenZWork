@@ -24,7 +24,7 @@
 
 | 编号    | 名称                         | 说明                                                                                      | 依据                                                                 |
 | ------- | ---------------------------- | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| OZ-D001 | 遥测（ARMS/OTel）            | 移除 desktop、services、ui、CLI 四层遥测与上报依赖。                                      | 净化工作包 WP-05；docs/openzwork/upstream/v3.17.1-integration.md     |
+| OZ-D001 | 上游遥测（ARMS/OTel）        | 移除上游四层遥测与上报依赖。用户自选的独立 OTLP 导出见 OZ-F018。                          | 净化工作包 WP-05；docs/openzwork/upstream/v3.17.1-integration.md     |
 | OZ-D002 | 官方套餐、加速卡与闲时任务   | 移除 Coding Plan、Start Plan、Highspeed 加速卡与闲时任务。                                | 净化工作包 WP-08、WP-09                                              |
 | OZ-D003 | 官方账号登录                 | 移除 BigModel/Z.AI 账号 OAuth 与 Web 登录。                                               | 净化工作包 WP-08                                                     |
 | OZ-D004 | 云端分享、反馈与自动更新     | 移除会话云端分享、云端反馈与应用自动更新。                                                | 净化工作包 WP-07                                                     |
@@ -76,6 +76,7 @@
 | OZ-F015 | Zbot 个人工作助理        | Zbot 可以跟进委托、预览交付文件。在项目对话中可请教小 bot 或其他会话，由 Zbot 汇总。 | [使用与规格](../specs/zbot-openzwork.md)                       |
 | OZ-F016 | 后台记忆与压缩的模型     | 记忆提取、召回、整理与上下文压缩可继承会话模型或按设备指定模型与思考强度。           | [规格](../specs/auxiliary-models-openzwork.md)                 |
 | OZ-F017 | 可选企业服务 v1          | 通过企业清单同步模型、技能、MCP、插件、设置和更新，按需回报处理结果或投稿。          | [接入指南](enterprise/README.md)                               |
+| OZ-F018 | OpenTelemetry 导出       | 可选 Collector 或直连 Langfuse 项目。默认关闭，Langfuse 只接收链路。                 | [接入与规格](../specs/otel-export-openzwork.md)                |
 
 ### 上游已删除、OpenZWork 保留
 
