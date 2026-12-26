@@ -512,7 +512,7 @@ entries:
     kind: feature
     status: active
     title: Zbot 个人工作助理
-    summary: Zbot 是原生的个人 agent，默认开启，开关在「设置 → Zbot」；查资料、整理、写文档自己做，改项目代码交给项目里的会话。Host 按运行 ID 保护排队和执行中的手动认领，依据执行结果补齐丢失的派发回执，管理核心与小 bot 的普通会话、模型、SOUL.md、委托、派工授权、定时放行和结果回流（委托有结果时唤醒发起的助理），两类自动运行共用每日上限。桌面与配对远控共用主区对话和工作台，可以直接预览专属目录和完成委托引用的文件，工作台在右栏和抽屉间切换时保留编辑内容。跨窗口同时首发只创建一条主会话。项目会话可请教、汇总或引用，收件人随草稿恢复，跨窗口按命令合并答复，仅由原请求汇总。随包插件携带岗位模板和资料 Hook，不进插件市场。
+    summary: Zbot 是原生的个人 agent，默认开启，开关在「设置 → Zbot」；查资料、整理、写文档自己做，改项目代码交给项目里的会话。Host 按运行 ID 保护排队和执行中的手动认领，依据执行结果补齐丢失的派发回执，管理核心与小 bot 的普通会话、模型、SOUL.md、委托、派工授权、定时放行和结果回流（完成回复保留首尾，唤醒发起的助理核对交付），两类自动运行共用每日上限。桌面与配对远控共用主区对话和工作台，可以直接预览专属目录和完成委托引用的文件，工作台在右栏和抽屉间切换时保留编辑内容。跨窗口同时首发只创建一条主会话。项目会话可请教、汇总或引用，收件人随草稿恢复，跨窗口按命令合并答复，仅由原请求汇总。随包插件携带岗位模板和资料 Hook，附加资料时提醒区分本人决定与讨论，不进插件市场。
     spec:
       - docs/specs/zbot-openzwork.md
       - docs/specs/zbot-workspace-openzwork.md
@@ -664,7 +664,9 @@ entries:
     status: active
     title: 后台记忆与上下文压缩的模型
     summary: 记忆提取、召回与整理以及上下文压缩可以继承会话模型，或按设备指定模型与思考强度；Host 解析后随运行时偏好交给 CLI。
-    spec: docs/specs/auxiliary-models-openzwork.md
+    spec:
+      - docs/specs/auxiliary-models-openzwork.md
+      - apps/zcode-cli/docs/design/v2/memory/extraction-openzwork.md
     modules: [auxiliary-models-ui]
     paths:
       - apps/zcode-cli/packages/core/src/runtime/helpers/auxiliary-models-openzwork.ts
@@ -728,15 +730,22 @@ entries:
       - apps/zcode-cli/packages/adapters/src/model/runner.ts
       - apps/zcode-cli/packages/adapters/src/plugins/marketplace.ts
       - apps/zcode-cli/packages/adapters/src/skills/catalog.ts
+      - apps/zcode-cli/packages/adapters/src/skills/index.ts
       - apps/zcode-cli/packages/adapters/src/skills/roots.ts
       - apps/zcode-cli/packages/adapters/src/watch/module.ts
       - apps/zcode-cli/packages/bootstrap/src/app/create-app.ts
+      - apps/zcode-cli/packages/bootstrap/src/app/dynamic-skill-catalog.ts
       - apps/zcode-cli/packages/bootstrap/src/app/process-provider-registry-runtime.ts
       - apps/zcode-cli/packages/bootstrap/src/app/provider-registry-model-runtime.ts
+      - apps/zcode-cli/packages/bootstrap/src/app/script-workflow-child-runtime.ts
+      - apps/zcode-cli/packages/bootstrap/src/app/workflow-facade.ts
       - apps/zcode-cli/packages/bootstrap/src/custom-commands.ts
       - apps/zcode-cli/packages/bootstrap/src/plugins.ts
+      - apps/zcode-cli/packages/bootstrap/src/skills.ts
       - apps/zcode-cli/packages/bootstrap/src/zcode-protocol-entrypoint.ts
       - apps/zcode-cli/packages/bootstrap/src/zcode-protocol/plugins.ts
+      - apps/zcode-cli/packages/cli/src/tui-prompt-handler.ts
+      - apps/zcode-cli/packages/cli/src/tui-prompt-handler-queries.ts
       - apps/zcode-cli/packages/contracts/src/commands/index.ts
       - apps/zcode-cli/packages/contracts/src/interfaces/mcp.port.ts
       - apps/zcode-cli/packages/contracts/src/model/invocation-context.ts
@@ -782,7 +791,9 @@ entries:
       - apps/zcode-cli/packages/adapters/tests/skill-catalog.test.ts
       - apps/zcode-cli/packages/adapters/tests/skill-catalog-diagnostics.test.ts
       - apps/zcode-cli/packages/bootstrap/tests/enterprise-provider.test.ts
+      - apps/zcode-cli/packages/cli/tests/tui-model-selection.test.ts
       - apps/zcode-cli/packages/bootstrap/tests/enterprise-text.test.ts
+      - apps/zcode-cli/packages/bootstrap/tests/skills.test.ts
       - apps/zcode-cli/packages/bootstrap/tests/plugins-protocol.test.ts
       - packages/services/test/enterprise-cli.test.ts
       - packages/services/test/enterprise-resources.test.ts
@@ -791,6 +802,69 @@ entries:
       - packages/shared/test/enterpriseProtocol.test.ts
       - packages/ui/test/enterpriseSettings-openzwork.test.ts
     source: docs/specs/enterprise-openzwork.md
+  - id: OZ-F018
+    kind: feature
+    status: active
+    title: 用户指定 OpenTelemetry 接收端
+    summary: 桌面和独立 Web 可配置本机 Agent 的 OTLP/HTTP JSON 导出，独立 CLI 使用同一用户配置。默认关闭，可选择 Collector 的链路、指标和结构化日志，或直连 Langfuse 项目仅上报链路。非回环 HTTP 须在客户端明确允许。
+    spec:
+      - docs/specs/otel-export-openzwork.md
+      - apps/zcode-cli/docs/design/v2/otel-export-openzwork.md
+    modules:
+      - otel-export
+      - otel-export-agent
+      - otel-export-service
+      - otel-export-ui
+    paths:
+      - apps/zcode-cli/packages/bootstrap/tests/helpers/otel-activity-capacity.ts
+      - packages/client/test/otelWebSocketFixture.ts
+      - packages/ui/test/browser/manual-review/pending/otel-export.fixture.tsx
+    hooks:
+      - architecture-policy.yaml
+      - apps/zcode-cli/packages/adapters/src/http/index.ts
+      - apps/zcode-cli/packages/adapters/src/auth/shared-credentials.ts
+      - apps/zcode-cli/packages/bootstrap/src/app/create-app.ts
+      - apps/zcode-cli/packages/bootstrap/src/app/workflow-facade.ts
+      - apps/zcode-cli/packages/bootstrap/src/app/types.ts
+      - apps/zcode-cli/packages/bootstrap/src/zcode-protocol-entrypoint.ts
+      - apps/zcode-cli/packages/contracts/src/events/session.events.ts
+      - apps/zcode-cli/packages/bootstrap/src/zcode-protocol/runtime-cleanup.ts
+      - apps/zcode-cli/packages/contracts/src/model/index.ts
+      - apps/zcode-cli/packages/core/src/runtime/methods/events.ts
+      - packages/client/src/remoteServiceAccess.ts
+      - packages/client/src/websocket.ts
+      - packages/desktop/src/host/windowHostAttachmentRpcPolicy.ts
+      - packages/server/src/http.ts
+      - packages/services/src/accessor.ts
+      - packages/services/src/collection.ts
+      - packages/services/src/credential/credentialService.ts
+      - packages/services/src/index.ts
+      - packages/services/src/node.ts
+      - packages/shared/package.json
+      - packages/shared/src/channels.ts
+      - packages/ui/src/SettingsPage.tsx
+      - packages/ui/src/settings-search/settingsSearchIndex.ts
+      - packages/ui/src/settingsPageHelpers.tsx
+      - packages/ui/src/i18n/locales/en-US.ts
+      - packages/ui/src/i18n/locales/es-ES.ts
+      - packages/ui/src/i18n/locales/hi-IN.ts
+      - packages/ui/src/i18n/locales/id-ID.ts
+      - packages/ui/src/i18n/locales/ja-JP.ts
+      - packages/ui/src/i18n/locales/ko-KR.ts
+      - packages/ui/src/i18n/locales/pt-BR.ts
+      - packages/ui/src/i18n/locales/ru-RU.ts
+      - packages/ui/src/i18n/locales/tr-TR.ts
+      - packages/ui/src/i18n/locales/zh-CN.ts
+    tests:
+      - packages/client/test/websocketDisconnect-openzwork.test.ts
+      - packages/desktop/test/otelExportAccess-openzwork.test.ts
+      - packages/services/test/otel-export.test.ts
+      - apps/zcode-cli/packages/bootstrap/tests/otel-export.test.ts
+      - apps/zcode-cli/packages/bootstrap/tests/protocol-runtime-shutdown.test.ts
+      - apps/zcode-cli/packages/bootstrap/tests/workflow-effective-selection.test.ts
+      - packages/ui/test/settingsLocaleCoverage.test.ts
+      - packages/ui/test/browser/manual-review/pending/otel-export.test.mjs
+    source: docs/specs/otel-export-openzwork.md
   - id: OZ-C001
     kind: change
     status: active
@@ -1361,8 +1435,8 @@ entries:
   - id: OZ-D001
     kind: drop
     status: active
-    title: 遥测（ARMS/OTel）
-    summary: 移除 desktop、services、ui、CLI 四层遥测与上报依赖。
+    title: 上游遥测（ARMS/OTel）
+    summary: 移除上游四层遥测与上报依赖。用户主动配置的独立 OTLP 导出见 OZ-F018。
     hooks:
       - .agents/skills/feature-boundary-planner/references/zcode-feature-graph-openzwork.yaml
       - packages/shared/src/conversation-telemetry/eventShapes.ts

@@ -35,7 +35,7 @@
 | providers                 | 名称、api、非空模型目录。五种协议与现有 Provider 一致，默认模型须在目录中。credentialMode 为 user-provided 或 none，禁止下发密钥、请求头或凭据。    |
 | skills                    | 名称、版本、downloadUrl、ZIP 的 SHA-256 十六进制摘要，可附字节数和依赖 ID。安装策略为 auto、recommended 或 optional，由客户端安装策略决定是否执行。 |
 | mcp                       | http 与 sse 使用 url，stdio 使用 command 和可选 args。只提供声明，禁止从同步结果直接启动命令。                                                      |
-| marketplaces、plugins     | 市场通过 source 指定来源，插件用 marketplaceId 引用市场。安装前沿用本地来源与信任检查。                                                             |
+| marketplaces、plugins     | 市场用 source 指定来源，插件用 marketplaceId 引用市场。插件 name 填市场与包内清单共同使用的技术名。安装前沿用本地来源与信任检查。                   |
 | features、settings        | 功能提供布尔开关和可选最低版本。设置只接受字符串、数字或布尔值。客户端仅消费已登记 ID 并校验具体取值，禁止按任意键批量写入配置。                    |
 | updates                   | 按产品、平台、架构、版本和可选通道提供下载信息。下载链接不授予替换程序的权限。                                                                      |
 | agents、commands、prompts | 名称与纯文本 content，可附说明。展示或导入前按对应产品权限处理，禁止将正文作为脚本执行。                                                            |

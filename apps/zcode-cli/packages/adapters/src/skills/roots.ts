@@ -29,6 +29,8 @@ export interface SkillRootResolutionOptions {
 export async function resolveDefaultSkillRoots(
   workingDirectory: string,
   options: SkillRootResolutionOptions = {},
+  // OpenZWork(OZ-F017)：计算可用依赖前按适配器原有的真实路径规则检查本机开关。
+  isDisabled?: (path: string) => Promise<boolean>,
 ): Promise<SkillRoot[]> {
   const resolvedWorkingDirectory = resolve(workingDirectory);
   const roots: SkillRoot[] = [];
@@ -81,7 +83,7 @@ export async function resolveDefaultSkillRoots(
     ? resolveEnterpriseConfigRoot({ homeDirectory: options.homeDirectory })
     : options.enterpriseConfigRoot;
   if (includeZcode && enterpriseRoot) {
-    for (const entry of await readEnterpriseSkillRoots(enterpriseRoot)) {
+    for (const entry of await readEnterpriseSkillRoots(enterpriseRoot, { isDisabled })) {
       roots.push({ ...root(entry.path, "user", "zcode", nextPriority()), namespace: entry.namespace });
     }
   }

@@ -5,6 +5,7 @@ import {
   type EnterpriseProvider,
   type EnterpriseResourceKind,
 } from "@zcode/shared/enterprise-protocol";
+import type { ProviderSettingsProviderView } from "@zcode/provider";
 import { Button } from "@/components/ui/button.js";
 import { Input } from "@/components/ui/input.js";
 import { usePlatform } from "@/hooks/usePlatform.js";
@@ -12,7 +13,7 @@ import { useServices } from "@/hooks/useServices.js";
 import { useProviderSettingsServiceView } from "@/hooks/useProviderSettingsView.js";
 import type { ActionProps, Current, EnterpriseSyncState, Operation } from "./contract.js";
 import { errorText, useEnterpriseMessage } from "./useEnterpriseSync.js";
-import { availableUpdates, isUpdateChannel } from "./updates.js";
+import { availableUpdates, isUpdateChannel, otherProductDownloads } from "./updates.js";
 
 type SectionProps = ActionProps & { current: Current; state: EnterpriseSyncState };
 function Row({
@@ -50,55 +51,77 @@ function ProviderRows({
 }) {
   const { providerSettingsService } = useServices();
   const read = useProviderSettingsServiceView(providerSettingsService);
-  return providers.map((item) => (
-    <ProviderRow
-      key={JSON.stringify([item.id, item.api])}
-      provider={item}
-      read={read}
-      run={run}
-      busy={busy}
-    />
-  ));
+  const view = read.state.status === "ready" ? read.state.view : undefined;
+  return providers.map((provider) => {
+    const match = view?.providers.find(
+      (item) =>
+        item.enterprise?.id === provider.id &&
+        item.effectiveConfig.api?.baseUrl === provider.api.baseUrl &&
+        item.effectiveConfig.api?.type === provider.api.type,
+    );
+    // 失去写入能力时卸载旧表单并丢弃密钥。普通版本变化仍由表单按打开时的版本处理。
+    const writable =
+      provider.enabled !== false &&
+      provider.credentialMode !== "none" &&
+      match?.enterprise?.credentialWritable;
+    return (
+      <ProviderRow
+        key={JSON.stringify([provider.id, provider.api, writable])}
+        provider={provider}
+        match={match}
+        read={read}
+        run={run}
+        busy={busy}
+      />
+    );
+  });
 }
 
 function ProviderRow({
   provider,
+  match,
   read,
   run,
   busy,
 }: {
   provider: EnterpriseProvider;
+  match: ProviderSettingsProviderView | undefined;
   read: ReturnType<typeof useProviderSettingsServiceView>;
   run: Operation;
   busy: boolean;
 }) {
   const t = useEnterpriseMessage();
-  const [editing, setEditing] = useState(false);
+  // 后台通知会更新列表。编辑开始后必须保留当时的来源与版本，不能把旧输入提交到新视图。
+  const [editing, setEditing] = useState<{ providerId: string; revision: number } | "stale">();
   const [key, setKey] = useState("");
   const { providerSettingsService } = useServices();
   const view = read.state.status === "ready" ? read.state.view : undefined;
-  const match = view?.providers.find(
-    (item) =>
-      item.enterprise?.id === provider.id &&
-      item.effectiveConfig.api?.baseUrl === provider.api.baseUrl &&
-      item.effectiveConfig.api?.type === provider.api.type,
-  );
+  const unavailable = match && !match.enterprise?.credentialWritable;
   const ready = match?.enterprise?.credentialConfigured;
+  function stale(): never {
+    setEditing("stale");
+    throw new Error("enterprise.stale");
+  }
   const save = async (value: string | null) => {
-    if (!match || !view) return;
-    const done = await run(
-      async () =>
+    if (!editing || editing === "stale") return;
+    const done = await run(async () => {
+      if (editing.providerId !== match?.providerId || editing.revision !== view?.revision) stale();
+      try {
         read.commit(
           await providerSettingsService.setEnterpriseProviderCredential(
-            match.providerId,
+            editing.providerId,
             value,
-            view.revision,
+            editing.revision,
           ),
-        ),
-      "saved",
-    );
+        );
+      } catch (error) {
+        // 另一窗口可能已写入，但更新通知还没到。Host 在锁内拒绝时也要让用户重新确认。
+        if (error instanceof Error && "code" in error && error.code === "enterprise.stale") stale();
+        throw error;
+      }
+    }, "saved");
     setKey("");
-    if (done) setEditing(false);
+    if (done) setEditing(undefined);
   };
   return (
     <Row
@@ -107,6 +130,11 @@ function ProviderRow({
         <>
           <div>{provider.api.baseUrl}</div>
           <div>{provider.models.map((m) => m.name).join(" · ")}</div>
+          {unavailable && provider.enabled !== false && provider.credentialMode !== "none" && (
+            <div role="alert" className="text-destructive">
+              {t("error.credentials")}
+            </div>
+          )}
         </>
       }
     >
@@ -114,6 +142,19 @@ function ProviderRow({
         <span>{t("disabled")}</span>
       ) : provider.credentialMode === "none" ? (
         <span className="text-ui-sm text-foreground-subtle">{t("noKey")}</span>
+      ) : unavailable || editing === "stale" ? (
+        <Button
+          variant="outline"
+          disabled={busy}
+          onClick={() =>
+            void run(async () => {
+              read.commit(await providerSettingsService.refresh("enterprise-credential"));
+              setEditing(undefined);
+            })
+          }
+        >
+          {t("reloadProvider")}
+        </Button>
       ) : editing ? (
         <form
           className="flex w-full flex-wrap gap-2"
@@ -147,7 +188,7 @@ function ProviderRow({
             disabled={busy}
             onClick={() => {
               setKey("");
-              setEditing(false);
+              setEditing(undefined);
             }}
           >
             {t("cancel")}
@@ -158,7 +199,8 @@ function ProviderRow({
           variant="outline"
           disabled={busy}
           onClick={() => {
-            if (match) setEditing(true);
+            if (match && view)
+              setEditing({ providerId: match.providerId, revision: view.revision });
             else read.reload();
           }}
         >
@@ -235,6 +277,12 @@ function PluginAction({
   );
 }
 
+const productNames = new Map([
+  ["desktop", "OpenZWork"],
+  ["cli", "OpenZWork CLI"],
+  ["server", "OpenZWork Server"],
+]);
+
 function Items({
   category,
   state,
@@ -304,6 +352,7 @@ function Items({
                 onClick={() =>
                   void run(() =>
                     service.setMcpEnabled(item.id, !active, {
+                      connectionId: current.connectionId,
                       type: item.type,
                       url: item.url,
                       source: state.url ?? "",
@@ -378,6 +427,7 @@ function Items({
                       void run(() =>
                         service.setTextResourceEnabled(category, item.id, !active, {
                           ...item,
+                          connectionId: current.connectionId,
                           source: state.url ?? "",
                         }),
                       )
@@ -401,12 +451,14 @@ function Items({
         );
       });
     case "updates": {
-      const list = availableUpdates(state, resources);
-      return list.length ? (
-        list.map((item) => (
+      const desktop = availableUpdates(state, resources);
+      const downloads = otherProductDownloads(state, resources);
+      const renderPackage = (item: (typeof desktop)[number]) => {
+        const product = productNames.get(item.product) ?? item.product;
+        return (
           <Row
             key={item.id}
-            title={item.product + " · " + item.version}
+            title={product + " · " + item.version}
             detail={
               <>
                 {item.releaseNotes}
@@ -419,11 +471,29 @@ function Items({
               <ExternalLink aria-hidden="true" />
             </Button>
           </Row>
-        ))
-      ) : (
-        <p className="border-t border-border px-4 py-3 text-ui-sm text-foreground-subtle">
-          {t("noUpdates", { version: state.appVersion })}
-        </p>
+        );
+      };
+      return (
+        <>
+          <h4 className="border-t border-border bg-surface px-4 py-2 font-medium">
+            {t("desktopUpdates")}
+          </h4>
+          {desktop.length ? (
+            desktop.map(renderPackage)
+          ) : (
+            <p className="border-t border-border px-4 py-3 text-ui-sm text-foreground-subtle">
+              {t("noUpdates", { version: state.appVersion })}
+            </p>
+          )}
+          {downloads.length > 0 && (
+            <>
+              <h4 className="border-t border-border bg-surface px-4 py-2 font-medium">
+                {t("otherDownloads")}
+              </h4>
+              {downloads.map(renderPackage)}
+            </>
+          )}
+        </>
       );
     }
     case "features":
@@ -491,9 +561,11 @@ export function EnterpriseResources(props: SectionProps) {
                 className="size-4 text-foreground-subtle group-open:rotate-90"
               />
               <span className="font-medium">{t("kind." + category)}</span>
-              <span className="ml-auto text-ui-sm tabular-nums text-foreground-subtle">
-                {current.resources[category]?.items.length ?? 0}
-              </span>
+              {category !== "updates" && (
+                <span className="ml-auto text-ui-sm tabular-nums text-foreground-subtle">
+                  {current.resources[category]?.items.length ?? 0}
+                </span>
+              )}
             </summary>
             {error && (
               <p className="border-t border-border px-4 py-2 text-ui-sm text-destructive">

@@ -54,6 +54,11 @@ export class NodeSkillAdapter implements SkillPort {
     this.pluginNameBySkillRoot = options.pluginNameCache ?? new Map();
   }
 
+  // OpenZWork(OZ-F017)：实时目录要先拿根登记监听，和按需发现共用同一次禁用路径解析。
+  resolveDefaultRoots(workingDirectory: string): Promise<SkillRoot[]> {
+    return resolveDefaultSkillRoots(workingDirectory, this.options, (path) => this.isDisabledSkillPath(path));
+  }
+
   async discoverSkills(
     request: { workingDirectory: string; roots?: SkillRoot[] },
     options?: SkillOperationOptions,
@@ -61,7 +66,7 @@ export class NodeSkillAdapter implements SkillPort {
     throwIfAborted(options);
 
     const workingDirectory = resolve(request.workingDirectory);
-    const roots = request.roots ?? (await resolveDefaultSkillRoots(workingDirectory, this.options));
+    const roots = request.roots ?? (await this.resolveDefaultRoots(workingDirectory));
     const diagnostics: SkillDiagnostic[] = [];
     const selected = new Map<string, SkillMetadata>();
     let totalDiscovered = 0;

@@ -13,6 +13,7 @@ const CLEANUP_STEP_BUDGET_MS = 400;
 export async function cleanupProtocolRuntime(options: {
   logger: Logger;
   deadlineAt?: number;
+  otel?: { close(remainingMs: number): Promise<void> }; // OpenZWork(OZ-F018)
   server?: Pick<ZCodeProtocolAgentServer, "shutdown" | "disposeProjections">;
   mcpTelemetryTracker?: Pick<McpTelemetryTracker, "stop">;
   nodeReplBrowserBroker?: Pick<NodeReplBrowserBroker, "close">;
@@ -56,6 +57,8 @@ export async function cleanupProtocolRuntime(options: {
   await step("sessions", () => options.server?.shutdown());
   await step("projections", () => options.server?.disposeProjections());
   await Promise.all([
+    // OpenZWork(OZ-F018): 会话关闭挂起也要尝试排空共用队列，沿用本次退出剩余时间。
+    step("otel", () => options.otel?.close(Math.max(0, Math.min(CLEANUP_STEP_BUDGET_MS, deadline - Date.now())))),
     step("node_repl_browser_broker", () => options.nodeReplBrowserBroker?.close()),
     // 不能在同一个 finally 内 await：port 挂起时 pool 仍必须得到 close。
     step("mcp", () => options.mcpPort?.close()),

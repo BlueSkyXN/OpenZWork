@@ -66,6 +66,7 @@ import {
 } from "@/project-sidebar/index.js";
 import { resolveRecentRemoteProjectPreference } from "@/project-sidebar/remote-project-connection.js";
 import { EnterpriseSettings } from "@/enterprise-openzwork/index.js"; // OpenZWork(OZ-F017)
+import { OtelSettings } from "@/otel-export/index.js"; // OpenZWork(OZ-F018)
 import { ModelProviderSection } from "@/settings/ModelProviderSection.js";
 import { AppUsageSection } from "@/settings/usage-stats/AppUsageSection.js";
 import { SubagentsSection } from "@/settings/SubagentsSection.js";
@@ -397,6 +398,8 @@ export function SettingsPage({
   const selectDirectory = useSelectDirectory();
   const services = useServices();
   const localHostServices = useBaseWorkspaceServices();
+  // OpenZWork(OZ-F018): 本机基础连接管理导出，远控和远程项目不能替换目标。
+  const otelService = isWebRemoteControl ? undefined : localHostServices.otelExportService;
   const projectDirectory = useOptionalProjectDirectory();
   // SettingsPage 可能挂在远端 workspace 的 ServiceProvider 下；共享设置属于本机 Host，
   // 读写必须固定走本机 settingService，否则会写进远端 setting。
@@ -915,6 +918,7 @@ export function SettingsPage({
                 <SettingsSearch
                   sections={settingsSections}
                   availability={{
+                    otel: Boolean(otelService), // OpenZWork(OZ-F018)
                     desktop: Boolean(isDesktop),
                     windowsHost: hostPlatform === "win32",
                     tray: Boolean(isWindowsDesktop || isLinuxDesktop),
@@ -1138,6 +1142,7 @@ export function SettingsPage({
                         <div className="space-y-8">
                           {activeSection === "general" ? (
                             <GeneralSectionContent
+                              otelSettings={otelService && <OtelSettings service={otelService} />} // OpenZWork(OZ-F018)
                               localePreference={localePreference}
                               interfaceMode={interfaceMode}
                               setInterfaceMode={setInterfaceMode}

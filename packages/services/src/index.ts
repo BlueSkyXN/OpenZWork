@@ -222,6 +222,7 @@ export { IDeviceSyncStateService, IUserConfigSyncService } from "./data-sync/ind
 export { IConfigPackageService } from "./config-package/index.js";
 // OpenZWork(OZ-F017): 企业同步服务的桌面客户端契约。
 export { IEnterpriseSyncService, type EnterpriseConnectionInput, type EnterpriseSyncState } from "./enterprise-sync/index.js";
+export { IOtelExportService } from "./otel-export/index.js"; // OpenZWork(OZ-F018)
 export type { IDataSyncCategoryService } from "./data-sync/index.js";
 export { IProviderProvisioningStatusService } from "./provider-provisioning-status/index.js";
 export {

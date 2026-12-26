@@ -1,4 +1,6 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -220,6 +222,137 @@ it("先启动的受管 Worker 经命令前刷新发现企业模型，启动时�
     expect(load).toHaveBeenCalledTimes(1);
   } finally {
     worker.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("独立 CLI 的单项解密失败不影响其他模型，批量正常时只读一次", async () => {
+  const root = await mkdtemp(join(tmpdir(), "enterprise-partial-"));
+  const providers = ["healthy", "broken"].map((id) => ({
+    id,
+    name: id,
+    api: { type: "openai-responses" as const, baseUrl: "https://fixture.invalid/v1" },
+    models: [{ id: "demo", name: "Demo" }],
+  }));
+  const snapshot = {
+    generation: "one",
+    connectionId: "connected",
+    revision: "1",
+    name: "Org",
+    id: "org",
+    url: "https://fixture.invalid",
+    resources: { providers: { items: providers } },
+  };
+  const broken = enterpriseProviderCredentialKey(snapshot, providers[1]!);
+  let damaged = true;
+  const loadMany = vi.fn(async (keys: readonly string[]) => {
+    if (damaged && keys.includes(broken)) throw new Error("fixture");
+    return Object.fromEntries(keys.map((key) => [key, "fixture"]));
+  });
+  const readonlyStore = { loadMany };
+  // 旧装配可能意外带有不支持版本校验的写方法，运行时也不能把它当作可写 Host。
+  Object.assign(readonlyStore, { updateMany: async () => true });
+  const runtime = new NodeProviderRegistryRuntime({
+    zcodeBuiltinFilePath: fileURLToPath(
+      new URL("../../../../../config/provider/zcode-builtin.json", import.meta.url),
+    ),
+    personalFilePath: join(root, "provider_config.json"),
+    watch: false,
+    personalPollingIntervalMs: false,
+    enterpriseCredentials: readonlyStore,
+  });
+  try {
+    await mkdir(join(root, "enterprise"));
+    await writeFile(join(root, "enterprise", "current.json"), JSON.stringify(snapshot));
+    await runtime.start();
+    const list = () =>
+      runtime.registryService.listProviders().map((item) => item.enterprise?.metadata.id);
+    expect(list()).toEqual(["healthy"]);
+    expect(runtime.registryService.listProviders()[0]?.enterprise?.setCredential).toBeUndefined();
+    damaged = false;
+    loadMany.mockClear();
+    await runtime.registryService.refresh("repaired");
+    expect(list()).toEqual(["healthy", "broken"]);
+    expect(loadMany).toHaveBeenCalledTimes(1);
+  } finally {
+    runtime.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("独立 TUI 启动时不创建企业目录，首次接入、退出和重连均自动刷新", async () => {
+  const root = await mkdtemp(join(tmpdir(), "enterprise-tui-"));
+  const directory = join(root, "enterprise");
+  const current = join(directory, "current.json");
+  const processRuntime = await startProcessProviderRegistryRuntime(
+    {
+      ZCODE_PERSONAL_PROVIDER_CONFIG_FILE: join(root, "provider_config.json"),
+      ZCODE_BUILTIN_PROVIDER_CONFIG_FILE: fileURLToPath(
+        new URL("../../../../../config/provider/zcode-builtin.json", import.meta.url),
+      ),
+      ZCODE_CREDENTIALS_FILE: join(root, "credentials.json"),
+    },
+    { standalone: {} },
+  );
+  const registry = processRuntime.runtime.registryService;
+  const ids = () => registry.listProviders().map((item) => item.enterprise?.metadata.id);
+  const transition = async (expected: string[], change: () => Promise<void>) => {
+    const observed = Promise.withResolvers<void>();
+    const stop = registry.onDidChange(() => {
+      if (ids().join() === expected.join()) observed.resolve();
+    });
+    try {
+      await change();
+      await observed.promise;
+      expect(ids()).toEqual(expected);
+    } finally {
+      stop();
+    }
+  };
+  const publish = async (id: string) => {
+    const provider = {
+      id,
+      name: id,
+      api: { type: "openai-responses", baseUrl: "https://fixture.invalid/v1" },
+      credentialMode: "none",
+      models: [{ id: "demo", name: "Demo" }],
+    };
+    const snapshot = JSON.stringify({
+      generation: id,
+      connectionId: id,
+      revision: "1",
+      name: "Org",
+      id: "org",
+      url: "https://fixture.invalid",
+      resources: { providers: { items: [provider] } },
+    });
+    // 由独立进程原子发布，不调用读端的任何刷新入口。漏通知后的用户访问另有关闭监听的对照。
+    await promisify(execFile)(process.execPath, [
+      "--input-type=module",
+      "-e",
+      `
+        import { mkdir, writeFile, rename } from "node:fs/promises";
+        const [, directory, current, snapshot] = process.argv;
+        await mkdir(directory, { recursive: true });
+        await writeFile(current + ".next", snapshot);
+        await rename(current + ".next", current);
+      `,
+      directory,
+      current,
+      snapshot,
+    ]);
+  };
+  try {
+    expect(ids()).toEqual([]);
+    await expect(stat(directory)).rejects.toMatchObject({ code: "ENOENT" });
+    await transition(["first"], () => publish("first"));
+    await transition(["updated"], () => publish("updated"));
+    await transition([], () => rm(current));
+    await transition(["second"], () => publish("second"));
+    await transition([], () => rm(directory, { recursive: true }));
+    await transition(["third"], () => publish("third"));
+  } finally {
+    processRuntime.dispose();
     await rm(root, { recursive: true, force: true });
   }
 });

@@ -18,6 +18,8 @@ import type {
 import { parseStoredModelSettings, parseStoredSelection } from "#src/zbot-openzwork/models.js";
 import {
   AUTOMATIC_SQL,
+  type CompletionReply,
+  completionReply,
   inZbotTransaction,
   ZbotAutomaticStore,
 } from "#src/zbot-openzwork/automatic-store.js";
@@ -108,6 +110,8 @@ export interface DelegationPatch {
   attention?: ZbotAttention | null;
   title?: string;
   preview?: string;
+  /** 后台按批观察时只保留有界的工作台预览和回流节选。 */
+  completion?: CompletionReply;
   settledAt?: number;
 }
 
@@ -485,7 +489,13 @@ export class ZbotStore {
       });
     if (result.changes === 1 && reportable) {
       const recipient = this.getAssistant(current.assistantId)?.session;
-      if (recipient) this.automatic.enqueue({ ...current, ...next }, recipient, time);
+      if (recipient) {
+        const completion =
+          next.status === "completed"
+            ? (patch.completion ?? completionReply(patch.preview))
+            : undefined;
+        this.automatic.enqueue({ ...current, ...next }, recipient, time, completion);
+      }
     }
     return result.changes === 1 && (!version || reportable);
   }

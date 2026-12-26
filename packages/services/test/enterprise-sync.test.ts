@@ -1,13 +1,21 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, rmdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as sharedNode from "@zcode/shared/node";
+import { NodeProviderRegistryRuntime } from "@zcode/provider-node";
 import { exposeWindowHostAttachmentServices } from "../../desktop/src/host/windowHostAttachmentRpcPolicy.js";
 import { ServiceCollection } from "../src/collection.js";
+import {
+  enterpriseCurrentPath,
+  enterpriseProviderCredentialKey,
+  readEnterpriseResources,
+} from "@zcode/shared/enterprise-node";
 import { enterpriseResourceKinds, type EnterpriseReport } from "@zcode/shared/enterprise-protocol";
 import { IProviderSettingsService } from "../src/model-provider/providerFacadeServices.js";
 import { IEnterpriseSyncService } from "../src/enterprise-sync/index.js";
@@ -64,6 +72,7 @@ async function fixture(fetch: typeof globalThis.fetch) {
     host,
     service: host.service,
     secrets,
+    credentials,
     prepareSkill,
     onApplied,
     disk: () => readFile(join(root, "enterprise/current.json"), "utf8"),
@@ -175,6 +184,172 @@ describe("企业同步服务", () => {
     expect((await service.sync()).current?.resources.providers?.items).toEqual([provider]);
     revision = "";
     expect((await service.sync()).current?.resources).toEqual({});
+  });
+
+  it.each(["撤下", "停用", "改址", "匿名"] as const)(
+    "模型%s后，即使旧凭据清理失败也不能在同一连接内复用",
+    async (change) => {
+      const provider = {
+        id: "work",
+        name: "Work",
+        api: { type: "openai-responses", baseUrl: "https://models.example.org/v1" },
+        models: [{ id: "chat", name: "Chat" }],
+      } as const;
+      let revision = "1";
+      const { service, root, credentials, secrets, disk, start } = await fixture(async (input) => {
+        if (String(input) === url)
+          return json({ ...manifest, resources: { providers: { revision, url: "providers" } } });
+        const replacements = {
+          撤下: [],
+          停用: [{ ...provider, enabled: false }],
+          改址: [{ ...provider, api: { ...provider.api, baseUrl: "https://new.example.org" } }],
+          匿名: [{ ...provider, credentialMode: "none" }],
+        };
+        return json({
+          schemaVersion: 1,
+          items: revision === "2" ? replacements[change] : [provider],
+        });
+      });
+      await service.connect({ url });
+      const key = async () => {
+        const current = (await readEnterpriseResources(root))!;
+        return enterpriseProviderCredentialKey(current, current.providers[0]!);
+      };
+      const initial = await key();
+      await service.sync();
+      expect(await key()).toBe(initial);
+      // 旧版本已经写入的密钥，升级后应继续可用，直到这一轮授权中断。
+      const legacy = JSON.parse(await disk());
+      delete legacy.providerCredentialIds;
+      await writeFile(enterpriseCurrentPath(root), JSON.stringify(legacy));
+      const old = await key();
+      secrets.set(old, "synthetic-key");
+      await service.sync();
+      expect(await key()).toBe(old);
+      expect(secrets.get(old)).toBe("synthetic-key");
+      const runtime = new NodeProviderRegistryRuntime({
+        zcodeBuiltinFilePath: fileURLToPath(
+          new URL("../../../config/provider/zcode-builtin.json", import.meta.url),
+        ),
+        personalFilePath: join(root, "provider_config.json"),
+        enterpriseCredentials: { loadMany: credentials.loadMany },
+        personalPollingIntervalMs: false,
+        watch: false,
+      });
+      cleanup.push(() => runtime.dispose());
+      await runtime.start();
+      const handle = () =>
+        runtime.registryService.listProviders().find((entry) => entry.enterprise)?.enterprise;
+      const previous = handle()!;
+      const request = { modelId: "chat" };
+      await expect(previous.resolve(request)).resolves.toEqual({ apiKey: "synthetic-key" });
+      vi.spyOn(credentials, "updateMany").mockResolvedValueOnce(false);
+      revision = "2";
+      await expect(service.sync()).rejects.toThrow("enterprise.credentials");
+      expect((await service.getState()).current!.resources.providers!.revision).toBe("2");
+      expect(secrets.has(old)).toBe(true);
+      revision = "3";
+      const other = start();
+      await other.ready;
+      const state = await other.service.sync();
+      const replacement = await key();
+      expect(replacement).not.toBe(old);
+      expect(secrets.has(replacement)).toBe(false);
+      expect(secrets.has(old)).toBe(true);
+      expect(JSON.stringify(state)).not.toContain("providerCredentialIds");
+      expect(await disk()).not.toContain("synthetic-key");
+      secrets.set(replacement, "replacement");
+      // 旧句柄与新句柄指向相同模型和地址，只有连续的授权身份能区分这两次发布。
+      await expect(previous.resolve(request)).resolves.toBeUndefined();
+      await runtime.registryService.refresh("republished");
+      await expect(handle()!.resolve(request)).resolves.toEqual({ apiKey: "replacement" });
+      await expect(previous.resolve(request)).resolves.toBeUndefined();
+      await service.sync();
+      expect(await key()).toBe(replacement);
+      expect(secrets.get(replacement)).toBe("replacement");
+      expect(secrets.has(old)).toBe(false);
+    },
+  );
+
+  it("设置视图按注册能力区分整库不可读、单项损坏和匿名来源，恢复后可重新填写", async () => {
+    const { createProviderRuntime } = await import("../src/model-provider/providerRuntime.js");
+    const { createCredentialCipherProvider } =
+      await import("../src/credential/providers/credentialCipherProvider.js");
+    const provider = {
+      id: "work",
+      name: "Work",
+      api: { type: "openai-responses", baseUrl: "https://models.example.org/v1" },
+      models: [{ id: "chat", name: "Chat" }],
+    };
+    const { service, root } = await fixture(async (input) =>
+      String(input) === url
+        ? json({ ...manifest, resources: { providers: { revision: "1", url: "providers" } } })
+        : json({
+            schemaVersion: 1,
+            items: [provider, { ...provider, id: "public", credentialMode: "none" }],
+          }),
+    );
+    await service.connect({ url });
+    const current = (await readEnterpriseResources(root))!;
+    const key = enterpriseProviderCredentialKey(current, current.providers[0]!);
+    const file = join(root, "credentials.json");
+    // 只操作临时目录。与桌面夹具一样，用同名目录触发读取错误，避开系统钥匙串。
+    vi.stubEnv("ZCODE_CREDENTIALS_FILE", file);
+    cleanup.push(() => {
+      vi.unstubAllEnvs();
+    });
+    await mkdir(file);
+    const credentials = createCredentialService({
+      cipherProvider: createCredentialCipherProvider({ env: {} }),
+    });
+    const runtime = createProviderRuntime({
+      zcodeBuiltinFilePath: fileURLToPath(
+        new URL("../../../config/provider/zcode-builtin.json", import.meta.url),
+      ),
+      personalFilePath: join(root, "provider_config.json"),
+      enterpriseCredentials: credentials,
+      personalPollingIntervalMs: false,
+      watch: false,
+    });
+    cleanup.push(() => runtime.dispose());
+    const settings = runtime.providerSettings;
+    const blocked = await settings.getView();
+    const id = blocked.providers.find((item) => item.enterprise?.id === "work")!.providerId;
+    const entry = (view: typeof blocked) => view.providers.find((item) => item.providerId === id)!;
+    expect(entry(blocked).enterprise).toMatchObject({
+      credentialConfigured: false,
+      credentialWritable: false,
+    });
+    expect(blocked.providers.find((item) => item.enterprise?.id === "public")).toMatchObject({
+      executable: true,
+      enterprise: { credentialMode: "none", credentialWritable: false },
+    });
+    await rmdir(file);
+    await writeFile(file, JSON.stringify({ [key]: "enc:invalid-fixture" }));
+    const restored = await settings.refresh("enterprise-credential");
+    expect(entry(restored).enterprise).toMatchObject({
+      credentialConfigured: false,
+      credentialWritable: true,
+    });
+    expect(JSON.stringify(restored)).not.toContain("enc:invalid-fixture");
+    const saved = await settings.setEnterpriseProviderCredential(
+      id,
+      "fixture-repaired",
+      restored.revision,
+    );
+    expect(entry(saved).enterprise).toMatchObject({
+      credentialConfigured: true,
+      credentialWritable: true,
+    });
+    const selection = await runtime.modelSelection.getView();
+    const metadata = selection.providers.find((item) => item.providerId === id)?.enterprise;
+    expect(metadata).not.toHaveProperty("credentialWritable");
+    expect(entry(saved).enterprise).toEqual({ ...metadata, credentialWritable: true });
+    expect(JSON.stringify([selection, saved])).not.toContain("fixture-repaired");
+    await expect(
+      settings.setEnterpriseProviderCredential(id, null, blocked.revision),
+    ).rejects.toMatchObject({ code: "enterprise.stale" });
+    expect((await credentials.loadMany([key]))[key]).toBe("fixture-repaired");
   });
 
   it("小型静态服务同时只能承接三类请求时完整读取所有目录", async () => {
@@ -369,6 +544,39 @@ describe("企业同步服务", () => {
     await other.service.disconnect(newConnection.connectionId);
   });
 
+  it("同地址重连后，旧窗口不能采用新连接中的相同 MCP、子智能体或命令", async () => {
+    const mcp = { id: "web", name: "Docs", type: "http", url: "https://docs.example/mcp" } as const;
+    const { service, start, disk } = await fixture(async (input) => {
+      if (String(input) === url)
+        return json({
+          ...manifest,
+          resources: {
+            mcp: { url: "mcp", revision: "1" },
+            agents: { url: "agents", revision: "1" },
+            commands: { url: "commands", revision: "1" },
+          },
+        });
+      return json(String(input).endsWith("/mcp") ? { schemaVersion: 1, items: [mcp] } : prompts);
+    });
+    const { connectionId } = (await service.connect({ url })).current!;
+    const other = start();
+    await other.ready;
+    const bound = { source: url, connectionId };
+    const apply = () => [
+      service.setMcpEnabled(mcp.id, true, { ...mcp, ...bound }),
+      ...(["agents", "commands"] as const).map((kind) =>
+        service.setTextResourceEnabled(kind, "a", true, { ...prompts.items[0]!, ...bound }),
+      ),
+    ];
+    await other.service.sync();
+    await service.setMcpEnabled(mcp.id, true, { ...mcp, ...bound });
+    await other.service.disconnect(connectionId);
+    await other.service.connect({ url });
+    const before = await disk();
+    await Promise.all(apply().map((op) => expect(op).rejects.toThrow("enterprise.stale")));
+    expect(await disk()).toBe(before);
+  });
+
   it("旧页面的投稿与安装不能提交到新企业，即使资源 ID 未变", async () => {
     const requests: string[] = [];
     const { service } = await fixture(async (input) => {
@@ -431,13 +639,15 @@ describe("企业同步服务", () => {
         items: [{ id: "docs", name: "Docs", type: "http", url: "https://docs.example/mcp" }],
       });
     });
-    await service.connect({ url, reportEnabled: true });
+    const { connectionId } = (await service.connect({ url, reportEnabled: true })).current!;
     await service.setMcpEnabled("docs", true, {
+      connectionId,
       source: url,
       type: "http",
       url: "https://docs.example/mcp",
     });
     await service.setTextResourceEnabled("commands", "a", true, {
+      connectionId,
       source: url,
       name: "Example",
       content: "hello",
@@ -542,12 +752,12 @@ describe("企业同步服务", () => {
       await expect(service.connect({ url: url + query })).rejects.toThrow("enterprise.url");
     }
     expect(calls).toEqual([]);
-    await service.connect({ url: pilot, token: "test-token" });
+    const { connectionId } = (await service.connect({ url: pilot, token: "test-token" })).current!;
     const second = start();
     await second.ready;
     expect((await second.service.getState()).url).toBe(pilot);
     expect((await second.service.sync()).url).toBe(pilot);
-    const expected = { source: pilot, name: "Command", content: "same" };
+    const expected = { connectionId, source: pilot, name: "Command", content: "same" };
     expect(
       (await second.service.setTextResourceEnabled("commands", "item", true, expected)).current
         ?.enabledCommandIds,
@@ -573,6 +783,139 @@ describe("企业同步服务", () => {
     await second.service.disconnect(switched.current!.connectionId);
     expect((await service.getState()).enabled).toBe(false);
     await expect(disk()).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("规范化后超长的入口不发请求，分类和条目只保留上次有效版本", async () => {
+    const encoded = "文".repeat(460);
+    const relative = "a".repeat(4096);
+    let revision = "1";
+    const requests: string[] = [];
+    const { service, disk } = await fixture(async (input) => {
+      requests.push(String(input));
+      if (String(input) === url)
+        return json({
+          ...manifest,
+          resources: {
+            marketplaces: { revision, url: "markets" },
+            updates: { revision, url: "updates" },
+            prompts: { revision, url: revision === "1" ? "prompts" : relative },
+          },
+        });
+      if (String(input).endsWith("/prompts")) return json(prompts);
+      const item = String(input).endsWith("/markets")
+        ? { id: "market", name: "Market", source: revision === "1" ? "ok" : encoded }
+        : {
+            id: "desktop",
+            product: "desktop",
+            platform: "darwin",
+            arch: "arm64",
+            version: "1",
+            downloadUrl: revision === "1" ? "ok" : relative,
+          };
+      return json({ schemaVersion: 1, items: [item] });
+    });
+    await expect(service.connect({ url: url + encoded })).rejects.toThrow("enterprise.url");
+    expect(requests).toEqual([]);
+    const first = await service.connect({ url });
+    expect(first.categoryErrors).toEqual({});
+    revision = "2";
+    const next = await service.sync();
+    expect(next.categoryErrors).toEqual({
+      marketplaces: "enterprise.url",
+      updates: "enterprise.url",
+      prompts: "enterprise.url",
+    });
+    expect(next.current!.resources).toEqual(first.current!.resources);
+    expect(requests.every((value) => value.length <= 4096)).toBe(true);
+    expect(await disk()).not.toContain(relative);
+    await service.disconnect(first.current!.connectionId);
+  });
+
+  it("旧快照仅隔离规范化后超长的更新和市场链接，同版本可重取，其他损坏仍被拒绝", async () => {
+    const long = new URL("文".repeat(460), url).href;
+    const { service, root, disk, start } = await fixture(async (input) => {
+      if (String(input) === url)
+        return json({
+          ...manifest,
+          resources: {
+            ...manifest.resources,
+            marketplaces: { revision: "1", url: "markets" },
+            updates: { revision: "1", url: "updates" },
+          },
+        });
+      if (String(input).endsWith("/markets"))
+        return json({ schemaVersion: 1, items: [{ id: "demo", name: "Demo", source: "./ok" }] });
+      if (String(input).endsWith("/updates"))
+        return json({
+          schemaVersion: 1,
+          items: [
+            {
+              id: "desktop",
+              product: "desktop",
+              platform: "darwin",
+              arch: "arm64",
+              version: "1",
+              downloadUrl: "./ok",
+            },
+          ],
+        });
+      return json(prompts);
+    });
+    const first = await service.connect({ url });
+    const path = enterpriseCurrentPath(root);
+    const data = JSON.parse(await disk());
+    data.resources.marketplaces.items[0].source = long;
+    data.resources.updates.items[0].downloadUrl = long;
+    const legacy = JSON.stringify(data);
+    await writeFile(path, legacy);
+    const other = start();
+    await other.ready;
+    const state = await other.service.getState();
+    expect(state.categoryErrors).toEqual({
+      marketplaces: "enterprise.url",
+      updates: "enterprise.url",
+    });
+    expect(state.lastError).toBe("enterprise.partial");
+    expect(state.current!.resources).toEqual({ prompts: first.current!.resources.prompts });
+    expect((await readEnterpriseResources(root))?.id).toBe(manifest.id);
+    expect(await disk()).toBe(legacy);
+    expect((await other.service.sync()).current!.resources).toEqual(first.current!.resources);
+    expect(await disk()).not.toContain(long);
+    data.resources.updates.items[0].platform = "invalid";
+    await writeFile(path, JSON.stringify(data));
+    await expect(service.getState()).rejects.toThrow("enterprise.storage");
+    await expect(service.disconnect(first.current!.connectionId)).rejects.toThrow(
+      "enterprise.storage",
+    );
+    expect(await disk()).toBe(JSON.stringify(data));
+  });
+
+  it.each(["入口", "目录"])("旧%s地址编码后超长时只能管理原连接，不再发送请求", async (field) => {
+    const request = vi.fn(async (input) => json(String(input) === url ? manifest : prompts));
+    const { service, root, secrets, disk } = await fixture(request);
+    const { connectionId } = (await service.connect({ url, token: "test-only" })).current!;
+    const data = JSON.parse(await disk());
+    expect((await readEnterpriseResources(root))?.connectionId).toBe(connectionId);
+    const target = field === "入口" ? data : data.resources.prompts;
+    target.url = new URL("文".repeat(460), url).href;
+    await writeFile(enterpriseCurrentPath(root), JSON.stringify(data));
+    const state = await service.getState();
+    expect(state).toMatchObject({
+      lastError: "enterprise.url",
+      current: { connectionId, resources: {} },
+    });
+    expect(Object.keys(state.current!.resources)).toEqual([]);
+    expect(await readEnterpriseResources(root)).toBeUndefined();
+    await expect(service.sync()).rejects.toThrow("enterprise.url");
+    await expect(service.disconnect("other")).rejects.toThrow("enterprise.stale");
+    expect(request).toHaveBeenCalledTimes(2);
+    if (field === "入口") await service.disconnect(connectionId);
+    else {
+      const next = (await service.connect({ url })).current!;
+      expect(next.connectionId).not.toBe(connectionId);
+      expect((await readEnterpriseResources(root))?.connectionId).toBe(next.connectionId);
+    }
+    expect(secrets.size).toBe(0);
   });
 
   it("拒绝不可信入口和跨域写入，切换失败保留原来源", async () => {
@@ -605,6 +948,74 @@ describe("企业同步服务", () => {
     expect((await service.getState()).url).toBe(url);
     expect(request).toHaveBeenCalledTimes(2);
   });
+
+  it.each(["本地采用", "成功", "失败", "同址重连"] as const)(
+    "同步排队期间发生%s，仅复用同一连接完整发布的同步结果",
+    async (scenario) => {
+      let calls = 0;
+      const entered = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const mcp = {
+        id: "web",
+        name: "Docs",
+        type: "http",
+        url: "https://docs.example/mcp",
+      } as const;
+      const { service, start } = await fixture(async (input) => {
+        if (String(input) !== url) return json({ schemaVersion: 1, items: [mcp] });
+        const attempt = ++calls;
+        if (attempt === 2) {
+          entered.resolve();
+          await release.promise;
+          if (scenario === "失败") return new Response(null, { status: 503 });
+        }
+        return json({
+          ...manifest,
+          revision: String(attempt),
+          resources: { mcp: { url: "mcp", revision: "1" } },
+        });
+      });
+      const { connectionId } = (await service.connect({ url })).current!;
+      const other = start();
+      await other.ready;
+      const first = service.sync();
+      await entered.promise;
+      // 观察队列入口，确保第二个窗口已读到旧快照，再触发并发写入。
+      const lock = vi.spyOn(sharedNode, "withFileLock");
+      const second = other.service.sync();
+      try {
+        await vi.waitFor(() =>
+          expect(lock.mock.calls.some(([path]) => path.endsWith("sync-" + connectionId))).toBe(
+            true,
+          ),
+        );
+        if (scenario === "本地采用")
+          await service.setMcpEnabled(mcp.id, true, { ...mcp, source: url, connectionId });
+        if (scenario === "同址重连") await start().service.connect({ url });
+      } finally {
+        lock.mockRestore();
+        release.resolve();
+      }
+      const [a, b] = await Promise.allSettled([first, second]);
+      if (scenario === "同址重连" || scenario === "本地采用")
+        expect(a).toMatchObject({ status: "rejected", reason: { message: "enterprise.stale" } });
+      if (scenario === "同址重连") {
+        expect(b).toMatchObject({ status: "rejected", reason: { message: "enterprise.stale" } });
+      } else {
+        expect(b).toMatchObject({
+          status: "fulfilled",
+          value: {
+            current: {
+              connectionId,
+              revision: scenario === "成功" ? "2" : "3",
+              enabledMcpIds: scenario === "本地采用" ? ["web"] : [],
+            },
+          },
+        });
+      }
+      expect(calls).toBe(scenario === "成功" ? 2 : 3);
+    },
+  );
 
   it("同时同步只请求一次，另一窗口断开后迟到响应不能恢复连接", async () => {
     let count = 0;
@@ -732,8 +1143,9 @@ describe("企业同步服务", () => {
             : [];
       return json({ schemaVersion: 1, items });
     });
-    const expected = { ...source, source: url };
-    expect((await service.connect({ url })).current).toMatchObject({
+    const current = (await service.connect({ url })).current!;
+    const expected = { ...source, source: url, connectionId: current.connectionId };
+    expect(current).toMatchObject({
       enabledAgentIds: [],
       enabledCommandIds: [],
     });
@@ -769,8 +1181,14 @@ describe("企业同步服务", () => {
             ],
           }),
     );
-    expect((await service.connect({ url })).current?.enabledMcpIds).toEqual([]);
-    const expected = { type: "http", source: url, url: "https://mcp.example/1" } as const;
+    const current = (await service.connect({ url })).current!;
+    expect(current.enabledMcpIds).toEqual([]);
+    const expected = {
+      connectionId: current.connectionId,
+      type: "http",
+      source: url,
+      url: "https://mcp.example/1",
+    } as const;
     await expect(service.setMcpEnabled("run", true, expected)).rejects.toThrow(
       "enterprise.unsupported",
     );

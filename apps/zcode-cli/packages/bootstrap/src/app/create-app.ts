@@ -1,5 +1,6 @@
 // OpenZWork(OZ-F017): 企业提示只在当前父轮生效。
 import { readEnterpriseAgents } from "../enterprise-text/index.js";
+import { createProcessOtelObserver } from "../otel-export/index.js"; // OpenZWork(OZ-F018)
 import { createWorkspaceMcpTrust } from "../workspace-mcp-trust/index.js";
 import { createAppMcpConfigurationSource } from "./dynamic-mcp-config.js";
 import { createAppSkillPort } from "./dynamic-skill-catalog.js";
@@ -249,6 +250,13 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
   let providerModelRuntime: ApiProviderModelRuntime | undefined;
   let standaloneSessionControl: CliSessionControlRuntime | undefined;
   let releaseDataRoot: (() => Promise<void>) | undefined;
+  // OpenZWork(OZ-F018): 只有独立 CLI 的根实例持有导出器，后台会话和受管 App 都借用。
+  const ownedOtel = options.standaloneSessionControl && !options.skipUserConfig && !options.otelObserver
+    ? createProcessOtelObserver(undefined, (reason) =>
+        logger.warn("OpenTelemetry export skipped", { event: "otel.export.skipped", reason }))
+    : undefined;
+  const otelObserver = options.otelObserver ?? ownedOtel;
+  let unsubscribeOtel: (() => void) | undefined;
   let mcpConfigurationSource:
     | Awaited<ReturnType<typeof createAppMcpConfigurationSource>>
     | undefined;
@@ -355,6 +363,7 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
         createRootApp: async (request) => {
           // 新根只借用基础设施和独立 CLI 配置，不展开 actor 的 runtimeConfig、yolo 或审批结果。
           const target = await createZCodeApp({
+            otelObserver, // OpenZWork(OZ-F018): 后台根复用同一队列。
             sessionId: request.sessionId,
             resume: request.resume,
             traceContext: request.traceContext,
@@ -799,6 +808,8 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
     // 新建的 Model 才看得到，child 不各自冻结一份。
     const modelFactory = providerModelRuntime.modelFactory;
     const scriptWorkflowFacade = createScriptWorkflowBridge({
+      // OpenZWork(OZ-F017)：工作流与主会话共用实时开关。
+      readDisabledPaths: catalogSkillPort?.readDisabledPaths,
       appOptions: options,
       appVersion,
       artifactStore,
@@ -878,6 +889,8 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
                 },
                 deps: {
                   appOptions: options,
+                  // OpenZWork(OZ-F017)：工作流与主会话共用实时开关。
+                  readDisabledPaths: catalogSkillPort?.readDisabledPaths,
                   appVersion,
                   artifactStore,
                   configResult,
@@ -1085,6 +1098,8 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
       appVersion,
       traceContext,
     });
+    // OpenZWork(OZ-F018): 观察实际执行端一次，窗口、手机订阅和历史回放不再计量。
+    if (otelObserver) unsubscribeOtel = runtime.subscribeEvents(otelObserver);
     markRuntimeConstructed({
       hasInjectedModelAdapter: options.modelAdapter !== undefined,
       sessionId,
@@ -1143,6 +1158,9 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
       traceContext,
     });
     const workflowFacade = createWorkflowFacade({
+      otelObserver, // OpenZWork(OZ-F018)：独立 CLI 的导出器由根 App 创建，不一定来自 options。
+      // OpenZWork(OZ-F017)：工作流与主会话共用实时开关。
+      readDisabledPaths: catalogSkillPort?.readDisabledPaths,
       appOptions: options,
       appVersion,
       artifactStore,
@@ -1487,8 +1505,9 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
           }
         } finally {
           providerModelRuntime?.dispose();
-          // OpenZWork 净化：上游此处额外 shutdown @zcode/telemetry 的 modelTelemetry（ARMS/OTel 官方遥测域），
-          // 该包未合入；保留我方数据根释放语义。
+          // OpenZWork(OZ-F018): 只在持有者退出时限时排空。
+          unsubscribeOtel?.();
+          await ownedOtel?.close();
           await releaseDataRoot?.();
 
         }
@@ -1665,6 +1684,9 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
     standaloneSessionControl?.attachRoot(app, standaloneRootProvenance);
     return app;
   } catch (error) {
+    // OpenZWork(OZ-F018): 启动失败也要释放订阅。
+    unsubscribeOtel?.();
+    await ownedOtel?.close();
     await releaseDataRoot?.();
     await standaloneSessionControl?.close();
     mcpConfigurationSource?.close();

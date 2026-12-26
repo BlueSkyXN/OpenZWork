@@ -27,14 +27,17 @@ describe("runtime Memory Extraction drain", () => {
     let finished = false;
     const draining = AgentRuntime.prototype.drainMemoryExtractions
       .call({ memoryExtractionScheduler: { drain: () => new Promise<void>(() => {}) } } as never)
-      .then(() => {
+      .finally(() => {
         finished = true;
       });
+    // OW-P088：会话关闭等待超时会拒绝。推进虚拟时间前先监听，避免漏接拒绝。
+    const timeout = expect(draining).rejects.toThrow("Memory extraction drain timed out");
     await vi.advanceTimersByTimeAsync(59_999);
     expect(finished).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
-    await draining;
+    await timeout;
     expect(finished).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("returns immediately when there is no scheduled work", async () => {

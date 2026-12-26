@@ -863,6 +863,8 @@ async function discoverSkills(params: {
   workspacePath: string;
   workspaceIdentity?: string;
   includeUserSkills: boolean;
+  // OpenZWork(OZ-F017)：只有设置列表需要投影本机依赖状态，管理操作仍能找到已关闭项。
+  enabledByPath?: Record<string, boolean>;
   provider: ZCodeProvider;
 }): Promise<DiscoverResult> {
   const workspaceRoots = dedupeRoots(await resolveAncestorWorkspaceRoots(params.workspacePath));
@@ -883,10 +885,19 @@ async function discoverSkills(params: {
     });
   }
   if (params.includeUserSkills) {
-    for (const item of await readEnterpriseSkillRoots(getAppConfigDir())) {
+    // OpenZWork(OZ-F017)：依赖按当前版本的真实 SKILL.md 路径匹配，与设置写入使用同一身份。
+    const enabled = params.enabledByPath;
+    for (const item of await readEnterpriseSkillRoots(getAppConfigDir(), {
+      includeDisabled: true,
+      isDisabled: enabled && (async (path) =>
+        enabled[normalizeSkillConfigPath(await realpath(path).catch(() => path))] === false),
+    })) {
       roots.push({
         scope: "user", rootPath: item.path, enterpriseNamespace: item.namespace,
-        enterprise: { id: item.id, version: item.version },
+        enterprise: {
+          id: item.id, version: item.version,
+          ...(item.dependencyBlocked ? { dependencyBlocked: true } : {}),
+        },
       });
     }
   }
@@ -1066,7 +1077,8 @@ function attachEnabledState(
 ): SkillSummary[] {
   return skills.map((skill) => ({
     ...skill,
-    enabled: enabledByPath[normalizeSkillConfigPath(skill.path)] ?? true,
+    // OpenZWork(OZ-F017)：提及和提示词消费有效状态，暂停项的开关仍由用户独立控制。
+    enabled: !skill.enterprise?.dependencyBlocked && (enabledByPath[normalizeSkillConfigPath(skill.path)] ?? true),
   }));
 }
 
@@ -1081,13 +1093,15 @@ export function createSkillsService(options?: SkillsServiceOptions): ISkillsServ
     }): Promise<SkillsListResult> {
       const capability = resolveCapabilities(options);
       const provider = "glm";
+      // OpenZWork(OZ-F017)：依赖计算与列表使用同一次读取的开关。
+      const enabledByPath = await readSkillEnabledMap();
       const { skills: discovered, diagnostics } = await discoverSkills({
+        enabledByPath,
         workspacePath: params.workspacePath,
         workspaceIdentity: params.workspaceIdentity,
         includeUserSkills: capability.userScopeAvailable,
         provider,
       });
-      const enabledByPath = await readSkillEnabledMap();
       return {
         skills: attachEnabledState(discovered, enabledByPath),
         capability,

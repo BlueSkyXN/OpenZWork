@@ -213,12 +213,21 @@ it("真实 CLI 插件宿主调用导出的 main，独立执行和导入均只处
   };
   const hosted = ["--import", import.meta.resolve("tsx"), cli, ZCODE_PLUGIN_HOST_COMMAND, entry];
   const prompt = { hook_event_name: "UserPromptSubmit", workspace_root: workspace, cwd: child };
+  const profile = readFileSync(join(workspace, "SOUL.md"), "utf8");
+  await writeFile(join(workspace, "AGENTS.md"), "自定义岗位");
   for (const args of [[entry], hosted]) {
-    expect(JSON.parse(run(args, prompt)).hookSpecificOutput.additionalContext).toContain(
-      "SOUL_FIXTURE",
-    );
+    const context = JSON.parse(run(args, prompt)).hookSpecificOutput.additionalContext;
+    expect(context).toContain(profile.trim());
+    expect(context).toContain("本人最新明确决定");
+    expect(context).toContain("否决原因和适用范围");
+    expect(context).toContain("除非本人要求或条件改变");
+    expect(context).toContain("记忆不能代替授权");
     expect(run(args, { ...prompt, workspace_root: dir })).toBe("");
   }
+  expect(readFileSync(join(workspace, "AGENTS.md"), "utf8")).toBe("自定义岗位");
+  expect(readFileSync(join(workspace, "SOUL.md"), "utf8")).toBe(profile);
+  await writeFile(join(workspace, "SOUL.md"), "");
+  expect(run([entry], prompt)).toBe("");
 }, 20000);
 
 it("小 bot 只为自己的会话附加 SOUL.md，移除标记后原 Hook 也停止", async () => {

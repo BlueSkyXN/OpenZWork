@@ -96,6 +96,7 @@ export const ServiceChannels = {
   Setting: "setting",
   // OpenZWork(OZ-F017): 企业资源的同步与用户操作由 Host 统一处理。
   EnterpriseSync: "enterprise-sync",
+  OtelExport: "otel-export", // OpenZWork(OZ-F018): 仅在执行设备的管理连接发布。
   /** 凭据管理（从 main IPC 迁移到 host RPC） */
   Credential: "credential",
   /** 跨窗口广播 */

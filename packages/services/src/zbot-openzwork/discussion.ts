@@ -13,7 +13,7 @@ import type {
   ZbotStartInput,
   ZbotStartResult,
 } from "./contract.js";
-import type { ZbotStore } from "./store.js";
+import { PREVIEW_LIMIT, type ZbotStore } from "./store.js";
 import type { ZbotTrackerPorts } from "./tracking.js";
 import { toAppRef, toRef } from "./session-refs.js";
 
@@ -210,7 +210,7 @@ async function observe(p: Ports, r: ZbotDiscussionReply, wait: boolean) {
       const answer = await p.readCommandReply(session, commandId, snap.epoch, p.signal);
       p.current();
       r.status = answer ? "completed" : "unknown";
-      if (answer) r.answer = answer;
+      if (answer) r.answer = answer.slice(0, PREVIEW_LIMIT);
       return !!answer;
     }
     if (snap?.status === "failed" || snap?.status === "interrupted") {

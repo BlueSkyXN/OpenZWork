@@ -205,7 +205,7 @@ for (const [name, stepName, files] of [
   [
     "bundled plugin",
     "Local bundled plugins and metadata regression",
-    ["tests/plugins.test.ts", "tests/plugins-protocol.test.ts"],
+    ["tests/plugins.test.ts", "tests/plugins-protocol.test.ts", "tests/skills.test.ts"],
   ],
 ]) {
   test(`${name} regressions retain every file with one worker and declared deadlines`, async () => {
@@ -223,8 +223,13 @@ for (const [name, stepName, files] of [
       stepName === "Local bundled plugins and metadata regression"
         ? step.run.replace(" --testTimeout=30000", "")
         : step.run;
-    if (stepName === "Local bundled plugins and metadata regression")
+    if (stepName === "Local bundled plugins and metadata regression") {
       assert.match(step.run, /--testTimeout=30000(?: |$)/);
+      // Windows 上两个冷缓存技能场景与企业 App 同时复制插件时会超时，防止重复登记回并行步骤。
+      const auxiliary = steps.find((entry) => entry.name === "Auxiliary model runtime regression");
+      assert.match(auxiliary.run, /tests\/enterprise-text\.test\.ts/);
+      assert.doesNotMatch(auxiliary.run, /tests\/skills\.test\.ts/);
+    }
     assert.doesNotMatch(command, /--(?:testTimeout|test-timeout|retry|testNamePattern)| -t /);
   });
 }

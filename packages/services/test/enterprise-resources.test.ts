@@ -20,6 +20,7 @@ vi.stubEnv("HOME", home);
 vi.stubEnv("USERPROFILE", home);
 vi.stubEnv("ZCODE_DATA_BASE_DIR", home);
 const root = join(home, ".openzwork", "v2");
+vi.stubEnv("ZCODE_CREDENTIALS_FILE", join(root, "credentials.json"));
 const current = join(root, "enterprise", "current.json");
 const binding = {
   id: "org",
@@ -118,7 +119,7 @@ it("企业来源与个人同名共存，凭据只绑定原端点，设置和模�
   const { createProviderRuntime } = await import("../src/model-provider/providerRuntime.js");
   const { fileURLToPath } = await import("node:url");
   const personalFilePath = join(root, "provider_config.json");
-  const keys = new Map<string, string>();
+  const credentials = await createHostCredentials();
   const runtime = createProviderRuntime({
     zcodeBuiltinFilePath: fileURLToPath(
       new URL("../../../config/provider/zcode-builtin.json", import.meta.url),
@@ -126,17 +127,7 @@ it("企业来源与个人同名共存，凭据只绑定原端点，设置和模�
     personalFilePath,
     watch: false,
     personalPollingIntervalMs: false,
-    enterpriseCredentials: {
-      loadMany: async (ids: readonly string[]) =>
-        Object.fromEntries(ids.map((id) => [id, keys.get(id) ?? null])),
-      updateMany: async (changes: Readonly<Record<string, string | null>>) => {
-        for (const [id, key] of Object.entries(changes)) {
-          if (key === null) keys.delete(id);
-          else keys.set(id, key);
-        }
-        return true;
-      },
-    },
+    enterpriseCredentials: credentials,
   });
   try {
     const settings = runtime.providerSettings;
@@ -252,7 +243,7 @@ it("退出先于凭据保存进入发布锁时，迟到的保存不得留下已�
     personalFilePath: join(root, "race.json"),
     watch: false,
     personalPollingIntervalMs: false,
-    enterpriseCredentials: { loadMany: async () => ({}), updateMany },
+    enterpriseCredentials: { ...(await createHostCredentials()), updateMany },
   });
   try {
     const settings = runtime.providerSettings;
@@ -277,4 +268,239 @@ it("退出先于凭据保存进入发布锁时，迟到的保存不得留下已�
   } finally {
     runtime.dispose();
   }
+});
+
+const enterpriseModel = {
+  id: "rotation",
+  name: "Rotation",
+  api: { type: "openai-responses" as const, baseUrl: "https://test.invalid/v1" },
+  models: [{ id: "demo", name: "Demo" }],
+};
+
+async function createHostCredentials() {
+  const { createCredentialService } = await import("../src/credential/credentialService.js");
+  const { createCredentialCipherProvider } =
+    await import("../src/credential/providers/credentialCipherProvider.js");
+  return createCredentialService({ cipherProvider: createCredentialCipherProvider({ env: {} }) });
+}
+
+async function createHostWindow() {
+  const { createProviderRuntime } = await import("../src/model-provider/providerRuntime.js");
+  const { fileURLToPath } = await import("node:url");
+  const credentials = await createHostCredentials();
+  const runtime = createProviderRuntime({
+    zcodeBuiltinFilePath: fileURLToPath(
+      new URL("../../../config/provider/zcode-builtin.json", import.meta.url),
+    ),
+    personalFilePath: join(root, "host-window.json"),
+    watch: false,
+    personalPollingIntervalMs: false,
+    enterpriseCredentials: credentials,
+  });
+  return { runtime, credentials, settings: runtime.providerSettings };
+}
+
+it("已配置的凭据被另一窗口替换，刷新前后都拒绝旧表单，竞争只允许一方提交", async () => {
+  const { enterpriseProviderCredentialKey } = await import("@zcode/shared/enterprise-node");
+  const key = enterpriseProviderCredentialKey(binding, enterpriseModel);
+  await publish({ providers: { items: [enterpriseModel] } });
+  const a = await createHostWindow();
+  const b = await createHostWindow();
+  try {
+    const first = await a.settings.getView();
+    const id = first.providers.find((provider) => provider.enterprise)!.providerId;
+    const before = await a.settings.setEnterpriseProviderCredential(
+      id,
+      "fixture-first",
+      first.revision,
+    );
+    const other = await b.settings.getView();
+    const after = await a.settings.setEnterpriseProviderCredential(
+      id,
+      "fixture-second",
+      before.revision,
+    );
+    expect(after.revision).not.toBe(before.revision);
+    await expect(
+      b.settings.setEnterpriseProviderCredential(id, null, other.revision),
+    ).rejects.toMatchObject({
+      code: "enterprise.stale",
+      message: "企业模型设置已变化，请刷新后重试",
+    });
+    const fresh = await b.settings.refresh("enterprise");
+    expect(fresh.revision).not.toBe(other.revision);
+    expect((await b.settings.refresh("enterprise")).revision).toBe(fresh.revision);
+    await expect(
+      b.settings.setEnterpriseProviderCredential(id, "fixture-late", other.revision),
+    ).rejects.toMatchObject({
+      code: "enterprise.stale",
+      message: "企业模型设置已变化，请刷新后重试",
+    });
+    expect((await a.credentials.loadMany([key]))[key]).toBe("fixture-second");
+    const persisted = JSON.parse(await readFile(join(root, "credentials.json"), "utf8"));
+    const visible = JSON.stringify([
+      after,
+      fresh,
+      a.runtime.registryService.getSnapshot()?.sourceRevisions,
+    ]);
+    expect(visible).not.toContain("fixture-second");
+    expect(visible).not.toContain(persisted[key]);
+
+    const results = await Promise.allSettled([
+      a.settings.setEnterpriseProviderCredential(id, "fixture-a", after.revision),
+      b.settings.setEnterpriseProviderCredential(id, "fixture-b", fresh.revision),
+    ]);
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect((await a.credentials.loadMany([key]))[key]).toBe(
+      results[0]!.status === "fulfilled" ? "fixture-a" : "fixture-b",
+    );
+  } finally {
+    a.runtime.dispose();
+    b.runtime.dispose();
+    await rm(current);
+  }
+});
+
+it("另一进程在取得发布锁后替换凭据，凭据文件锁内拒绝迟到写入", async () => {
+  const { enterpriseProviderCredentialKey } = await import("@zcode/shared/enterprise-node");
+  const { execFile } = await import("node:child_process");
+  const { promisify } = await import("node:util");
+  const { fileURLToPath } = await import("node:url");
+  const key = enterpriseProviderCredentialKey(binding, enterpriseModel);
+  await publish({ providers: { items: [enterpriseModel] } });
+  const host = await createHostWindow();
+  try {
+    await host.credentials.updateMany({ [key]: "fixture-before" });
+    const view = await host.settings.getView();
+    const original = host.credentials.updateMany.bind(host.credentials);
+    const started = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    host.credentials.updateMany = async (...args) => {
+      started.resolve();
+      await resume.promise;
+      return original(...args);
+    };
+    const pending = host.settings.setEnterpriseProviderCredential(
+      view.providers[0]!.providerId,
+      "fixture-late",
+      view.revision,
+    );
+    await started.promise;
+    try {
+      await promisify(execFile)(
+        process.execPath,
+        [
+          "--import",
+          "tsx",
+          "--input-type=module",
+          "-e",
+          `
+        import { createCredentialService } from "./packages/services/src/credential/credentialService.ts";
+        import { createCredentialCipherProvider } from "./packages/services/src/credential/providers/credentialCipherProvider.ts";
+        const service = createCredentialService({ cipherProvider: createCredentialCipherProvider({ env: {} }) });
+        await service.updateMany({ [process.argv[1]]: "fixture-child" });
+      `,
+          key,
+        ],
+        {
+          cwd: fileURLToPath(new URL("../../../", import.meta.url)),
+          env: { ...process.env, ZCODE_CREDENTIALS_FILE: join(root, "credentials.json") },
+        },
+      );
+    } finally {
+      resume.resolve();
+    }
+    await expect(pending).rejects.toThrow("刷新");
+    expect((await host.credentials.loadMany([key]))[key]).toBe("fixture-child");
+  } finally {
+    host.runtime.dispose();
+    await rm(current);
+  }
+}, 15000);
+
+it("单个密文损坏不影响其他企业模型，修复仍需校验记录版本", async () => {
+  const { enterpriseProviderCredentialKey } = await import("@zcode/shared/enterprise-node");
+  const broken = { ...enterpriseModel, id: "damaged" };
+  const anonymous = { ...enterpriseModel, id: "anonymous", credentialMode: "none" };
+  const key = enterpriseProviderCredentialKey(binding, enterpriseModel);
+  const brokenKey = enterpriseProviderCredentialKey(binding, broken);
+  await publish({ providers: { items: [enterpriseModel, broken, anonymous] } });
+  const host = await createHostWindow();
+  try {
+    await host.credentials.updateMany({ [key]: "fixture-valid" });
+    const file = join(root, "credentials.json");
+    const disk = JSON.parse(await readFile(file, "utf8"));
+    await writeFile(file, JSON.stringify({ ...disk, [brokenKey]: "enc:invalid-fixture" }));
+    const view = await host.settings.getView();
+    const providers = view.providers.filter((item) => item.enterprise);
+    expect(providers.map((item) => item.executable)).toEqual([true, false, true]);
+    const healthy = host.runtime.registryService.getProvider(providers[0]!.providerId)?.enterprise;
+    expect(await healthy?.resolve({ modelId: "demo" })).toEqual({ apiKey: "fixture-valid" });
+    const fixed = await host.settings.setEnterpriseProviderCredential(
+      providers[1]!.providerId,
+      "fixture-repaired",
+      view.revision,
+    );
+    expect(fixed.providers.filter((item) => item.enterprise && item.executable)).toHaveLength(3);
+    expect((await host.credentials.loadMany([key]))[key]).toBe("fixture-valid");
+  } finally {
+    host.runtime.dispose();
+    await rm(current);
+  }
+});
+
+it("本机停用只暂停依赖链，恢复、升级及回滚沿用每个版本的独立选择", async () => {
+  const pack = await makeSkill("local-v1");
+  const items = ["base", "client", "consumer", "manual", "independent"].map((id) => ({
+    ...pack.skill,
+    id,
+    dependencies:
+      id === "client" ? ["base", "base"] : ["consumer", "manual"].includes(id) ? ["client"] : [],
+  }));
+  for (const skill of items) await prepareEnterpriseSkill({ ...pack, skill });
+  const publishItems = (selected: EnterpriseSkill[]) =>
+    publish(
+      { skills: { items: selected } },
+      selected.map((item) => item.id),
+    );
+  await publishItems(items);
+  const service = createSkillsService({ isDesktopRuntime: true });
+  const list = async () => (await service.list({ workspacePath: home })).skills;
+  const find = async (id: string) => (await list()).find((item) => item.enterprise?.id === id);
+  const toggle = async (id: string, enabled: boolean) =>
+    service.setEnabled({ workspacePath: home, skillId: (await find(id))!.id, enabled });
+  const active = async () =>
+    (await list())
+      .filter((item) => item.enterprise && item.enabled)
+      .map((item) => item.enterprise!.id);
+  const configPath = join(home, ".openzwork", "cli", "config.json");
+  const before = await readFile(current, "utf8");
+  await toggle("base", false);
+  expect(await active()).toEqual(["independent"]);
+  expect((await find("client"))?.enterprise?.dependencyBlocked).toBe(true);
+  expect((await find("consumer"))?.enterprise?.dependencyBlocked).toBe(true);
+  expect((await find("base"))?.enterprise?.dependencyBlocked).toBeUndefined();
+  expect(Object.keys(JSON.parse(await readFile(configPath, "utf8")).skills)).toHaveLength(1);
+  await toggle("manual", false);
+  await toggle("base", true);
+  expect(await active()).toEqual(["base", "client", "consumer", "independent"]);
+  expect(await readFile(current, "utf8")).toBe(before);
+  await toggle("base", false);
+  const next = await makeSkill("local-v2");
+  const updated = { ...next.skill, id: "base" };
+  await prepareEnterpriseSkill({ ...next, skill: updated });
+  await publishItems([updated, ...items.slice(1)]);
+  expect(await active()).toEqual(["base", "client", "consumer", "independent"]);
+  await publishItems(items);
+  expect(await active()).toEqual(["independent"]);
+  await toggle("base", true);
+  await publishItems([{ ...items[0]!, enabled: false }, ...items.slice(1)]);
+  expect(await active()).toEqual(["independent"]);
+  expect(await find("base")).toBeUndefined();
+  await publishItems(items);
+  await rm(join(enterpriseSkillDirectory(root, items[0]!), "SKILL.md"));
+  expect(await active()).toEqual(["independent"]);
+  await prepareEnterpriseSkill({ ...pack, skill: items[0]! });
+  expect(await active()).toEqual(["base", "client", "consumer", "independent"]);
+  await rm(current);
 });

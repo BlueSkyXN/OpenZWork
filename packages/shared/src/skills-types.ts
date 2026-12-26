@@ -9,7 +9,7 @@ export interface SkillMetadata {
 
 export interface SkillSummary {
   /** OpenZWork(OZ-F017): 企业项由同步服务按版本维护，不参与个人目录的复制或删除。 */
-  enterprise?: { id: string; version: string };
+  enterprise?: { id: string; version: string; dependencyBlocked?: true };
   id: string;
   name: string;
   description: string;

@@ -10,6 +10,7 @@ import type {
 export const REPORT_WINDOW_MS = 60_000;
 const CLAIM_MS = 90_000;
 const MAX_EVENTS = 20;
+const DETAIL_LIMIT = 600;
 
 export const AUTOMATIC_SQL = `
 CREATE TABLE zbot_automatic_settings (
@@ -49,22 +50,41 @@ export function localUsageDay(time: number): string {
   ].join("-");
 }
 
+export type CompletionReply = { reply: "missing" } | { reply: "full" | "excerpt"; detail: string };
+
 interface ReportEvent {
   title: string;
   sessionId: string;
   commandId: string;
   status: ZbotDelegation["status"];
+  /** 仅完成事件携带回复标记。 */
+  reply?: CompletionReply["reply"];
   detail?: string;
 }
 
-export interface ClaimedReport {
+/** 交付结论常在开头，限制和未完成项常在末尾。两处截点均避开拆开的代理对。 */
+export function completionReply(text?: string): CompletionReply {
+  if (!text) return { reply: "missing" };
+  if (text.length <= DETAIL_LIMIT) return { reply: "full", detail: text };
+  const marker = "\n…（中间已省略）…\n";
+  const available = DETAIL_LIMIT - marker.length;
+  const head = text.slice(0, Math.ceil(available / 2)).replace(/[\uD800-\uDBFF]$/u, "");
+  const tail = text.slice(-Math.floor(available / 2)).replace(/^[\uDC00-\uDFFF]/u, "");
+  return { reply: "excerpt", detail: head + marker + tail };
+}
+
+interface ReportPayload {
+  promptVersion: 1 | 2;
+  events: ReportEvent[];
+}
+
+export interface ClaimedReport extends ReportPayload {
   id: string;
   owner: string;
   assistantId: string;
   targetSource: string;
   targetSession: string;
   requestId: string;
-  events: ReportEvent[];
   previouslyReserved: boolean;
   commandId?: string;
 }
@@ -140,15 +160,23 @@ export class ZbotAutomaticStore {
   }
 
   /** 调用方在写入委托状态的同一事务中调用。首次发送前合批；提交过的正文永远不再追加。 */
-  enqueue(delegation: ZbotDelegation, recipient: ZbotSessionRef, time: number): void {
+  enqueue(
+    delegation: ZbotDelegation,
+    recipient: ZbotSessionRef,
+    time: number,
+    completion?: CompletionReply,
+  ): void {
     const event: ReportEvent = {
       title: delegation.title,
       sessionId: delegation.target.sessionId,
       commandId: delegation.commandId,
       status: delegation.status,
+      ...completion,
     };
-    const detail = delegation.attention?.message ?? delegation.preview;
-    if (detail) event.detail = detail.slice(0, 600);
+    if (!completion) {
+      const detail = delegation.attention?.message ?? delegation.preview;
+      if (detail) event.detail = detail.slice(0, DETAIL_LIMIT);
+    }
     const old = this.db
       .prepare(`SELECT id,events,due_at FROM zbot_reports WHERE state='collecting'
       AND assistant_id=? AND target_source=? AND target_session=? AND due_at>? ORDER BY rowid DESC LIMIT 1`)
@@ -209,7 +237,16 @@ export class ZbotAutomaticStore {
         this.db.prepare("DELETE FROM zbot_reports WHERE id=?").run(id);
         return "skipped";
       }
-      const events: ReportEvent[] = JSON.parse(String(row.events));
+      const stored: ReportEvent[] | ReportPayload = JSON.parse(String(row.events));
+      // 没有完成事件的新批次也没有 reply。只有已提交过的旧数组才按当时的规则还原提示。
+      const previouslyReserved = Boolean(row.previously_reserved);
+      const submitted = previouslyReserved || typeof row.command_id === "string";
+      const report: ReportPayload = Array.isArray(stored)
+        ? {
+            events: stored,
+            promptVersion: submitted && !stored.some((event) => event.reply) ? 1 : 2,
+          }
+        : stored;
       const owner = randomUUID();
       this.db
         .prepare("UPDATE zbot_reports SET state='pending',owner=?,lease_until=? WHERE id=?")
@@ -221,9 +258,10 @@ export class ZbotAutomaticStore {
         targetSource: String(row.target_source),
         targetSession: String(row.target_session),
         requestId: `zbot-report/${id}/${row.attempt}`,
-        events,
+        events: report.events,
+        promptVersion: report.promptVersion,
         // 旧持有者可能在 CLI 接纳后、写回 commandId 前退出。以认领时已有的额度记录识别这次恢复。
-        previouslyReserved: Boolean(row.previously_reserved),
+        previouslyReserved,
         ...(typeof row.command_id === "string" ? { commandId: row.command_id } : {}),
       };
     });
@@ -251,6 +289,14 @@ export class ZbotAutomaticStore {
       if (full) {
         this.db.prepare("DELETE FROM zbot_reports WHERE id=?").run(batch.id);
         this.prune(time);
+      } else {
+        // 预占与提示版本一起落库，保证发送后回执丢失时其他 Host 能逐字重试。
+        this.db
+          .prepare("UPDATE zbot_reports SET events=? WHERE id=?")
+          .run(
+            JSON.stringify({ promptVersion: batch.promptVersion, events: batch.events }),
+            batch.id,
+          );
       }
       return !full;
     });
