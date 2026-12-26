@@ -57,7 +57,7 @@ interface ReportEvent {
   sessionId: string;
   commandId: string;
   status: ZbotDelegation["status"];
-  /** 旧批次没有该字段，重试时须保留原提示。 */
+  /** 仅完成事件携带回复标记。 */
   reply?: CompletionReply["reply"];
   detail?: string;
 }
@@ -73,14 +73,18 @@ export function completionReply(text?: string): CompletionReply {
   return { reply: "excerpt", detail: head + marker + tail };
 }
 
-export interface ClaimedReport {
+interface ReportPayload {
+  promptVersion: 1 | 2;
+  events: ReportEvent[];
+}
+
+export interface ClaimedReport extends ReportPayload {
   id: string;
   owner: string;
   assistantId: string;
   targetSource: string;
   targetSession: string;
   requestId: string;
-  events: ReportEvent[];
   previouslyReserved: boolean;
   commandId?: string;
 }
@@ -233,7 +237,16 @@ export class ZbotAutomaticStore {
         this.db.prepare("DELETE FROM zbot_reports WHERE id=?").run(id);
         return "skipped";
       }
-      const events: ReportEvent[] = JSON.parse(String(row.events));
+      const stored: ReportEvent[] | ReportPayload = JSON.parse(String(row.events));
+      // 没有完成事件的新批次也没有 reply。只有已提交过的旧数组才按当时的规则还原提示。
+      const previouslyReserved = Boolean(row.previously_reserved);
+      const submitted = previouslyReserved || typeof row.command_id === "string";
+      const report: ReportPayload = Array.isArray(stored)
+        ? {
+            events: stored,
+            promptVersion: submitted && !stored.some((event) => event.reply) ? 1 : 2,
+          }
+        : stored;
       const owner = randomUUID();
       this.db
         .prepare("UPDATE zbot_reports SET state='pending',owner=?,lease_until=? WHERE id=?")
@@ -245,9 +258,10 @@ export class ZbotAutomaticStore {
         targetSource: String(row.target_source),
         targetSession: String(row.target_session),
         requestId: `zbot-report/${id}/${row.attempt}`,
-        events,
+        events: report.events,
+        promptVersion: report.promptVersion,
         // 旧持有者可能在 CLI 接纳后、写回 commandId 前退出。以认领时已有的额度记录识别这次恢复。
-        previouslyReserved: Boolean(row.previously_reserved),
+        previouslyReserved,
         ...(typeof row.command_id === "string" ? { commandId: row.command_id } : {}),
       };
     });
@@ -275,6 +289,14 @@ export class ZbotAutomaticStore {
       if (full) {
         this.db.prepare("DELETE FROM zbot_reports WHERE id=?").run(batch.id);
         this.prune(time);
+      } else {
+        // 预占与提示版本一起落库，保证发送后回执丢失时其他 Host 能逐字重试。
+        this.db
+          .prepare("UPDATE zbot_reports SET events=? WHERE id=?")
+          .run(
+            JSON.stringify({ promptVersion: batch.promptVersion, events: batch.events }),
+            batch.id,
+          );
       }
       return !full;
     });
