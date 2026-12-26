@@ -1,4 +1,6 @@
-import { mkdir, mkdtemp, rename, rm, stat, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -308,7 +310,6 @@ it("独立 TUI 启动时不创建企业目录，首次接入、退出和重连�
     }
   };
   const publish = async (id: string) => {
-    await mkdir(directory, { recursive: true });
     const provider = {
       id,
       name: id,
@@ -316,20 +317,30 @@ it("独立 TUI 启动时不创建企业目录，首次接入、退出和重连�
       credentialMode: "none",
       models: [{ id: "demo", name: "Demo" }],
     };
-    const staging = join(directory, "next.json");
-    await writeFile(
-      staging,
-      JSON.stringify({
-        generation: id,
-        connectionId: id,
-        revision: "1",
-        name: "Org",
-        id: "org",
-        url: "https://fixture.invalid",
-        resources: { providers: { items: [provider] } },
-      }),
-    );
-    await rename(staging, current);
+    const snapshot = JSON.stringify({
+      generation: id,
+      connectionId: id,
+      revision: "1",
+      name: "Org",
+      id: "org",
+      url: "https://fixture.invalid",
+      resources: { providers: { items: [provider] } },
+    });
+    // 由独立进程原子发布，不调用读端的任何刷新入口。漏通知后的用户访问另有关闭监听的对照。
+    await promisify(execFile)(process.execPath, [
+      "--input-type=module",
+      "-e",
+      `
+        import { mkdir, writeFile, rename } from "node:fs/promises";
+        const [, directory, current, snapshot] = process.argv;
+        await mkdir(directory, { recursive: true });
+        await writeFile(current + ".next", snapshot);
+        await rename(current + ".next", current);
+      `,
+      directory,
+      current,
+      snapshot,
+    ]);
   };
   try {
     expect(ids()).toEqual([]);

@@ -737,6 +737,8 @@ entries:
       - apps/zcode-cli/packages/bootstrap/src/plugins.ts
       - apps/zcode-cli/packages/bootstrap/src/zcode-protocol-entrypoint.ts
       - apps/zcode-cli/packages/bootstrap/src/zcode-protocol/plugins.ts
+      - apps/zcode-cli/packages/cli/src/tui-prompt-handler.ts
+      - apps/zcode-cli/packages/cli/src/tui-prompt-handler-queries.ts
       - apps/zcode-cli/packages/contracts/src/commands/index.ts
       - apps/zcode-cli/packages/contracts/src/interfaces/mcp.port.ts
       - apps/zcode-cli/packages/contracts/src/model/invocation-context.ts
@@ -782,6 +784,7 @@ entries:
       - apps/zcode-cli/packages/adapters/tests/skill-catalog.test.ts
       - apps/zcode-cli/packages/adapters/tests/skill-catalog-diagnostics.test.ts
       - apps/zcode-cli/packages/bootstrap/tests/enterprise-provider.test.ts
+      - apps/zcode-cli/packages/cli/tests/tui-model-selection.test.ts
       - apps/zcode-cli/packages/bootstrap/tests/enterprise-text.test.ts
       - apps/zcode-cli/packages/bootstrap/tests/plugins-protocol.test.ts
       - packages/services/test/enterprise-cli.test.ts

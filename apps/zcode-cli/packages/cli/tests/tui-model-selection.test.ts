@@ -553,3 +553,53 @@ test("terminal picker refreshes an empty catalog and switches model and effort w
     else reactEnvironment.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment;
   }
 });
+
+
+// OpenZWork(OZ-F017): 原生监听可能漏掉启动时的首个事件。关闭监听验证实际访问可恢复目录。
+test("独立 TUI 在打开模型选择器和执行 /model 时恢复漏掉的企业目录变化", async (t) => {
+  const { mkdir, writeFile } = await import("node:fs/promises");
+  const { fileURLToPath } = await import("node:url");
+  const { NodeProviderRegistryRuntime } = await import("@zcode/provider-node");
+  const root = await mkdtemp(join(tmpdir(), "enterprise-tui-query-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const runtime = new NodeProviderRegistryRuntime({
+    zcodeBuiltinFilePath: fileURLToPath(new URL("../../../../../config/provider/zcode-builtin.json", import.meta.url)),
+    personalFilePath: join(root, "provider_config.json"),
+    watch: false,
+    personalPollingIntervalMs: false,
+    enterpriseCredentials: { loadMany: async () => ({}) },
+  });
+  await runtime.start();
+  const { app } = fixture();
+  app.listModels = () => runtime.registryService.listProviders().map((item) => model(item.providerId, "demo"));
+  const handler = createTuiSubmitPrompt({
+    env: {},
+    cwd: () => root,
+    skipUserConfig: true,
+    loadDotenv: () => ({ keys: [], loaded: false, path: "" }),
+    createZCodeApp: async () => app,
+    startProcessProviderRegistryRuntime: async () => ({ runtime, dispose: () => runtime.dispose() }),
+  } as unknown as RunDependencies, createCliModeState(), "test");
+  t.after(() => handler.close?.());
+  assert.deepEqual(await handler.listModelOptions!(), []);
+  const directory = join(root, "enterprise");
+  const current = join(directory, "current.json");
+  await mkdir(directory);
+  const publish = async (id: string) => writeFile(current, JSON.stringify({
+    connectionId: id, generation: id, id: "org", name: "Org", revision: "1",
+    url: "https://fixture.invalid/manifest",
+    resources: { providers: { items: [{
+      id, name: id, credentialMode: "none",
+      api: { type: "openai-responses", baseUrl: "https://fixture.invalid/v1" },
+      models: [{ id: "demo", name: "Demo" }],
+    }] } },
+  }));
+  await publish("first");
+  assert.deepEqual((await handler.getSessionMetadata!()).modelOptions, []);
+  assert.equal((await handler.listModelOptions!())[0]?.ref.providerId, "enterprise:org:first");
+  await rm(current);
+  assert.deepEqual(await handler.listModelOptions!(), []);
+  await publish("second");
+  const result = await handler("/model list", { abortSignal: new AbortController().signal });
+  assert.equal(result.modelOptions?.[0]?.ref.providerId, "enterprise:org:second");
+});
