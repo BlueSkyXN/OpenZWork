@@ -135,11 +135,16 @@ it("rejects an oversized adopted command before App or CLI execution but keeps i
       },
     },
   });
-  await expect(app.submitPrompt("/enterprise:review draft")).rejects.toThrow(error);
-  await expect(app.sendInput("/enterprise:review draft", { delivery: "auto" })).rejects.toThrow(
-    error,
-  );
-  expect(calls).toBe(0);
+  try {
+    await expect(app.submitPrompt("/enterprise:review draft")).rejects.toThrow(error);
+    await expect(app.sendInput("/enterprise:review draft", { delivery: "auto" })).rejects.toThrow(
+      error,
+    );
+    expect(calls).toBe(0);
+  } finally {
+    // 当前文件的 afterEach 先于基座清理执行，Windows 删除临时目录前须等 App 关闭 SQLite。
+    await app.close?.();
+  }
 });
 
 it("respects explicit byte limits without splitting UTF-8 characters in previews", async () => {
