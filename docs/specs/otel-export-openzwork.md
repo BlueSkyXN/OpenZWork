@@ -19,6 +19,15 @@
 }
 ```
 
+## 通过 Collector 接入 Langfuse
+
+1. 在 OpenZWork 里填写 Collector 的 OTLP/HTTP 基础地址。与 Agent 同机时可以使用 `http://127.0.0.1:4318`，其他机器上的接收端须提供 HTTPS。若 Collector 需要 Bearer 令牌，此处填它的入站令牌。
+2. 如果唯一的下游是 Langfuse，只勾选「链路」。[Langfuse 只存储 traces](https://langfuse.com/faq/all/opentelemetry-logs-metrics-span-links)。需要保留指标或日志时，在 Collector 为它们配置其他存储后端。
+3. 在 Collector 的 traces 管道配置 OTLP/HTTP 导出器。按 [Langfuse 接入说明](https://langfuse.com/integrations/native/opentelemetry) 填写目标实例的基础路径 `/api/public/otel`，或为单独的 traces 地址填写完整路径 `/api/public/otel/v1/traces`。在 Collector 侧管理项目凭据和 `langfuse-project-id` 请求头。使用 v4 实时摄取时，另设 `x-langfuse-ingestion-version: 4`。
+4. 测试连接并保存后，执行一轮允许上报的任务。在对应的 Langfuse 项目中核对时间、调用次数和模型实际返回的 Token 用量。空请求只能检查第一跳。链路中没有对话正文、工具参数或持久会话 ID。模型名默认隐藏，需要按模型估算费用时再选择包含模型名，并检查后端价格配置。
+
+通用接收端的认证选项只有 Bearer，不能附加项目和版本请求头。部分项目级密钥可由服务端推断项目，空请求和真实批次的应答格式也可能不同。使用上述转发方式时，OpenZWork 只需处理 Collector 的标准 OTLP 应答。
+
 ## 如何检查接收结果
 
 1. 测试通过后保存，提交一条需要调用模型的任务。测试请求本身不在后端产生业务记录。使用代理时，请把本机接收地址加入网络设置的「不使用代理的地址」。
