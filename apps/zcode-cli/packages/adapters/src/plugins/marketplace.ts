@@ -1383,7 +1383,7 @@ async function cacheMarketplacePlugin(input: {
   storageRoot: string;
 }): Promise<CachedMarketplacePluginResult> {
   throwIfPluginOperationAborted(input.signal);
-  // OW-P088：安装记录的名称也是运行时的发现键，展示名不能用作技术名，合成清单也须遵守。
+  // OW-P090：安装记录的名称也是运行时的发现键，展示名不能用作技术名，合成清单也须遵守。
   if (pluginManifestName(input.entry) !== input.entry.name) {
     throw new Error(`Invalid plugin name: ${input.entry.name}`);
   }
@@ -1746,7 +1746,7 @@ async function ensureMarketplaceEntryManifest(input: {
 }): Promise<void> {
   const manifestPath = findPluginManifestPath(input.target);
   if (manifestPath) {
-    // OW-P088：目录源也要在激活前检查实际暂存的文件，失败后沿用旧安装。
+    // OW-P090：目录源也要在激活前检查实际暂存的文件，失败后沿用旧安装。
     const manifest: unknown = JSON.parse(await readFile(manifestPath, "utf8"));
     if (pluginManifestName(manifest) !== input.entry.name) {
       throw new Error(`Plugin manifest name must match marketplace entry '${input.entry.name}'`);
