@@ -1,4 +1,4 @@
-import { createServer } from "node:http";
+import { createServer, type IncomingHttpHeaders } from "node:http";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,7 +24,7 @@ let root: string;
 let endpoint: string;
 let closeServer: () => Promise<void>;
 let counter: number;
-const requests: { url: string; json: string }[] = [];
+const requests: { url: string; json: string; headers: IncomingHttpHeaders }[] = [];
 const warning = vi.fn();
 const loadCredential = vi.fn(async (_key: string): Promise<string | null> => null);
 const options = (): OtelOptions => ({ root, fetch, loadCredential, warn: warning });
@@ -47,8 +47,18 @@ beforeEach(async () => {
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk);
-    requests.push({ url: req.url!, json: Buffer.concat(chunks).toString() });
+    requests.push({ url: req.url!, json: Buffer.concat(chunks).toString(), headers: req.headers });
     res.setHeader("content-type", "application/json");
+    if (req.url?.endsWith("/api/public/otel/v1/traces")) {
+      res.end(
+        JSON.stringify({
+          id: "123",
+          name: "otel-ingestion-job",
+          data: { name: "otel-ingestion-job", payload: { data: { fileKey: "private-object" } } },
+        }),
+      );
+      return;
+    }
     res.end("{}");
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -152,20 +162,7 @@ describe("OZ-F018 Agent 实时 OTLP", () => {
     const target = { endpoint: endpoint + "/prefix", langfuse };
     await config({ ...target, signals: ["traces"], credentialId });
     loadCredential.mockResolvedValueOnce(JSON.stringify({ ...target, token: "fixture-secret" }));
-    const sent: Request[] = [];
-    const observer = createOtelObserver({
-      ...options(),
-      fetch: async (url, init) => {
-        sent.push(new Request(url, init));
-        const response = await fetch(url, init);
-        await response.body?.cancel();
-        return Response.json({
-          id: "123",
-          name: "otel-ingestion-job",
-          data: { name: "otel-ingestion-job", payload: { data: { fileKey: "private-object" } } },
-        });
-      },
-    });
+    const observer = createOtelObserver(options());
     [
       start(),
       request(),
@@ -176,9 +173,11 @@ describe("OZ-F018 Agent 实时 OTLP", () => {
     expect(requests).toHaveLength(1);
     expect(requests[0]!.url).toBe("/prefix/api/public/otel/v1/traces");
     expect(requests[0]!.json).not.toMatch(/internal-|private-|fixture-secret|project-a/);
-    expect(sent[0]!.headers.get("authorization")).toBe("Bearer fixture-secret");
-    expect(sent[0]!.headers.get("langfuse-project-id")).toBe("project-a");
-    expect(sent[0]!.headers.get("x-langfuse-ingestion-version")).toBe("4");
+    expect(requests[0]!.headers).toMatchObject({
+      authorization: "Basic " + Buffer.from("project-a:fixture-secret").toString("base64"),
+      "langfuse-project-id": "project-a",
+      "x-langfuse-ingestion-version": "4",
+    });
     const spans = body("traces").resourceSpans[0].scopeSpans[0].spans;
     expect(spans.map((span: { name: string }) => span.name).sort()).toEqual([
       "chat",

@@ -57,7 +57,13 @@ beforeEach(async () => {
       ingestionVersion: req.headers["x-langfuse-ingestion-version"],
     });
     res.setHeader("content-type", "application/json");
-    if (req.url?.startsWith("/fault/")) {
+    if (req.url?.startsWith("/project-check/")) {
+      // v4.105.0 的单项目密钥会忽略冲突的项目头，但会拒绝不一致的 Basic 用户名。
+      const auth = req.headers.authorization ?? "";
+      if (auth.startsWith("Basic ") && Buffer.from(auth.slice(6), "base64").toString() !== "p1:s1")
+        res.statusCode = 403;
+      res.end("{}");
+    } else if (req.url?.startsWith("/fault/")) {
       if (req.url.endsWith("traces")) res.writeHead(307, { location: endpoint + "/redirected" });
       if (req.url.endsWith("metrics")) res.statusCode = 401;
       res.end(
@@ -100,6 +106,7 @@ describe("OZ-F018 本机导出设置", () => {
       sameOtelTarget(direct, { ...direct, langfuse: { projectId: " fixture-project " } }),
     ).toBe(true);
     const draft = { config: direct, revision: collector.revision };
+    const expectedAuth = "Basic " + Buffer.from("fixture-project:direct-only").toString("base64");
     await expect(service.testConnection(draft)).rejects.toThrow("otel.credentials");
     await expect(service.save(draft)).rejects.toThrow("otel.credentials");
     expect(requests).toHaveLength(0);
@@ -113,7 +120,7 @@ describe("OZ-F018 本机导出设置", () => {
       expect(requests.at(-1)).toMatchObject({
         url: "/otel/api/public/otel/v1/traces",
         project: "fixture-project",
-        auth: "Bearer direct-only",
+        auth: expectedAuth,
         ingestionVersion: "4",
         body: {},
       });
@@ -132,7 +139,7 @@ describe("OZ-F018 本机导出设置", () => {
     expect(secrets.size).toBe(1);
     const reuse = { config: saved.config, revision: saved.revision };
     await service.testConnection(reuse);
-    expect(requests.at(-1)?.auth).toBe("Bearer direct-only");
+    expect(requests.at(-1)?.auth).toBe(expectedAuth);
     const count = requests.length;
     for (const patch of [{ langfuse: { projectId: "other" } }, { endpoint: endpoint + "/other" }]) {
       const changed = { ...reuse, config: { ...direct, ...patch } };
@@ -152,6 +159,29 @@ describe("OZ-F018 本机导出设置", () => {
     const latest = await service.save(back);
     expect(latest.hasToken).toBe(false);
     expect(latest.config).toEqual(config());
+    expect(secrets.size).toBe(0);
+  });
+
+  it("OT-07 用项目 ID 认证，项目错配返回 403 时不再尝试其他认证方式", async () => {
+    const { revision } = await service.getState();
+    for (const projectId of ["p1", "p2"]) {
+      const result = await service.testConnection({
+        revision,
+        config: {
+          ...config(),
+          endpoint: endpoint.replace("/otel", "/project-check"),
+          langfuse: { projectId },
+          signals: ["traces"],
+        },
+        token: "s1",
+      });
+      expect(result).toEqual([
+        projectId === "p1"
+          ? { signal: "traces", result: "ok" }
+          : { signal: "traces", result: "http", status: 403 },
+      ]);
+    }
+    expect(requests).toHaveLength(2);
     expect(secrets.size).toBe(0);
   });
 

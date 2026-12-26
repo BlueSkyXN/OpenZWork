@@ -97,13 +97,17 @@ export async function postOtlp(input: {
         signal: abort,
         headers: {
           "content-type": "application/json",
-          ...(token ? { authorization: "Bearer " + token } : {}),
           ...(langfuse
             ? {
+                // 单项目密钥可能忽略冲突的项目头。把项目 ID 用作 Basic 用户名，服务端才会核对绑定关系。
+                authorization:
+                  "Basic " + Buffer.from(langfuse.projectId + ":" + token).toString("base64"),
                 "langfuse-project-id": langfuse.projectId,
                 "x-langfuse-ingestion-version": "4",
               }
-            : {}),
+            : token
+              ? { authorization: "Bearer " + token }
+              : {}),
         },
         body,
       }),

@@ -53,7 +53,9 @@ before(async () => {
                 project: req.headers["langfuse-project-id"],
                 version: req.headers["x-langfuse-ingestion-version"],
                 hasAuth: !!req.headers.authorization,
-                usesDirectKey: req.headers.authorization === "Bearer fixture-direct",
+                usesDirectKey:
+                  req.headers.authorization ===
+                  "Basic " + Buffer.from("project-b:fixture-direct").toString("base64"),
               });
               res.setHeader("content-type", "application/json");
               res.end("{}");

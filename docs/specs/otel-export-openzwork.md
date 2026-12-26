@@ -21,9 +21,9 @@
 
 ## 直连 Langfuse
 
-1. 选择 Langfuse，填写实例地址、项目 ID 和该项目的 Secret Key。使用支持 [Bearer 和项目 ID 的 Langfuse v4 接口](https://langfuse.com/integrations/native/opentelemetry)。项目 ID 与 Public Key 是不同字段。客户端没有预设服务地址，也不会读取项目目录或环境变量中的 Langfuse 凭据。
+1. 选择 Langfuse，填写实例地址、项目 ID 和有权向此项目写入链路的 Secret Key。直连使用 [Langfuse v4 的 Basic 认证](https://github.com/langfuse/langfuse/blob/v4.105.0/fern/apis/server/definition/api.yml#L7-L12)，用户名为项目 ID，密码为 Secret Key。请勿把 Public Key 填入项目 ID。客户端没有预设服务地址，也不会读取项目目录或环境变量中的 Langfuse 凭据。
 2. 地址可包含反向代理前缀。填写实例根地址即可，粘贴带 `/api/public/otel` 或 `/api/public/otel/v1/traces` 后缀的地址也会归一到实例地址。仅上报链路，不向 Langfuse 发送指标或日志。服务名和「包含模型名称」仍然生效。
-3. 点击「测试连接」，通过后启用并保存。试连检查地址和认证，验收时还需运行一轮任务，在相应项目中核对 Agent、模型与工具事件的层级、状态和已知用量。没有任务正文可供回放。后台接收成功不保证立即完成处理。
+3. 点击「测试连接」，通过后启用并保存。试连检查地址和认证。遇到 401 或 403 时请核对实例、项目 ID 和密钥的写入权限。验收时还需运行一轮任务，在相应项目中核对 Agent、模型与工具事件的层级、状态和已知用量。没有任务正文可供回放。后台接收成功不保证立即完成处理。
 
 直连配置在 `otel.json` 中使用 `langfuse: { projectId }`。缺省表示 Collector。Host 将 Secret Key 单独存放在原有凭据库，配置文件只保存引用。密钥绑定接收方式、规范化的实例地址及项目 ID。修改其中任一项后都要为新目标重新输入密钥。停用导出后可移除密钥。切回 Collector 时不沿用 Langfuse 的密钥、请求头或路径。缺少凭据、凭据与目标不符时不发送请求。直连模式不支持向任意地址添加自定义请求头。
 
