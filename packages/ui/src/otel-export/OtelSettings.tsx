@@ -5,6 +5,7 @@ import {
   OTEL_SIGNALS,
   otelConfigSchema,
   otelEditSchema,
+  requiresOtelHttpConsent,
   sameOtelTarget,
   type OtelConfig,
   type OtelResult,
@@ -170,6 +171,7 @@ function Editor({
   const sameTarget = sameOtelTarget(config, state.config);
   const keepingToken = state.hasToken && sameTarget && token === undefined;
   const direct = !!config.langfuse;
+  const needsHttpConsent = requiresOtelHttpConsent(config.endpoint, config.langfuse);
   useEffect(() => {
     if (error || results.length) feedback.current?.scrollIntoView({ block: "nearest" });
   }, [error, results]);
@@ -181,6 +183,8 @@ function Editor({
     resetFeedback();
     const next = { ...config, ...patch };
     if (("endpoint" in patch || "langfuse" in patch) && !sameOtelTarget(config, next)) {
+      // HTTP 确认只属于当前目标，切换草稿或改项目时不能沿用。
+      delete next.allowInsecureHttp;
       if (token) setDiscardedToken(true);
       setToken(undefined);
     }
@@ -207,6 +211,10 @@ function Editor({
     }
     if (config.langfuse && !langfuseProjectIdSchema.safeParse(config.langfuse.projectId).success) {
       setError("badProject");
+      return;
+    }
+    if (needsHttpConsent && !config.allowInsecureHttp && (config.enabled || action === "test")) {
+      setError("needHttpConsent");
       return;
     }
     if (direct && (config.enabled || action === "test") && !token && !keepingToken) {
@@ -320,6 +328,24 @@ function Editor({
             {t(direct ? "instanceHint" : "endpointHint")}
           </p>
         </div>
+        {needsHttpConsent && (
+          <div className="space-y-1 rounded-xl bg-warning-surface px-3 py-2 text-warning-surface-foreground">
+            <label className="flex cursor-pointer items-start gap-2 text-ui-base font-medium">
+              <Checkbox
+                className="mt-0.5"
+                checked={config.allowInsecureHttp === true}
+                disabled={!!busy}
+                aria-invalid={error === "needHttpConsent"}
+                aria-describedby={id + "-http-warning"}
+                onCheckedChange={(checked) => change({ allowInsecureHttp: checked === true })}
+              />
+              {t("allowHttp")}
+            </label>
+            <p id={id + "-http-warning"} className="pl-6 text-ui-sm">
+              {t("httpWarning")}
+            </p>
+          </div>
+        )}
         <div className="grid gap-3 sm:grid-cols-2">
           {config.langfuse && (
             <div className="min-w-0">

@@ -14,6 +14,7 @@ const root = fileURLToPath(new URL("../../../../../../", import.meta.url));
 const entry = "/packages/ui/test/browser/manual-review/pending/otel-export.fixture.tsx";
 const artifacts = join(root, "local", "otel", "output", "playwright");
 const probes = [];
+const httpProbes = [];
 let server, browser, origin, service, data, sockets;
 let saves = 0;
 before(async () => {
@@ -73,7 +74,21 @@ before(async () => {
   const secrets = new Map();
   service = createOtelExportService({
     root: data,
-    fetch,
+    // 只有现有回环夹具进入网络。非回环 HTTP 验收只观察 Host 交给 fetch 的合成请求。
+    fetch: async (input, init) => {
+      const url = new URL(input);
+      if (url.origin === new URL(origin).origin) return fetch(input, init);
+      httpProbes.push({
+        url: url.href,
+        body: init.body,
+        bearer: init.headers.authorization === "Bearer fixture-http",
+        basic:
+          init.headers.authorization ===
+          "Basic " + Buffer.from("project-b:fixture-http").toString("base64"),
+        project: init.headers["langfuse-project-id"],
+      });
+      return Response.json({});
+    },
     credentials: {
       loadMany: async (keys) => Object.fromEntries(keys.map((k) => [k, secrets.get(k) ?? null])),
       updateMany: async (changes) => {
@@ -465,9 +480,148 @@ for (const [theme, locale, width] of [
       assert.doesNotMatch(await dialog.innerText(), /settings\.otel\./);
       await page.screenshot({ path: join(artifacts, "langfuse-" + theme + "-" + locale + ".png") });
       assert.deepEqual(await overflow(), []);
+      await dialog.getByRole("textbox").first().fill("http://receiver.invalid");
+      const consent = dialog.getByRole("checkbox", { name: /HTTP/ });
+      assert.equal(await consent.isChecked(), false);
+      await consent.focus();
+      await page.keyboard.press("Space");
+      assert.equal(await consent.isChecked(), true);
+      await consent.evaluate((el) =>
+        Promise.all(el.getAnimations().map((animation) => animation.finished)),
+      );
+      assert.deepEqual(await overflow(), []);
+      assert.doesNotMatch(await dialog.innerText(), /settings\.otel\./);
+      await page.screenshot({ path: join(artifacts, "http-" + theme + "-" + locale + ".png") });
       await page.keyboard.press("Escape");
       await dialog.waitFor({ state: "hidden" });
       assert.equal(await trigger.evaluate((el) => el === document.activeElement), true);
+    } finally {
+      await page.close();
+    }
+  });
+}
+
+for (const direct of [false, true]) {
+  test("OT-09 " + (direct ? "Langfuse" : "Collector") + " 按目标确认和撤销 HTTP", async () => {
+    const { revision } = await service.getState();
+    const initial = await service.save({
+      revision,
+      config: { enabled: false, endpoint: "", signals: ["traces"] },
+      token: null,
+    });
+    const page = await browser.newPage({ viewport: { width: 390, height: 740 } });
+    page.setDefaultTimeout(12000);
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    const count = httpProbes.length;
+    const base = direct ? "http://receiver.invalid/proxy" : "http://192.168.1.10:4318/otel";
+    try {
+      await page.addInitScript(() => Reflect.deleteProperty(URL, "parse"));
+      await page.goto(origin + "fixture?theme=light");
+      const open = () =>
+        page.locator('[data-settings-search-id="settings.otel"]').getByRole("button").click();
+      const dialog = page.getByRole("dialog");
+      const enabled = dialog.getByRole("switch");
+      const endpoint = dialog.getByLabel(direct ? "Langfuse 实例地址" : "接收地址", {
+        exact: true,
+      });
+      const project = dialog.getByLabel("项目 ID", { exact: true });
+      const token = dialog.getByLabel(direct ? "Secret Key" : "Bearer 令牌", { exact: true });
+      const consent = dialog.getByRole("checkbox", { name: "允许此目标使用 HTTP" });
+      const save = () => dialog.getByRole("button", { name: "保存", exact: true }).click();
+      const connect = () => dialog.getByRole("button", { name: "测试连接" }).click();
+      const blocked = () =>
+        dialog
+          .getByRole("alert")
+          .filter({ hasText: /勾选.*HTTP/ })
+          .waitFor();
+      const close = () => dialog.waitFor({ state: "hidden" });
+      await open();
+      if (direct) await dialog.getByRole("radio", { name: "Langfuse" }).click();
+      for (const value of [
+        "https://receiver.invalid",
+        "http://localhost",
+        "http://127.0.0.1",
+        "http://[::1]",
+        "http://[",
+        "http://receiver.invalid?q=1",
+      ]) {
+        await endpoint.fill(value);
+        assert.equal(await consent.count(), 0, value);
+      }
+      await endpoint.fill(base);
+      if (direct) await project.fill("project-b");
+      assert.equal(await consent.isChecked(), false);
+      await dialog.getByText(/明文.*凭据/).waitFor();
+      await token.fill("fixture-http");
+      await connect();
+      await blocked();
+      await enabled.click();
+      await save();
+      await blocked();
+      assert.equal(httpProbes.length, count);
+      assert.equal((await service.getState()).revision, initial.revision);
+      await consent.click();
+      await endpoint.fill(base + (direct ? "/api/public/otel/v1/traces" : "/"));
+      if (direct) await project.fill(" project-b ");
+      assert.equal(await consent.isChecked(), true);
+      await connect();
+      await dialog.getByText("测试通过").waitFor();
+      assert.deepEqual(httpProbes.slice(count), [
+        {
+          url: base + (direct ? "/api/public/otel/v1/traces" : "/v1/traces"),
+          body: "{}",
+          bearer: !direct,
+          basic: direct,
+          project: direct ? "project-b" : undefined,
+        },
+      ]);
+      assert.equal((await service.getState()).revision, initial.revision);
+      await save();
+      await close();
+      assert.equal((await service.getState()).config.allowInsecureHttp, true);
+      await open();
+      assert.equal(await consent.isChecked(), true);
+      assert.equal(await token.inputValue(), "");
+      await connect();
+      await dialog.getByText("测试通过").waitFor();
+      assert.deepEqual(httpProbes[count + 1], httpProbes[count]);
+      if (direct) {
+        await project.fill("project-c");
+        assert.equal(await consent.isChecked(), false);
+        await project.fill("project-b");
+        assert.equal(await consent.isChecked(), false);
+        await consent.click();
+      }
+      await endpoint.fill(base + "/different");
+      assert.equal(await consent.isChecked(), false);
+      await endpoint.fill(base);
+      await consent.click();
+      await dialog.getByRole("radio", { name: direct ? "Collector" : "Langfuse" }).click();
+      await dialog.getByRole("radio", { name: direct ? "Langfuse" : "Collector" }).click();
+      assert.equal(await consent.isChecked(), false);
+      await connect();
+      await blocked();
+      await dialog.getByRole("button", { name: "取消" }).click();
+      await close();
+      await open();
+      assert.equal(await consent.isChecked(), true);
+      await consent.click();
+      await save();
+      await blocked();
+      await enabled.click();
+      await save();
+      await close();
+      const off = await service.getState();
+      assert.equal(off.config.enabled, false);
+      assert.equal(off.config.endpoint, base);
+      assert.ok(!off.config.allowInsecureHttp);
+      await open();
+      assert.equal(await consent.isChecked(), false);
+      await connect();
+      await blocked();
+      assert.equal(httpProbes.length, count + 2);
+      assert.deepEqual(errors, []);
     } finally {
       await page.close();
     }
