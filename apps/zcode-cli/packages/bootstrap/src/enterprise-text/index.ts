@@ -10,6 +10,14 @@ import type { EnterpriseTextOptions } from "./contract.js";
 const PREFIX = "enterprise:";
 const MAX_COMMAND_BYTES = 100_000;
 
+/** 企业命令按完整正文确认，截断后可能丢失尾部约束和参数占位符，只能用于预览。 */
+export function assertEnterpriseCommandComplete(command: CustomCommandContent): void {
+  if (command.metadata.source !== "enterprise" || !command.truncated) return;
+  throw new Error(
+    `Enterprise command /${command.metadata.name} exceeds ${MAX_COMMAND_BYTES} UTF-8 bytes. Ask your administrator to shorten and republish it, then sync and enable it again.`,
+  );
+}
+
 function nameFor(id: string) {
   if (/^[a-z0-9][a-z0-9_-]{0,52}$/.test(id)) return PREFIX + id;
   const short = id
@@ -108,11 +116,13 @@ export function withEnterpriseCommands(
       if (!entry) throw new Error("Custom command not found: " + name);
       const limit = request.maxBytes ?? MAX_COMMAND_BYTES;
       if (entry.sizeBytes <= limit) return entry;
-      const bytes = Buffer.from(entry.content).subarray(0, limit);
+      // Buffer.write 只写入完整字符，避免预览截在多字节字符中间时出现乱码。
+      const bytes = Buffer.alloc(Math.max(0, limit));
+      const bytesRead = bytes.write(entry.content);
       return {
         ...entry,
-        content: bytes.toString("utf8"),
-        bytesRead: bytes.length,
+        content: bytes.toString("utf8", 0, bytesRead),
+        bytesRead,
         truncated: true,
       };
     },
