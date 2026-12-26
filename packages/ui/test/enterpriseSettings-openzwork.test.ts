@@ -117,6 +117,8 @@ it("只选择同一渠道和本机架构的更高版本，按数字比较 OpenZW
         { ...update, id: "arch", arch: "x64" as const },
         { ...update, id: "beta", channel: "beta" },
         { ...update, id: "unknown", version: "nightly" },
+        { ...update, id: "cli", product: "cli", version: "999.0.0" },
+        { ...update, id: "server", product: "server", version: "1.0.0" },
       ],
     },
   };
@@ -161,6 +163,66 @@ function show(resources: Directory = {}) {
     rerender: () => rerender(createElement(EnterpriseSettings, { service })),
   };
 }
+
+it("桌面更新与其他产品分组，只打开所选下载链接，保留清单中的产品顺序", async () => {
+  mocks.openExternal.mockClear();
+  const entry = (product: string, version: string) => ({
+    id: product,
+    product,
+    version,
+    platform: "darwin" as const,
+    arch: "arm64" as const,
+    channel: "beta",
+    downloadUrl: "https://example.org/" + product,
+  });
+  const cli = entry("cli", "1.0.0");
+  const server = entry("server", "99.0.0");
+  const desktop = entry("desktop", "4.2.0+openzwork.10");
+  const { service, state } = show({
+    settings: { revision: "1", items: [{ id: "updates.channel", value: "beta" }] },
+    updates: {
+      revision: "1",
+      items: [
+        cli,
+        desktop,
+        server,
+        entry("tools", "preview"),
+        { ...cli, id: "wrongPlatform", platform: "win32" },
+        { ...server, id: "wrongArch", arch: "x64" },
+        { ...cli, id: "wrongChannel", channel: "stable" },
+      ],
+    },
+  });
+  fireEvent.click(await screen.findByText("enterprise.kind.updates"));
+  const summary = screen.getByText("enterprise.kind.updates").closest("details")!;
+  expect(summary.textContent).toMatch(
+    /desktopUpdates.*openzwork\.10.*otherDownloads.*1\.0\.0.*99\.0\.0.*tools.*preview/,
+  );
+  expect(screen.queryByText("enterprise.noUpdates")).toBeNull();
+  expect(mocks.openExternal).not.toHaveBeenCalled();
+  const buttons = screen.getAllByText("enterprise.download");
+  expect(buttons).toHaveLength(4);
+  fireEvent.click(buttons[2]!);
+  expect(mocks.openExternal).toHaveBeenCalledExactlyOnceWith(server.downloadUrl);
+  expect(service.install).not.toHaveBeenCalled();
+
+  const sync = (updates: Directory["updates"]) => {
+    service.sync.mockResolvedValue({
+      ...state,
+      current: { ...state.current, resources: { ...state.current.resources, updates } },
+    });
+    fireEvent.click(screen.getByTestId("enterprise-sync"));
+  };
+  sync({ revision: "2", items: [cli] });
+  await screen.findByText("enterprise.noUpdates");
+  expect(screen.getByText("enterprise.otherDownloads")).toBeTruthy();
+  expect(screen.getAllByText("enterprise.download")).toHaveLength(1);
+  sync({ revision: "3", items: [desktop] });
+  await waitFor(() => expect(screen.queryByText("enterprise.otherDownloads")).toBeNull());
+  expect(screen.getByText("enterprise.desktopUpdates")).toBeTruthy();
+  sync({ revision: "4", items: [] });
+  await waitFor(() => expect(screen.queryByText("enterprise.kind.updates")).toBeNull());
+});
 
 it("仅对已接入的设置显示推荐值和渠道，保留其他键的原值与最低版本", async () => {
   show({

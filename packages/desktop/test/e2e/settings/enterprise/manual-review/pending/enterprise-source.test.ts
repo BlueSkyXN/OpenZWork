@@ -47,6 +47,22 @@ describe("OZ-F017 企业服务", () => {
         );
         return;
       }
+      if (req.url === "/updates") {
+        const items = [
+          { product: "desktop", version: revision === 1 ? "999.0.0" : "0.0.1" },
+          { product: "cli", version: "1.0.0" },
+          { product: "server", version: "1000.0.0" },
+        ].map((item) => ({
+          ...item,
+          id: item.product,
+          platform: process.platform,
+          arch: process.arch,
+          channel: "beta",
+          downloadUrl: "./" + item.product,
+        }));
+        res.end(JSON.stringify({ schemaVersion: 1, items }));
+        return;
+      }
       const items =
         req.url === "/commands"
           ? [{ id: "review", name: "E2E Review", content: "Review only" }]
@@ -75,6 +91,7 @@ describe("OZ-F017 企业服务", () => {
             providers: { revision: "1", url: "./providers" },
             commands: { revision: "1", url: "./commands" },
             features: { revision: "1", url: "./features" },
+            updates: { revision: String(revision), url: "./updates" },
             settings: { revision: "1", url: "./settings" },
           },
         }),
@@ -109,9 +126,27 @@ describe("OZ-F017 企业服务", () => {
       for (const section of sections) expect(section).toMatch(/仅供查看|View only/);
       expect(sections.join(" ")).toMatch(/推荐关闭|Recommended off/);
       expect(sections.join(" ")).toContain("beta");
+      const readUpdates = () =>
+        browser.execute(() => {
+          const section = [...document.querySelectorAll("details")].find((element) =>
+            element.textContent?.includes("1000.0.0"),
+          );
+          if (!section) throw new Error("Missing enterprise downloads");
+          if (!section.open) section.querySelector("summary")?.click();
+          return section.innerText;
+        });
+      const mixed = await readUpdates();
+      expect(mixed).toMatch(/桌面更新|Desktop updates/);
+      expect(mixed).toMatch(
+        /999\.0\.0[\s\S]*(其他产品下载|Other product downloads)[\s\S]*1\.0\.0[\s\S]*1000\.0\.0/,
+      );
       revision++;
       await clickTestIdByDom("enterprise-sync");
       await browser.waitUntil(async () => (await name().getText()) === "E2E Enterprise 2");
+      const downloads = await readUpdates();
+      expect(downloads).not.toContain("999.0.0");
+      expect(downloads).toMatch(/暂无桌面更新|No desktop updates/);
+      expect(downloads).toMatch(/其他产品下载|Other product downloads/);
       // 刷新后仍能通过本机 RPC 采用当前连接展示的命令。
       await browser.execute(() => {
         const summary = [...document.querySelectorAll("summary")].find(
