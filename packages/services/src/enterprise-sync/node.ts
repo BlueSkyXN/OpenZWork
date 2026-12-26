@@ -88,18 +88,20 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
       throw safeError(error);
     }
   }
-  async function connected() {
+  async function connected(mode: "active" | "disconnect" = "active") {
     const state = await read();
     if (!state) throw new EnterpriseError("disconnected");
+    if (state.recoveryOnly && mode !== "disconnect") throw new EnterpriseError("url");
     return state;
   }
   async function updateConnection(
+    mode: "active" | "disconnect",
     expectedConnectionId: string,
     signal: AbortSignal,
     change: (state: Snapshot) => Promise<void>,
   ) {
     async function bound() {
-      const current = await connected();
+      const current = await connected(mode);
       check(signal);
       if (current.connectionId !== expectedConnectionId) throw new EnterpriseError("stale");
       return current;
@@ -158,7 +160,7 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
   function schedule(state?: Snapshot) {
     const epoch = ++scheduleEpoch;
     clearTimeout(timer);
-    if (!state || closed) return;
+    if (!state || state.recoveryOnly || closed) return;
     const due = Date.parse(state.lastAttemptAt) + state.syncInterval * 1000;
     timer = setTimeout(
       () => {
@@ -371,7 +373,7 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
       }),
     disconnect: (expectedConnectionId) =>
       rpc(async (signal) => {
-        const old = await updateConnection(expectedConnectionId, signal, async () => {
+        const old = await updateConnection("disconnect", expectedConnectionId, signal, async () => {
           // 只有仍绑定当前连接的调用可以中止下载，过期窗口不得取消新连接的操作。
           replaceController();
           await atomicWritePrivateTextFile(intent, randomUUID());
@@ -384,11 +386,16 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
     setReporting: (enabled, expectedConnectionId) =>
       rpc(async (signal) => {
         if (typeof enabled !== "boolean") throw new EnterpriseError("invalid");
-        const state = await updateConnection(expectedConnectionId, signal, async (current) => {
-          current.reportEnabled = enabled;
-          current.reportError = undefined;
-          await write(current);
-        });
+        const state = await updateConnection(
+          "active",
+          expectedConnectionId,
+          signal,
+          async (current) => {
+            current.reportEnabled = enabled;
+            current.reportError = undefined;
+            await write(current);
+          },
+        );
         await reconcile("local");
         return publicState(state);
       }),

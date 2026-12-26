@@ -681,6 +681,132 @@ describe("企业同步服务", () => {
     await expect(disk()).rejects.toMatchObject({ code: "ENOENT" });
   });
 
+  it("规范化后超长的入口不发请求，分类和条目只保留上次有效版本", async () => {
+    const encoded = "文".repeat(460);
+    const relative = "a".repeat(4096);
+    let revision = "1";
+    const requests: string[] = [];
+    const { service, disk } = await fixture(async (input) => {
+      requests.push(String(input));
+      if (String(input) === url)
+        return json({
+          ...manifest,
+          resources: {
+            marketplaces: { revision, url: "markets" },
+            updates: { revision, url: "updates" },
+            prompts: { revision, url: revision === "1" ? "prompts" : relative },
+          },
+        });
+      if (String(input).endsWith("/prompts")) return json(prompts);
+      const item = String(input).endsWith("/markets")
+        ? { id: "market", name: "Market", source: revision === "1" ? "ok" : encoded }
+        : {
+            id: "desktop",
+            product: "desktop",
+            platform: "darwin",
+            arch: "arm64",
+            version: "1",
+            downloadUrl: revision === "1" ? "ok" : relative,
+          };
+      return json({ schemaVersion: 1, items: [item] });
+    });
+    await expect(service.connect({ url: url + encoded })).rejects.toThrow("enterprise.url");
+    expect(requests).toEqual([]);
+    const first = await service.connect({ url });
+    expect(first.categoryErrors).toEqual({});
+    revision = "2";
+    const next = await service.sync();
+    expect(next.categoryErrors).toEqual({
+      marketplaces: "enterprise.url",
+      updates: "enterprise.url",
+      prompts: "enterprise.url",
+    });
+    expect(next.current!.resources).toEqual(first.current!.resources);
+    expect(requests.every((value) => value.length <= 4096)).toBe(true);
+    expect(await disk()).not.toContain(relative);
+    await service.disconnect(first.current!.connectionId);
+  });
+
+  it("旧快照仅隔离规范化后超长的更新和市场链接，同版本可重取，其他损坏仍被拒绝", async () => {
+    const long = new URL("文".repeat(460), url).href;
+    const { service, root, disk, start } = await fixture(async (input) => {
+      if (String(input) === url)
+        return json({
+          ...manifest,
+          resources: {
+            ...manifest.resources,
+            marketplaces: { revision: "1", url: "markets" },
+            updates: { revision: "1", url: "updates" },
+          },
+        });
+      if (String(input).endsWith("/markets"))
+        return json({ schemaVersion: 1, items: [{ id: "demo", name: "Demo", source: "./ok" }] });
+      if (String(input).endsWith("/updates"))
+        return json({
+          schemaVersion: 1,
+          items: [
+            {
+              id: "desktop",
+              product: "desktop",
+              platform: "darwin",
+              arch: "arm64",
+              version: "1",
+              downloadUrl: "./ok",
+            },
+          ],
+        });
+      return json(prompts);
+    });
+    const first = await service.connect({ url });
+    const path = enterpriseCurrentPath(root);
+    const data = JSON.parse(await disk());
+    data.resources.marketplaces.items[0].source = long;
+    data.resources.updates.items[0].downloadUrl = long;
+    const legacy = JSON.stringify(data);
+    await writeFile(path, legacy);
+    const other = start();
+    await other.ready;
+    const state = await other.service.getState();
+    expect(state.categoryErrors).toEqual({
+      marketplaces: "enterprise.url",
+      updates: "enterprise.url",
+    });
+    expect(state.lastError).toBe("enterprise.partial");
+    expect(state.current!.resources).toEqual({ prompts: first.current!.resources.prompts });
+    expect(await disk()).toBe(legacy);
+    expect((await other.service.sync()).current!.resources).toEqual(first.current!.resources);
+    expect(await disk()).not.toContain(long);
+    data.resources.updates.items[0].platform = "invalid";
+    await writeFile(path, JSON.stringify(data));
+    await expect(service.getState()).rejects.toThrow("enterprise.storage");
+    await expect(service.disconnect(first.current!.connectionId)).rejects.toThrow(
+      "enterprise.storage",
+    );
+    expect(await disk()).toBe(JSON.stringify(data));
+  });
+
+  it.each(["入口", "目录"])("旧%s地址编码后超长时只能管理原连接，不再发送请求", async (field) => {
+    const request = vi.fn(async (input) => json(String(input) === url ? manifest : prompts));
+    const { service, root, secrets, disk } = await fixture(request);
+    const { connectionId } = (await service.connect({ url, token: "test-only" })).current!;
+    const data = JSON.parse(await disk());
+    const target = field === "入口" ? data : data.resources.prompts;
+    target.url = new URL("文".repeat(460), url).href;
+    await writeFile(enterpriseCurrentPath(root), JSON.stringify(data));
+    const state = await service.getState();
+    expect(state).toMatchObject({
+      lastError: "enterprise.url",
+      current: { connectionId, resources: {} },
+    });
+    expect(Object.keys(state.current!.resources)).toEqual([]);
+    await expect(service.sync()).rejects.toThrow("enterprise.url");
+    await expect(service.disconnect("other")).rejects.toThrow("enterprise.stale");
+    expect(request).toHaveBeenCalledTimes(2);
+    if (field === "入口") await service.disconnect(connectionId);
+    else expect((await service.connect({ url })).current!.connectionId).not.toBe(connectionId);
+    expect(secrets.size).toBe(0);
+  });
+
   it("拒绝不可信入口和跨域写入，切换失败保留原来源", async () => {
     const request = vi.fn(async (input: Parameters<typeof fetch>[0]) => {
       if (String(input) !== url) return new Response("secret", { status: 401 });

@@ -29,13 +29,14 @@ export function safeError(error: unknown, fallback: Code = "storage"): Enterpris
   return error instanceof EnterpriseError ? error : new EnterpriseError(fallback);
 }
 
-export function address(value: string, base?: string): string {
+const MAX_URL_LENGTH = 4096;
+
+function normalizedAddress(value: string, base?: string): string {
   const target = URL.parse(value, base);
   // 妙搭试点与稳定渠道共用入口路径。只接受这两种完整查询串，禁止夹带凭据或重复渠道。
   const query = value.indexOf("?");
   if (
     !target ||
-    value.length > 4096 ||
     /[\s\\#]/u.test(value) ||
     value.startsWith("//") ||
     target.username ||
@@ -50,6 +51,22 @@ export function address(value: string, base?: string): string {
   )
     throw new EnterpriseError("url");
   return target.href;
+}
+
+export function address(value: string, base?: string): string {
+  if (value.length > MAX_URL_LENGTH) throw new EnterpriseError("url");
+  const href = normalizedAddress(value, base);
+  // 相对路径拼接和非 ASCII 编码都可能使原本合规的链接超出快照读取上限。
+  if (href.length > MAX_URL_LENGTH) throw new EnterpriseError("url");
+  return href;
+}
+
+// 旧版本落盘的是 URL.href。只识别已规范化的绝对地址，保留协议、来源与渠道检查。
+export function oversizedStoredAddress(value: string, base?: string): boolean {
+  const href = normalizedAddress(value, base);
+  if (value.length <= MAX_URL_LENGTH && href.length <= MAX_URL_LENGTH) return false;
+  if (value !== href) throw new EnterpriseError("url");
+  return true;
 }
 
 export function sameOriginEndpoint(value: string | undefined, base: string): string | undefined {

@@ -20,6 +20,7 @@ import {
 import {
   address,
   EnterpriseError,
+  oversizedStoredAddress,
   parse,
   safeError,
   sameOriginEndpoint,
@@ -63,7 +64,11 @@ type Resources = {
     items: EnterpriseResourceItem<K>[];
   };
 };
-export type Snapshot = Omit<z.infer<typeof stateSchema>, "resources"> & { resources: Resources };
+export type Snapshot = Omit<z.infer<typeof stateSchema>, "resources"> & {
+  resources: Resources;
+  /** 仅在读旧文件时设置，禁止调度或重新发布。 */
+  recoveryOnly?: true;
+};
 export type PrepareSkill = (input: {
   root: string;
   skill: EnterpriseSkill;
@@ -79,17 +84,51 @@ export async function readSnapshot(path: string): Promise<Snapshot | undefined> 
     throw new EnterpriseError("storage");
   }
   const data = parse(stateSchema, JSON.parse(raw));
-  address(data.url);
+  let recoveryOnly = oversizedStoredAddress(data.url);
   for (const kind of enterpriseResourceKinds) {
     const resource = data.resources[kind];
-    if (resource) {
-      address(resource.url, data.url);
-      if (
-        !enterpriseResourceSchemas[kind].safeParse({ schemaVersion: 1, items: resource.items })
-          .success
-      )
-        throw new EnterpriseError("storage");
-    }
+    if (!resource) continue;
+    if (oversizedStoredAddress(resource.url, data.url)) recoveryOnly = true;
+    const result = enterpriseResourceSchemas[kind].safeParse({
+      schemaVersion: 1,
+      items: resource.items,
+    });
+    if (result.success) continue;
+    // 旧版只对这两个字段展开链接后再落盘。任何其他字段或校验错误都不能借此跳过。
+    const field =
+      kind === "updates" ? "downloadUrl" : kind === "marketplaces" ? "source" : undefined;
+    if (
+      !field ||
+      !result.error.issues.every((issue) => {
+        const [items, index, key] = issue.path;
+        if (
+          issue.code !== "too_big" ||
+          issue.path.length !== 3 ||
+          items !== "items" ||
+          typeof index !== "number" ||
+          key !== field
+        )
+          return false;
+        const item = resource.items[index] as Record<string, unknown>;
+        const link = item[field];
+        return typeof link === "string" && oversizedStoredAddress(link, resource.url);
+      })
+    )
+      throw new EnterpriseError("storage");
+    delete data.resources[kind];
+    data.categoryErrors[kind] = "enterprise.url";
+    data.lastError = "enterprise.partial";
+  }
+  if (recoveryOnly) {
+    // 保留退出清理所需的 Provider 身份，不暴露可操作的资源和端点。
+    return {
+      ...(data as Snapshot),
+      recoveryOnly: true,
+      reportEnabled: false,
+      report: undefined,
+      contribute: undefined,
+      lastError: "enterprise.url",
+    };
   }
   return data as Snapshot;
 }
@@ -120,10 +159,9 @@ export function publicState(snapshot?: Snapshot): EnterpriseSyncState {
     installedSkills,
   } = snapshot;
   const resources = Object.fromEntries(
-    Object.entries(snapshot.resources).map(([key, { items, revision }]) => [
-      key,
-      { items, revision },
-    ]),
+    Object.entries(snapshot.recoveryOnly ? {} : snapshot.resources).map(
+      ([key, { items, revision }]) => [key, { items, revision }],
+    ),
   );
   return {
     ...runtime,
