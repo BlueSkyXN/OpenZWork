@@ -304,6 +304,7 @@ function Items({
                 onClick={() =>
                   void run(() =>
                     service.setMcpEnabled(item.id, !active, {
+                      connectionId: current.connectionId,
                       type: item.type,
                       url: item.url,
                       source: state.url ?? "",
@@ -378,6 +379,7 @@ function Items({
                       void run(() =>
                         service.setTextResourceEnabled(category, item.id, !active, {
                           ...item,
+                          connectionId: current.connectionId,
                           source: state.url ?? "",
                         }),
                       )

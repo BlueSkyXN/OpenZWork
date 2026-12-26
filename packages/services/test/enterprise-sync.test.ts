@@ -369,6 +369,39 @@ describe("企业同步服务", () => {
     await other.service.disconnect(newConnection.connectionId);
   });
 
+  it("同地址重连后，旧窗口不能采用新连接中的相同 MCP、子智能体或命令", async () => {
+    const mcp = { id: "web", name: "Docs", type: "http", url: "https://docs.example/mcp" } as const;
+    const { service, start, disk } = await fixture(async (input) => {
+      if (String(input) === url)
+        return json({
+          ...manifest,
+          resources: {
+            mcp: { url: "mcp", revision: "1" },
+            agents: { url: "agents", revision: "1" },
+            commands: { url: "commands", revision: "1" },
+          },
+        });
+      return json(String(input).endsWith("/mcp") ? { schemaVersion: 1, items: [mcp] } : prompts);
+    });
+    const { connectionId } = (await service.connect({ url })).current!;
+    const other = start();
+    await other.ready;
+    const bound = { source: url, connectionId };
+    const apply = () => [
+      service.setMcpEnabled(mcp.id, true, { ...mcp, ...bound }),
+      ...(["agents", "commands"] as const).map((kind) =>
+        service.setTextResourceEnabled(kind, "a", true, { ...prompts.items[0]!, ...bound }),
+      ),
+    ];
+    await other.service.sync();
+    await service.setMcpEnabled(mcp.id, true, { ...mcp, ...bound });
+    await other.service.disconnect(connectionId);
+    await other.service.connect({ url });
+    const before = await disk();
+    await Promise.all(apply().map((op) => expect(op).rejects.toThrow("enterprise.stale")));
+    expect(await disk()).toBe(before);
+  });
+
   it("旧页面的投稿与安装不能提交到新企业，即使资源 ID 未变", async () => {
     const requests: string[] = [];
     const { service } = await fixture(async (input) => {
@@ -431,13 +464,15 @@ describe("企业同步服务", () => {
         items: [{ id: "docs", name: "Docs", type: "http", url: "https://docs.example/mcp" }],
       });
     });
-    await service.connect({ url, reportEnabled: true });
+    const { connectionId } = (await service.connect({ url, reportEnabled: true })).current!;
     await service.setMcpEnabled("docs", true, {
+      connectionId,
       source: url,
       type: "http",
       url: "https://docs.example/mcp",
     });
     await service.setTextResourceEnabled("commands", "a", true, {
+      connectionId,
       source: url,
       name: "Example",
       content: "hello",
@@ -542,12 +577,12 @@ describe("企业同步服务", () => {
       await expect(service.connect({ url: url + query })).rejects.toThrow("enterprise.url");
     }
     expect(calls).toEqual([]);
-    await service.connect({ url: pilot, token: "test-token" });
+    const { connectionId } = (await service.connect({ url: pilot, token: "test-token" })).current!;
     const second = start();
     await second.ready;
     expect((await second.service.getState()).url).toBe(pilot);
     expect((await second.service.sync()).url).toBe(pilot);
-    const expected = { source: pilot, name: "Command", content: "same" };
+    const expected = { connectionId, source: pilot, name: "Command", content: "same" };
     expect(
       (await second.service.setTextResourceEnabled("commands", "item", true, expected)).current
         ?.enabledCommandIds,
@@ -732,8 +767,9 @@ describe("企业同步服务", () => {
             : [];
       return json({ schemaVersion: 1, items });
     });
-    const expected = { ...source, source: url };
-    expect((await service.connect({ url })).current).toMatchObject({
+    const current = (await service.connect({ url })).current!;
+    const expected = { ...source, source: url, connectionId: current.connectionId };
+    expect(current).toMatchObject({
       enabledAgentIds: [],
       enabledCommandIds: [],
     });
@@ -769,8 +805,14 @@ describe("企业同步服务", () => {
             ],
           }),
     );
-    expect((await service.connect({ url })).current?.enabledMcpIds).toEqual([]);
-    const expected = { type: "http", source: url, url: "https://mcp.example/1" } as const;
+    const current = (await service.connect({ url })).current!;
+    expect(current.enabledMcpIds).toEqual([]);
+    const expected = {
+      connectionId: current.connectionId,
+      type: "http",
+      source: url,
+      url: "https://mcp.example/1",
+    } as const;
     await expect(service.setMcpEnabled("run", true, expected)).rejects.toThrow(
       "enterprise.unsupported",
     );

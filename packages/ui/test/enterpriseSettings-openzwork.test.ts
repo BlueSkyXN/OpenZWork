@@ -228,6 +228,19 @@ it("回报开关只作用于看到的连接，技能用当前代次安装，MCP 
     type: "http",
     url: "https://example.org/mcp",
     source: connected.url,
+    connectionId: "first-connection",
+  });
+});
+
+it.each(["agents", "commands"] as const)("采用 %s 时提交所见连接和正文", async (kind) => {
+  const item = { id: "review", name: "Review", description: "Demo", content: "Read" };
+  const { service } = show({ [kind]: { revision: "1", items: [item] } });
+  fireEvent.click(await screen.findByText("Review"));
+  fireEvent.click(screen.getByText("enterprise.enable"));
+  expect(service.setTextResourceEnabled).toHaveBeenCalledWith(kind, item.id, true, {
+    ...item,
+    source: connected.url,
+    connectionId: "first-connection",
   });
 });
 

@@ -18,17 +18,19 @@ describe("OZ-F017 企业服务", () => {
       requests++;
       res.writeHead(200, { "content-type": "application/json" });
       const items =
-        req.url === "/features"
-          ? [
-              { id: "dynamicWorkflow", enabled: false },
-              { id: "legacy.feature", enabled: true },
-            ]
-          : req.url === "/settings"
+        req.url === "/commands"
+          ? [{ id: "review", name: "E2E Review", content: "Review only" }]
+          : req.url === "/features"
             ? [
-                { id: "updates.channel", value: "beta" },
-                { id: "legacy.setting", value: 0 },
+                { id: "dynamicWorkflow", enabled: false },
+                { id: "legacy.feature", enabled: true },
               ]
-            : undefined;
+            : req.url === "/settings"
+              ? [
+                  { id: "updates.channel", value: "beta" },
+                  { id: "legacy.setting", value: 0 },
+                ]
+              : undefined;
       if (items) {
         res.end(JSON.stringify({ schemaVersion: 1, items }));
         return;
@@ -40,6 +42,7 @@ describe("OZ-F017 企业服务", () => {
           name: "E2E Enterprise " + revision,
           revision: String(revision),
           resources: {
+            commands: { revision: "1", url: "./commands" },
             features: { revision: "1", url: "./features" },
             settings: { revision: "1", url: "./settings" },
           },
@@ -77,6 +80,28 @@ describe("OZ-F017 企业服务", () => {
       revision++;
       await clickTestIdByDom("enterprise-sync");
       await browser.waitUntil(async () => (await name().getText()) === "E2E Enterprise 2");
+      // 刷新后仍能通过本机 RPC 采用当前连接展示的命令。
+      await browser.execute(() => {
+        const summary = [...document.querySelectorAll("summary")].find(
+          (element) => element.textContent === "E2E Review",
+        );
+        if (!summary) throw new Error("Missing enterprise command");
+        for (let parent = summary.parentElement; parent; parent = parent.parentElement) {
+          if (parent instanceof HTMLDetailsElement) parent.open = true;
+        }
+        summary.parentElement!.querySelector("button")!.click();
+      });
+      await browser.waitUntil(async () =>
+        browser.execute(() =>
+          [...document.querySelectorAll("summary")].some(
+            (element) =>
+              element.textContent === "E2E Review" &&
+              /停用|Disable/.test(
+                element.parentElement?.querySelector("button")?.textContent ?? "",
+              ),
+          ),
+        ),
+      );
       await clickTestIdByDom("enterprise-disconnect");
       const confirmation = $('[role="dialog"]:has([data-testid="enterprise-confirm-disconnect"])');
       await confirmation.waitForDisplayed();

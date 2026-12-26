@@ -411,7 +411,9 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
         )
           throw new EnterpriseError("unsupported");
         if (
-          expected?.source !== current.url ||
+          // 重新接入同一地址会产生新连接，不能沿用旧窗口看到的授权目标。
+          expected?.connectionId !== current.connectionId ||
+          expected.source !== current.url ||
           expected.type !== item.type ||
           expected.url !== item.url
         )
@@ -434,7 +436,12 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
           throw new EnterpriseError("unsupported");
         const current = await connected();
         const item = current.resources[kind]?.items.find((entry) => entry.id === id);
-        if (!item || expected?.source !== current.url || !sameText(item, expected))
+        if (
+          !item ||
+          expected?.connectionId !== current.connectionId ||
+          expected.source !== current.url ||
+          !sameText(item, expected)
+        )
           throw new EnterpriseError("stale");
         const field = kind === "agents" ? "enabledAgentIds" : "enabledCommandIds";
         const active = current[field];
