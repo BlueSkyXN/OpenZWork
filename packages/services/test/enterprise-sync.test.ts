@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as sharedNode from "@zcode/shared/node";
 import { exposeWindowHostAttachmentServices } from "../../desktop/src/host/windowHostAttachmentRpcPolicy.js";
 import { ServiceCollection } from "../src/collection.js";
 import {
@@ -710,6 +711,74 @@ describe("企业同步服务", () => {
     expect((await service.getState()).url).toBe(url);
     expect(request).toHaveBeenCalledTimes(2);
   });
+
+  it.each(["本地采用", "成功", "失败", "同址重连"] as const)(
+    "同步排队期间发生%s，仅复用同一连接完整发布的同步结果",
+    async (scenario) => {
+      let calls = 0;
+      const entered = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const mcp = {
+        id: "web",
+        name: "Docs",
+        type: "http",
+        url: "https://docs.example/mcp",
+      } as const;
+      const { service, start } = await fixture(async (input) => {
+        if (String(input) !== url) return json({ schemaVersion: 1, items: [mcp] });
+        const attempt = ++calls;
+        if (attempt === 2) {
+          entered.resolve();
+          await release.promise;
+          if (scenario === "失败") return new Response(null, { status: 503 });
+        }
+        return json({
+          ...manifest,
+          revision: String(attempt),
+          resources: { mcp: { url: "mcp", revision: "1" } },
+        });
+      });
+      const { connectionId } = (await service.connect({ url })).current!;
+      const other = start();
+      await other.ready;
+      const first = service.sync();
+      await entered.promise;
+      // 观察队列入口，确保第二个窗口已读到旧快照，再触发并发写入。
+      const lock = vi.spyOn(sharedNode, "withFileLock");
+      const second = other.service.sync();
+      try {
+        await vi.waitFor(() =>
+          expect(lock.mock.calls.some(([path]) => path.endsWith("sync-" + connectionId))).toBe(
+            true,
+          ),
+        );
+        if (scenario === "本地采用")
+          await service.setMcpEnabled(mcp.id, true, { ...mcp, source: url, connectionId });
+        if (scenario === "同址重连") await start().service.connect({ url });
+      } finally {
+        lock.mockRestore();
+        release.resolve();
+      }
+      const [a, b] = await Promise.allSettled([first, second]);
+      if (scenario === "同址重连" || scenario === "本地采用")
+        expect(a).toMatchObject({ status: "rejected", reason: { message: "enterprise.stale" } });
+      if (scenario === "同址重连") {
+        expect(b).toMatchObject({ status: "rejected", reason: { message: "enterprise.stale" } });
+      } else {
+        expect(b).toMatchObject({
+          status: "fulfilled",
+          value: {
+            current: {
+              connectionId,
+              revision: scenario === "成功" ? "2" : "3",
+              enabledMcpIds: scenario === "本地采用" ? ["web"] : [],
+            },
+          },
+        });
+      }
+      expect(calls).toBe(scenario === "成功" ? 2 : 3);
+    },
+  );
 
   it("同时同步只请求一次，另一窗口断开后迟到响应不能恢复连接", async () => {
     let count = 0;

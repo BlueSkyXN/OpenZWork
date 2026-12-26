@@ -247,7 +247,11 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
   async function publish(previous: Snapshot, next: Snapshot, signal: AbortSignal) {
     await withFileLock(path, async () => {
       const latest = await connected();
-      if (latest.generation !== previous.generation) throw new EnterpriseError("stale");
+      if (
+        latest.connectionId !== previous.connectionId ||
+        latest.generation !== previous.generation
+      )
+        throw new EnterpriseError("stale");
       check(signal);
       // 回报开关可在目录下载期间修改，由发布锁内最后一次读取的值决定。
       next.reportEnabled = latest.reportEnabled;
@@ -260,13 +264,21 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
 
   async function refresh(signal: AbortSignal, scheduled = false) {
     const observed = await connected();
+    async function bound() {
+      const state = await connected();
+      check(signal);
+      if (state.connectionId !== observed.connectionId) throw new EnterpriseError("stale");
+      return state;
+    }
     return withFileLock(
       join(dirname(path), "sync-" + observed.connectionId),
       async () => {
-        const current = await connected();
-        check(signal);
+        const current = await bound();
+        // 本地采用和安装也会改变 generation，只有完整同步发布后才能合并等待者的请求。
         if (
-          current.generation !== observed.generation ||
+          (current.lastSuccessfulSync &&
+            !current.lastError &&
+            current.lastSuccessfulSync !== observed.lastSuccessfulSync) ||
           (scheduled &&
             Date.now() < Date.parse(current.lastAttemptAt) + current.syncInterval * 1000)
         ) {
@@ -296,11 +308,11 @@ export function createEnterpriseSyncService(options: EnterpriseOptions) {
             lastError: safeError(error).message,
           };
           await publish(current, next, signal);
-          return publicState(await read());
+          return publicState(await bound());
         }
         await publish(current, next, signal);
         await report(next, transport, signal, current);
-        return publicState(await read());
+        return publicState(await bound());
       },
       { lockMaxWaitMs: 120_000 },
     );

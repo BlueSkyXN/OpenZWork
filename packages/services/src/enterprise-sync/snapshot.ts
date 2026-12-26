@@ -36,6 +36,7 @@ const stateSchema = z.strictObject({
   connectionId: z.uuid(),
   providerCredentialIds: providerCredentialIdsSchema,
   generation: z.uuid(),
+  lastSuccessfulSync: z.uuid().optional(),
   syncInterval: z.int().min(60).max(86400),
   hasToken: z.boolean(),
   reportEnabled: z.boolean(),
@@ -322,6 +323,7 @@ export async function loadSnapshot(input: {
       return item && old && sameText(item, old);
     });
   }
+  const generation = randomUUID();
   const snapshot: Snapshot = {
     providerCredentialIds: providerCredentialIds(resources, previous),
     enabledAgentIds: retainedText("agents", previous?.enabledAgentIds),
@@ -332,7 +334,8 @@ export async function loadSnapshot(input: {
     revision: manifest.revision,
     url,
     connectionId,
-    generation: randomUUID(),
+    generation,
+    lastSuccessfulSync: partial ? previous?.lastSuccessfulSync : generation,
     syncInterval: Math.min(86400, Math.max(60, manifest.syncInterval ?? 3600)),
     hasToken,
     reportEnabled,
