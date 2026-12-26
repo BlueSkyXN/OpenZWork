@@ -4,9 +4,9 @@
 
 在「设置 → 常规 → OpenTelemetry」选择 Collector 或 Langfuse。每次只使用一个目标。已有配置继续使用 Collector，不会自动改投 Langfuse。Collector 使用 **OTLP/HTTP 基础地址**，例如 `http://127.0.0.1:4318`，按需填写 Bearer 令牌并选择信号。点击「测试连接」只发送空的 OTLP 请求，不保存配置。打开导出并保存后，下一轮 Agent 任务开始采集。在接收端按 `service.name`（默认 `openzwork-agent`）查找记录。关闭后保存即可停止；已发出的请求无法收回。
 
-- 支持 [OTLP/HTTP JSON](https://opentelemetry.io/docs/specs/otlp/) 的 `/v1/traces`、`/v1/metrics`、`/v1/logs`。保留反向代理路径前缀。不要填写 gRPC 地址、具体信号路径、查询串、片段或 URL 凭据。网络接收端使用 HTTPS，本机回环地址也可用 HTTP。
+- Collector 支持 [OTLP/HTTP JSON](https://opentelemetry.io/docs/specs/otlp/) 的 `/v1/traces`、`/v1/metrics`、`/v1/logs`。保留反向代理路径前缀，基础地址不要填写具体信号路径。两种模式均不接受 gRPC 地址、查询串、片段或 URL 凭据。网络接收端使用 HTTPS，本机回环地址也可用 HTTP。
 - 仅选中并启用的信号出站。链路显示每轮执行、实际模型尝试和工具执行。指标包括耗时、输入与输出 Token 分布和调用结果。日志只有结构化结束事件，沿用相同链路标识。模型名称单独选择，默认隐藏。模型未返回用量时保留未知。缓存和推理 Token 是明细，不能再累加到总量中。
-- 不发送提示词、响应、代码、路径、文件名、命令、工具名称或参数、工具输出、模型请求头、错误原文、模型地址、账号、设备标识或内部会话 ID。为区分同时运行的 Agent，每个导出实例生成一个随机 `service.instance.id`，进程重启或切换配置时更换，不落盘。诊断日志、用量库与统计页继续留在本地。没有厂商接收端，没有历史补传和项目配置覆盖。保留 OZ-D001 的上游遥测裁剪。
+- 不发送提示词、响应、代码、路径、文件名、命令、工具名称或参数、工具输出、模型请求头、错误原文、模型地址、账号、设备标识或内部会话 ID。为区分同时运行的 Agent，每个导出实例生成一个随机 `service.instance.id`，进程重启或切换配置时更换，不落盘。诊断日志、用量库与统计页继续留在本地。没有预设接收地址，没有历史补传和项目配置覆盖。保留 OZ-D001 的上游遥测裁剪。
 - 独立 CLI 也读取当前数据根下的 `v2/otel.json`（默认 `~/.openzwork/v2/otel.json`）。若同机 Server 启用了独立凭据库，Web 只管理该库旁的 `server/credentials/otel.json`，与桌面和独立 CLI 隔离。模型配置路径不决定导出目标。本地匿名 Collector 的最小配置如下。已有界面配置时优先在界面中修改，以保留认证关联。需要其他鉴权、gRPC 或不同的后端时，可让本地 Collector 转发。
 
 ```json

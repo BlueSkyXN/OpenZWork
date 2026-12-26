@@ -49,7 +49,8 @@ export function sameOtelTarget(a: Target, b: Target): boolean {
   return (
     !!endpoint &&
     endpoint === normalizeOtelEndpoint(b.endpoint, b.langfuse) &&
-    a.langfuse?.projectId === b.langfuse?.projectId
+    // 与项目 ID 的保存规则一致，避免表单误报需要重新输入密钥。
+    a.langfuse?.projectId.trim() === b.langfuse?.projectId.trim()
   );
 }
 

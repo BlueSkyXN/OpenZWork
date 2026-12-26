@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { OtelConfig } from "@zcode/shared/otel-export";
+import { sameOtelTarget, type OtelConfig } from "@zcode/shared/otel-export";
 import { ServiceCollection } from "../src/collection.js";
 import { IOtelExportService } from "../src/otel-export/index.js";
 import { createOtelExportService } from "../src/otel-export/node.js";
@@ -96,6 +96,9 @@ describe("OZ-F018 本机导出设置", () => {
       signals: ["traces"] as ["traces"],
       langfuse: { projectId: "fixture-project" },
     };
+    expect(
+      sameOtelTarget(direct, { ...direct, langfuse: { projectId: " fixture-project " } }),
+    ).toBe(true);
     const draft = { config: direct, revision: collector.revision };
     await expect(service.testConnection(draft)).rejects.toThrow("otel.credentials");
     await expect(service.save(draft)).rejects.toThrow("otel.credentials");
