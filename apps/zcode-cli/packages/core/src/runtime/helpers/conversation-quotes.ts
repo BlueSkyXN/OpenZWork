@@ -1,4 +1,34 @@
 import type { TurnInputIntentMetadata } from "@zcode/contracts";
+import type { RuntimeMessageMetadata } from "../../agent/message-history.js";
+
+// OW-P091：实时输入、冷恢复和提取门槛共用结构化来源，不能从 user 角色或正文前缀推测发言人。
+export function memoryInputText(intent: unknown, input?: string): string | undefined {
+  if (!intent || typeof intent !== "object") return undefined;
+  const value = intent as Partial<TurnInputIntentMetadata> & {
+    delivery?: { requested?: TurnInputIntentMetadata["requestedDelivery"] };
+  };
+  const source = value.source;
+  // 普通助理首发请求 startNow，首发请教另带 textOnly。自动回流和手动返工都请求 queue，实际空闲时可以直接起轮。
+  const requested = value.delivery?.requested ?? value.requestedDelivery;
+  if (
+    source?.kind === "session" ||
+    (source?.kind === "extension" && (source.textOnly || requested !== "startNow"))
+  ) {
+    return "";
+  }
+  if (!value.conversationQuotes?.length) return undefined;
+  return typeof value.text === "string" ? value.text : input ?? "";
+}
+
+export function withMemoryInput(
+  metadata: RuntimeMessageMetadata | undefined,
+  intent: unknown,
+  input?: string,
+): RuntimeMessageMetadata | undefined {
+  const text = memoryInputText(intent, input);
+  if (text === undefined) return metadata;
+  return { ...(metadata ?? { source: "real_user" }), memoryInputText: text };
+}
 
 const QUOTE_COMMENT_GUIDANCE =
   "Each conversation_quote item with a `comment` field is a user annotation on that exact quoted text: treat the comment as the user's question or instruction about that passage. An `agent` field names the subagent that produced the quoted text.";

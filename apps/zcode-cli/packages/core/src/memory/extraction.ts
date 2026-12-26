@@ -1,5 +1,6 @@
 import type { MessageId, MessageWithParts, ToolPart } from "@zcode/contracts";
 import { INTERRUPT_MARKER_SOURCE } from "../agent/message-history.js";
+import { memoryInputText } from "../runtime/helpers/conversation-quotes.js";
 import { isHiddenReminderMessage } from "../runtime/helpers/conversation.js";
 import { resolveContainedMemoryFilePath } from "./memory-file-path.js";
 import { formatMemoryManifest } from "./recall/manifest.js";
@@ -225,7 +226,24 @@ function countMessagesAfterCursor(
   cursor: MessageId | undefined,
 ): number {
   const cursorIndex = cursor ? messages.findIndex((message) => message.info.id === cursor) : -1;
-  return messages.slice(cursorIndex + 1).filter(isConversationMessage).length;
+  // OW-P091：请求去掉代发轮后，~N 也要同步收窄，免得把游标以前的旧偏好重新算进本轮。
+  let count = 0;
+  let excludeReply = false;
+  for (const message of messages.slice(cursorIndex + 1)) {
+    if (!isConversationMessage(message)) continue;
+    if (isNonMetaUserMessage(message)) {
+      const personal = personalMemoryText(message);
+      excludeReply = personal !== undefined;
+      if (personal) count++;
+    }
+    if (!excludeReply) count++;
+  }
+  return count;
+}
+
+export function personalMemoryText(message: MessageWithParts): string | undefined {
+  const metadata = message.info.metadata;
+  return memoryInputText(metadata?.conversationInputIntent ?? metadata?.inputIntent);
 }
 
 // 修复原因：公告持久化成隐藏记录后，"~N messages" 把它们也算进去，数字比实际对话多。
@@ -272,12 +290,14 @@ function containsEligibleUserProse(
   const messagesAfterCursor = messagesAfterFoundCursor(messages, cursor) ?? messages;
   for (const message of messagesAfterCursor) {
     if (!isNonMetaUserMessage(message)) continue;
+    // OW-P091：持久化正文已拼入对话引文，短回复只能按本人输入部分判定。
+    const personal = personalMemoryText(message);
     for (const part of message.parts) {
       if (
         part.type === "text" &&
         part.ignored !== true &&
         part.synthetic !== true &&
-        hasEnoughWords(part.text)
+        hasEnoughWords(personal ?? part.text)
       ) {
         return true;
       }

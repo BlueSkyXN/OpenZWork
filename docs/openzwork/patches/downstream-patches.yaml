@@ -1864,3 +1864,29 @@ patches:
     regression:
       - apps/zcode-cli/packages/core/tests/runtime-memory-drain.test.ts
     retire: 上游用例明确断言默认期限到达后返回超时错误。
+
+  - id: OW-P091
+    title: 代发内容和对话引文可被提取为本人的项目记忆
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 其他会话发来委托、扩展代发请教或回流、本人短回复中附有长引文，或此后继续正常对话。
+    impact: 后台提取可能把转述写入项目记忆，后续会话会读到不属于本人的约定。
+    cause: 代建会话首条输入未标注来源。提取门槛按 user 角色和拼接后的正文判定，提取请求继承了未区分来源的主对话历史。
+    evidence: 上游 4.2.0 同样只按角色、可见性和正文判定。在 .6 和 .7 的受控模型下，请教、长引文都能触发写入；.7 中文分词还让无空格的跨会话委托进入提取。
+    fix: 代建会话时传入已有的来源字段。热态和恢复时从结构化输入意图取得本人原文，提取资格、消息计数和模型上下文都排除代发轮及引文，主对话保留原内容。
+    files:
+      - packages/services/src/app-control/execution.ts
+      - apps/zcode-cli/packages/core/src/agent/message-history.ts
+      - apps/zcode-cli/packages/core/src/runtime/helpers/conversation-quotes.ts
+      - apps/zcode-cli/packages/core/src/agent/session-history-hydrator.ts
+      - apps/zcode-cli/packages/core/src/runtime/methods/turn.ts
+      - apps/zcode-cli/packages/core/src/runtime/methods/steering.ts
+      - apps/zcode-cli/packages/core/src/runtime/helpers/project-memory-extraction.ts
+      - apps/zcode-cli/packages/core/src/memory/extraction.ts
+    regression:
+      - packages/services/test/zbotGrants-openzwork.test.ts
+      - apps/zcode-cli/packages/core/tests/runtime-memory-extraction.test.ts
+    refs:
+      - apps/zcode-cli/docs/design/v2/memory/extraction-openzwork.md
+    retire: 上游在首发、续办、引用和冷恢复时均保留来源边界，后台只依据本人的发言更新个人约定。
