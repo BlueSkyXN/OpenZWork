@@ -1411,14 +1411,28 @@ export function createBotsService(
   async function patchInteraction(
     context: BotContextState,
     patch: Pick<BotContextState, "pendingElicitation" | "pendingPermissionOptions">,
+    incomingRequestId?: string,
   ) {
     let applied = false;
     await updateBotState((state) => {
       const latest = state.bots[getBotStateKey(context)];
       if (!latest || !sameBinding(latest, context)) return;
-      for (const field of Object.keys(patch) as (keyof typeof patch)[]) {
-        if (!isDeepStrictEqual(latest[field], context[field]) &&
-            !isDeepStrictEqual(latest[field], patch[field])) return;
+      if (incomingRequestId !== undefined) {
+        // OW-P093：订阅和用户回答持有不同快照。上一请求可以已处理或已清除，
+        // 新请求只核对前一请求的身份，不能重开同一请求或覆盖另一窗口接到的新请求。
+        const requestId = (state: BotContextState) => patch.pendingPermissionOptions
+          ? state.pendingPermissionOptions?.[0]?.requestId
+          : state.pendingElicitation?.requestId;
+        const previous = requestId(context);
+        const current = requestId(latest);
+        if (incomingRequestId === previous || incomingRequestId === current ||
+            (current !== undefined && current !== previous)) return;
+      } else {
+        // 回答、进度及清理仍需匹配提交前的具体状态，防止迟到的回执回退新选择。
+        for (const field of Object.keys(patch) as (keyof typeof patch)[]) {
+          if (!isDeepStrictEqual(latest[field], context[field]) &&
+              !isDeepStrictEqual(latest[field], patch[field])) return;
+        }
       }
       Object.assign(latest, patch, { updatedAt: Date.now() });
       applied = true;
@@ -5128,10 +5142,9 @@ export function createBotsService(
     };
     // Bugfix: Bot 原先只消费 permission_request，没有把 ZCode Agent 的
     // AskUserQuestion/elicitation_request 转成第三方可回答消息，任务会一直卡在等待用户输入。
-    if (context.pendingElicitation) {
-      clearPendingElicitationSelection(context.pendingElicitation);
-    }
-    if (!await patchInteraction(context, { pendingElicitation })) return;
+    const previous = context.pendingElicitation;
+    if (!await patchInteraction(context, { pendingElicitation }, event.requestId)) return;
+    if (previous) clearPendingElicitationSelection(previous);
     await broadcastPendingElicitationProgress(context, pendingElicitation);
     for (const reply of await createElicitationReply(actor, pendingElicitation, locale)) {
       // 原因：临时交互卡绕过普通出站分支，曾丢失群任务和授权版本；选择传输方式前统一附加。
@@ -5942,7 +5955,7 @@ export function createBotsService(
             response: option.response,
           };
         });
-        if (!await patchInteraction(context, { pendingPermissionOptions })) return;
+        if (!await patchInteraction(context, { pendingPermissionOptions }, event.requestId)) return;
         const [permissionReply] = await createSelectionReply(
           actor,
           permissionSelection,

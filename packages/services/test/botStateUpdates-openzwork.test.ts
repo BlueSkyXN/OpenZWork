@@ -65,12 +65,14 @@ function host(repo: BotsRepo, credentials = new Map<string, string>()) {
     listener: (event: ZCodeStreamEvent) => Promise<void> | void;
   }[] = [];
   const createTask = vi.fn(async () => ({ taskId: "fresh", workspacePath, provider: "glm" }));
-  const sendPrompt = vi.fn(async (_input: { taskId: string; content: string }) => {});
+  const sendPrompt = vi.fn(
+    async (_input: { taskId: string; content: string; traceId: string }) => {},
+  );
   const task = {
     createTask,
     sendPrompt,
-    respondPermission: vi.fn(async () => true),
-    respondElicitation: vi.fn(async () => true),
+    respondPermission: vi.fn(async (_input: { requestId: string }) => true),
+    respondElicitation: vi.fn(async (_input: { requestId: string }) => true),
     deleteTask: vi.fn(async () => {}),
     resumeTask: vi.fn(),
     setModel: vi.fn(),
@@ -651,3 +653,181 @@ it("两窗口交错接收同一条微信激活消息只欢迎一次", async () =
   expect(A.task.createTask).not.toHaveBeenCalled();
   expect(B.task.createTask).not.toHaveBeenCalled();
 });
+
+// OW-P093：交互从任务订阅发起，从渠道的另一份会话快照确认。按钮和数字选项都走真实解析入口。
+async function interactionFixture(provider: "telegram" | "weixin", bound: boolean) {
+  const telegram = provider === "telegram";
+  const config = telegram ? { ...right, providerUserId: "17" } : wx;
+  const id = config.id;
+  const entry = {
+    ...existing(config),
+    ...(!bound ? { activeTaskId: null, mode: "draft" as const } : {}),
+    ...(!telegram ? { privateRecipientId: member, weixinActivatedAt: 1 } : {}),
+  };
+  await a.writeConfig({ version: 3, bots: [config] });
+  await a.writeState({ version: 3, bots: { [id]: entry } });
+  const h = host(a);
+  let n = 0;
+  const submit = async (text?: string) => {
+    const seq = ++n;
+    const chat = { id: 17, type: "private" };
+    const message = { message_id: seq, from: { id: 17 }, chat, text };
+    const update = text
+      ? { message }
+      : { callback_query: { id: "cb-" + seq, data: "zc:permission:1", from: { id: 17 }, message } };
+    const result = telegram
+      ? await h.service.handleProviderCallbackResponse(provider, {
+          botId: id,
+          update: { update_id: seq, ...update },
+        })
+      : await receive(h, String(seq), text ?? "1");
+    expect(result.ok).toBe(true);
+  };
+  const begin = async (text: string) => {
+    const count = h.task.sendPrompt.mock.calls.length;
+    await submit(text);
+    await vi.waitFor(() => expect(h.task.sendPrompt.mock.calls).toHaveLength(count + 1));
+    const { taskId, traceId } = h.task.sendPrompt.mock.calls.at(-1)![0];
+    expect(taskId).toBe(bound ? entry.activeTaskId : "fresh");
+    expect(h.subscriptions).toHaveLength(1);
+    const emit = (event: Record<string, unknown>) =>
+      h.subscriptions[0]!.listener({
+        taskId,
+        traceId,
+        inputId: traceId,
+        ...event,
+      } as ZCodeStreamEvent);
+    await emit({ type: "task_run_started", startedAt: 1, inputOrigin: "desktop" });
+    return emit;
+  };
+  const state = async () => (await b.readState()).bots[id]!;
+  const ask = (requestId: string) => ({
+    type: "permission_request",
+    requestId,
+    kind: "read",
+    description: requestId,
+    raw: {},
+    options: [
+      { optionId: "allow", kind: "allow_once", name: "Allow", response: { decision: "allow" } },
+    ],
+  });
+  const question = (requestId: string) => ({
+    type: "elicitation_request",
+    requestId,
+    message: requestId,
+    options: [{ value: "first", label: "First" }],
+  });
+  const notifications = () =>
+    writes
+      .filter((w) => w.url.endsWith(telegram ? "/sendMessage" : "/sendmessage"))
+      .map((w) => JSON.parse(w.body));
+  return { h, id, submit, begin, state, ask, question, notifications };
+}
+for (const provider of ["telegram", "weixin"] as const) {
+  for (const bound of [false, true])
+    it.each(["同轮", "下一轮", "上次回执前"])(
+      provider + (bound ? " 已有任务" : " 新任务") + " %s 再次审批",
+      async (order) => {
+        const { h, submit, begin, state, ask, notifications } = await interactionFixture(
+          provider,
+          bound,
+        );
+        let emit = await begin("first");
+        await emit(ask("p1"));
+        expect((await state()).pendingPermissionOptions?.[0]?.requestId).toBe("p1");
+        if (provider === "telegram")
+          expect(notifications().at(-1).reply_markup.inline_keyboard[0][0].callback_data).toBe(
+            "zc:permission:1",
+          );
+        let before = notifications().length;
+        if (order === "上次回执前")
+          h.task.respondPermission.mockImplementationOnce(async () => {
+            await emit(ask("p2"));
+            return true;
+          });
+        await submit();
+        if (order !== "上次回执前") {
+          expect((await state()).pendingPermissionOptions?.[0]?.handledAt).toBeTruthy();
+          if (order === "下一轮") {
+            await emit({
+              type: "permission_response",
+              requestId: "p1",
+              optionId: "allow",
+              response: { decision: "allow" },
+            });
+            await emit({ type: "task_complete", stopReason: "end_turn" });
+            emit = await begin("second");
+          }
+          before = notifications().length;
+          await emit(ask("p2"));
+        }
+        const option = (await state()).pendingPermissionOptions?.[0];
+        expect(option?.requestId).toBe("p2");
+        expect(option?.handledAt).toBeUndefined();
+        expect(notifications()).toHaveLength(before + 1);
+        await submit();
+        expect(h.task.respondPermission.mock.calls.map(([input]) => input.requestId)).toEqual([
+          "p1",
+          "p2",
+        ]);
+        const count = notifications().length;
+        await emit(ask("p2"));
+        expect((await state()).pendingPermissionOptions?.[0]?.handledAt).toBeTruthy();
+        expect(notifications()).toHaveLength(count);
+      },
+    );
+  it(provider + " 连续问答与审批分开更新，旧问答回执不能清掉新问题", async () => {
+    const { h, submit, begin, state, ask, question } = await interactionFixture(provider, true);
+    const emit = await begin("start");
+    await emit(question("q1"));
+    await emit(ask("p1"));
+    await submit();
+    expect((await state()).pendingElicitation?.requestId).toBe("q1");
+    await submit("First");
+    expect((await state()).pendingElicitation).toBeUndefined();
+    await emit(question("q2"));
+    await emit({ type: "elicitation_response", requestId: "q1", action: "accept" });
+    await emit(ask("p2"));
+    expect((await state()).pendingElicitation?.requestId).toBe("q2");
+    expect((await state()).pendingPermissionOptions?.[0]?.requestId).toBe("p2");
+    await submit();
+    await submit("First");
+    expect(h.task.respondElicitation.mock.calls.map(([input]) => input.requestId)).toEqual([
+      "q1",
+      "q2",
+    ]);
+    expect(h.task.respondPermission.mock.calls.map(([input]) => input.requestId)).toEqual([
+      "p1",
+      "p2",
+    ]);
+  });
+  it.each(["task", "binding", "recovery"])(
+    provider + " 切换 %s 后原订阅不得写入后续审批",
+    async (kind) => {
+      const { submit, begin, state, ask, id, notifications } = await interactionFixture(
+        provider,
+        true,
+      );
+      const emit = await begin("start");
+      await emit(ask("p1"));
+      await submit();
+      const old = await state();
+      if (kind === "recovery") {
+        await writeFile(join(getAppConfigDir(), BOTS_STATE_FILE), "{");
+        await b.recoverStorage(await b.getStorageIssues());
+      }
+      await b.updateContext(id, () => ({
+        ...old,
+        ...(kind === "binding"
+          ? { privateBindingId: "other" }
+          : kind === "task"
+            ? { activeTaskId: "new" }
+            : {}),
+      }));
+      const before = notifications().length;
+      await emit(ask("p2"));
+      expect((await state()).pendingPermissionOptions).toEqual(old.pendingPermissionOptions);
+      expect(notifications()).toHaveLength(before);
+    },
+  );
+}
