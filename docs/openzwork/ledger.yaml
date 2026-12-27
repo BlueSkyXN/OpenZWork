@@ -250,7 +250,7 @@ entries:
     kind: feature
     status: active
     title: V1 远控连接方式
-    summary: 直连和自建 V1 中继，支持多档案并发。
+    summary: 直连和自建 V1 中继支持多档案并发；直连网关按浏览器支持情况压缩静态脚本和样式。
     spec: docs/web-remote-control/v1-connection-modes-openzwork.md
     paths:
       - packages/desktop/src/main/web-remote-relay/adapters/connectionProvider.ts

@@ -16,6 +16,8 @@
 
 直接访问面向局域网 HTTP 和 nginx 转发。根地址跳转到 `/remote/`；打开完整配对链接直接连接，打开裸地址显示配对链接输入页。每个窗口启动独立 HTTP/WS 网关，默认监听 `0.0.0.0` 的可用端口，自动选择本机非回环 IPv4 生成链接；可填写监听地址、固定端口及浏览器访问地址。无可用 IPv4 时要求填写地址，不能生成手机不可达的 localhost 链接。反向代理需转发 `/remote/` 静态页面和 `/ws` WebSocket；公网使用 HTTPS/WSS。网关只持有当次随机配对材料，直接访问停止或重启后旧链接失效。
 
+直连网关只对 `/remote/assets/` 下的 JS、MJS 和 CSS 按 `Accept-Encoding` 协商 gzip，返回 `Vary: Accept-Encoding`。允许原文时，至少 1 KiB 且压缩后更小才发送 gzip；未声明支持、禁用 gzip、原文优先或压缩失败时发送原文。两种表示均不可用时返回 406。GET 和 HEAD 选择相同的编码和长度，HEAD 不发送正文。每次读取当前文件，所有响应保留 `Cache-Control: no-store`。入口、配对链接、其他类型文件和 WebSocket 消息沿用原有处理。
+
 自建模式填写 V1 relay 的 WebSocket 地址及手机页面地址；页面可与 relay 分开部署。二维码可增加 `relay` 参数，当前 Web 客户端优先使用该参数，旧二维码继续从页面 origin 推导 `/ws`。HTTPS 页面不能使用 WS；地址拒绝 URL 用户信息、片段及非 HTTP/WS 协议。
 
 手机页面随 Desktop 产物打包；开发时亦可单独构建。普通 HTTP 的浏览器通过已有密码库完成 HMAC/SHA-256，通过共享 UUID 工具生成草稿、Hook 和文档面板标识，文档指纹与面板状态键也使用同一 SHA-256 兼容实现，不依赖仅安全上下文提供的 API。
@@ -122,6 +124,9 @@ sequenceDiagram
 | V1-10 | Desktop 构建与反向代理路径                                                  | out/web-remote 存在；/remote/ 引用有效；停止后资源不可访问            | build / HTTP            |
 | V1-11 | 设置入口、首页快捷按钮、手机与 Bot 卡片、Bot 子页返回                       | 首页直达设置且不连接；页内导航不出现配置弹窗；Bot 使用本机服务        | UI 单测、Desktop E2E    |
 | V1-12 | 进入 / 离开设置、同路径远端、失效 session、无工作区                         | 不自动连接或停止；identity 不丢失；失效 session 不透传；Bot 仍可管理  | UI 单测、Desktop E2E    |
+| V1-13 | 直连脚本与样式请求、替换同名文件、打开配对页                                | 协商与回退正确；解压字节和 HEAD 长度一致；无缓存或旧内容复用          | 直连网关 HTTP 集成      |
+
+V1-13 由 `packages/desktop/test/webRemoteControlDirectGateway.test.ts` 使用本机回环和合成网页资源验证。
 
 V1-01 验证仅有两种模式，说明随选择切换，在中英文、Zai Light / Zai Dark、1400px / 390px 下检查说明和表单无水平溢出。V1-MA-04 由 `packages/shared/test/webRemoteControlConnection.test.ts` 和 `packages/desktop/test/webRemoteControlDirectGateway.test.ts` 覆盖。设置页回归见 `packages/ui/test/remoteControlSettingsSection.test.ts`。
 
