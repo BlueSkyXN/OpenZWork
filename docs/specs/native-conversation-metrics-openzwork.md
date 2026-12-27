@@ -88,6 +88,8 @@ sequenceDiagram
 
 同一次尝试在排队后取消，且未准入、未开始时，不增加请求数、失败尝试或未上报用量的请求数。若本步骤只有这类终态，三个计数均为 0，不覆盖本轮最近一次实际请求的速度和首正文时间。已准入或开始后取消、其他失败和重试仍按原规则结算。没有对应网络终态时保留原有兼容计数。仅对新结算生效，不回填历史摘要。
 
+取消时即使还没有助手正文或工具行，历史轮次的“已停止”旁仍可打开“本轮统计”。明细读取该轮的 `turnHeader.metrics`，区分排队取消的零次请求和已准入后取消的一次失败。每轮只保留一个统计入口。
+
 每步摘要同时保存可选 mainUsage：只取 main_turn 成功 result 的用量，排除重试失败和旁路。冷恢复从该字段重建既有主链累计；live 仍由 ModelComplete 单独计入，避免双计。旧 part 没有 mainUsage 时不推测补全。
 
 Cold transcript synthesis 读取 schema 校验后的摘要，合成同一 settled 事件。缺项不从文本长度或墙钟回填；fork/rewind 随原消息 part 的复制/裁剪保留对应事实。UI 不累计事件，不读 session debug。工具数量从 CLI 的唯一工具行状态投影，冷恢复复用相同事件转换。
@@ -129,7 +131,7 @@ must-inspect：runtime 结算、消息 part、cold hydration、V4 row schema、C
 | Case  | 前置 / 动作                                           | 断言                                                         | 证据                          |
 | ----- | ----------------------------------------------------- | ------------------------------------------------------------ | ----------------------------- |
 | NCM01 | 模型 success + reasoning + tool，打开更多/本轮        | 正确 token/cache/TPS/首正文，工具等待不计速度                | domain + projection + UI/E2E  |
-| NCM02 | 排队取消、已准入或开始后取消、重试、重复终态、无事件  | 排队取消不计数，最近请求保留，其他请求去重，未知与 0 分离    | Core + shared + projection    |
+| NCM02 | 排队取消、已准入或开始后取消、重试、重复终态、无事件  | 排队取消不计数，保留最近请求，其他请求去重，未知与 0 分离    | Core + shared + V4 + UI       |
 | NCM03 | 重建进程/首帧终态/旧记录                              | 新摘要冷恢复一致，旧值未知，重复 snapshot 不增加             | SQLite + hydration + V4 apply |
 | NCM04 | 会话 A→B，同路径不同 identity，迟到查询               | 清空旧数据，拒绝迟到响应；展开不发送对话                     | hook + UI                     |
 | NCM05 | 本地/无本地 base，日界线与时区                        | 本机今日来自正确日期；不可用无 fallback                      | hook + model                  |
@@ -157,6 +159,7 @@ accepted：NCM01–NCM11。pruned：额度/费用/壁纸/云遥测；递归后�
 | 外观设置分组 / Composer footer            | 真实入口存在，勾选立即影响主栏，关闭无占位，历史明细完整 | native metrics pending E2E + conversationMetrics.test.ts |
 | 偏好 key / 窗口 URL 与 session            | 旧偏好恢复、同存储域同步、独立域隔离，事件不回写         | conversationMetricsPreferences.test.ts + 产品多窗口 E2E  |
 | 请求结算 / usage 归一化                   | 重试失败、旁路与重复终态口径保持                         | Core native-metrics 定向测试                             |
+| 历史轮次 / 已停止                         | 无助手内容时也能打开本轮统计，显示该轮请求与失败数       | conversationMetrics.test.ts + 浏览器验收                 |
 | part JSON / ProductProjection / hydration | 可选字段保留、live/cold 一致、累计不双计                 | bootstrap native-conversation-metrics + 冷恢复 E2E       |
 | 子任务 includeMetrics / scope             | opt-in 兼容，查询只读，主链和子任务分开                  | subagent-session-query 定向测试                          |
 
