@@ -187,6 +187,8 @@ export interface BotsConfigFile {
 export interface BotState {
   botId: string;
   group?: BotGroupSession;
+  /** OW-P093：群聊显式新建草稿时更换；旧版或首次启用的草稿可缺省。 */
+  groupDraftId?: string;
   workspacePath: string;
   workspaceIdentity?: string;
   workspaceId?: string;
@@ -900,6 +902,7 @@ export const botsStateFileSchema = z
         additionalDirectories: z.array(z.string().min(1)).max(256).optional(),
         mode: z.enum(["draft", "task"]),
         activeTaskId: z.string().min(1).nullable(),
+        groupDraftId: z.string().min(1).optional(),
         draftOptions: botDraftOptionsSchema.optional(),
         pendingPermissionOptions: z
           .array(

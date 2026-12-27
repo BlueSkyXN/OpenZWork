@@ -1244,6 +1244,7 @@ export function createBotsService(
       latest.privateRecipientId === expected.privateRecipientId &&
       latest.group?.authorizationId === expected.group?.authorizationId &&
       latest.group?.ownerId === expected.group?.ownerId &&
+      (!expected.group || expected.mode !== "draft" || latest.groupDraftId === expected.groupDraftId) &&
       getWorkspaceKey(latest.workspacePath, latest.workspaceIdentity) ===
         getWorkspaceKey(expected.workspacePath, expected.workspaceIdentity);
   }
@@ -1530,6 +1531,7 @@ export function createBotsService(
             : {}),
           ...(group
             ? {
+                groupDraftId: context.mode === "draft" ? context.groupDraftId : undefined,
                 group: {
                   ...group,
                   taskIds: taskIds!,
@@ -1995,6 +1997,8 @@ export function createBotsService(
     // 这里把“进入新任务草稿”的服务端状态变更收口到同一个 helper，避免跨 workspace 复用旧任务状态。
     const draftContext: BotContextState = {
       ...context,
+      // OW-P093：群聊草稿之间切换时任务编号都为空。单独标识这次草稿，不轮换全群和话题的授权。
+      ...(context.group ? { groupDraftId: randomUUID() } : {}),
       mode: "draft",
       activeTaskId: null,
       draftOptions,

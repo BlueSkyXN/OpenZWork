@@ -84,6 +84,11 @@ function host(repo: BotsRepo, credentials = new Map<string, string>()) {
     listDeletedTaskIds: async () => [],
     listTasks: async () => [],
     getBotGroupTaskBlockReason: async () => null,
+    submitBotGroupInput: vi.fn(async ({ commandId }: { commandId: string; taskId: string }) => ({
+      status: "accepted",
+      commandId,
+      result: { type: "inputAccepted", inputId: commandId, delivery: "startNow" },
+    })),
     onDynamicTaskEvent:
       ({ taskId }: { taskId: string }) =>
       (listener: (typeof subscriptions)[number]["listener"]) => {
@@ -830,4 +835,132 @@ for (const provider of ["telegram", "weixin"] as const) {
       expect(notifications()).toHaveLength(before);
     },
   );
+}
+
+// OW-P093：两个 Host 各自持有同一群的草稿，任务创建返回前另一窗口可完成 /new。
+async function groupDraftFixture(provider: "feishu" | "lark") {
+  const config = bot("team", provider);
+  const chatId = "oc_team";
+  const who: BotActor = { ...actor(config), chatId, chatType: "group" };
+  const key = getBotConversationKey(who);
+  const topic = getBotConversationKey({ ...who, threadId: "thread" });
+  const another = getBotConversationKey({ ...who, chatId: "oc_other" });
+  await a.writeConfig({ version: 3, bots: [config] });
+  const draft: BotContextState = {
+    botId: config.id,
+    workspacePath,
+    hostId: "local",
+    mode: "draft",
+    activeTaskId: null,
+    updatedAt: 1,
+    draftOptions: { provider: "glm", mode: "default" },
+    group: {
+      chatId,
+      enabled: true,
+      name: "test",
+      ownerId: who.providerUserId,
+      authorizationId: "auth",
+      taskIds: ["history"],
+      currentOptions: {},
+    },
+  };
+  const sibling = {
+    ...draft,
+    mode: "task" as const,
+    activeTaskId: "topic-task",
+    group: { ...draft.group!, threadId: "thread", taskIds: ["topic-task"] },
+  };
+  await a.writeState({
+    version: 3,
+    bots: {
+      [key]: draft,
+      [topic]: sibling,
+      [another]: { ...draft, group: { ...draft.group!, chatId: "oc_other" } },
+    },
+  });
+  let seq = 0;
+  const send = (h: ReturnType<typeof host>, text: string, actor = who) =>
+    h.service.handleInboundMessage({
+      botId: config.id,
+      actor: { ...actor, providerMessageId: "om_" + ++seq },
+      text,
+      mentionedBot: true,
+    });
+  const state = async () => (await b.readState()).bots[key]!;
+  const A = host(a),
+    B = host(b);
+  return { A, B, send, state, who, topic };
+}
+for (const provider of ["feishu", "lark"] as const) {
+  it.each(["旧草稿", "已经新建过"])(
+    provider + " %s 创建时 /new 使原准备失效，下一条由新草稿接收",
+    async (kind) => {
+      const { A, B, send, state, topic } = await groupDraftFixture(provider);
+      if (kind === "已经新建过") await send(B, "/new");
+      const previousTopic = (await a.readState()).bots[topic];
+      A.task.createTask.mockImplementationOnce(async () => {
+        expect((await send(B, "/new"))[0]?.text).toContain("草稿");
+        expect((await state()).activeTaskId).toBeNull();
+        return { taskId: "stale", workspacePath, provider: "glm" };
+      });
+      const result = await send(A, "old input").then(
+        () => "accepted",
+        (e) => String(e),
+      );
+      expect.soft(result).toMatch(/conversation changed/i);
+      expect.soft((await state()).activeTaskId).toBeNull();
+      expect.soft(A.task.submitBotGroupInput).not.toHaveBeenCalled();
+      expect
+        .soft(A.task.deleteTask)
+        .toHaveBeenCalledWith(expect.objectContaining({ taskId: "stale" }));
+      expect.soft(A.subscriptions).toHaveLength(0);
+      await Promise.all([A.service.disposeAllAndWait(), B.service.disposeAllAndWait()]);
+      const restart = host(new BotsRepo());
+      await send(restart, "next input");
+      expect(restart.task.submitBotGroupInput.mock.calls.map(([v]) => v.taskId)).toEqual(["fresh"]);
+      expect(restart.subscriptions.map((s) => s.taskId)).toEqual(["fresh"]);
+      expect((await state()).group).toMatchObject({
+        authorizationId: "auth",
+        taskIds: ["history", "fresh"],
+      });
+      expect((await b.readState()).bots[topic]).toEqual(previousTopic);
+    },
+  );
+  it.each(["查看状态", "另一群", "非群主"])(
+    provider + " 首发时 %s 不使本群草稿失效",
+    async (kind) => {
+      const { A, B, send, who, state } = await groupDraftFixture(provider);
+      A.task.createTask.mockImplementationOnce(async () => {
+        if (kind === "查看状态") await send(B, "/status");
+        else
+          await send(
+            B,
+            "/new",
+            kind === "另一群"
+              ? { ...who, chatId: "oc_other" }
+              : { ...who, providerUserId: "other" },
+          );
+        return { taskId: "authorized", workspacePath, provider: "glm" };
+      });
+      await send(A, "ordinary");
+      expect(A.task.submitBotGroupInput.mock.calls.map(([v]) => v.taskId)).toEqual(["authorized"]);
+      expect(A.task.deleteTask).not.toHaveBeenCalled();
+      expect((await state()).activeTaskId).toBe("authorized");
+    },
+  );
+  it(provider + " 已交任务服务的输入只接收一次，切换后迟到的回执不恢复任务", async () => {
+    const { A, B, send, state } = await groupDraftFixture(provider);
+    A.task.submitBotGroupInput.mockImplementationOnce(async ({ commandId }) => {
+      expect((await send(B, "/new"))[0]?.text).toContain("草稿");
+      return {
+        status: "accepted",
+        commandId,
+        result: { type: "inputAccepted", inputId: commandId, delivery: "startNow" },
+      };
+    });
+    await send(A, "already accepted");
+    expect(A.task.submitBotGroupInput).toHaveBeenCalledOnce();
+    expect(A.task.deleteTask).not.toHaveBeenCalled();
+    expect((await state()).activeTaskId).toBeNull();
+  });
 }
