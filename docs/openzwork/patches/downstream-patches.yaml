@@ -1382,6 +1382,25 @@ patches:
       - docs/openzwork/patches/bot-state-updates.md
     retire: 上游等效保护跨窗口写入，交错、迟到回执、恢复与重启后的投递回归通过。
 
+  - id: OW-P094
+    title: 微信扫码后的首次普通消息误建任务
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 微信扫码后发送第一条普通私聊消息，或在此前轮询已创建默认草稿。
+    impact: 激活用语被提交为任务，用户没有收到欢迎和命令帮助。
+    cause: 保存接收人时先创建默认草稿，激活判断又把默认草稿当成已有业务会话。
+    evidence: 空状态和仅轮询的两组模拟回调中，发送“你好”均创建并提交一次任务，返回零条帮助消息。
+    fix: 标记待激活的默认草稿，验证绑定及真实接收人，首次普通入站仅激活。按账号和消息标识识别重投，保留首条命令、旧草稿、任务和待答交互。
+    files:
+      - packages/services/src/bots/botsService.ts
+      - packages/shared/src/bots.ts
+    regression:
+      - packages/services/test/botStateUpdates-openzwork.test.ts
+    refs:
+      - docs/openzwork/patches/bot-state-updates.md
+    retire: 上游保证首次普通入站只激活，命令、旧状态、重投、重启和换绑回归通过。
+
   - id: OW-P064
     title: 迟到的手动运行回执会释放同一计划的新认领
     kind: product

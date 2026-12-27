@@ -1111,6 +1111,7 @@ export function createBotsService(
       mode: "draft",
       activeTaskId: null,
       draftOptions: await buildInitializedDraftOptions(execution),
+      ...(bot.provider === "weixin" ? { weixinActivationPending: true } : {}),
       updatedAt: Date.now(),
     };
     return (
@@ -1339,7 +1340,14 @@ export function createBotsService(
                 state.bots[key] = {
                   ...context,
                   privateBindingId: randomUUID(),
-                  ...(changedBindings.has(context.botId) ? { privateRecipientId: undefined } : {}),
+                  ...(changedBindings.has(context.botId)
+                    ? {
+                        privateRecipientId: undefined,
+                        weixinActivatedAt: undefined,
+                        weixinActivationMessageKey: undefined,
+                        weixinActivationPending: after?.provider === "weixin" ? true : undefined,
+                      }
+                    : {}),
                 };
                 changed = true;
               }
@@ -1490,7 +1498,9 @@ export function createBotsService(
           ...context,
           telegramOffset: latest?.telegramOffset,
           weixinGetUpdatesBuf: latest?.weixinGetUpdatesBuf,
-          ...(latest?.weixinActivatedAt !== undefined ? { weixinActivatedAt: latest.weixinActivatedAt } : {}),
+          weixinActivatedAt: latest?.weixinActivatedAt,
+          weixinActivationMessageKey: latest?.weixinActivationMessageKey,
+          weixinActivationPending: latest?.weixinActivationPending,
           ...(latest && latest.activeTaskId === context.activeTaskId && context.mode === "task"
             ? { pendingPermissionOptions: latest.pendingPermissionOptions, pendingElicitation: latest.pendingElicitation }
             : {}),
@@ -1691,31 +1701,80 @@ export function createBotsService(
       .digest("hex")}`;
   }
 
-  async function capturePrivateContextToken(message: BotInboundMessage): Promise<void> {
-    if (message.actor.provider !== "weixin" || message.actor.chatType !== "private") return;
-    const bot = findAuthorizedBot(await repo.readConfig(), message.actor);
-    if (!bot || bot.id !== message.botId) return;
-    const context = await readContext(message.actor, bot);
-    if (!context) return;
-    // iLink 的 config.providerUserId 是机器人身份，不能把它当成出站接收人。
-    await updateBotState((state) => {
-      const latest = state.bots[bot.id];
-      if (!latest || !sameBinding(latest, context)) throw new Error("Bot conversation changed");
-      if (latest.privateRecipientId !== message.actor.providerUserId) {
-        state.bots[bot.id] = {
-          ...latest,
-          privateRecipientId: message.actor.providerUserId,
-          privateBindingId: randomUUID(),
-        };
+  // OW-P094：轮询或保存接收人时创建的默认草稿不代表用户已经发过消息。
+  // 旧会话没有待激活标记，沿用已有的任务、用户草稿和未答交互。
+  function needsWeixinActivation(context: BotContextState) {
+    if (context.weixinActivatedAt || context.activeTaskId ||
+        context.pendingPermissionOptions?.length || context.pendingElicitation) return false;
+    if (context.weixinActivationPending) return true;
+    if (context.privateRecipientId || context.privateBindingId) return false;
+    // 旧版本空轮询也会初始化默认草稿，但此时没有接收人、绑定代次或用户指定的模型。
+    const draft = context.draftOptions;
+    return !draft || (context.weixinGetUpdatesBuf !== undefined &&
+      draft.provider === DEFAULT_BOT_ZCODE_PROVIDER && !draft.modelSelection &&
+      (!draft.mode || draft.mode === BOT_FORCED_MODE));
+  }
+
+  async function prepareWeixinInbound(
+    message: BotInboundMessage,
+    ordinary: boolean,
+  ): Promise<BotOutboundMessage[] | null> {
+    const { actor } = message;
+    if (actor.provider !== "weixin" || actor.chatType !== "private") return null;
+    const bot = findAuthorizedBot(await repo.readConfig(), actor);
+    if (!bot || bot.id !== message.botId) return null;
+    // iLink 扫码返回机器人账号。接收人来自授权私聊，不以机器人账号替代，也不让其他人接管。
+    if (!actor.providerUserId.trim()) return [];
+    const context = await readContext(actor, bot);
+    if (!context) return null;
+    const key = callbackDeliveryKey(message, bot);
+    // 老状态可能只有未答问题记录了原发送者。先核对归属，再保存接收人及渠道上下文。
+    const shouldIgnore = (state: BotContextState) =>
+      (state.privateRecipientId && state.privateRecipientId !== actor.providerUserId) ||
+      (!state.privateRecipientId && state.pendingElicitation &&
+        !isPendingElicitationOwnedByActor(state.pendingElicitation, actor)) ||
+      (key && key === state.weixinActivationMessageKey);
+    if (shouldIgnore(context)) return [];
+    const welcome = ordinary && needsWeixinActivation(context);
+    const auth = welcome ? await withAuthorizedContext(message, "help") : null;
+    if (auth && !auth.ok) return auth.reply;
+
+    const accepted = await repo.withBotMutation(bot.id, async () => {
+      const current = findAuthorizedBot(await repo.readConfig(), actor);
+      if (!current || current.providerUserId !== bot.providerUserId ||
+          current.credentialRef !== bot.credentialRef) return false;
+      const latest = (await repo.readState()).bots[bot.id];
+      if (!latest || shouldIgnore(latest)) return false;
+      if (!sameBinding(latest, context)) throw new Error("Bot conversation changed");
+      // 先保存本次上下文。保存失败时激活仍待处理，相同入站可以重试。
+      if (actor.providerContextToken)
+        await deps.credentialService.save(weixinContextKey(bot, actor.providerUserId), actor.providerContextToken);
+      if (latest.privateRecipientId && latest.weixinActivatedAt && !latest.weixinActivationPending) return true;
+      await updateBotState((state) => {
+        const target = state.bots[bot.id];
+        if (!target || !sameBinding(target, latest) || shouldIgnore(target))
+          throw new Error("Bot conversation changed");
+        if (!target.privateRecipientId) {
+          target.privateRecipientId = actor.providerUserId;
+          target.privateBindingId = randomUUID();
+        }
+        if (!target.weixinActivatedAt) target.weixinActivatedAt = Date.now();
+        delete target.weixinActivationPending;
+        if (welcome && key) target.weixinActivationMessageKey = key;
+        target.updatedAt = Date.now();
         return true;
-      }
+      });
+      return true;
     });
-    if (message.actor.providerContextToken)
-      await deps.credentialService.save(
-        weixinContextKey(bot, message.actor.providerUserId),
-        message.actor.providerContextToken,
-      );
+    if (!accepted) return [];
     await reconcilePrivateSynchronization(bot.id);
+    if (!auth) return null;
+    return [
+      createOutbound(
+        actor,
+        [msg(auth.locale, "weixinActivatedWelcome"), buildHelpText(auth.locale, auth.bot)].join("\n\n"),
+      ),
+    ];
   }
 
   function stopGroupSynchronization(context: BotContextState): void {
@@ -1941,47 +2000,6 @@ export function createBotsService(
     await writeContext(draftContext, previous);
     stopGroupSynchronization(context);
     return draftContext;
-  }
-
-  async function handleWeixinFirstActivation(
-    message: BotInboundMessage,
-    command: BotCommand,
-  ): Promise<BotOutboundMessage[] | null> {
-    if (message.actor.provider !== "weixin" || command.type !== "message") {
-      return null;
-    }
-    const state = await repo.readState();
-    const existing = state.bots[message.botId];
-    if (
-      existing?.weixinActivatedAt ||
-      existing?.draftOptions ||
-      existing?.activeTaskId ||
-      existing?.pendingPermissionOptions ||
-      existing?.pendingElicitation
-    ) {
-      return null;
-    }
-    const auth = await withAuthorizedContext(message, "help");
-    if (!auth.ok) {
-      return auth.reply;
-    }
-    if (auth.context.weixinActivatedAt) {
-      return null;
-    }
-    // Bugfix: 微信扫码登录只返回 bot token/id，不返回可投递的用户 id。
-    // 第一条微信入站消息用于建立会话目标，因此只回激活说明，不把“你好”这类激活文本误当成任务 prompt。
-    await writeContext({
-      ...auth.context,
-      weixinActivatedAt: Date.now(),
-    });
-    return [
-      createOutbound(
-        message.actor,
-        [msg(auth.locale, "weixinActivatedWelcome"), buildHelpText(auth.locale, auth.bot)].join(
-          "\n\n",
-        ),
-      ),
-    ];
   }
 
   const adminAttention = createGroupAdminAttention();
@@ -3332,8 +3350,14 @@ export function createBotsService(
       : generateTraceId(taskId);
   }
 
-  function releaseInboundDelivery(message: BotInboundMessage): void {
-    const deliveryKey = buildInboundDeliveryKey(message);
+  // OW-P094：微信重绑后同编号属于另一账号。仅隔离回调去重，不改变任务的稳定 commandId。
+  function callbackDeliveryKey(message: BotInboundMessage, bot: BotConfig | null): string | null {
+    const key = buildInboundDeliveryKey(message);
+    if (!key || bot?.provider !== "weixin") return key;
+    return createHash("sha256").update(JSON.stringify([key, bot.providerUserId, bot.credentialRef])).digest("hex");
+  }
+
+  function releaseInboundDelivery(deliveryKey: string | null): void {
     if (deliveryKey) {
       recentInboundDeliveryAtByKey.delete(deliveryKey);
     }
@@ -3378,10 +3402,9 @@ export function createBotsService(
     }
   }
 
-  function markInboundDelivery(message: BotInboundMessage): boolean {
+  function markInboundDelivery(deliveryKey: string | null): boolean {
     const now = Date.now();
     pruneRecentInboundDeliveryDedupe(now);
-    const deliveryKey = buildInboundDeliveryKey(message);
     if (!deliveryKey) {
       return true;
     }
@@ -4107,7 +4130,8 @@ export function createBotsService(
           );
         }
       }
-      if (!markInboundDelivery(inboundMessage)) {
+      const deliveryKey = callbackDeliveryKey(inboundMessage, bot);
+      if (!markInboundDelivery(deliveryKey)) {
         botsLogger.debug(
           undefined,
           `provider callback duplicated provider=${provider} bot=${inboundMessage.botId} messageId=${inboundMessage.actor.providerMessageId ?? ""}`,
@@ -4129,7 +4153,9 @@ export function createBotsService(
       try {
         const command = parseBotCommand(inboundMessage.commandText ?? inboundMessage.text);
         if (bot && inboundMessage.senderType !== "app" && command.type === "reconnect") {
-          outbound = await handleReconnect(inboundMessage, {
+          // OW-P094：重连有独立的即时回复入口，也必须先确认微信接收人并保存上下文。
+          const activation = await prepareWeixinInbound(inboundMessage, false);
+          outbound = activation ?? await handleReconnect(inboundMessage, {
             onReconnectStart: async (auth) => {
               reconnectStartingReply = createOutbound(
                 inboundMessage.actor,
@@ -4144,7 +4170,7 @@ export function createBotsService(
           outbound = await service.handleInboundMessage(inboundMessage);
         }
       } catch (error) {
-        releaseInboundDelivery(inboundMessage);
+        releaseInboundDelivery(deliveryKey);
         hadBusinessFailure = true;
         inboundBusinessFailure = true;
         // OW-P076：回调异常可能包含第三方用户 ID、私聊正文或绑定码，只记录渠道和机器人。
@@ -4312,7 +4338,7 @@ export function createBotsService(
           }
           await stopInboundTyping(bot, inboundMessage.actor);
         } catch (error) {
-          releaseInboundDelivery(inboundMessage);
+          releaseInboundDelivery(deliveryKey);
           throw error;
         }
       }
@@ -9150,7 +9176,10 @@ export function createBotsService(
             "elicitation.submit",
           ].includes(commandType));
       const processInbound = async () => {
-        await capturePrivateContextToken(message);
+        const activation = await prepareWeixinInbound(
+          message, commandType === "message" && !message.elicitationResponse,
+        );
+        if (activation) return activation;
         if (message.elicitationResponse) {
           return handleStructuredElicitationResponse(message, message.elicitationResponse);
         }
@@ -9167,11 +9196,6 @@ export function createBotsService(
                 ? (clearPendingSelection(message.actor),
                   { type: "message", text: message.text } as const)
                 : parsedCommand;
-        const weixinActivationReply = await handleWeixinFirstActivation(message, command);
-        if (weixinActivationReply) {
-          await capturePrivateContextToken(message);
-          return weixinActivationReply;
-        }
         switch (command.type) {
           case "queue.cancel":
             return cancelGroupInput(message, command.commandId);

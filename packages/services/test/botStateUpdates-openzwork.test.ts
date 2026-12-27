@@ -56,7 +56,10 @@ function existing(bot: BotConfig): BotContextState {
     updatedAt: 1,
   };
 }
-function host(repo: BotsRepo) {
+function host(repo: BotsRepo, credentials = new Map<string, string>()) {
+  const save = vi.fn(async (key: string, value: string) => {
+    credentials.set(key, value);
+  });
   const subscriptions: {
     taskId: string;
     listener: (event: ZCodeStreamEvent) => Promise<void> | void;
@@ -67,6 +70,7 @@ function host(repo: BotsRepo) {
     createTask,
     sendPrompt,
     respondPermission: vi.fn(async () => true),
+    respondElicitation: vi.fn(async () => true),
     deleteTask: vi.fn(async () => {}),
     resumeTask: vi.fn(),
     setModel: vi.fn(),
@@ -97,9 +101,11 @@ function host(repo: BotsRepo) {
     repo,
     runStartupBackgroundTasks: false,
     credentialService: {
-      load: async () => "fixture",
-      save: vi.fn(),
-      delete: vi.fn(),
+      load: async (key) => credentials.get(key) ?? (key.startsWith("ref-") ? "fixture" : null),
+      save,
+      delete: async (key) => {
+        credentials.delete(key);
+      },
       inspectStore: vi.fn(),
       recoverStore: vi.fn(),
     },
@@ -126,7 +132,7 @@ function host(repo: BotsRepo) {
     service.handleInboundMessage({ botId: who.botId, actor: who, text });
   const cursor = vi.mocked(createTelegramChannelRuntime).mock.calls.at(-1)![0];
   const weixin = vi.mocked(createWeixinChannelRuntime).mock.calls.at(-1)![0];
-  return { service, task, subscriptions, inbound, cursor, weixin };
+  return { service, task, subscriptions, inbound, cursor, weixin, save };
 }
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "bot-state-"));
@@ -415,3 +421,233 @@ it.each(["binding", "task", "recovery"])(
     });
   },
 );
+
+// OW-P094：使用 iLink 回调的发送者和消息编号，扫码返回的机器人账号与收件人不同。
+const wx = bot("wx", "weixin");
+const member = "sender";
+function receive(
+  h: ReturnType<typeof host>,
+  id: string,
+  text = "你好",
+  from = member,
+  context = "synthetic-context",
+) {
+  return h.service.handleProviderCallbackResponse("weixin", {
+    botId: wx.id,
+    messages: [{ id, from, text, context_token: context }],
+  });
+}
+const outgoing = () =>
+  writes.filter((w) => w.url.endsWith("/sendmessage")).map((w) => JSON.parse(w.body).msg);
+async function setupWeixin(state?: BotContextState) {
+  await a.writeConfig({ version: 3, bots: [wx] });
+  await a.writeState({ version: 3, bots: state ? { wx: state } : {} });
+}
+it.each([false, true])(
+  "微信首次普通入站只激活，重投与重启不误建任务，先有轮询游标 %s",
+  async (cursorFirst) => {
+    await setupWeixin();
+    const credentials = new Map<string, string>();
+    const A = host(a, credentials);
+    if (cursorFirst) await A.weixin.writeWeixinGetUpdatesBuf(wx.id, "poll-cursor");
+    const first = await receive(A, "welcome-id");
+    expect.soft(A.task.createTask).not.toHaveBeenCalled();
+    expect.soft(A.task.sendPrompt).not.toHaveBeenCalled();
+    expect(first.ok).toBe(true);
+    expect(first.replies).toHaveLength(1);
+    expect(first.replies[0]!.text).toContain("已激活");
+    expect(first.replies[0]!.text).toContain("机器人命令");
+    expect(outgoing()).toMatchObject([
+      { from_user_id: wx.providerUserId, to_user_id: member, context_token: "synthetic-context" },
+    ]);
+    expect(A.save).toHaveBeenCalledOnce();
+    const state = (await a.readState()).bots.wx!;
+    expect(state.activeTaskId).toBeNull();
+    expect(state.weixinActivatedAt).toBeGreaterThan(0);
+    expect(JSON.stringify(state)).not.toMatch(/synthetic-context|welcome-id|你好/);
+    if (cursorFirst) expect(state.weixinGetUpdatesBuf).toBe("poll-cursor");
+    expect((await receive(A, "welcome-id")).replies).toHaveLength(0);
+    await A.service.disposeAllAndWait();
+    const restart = host(b, credentials);
+    expect((await receive(restart, "welcome-id")).replies).toHaveLength(0);
+    expect(restart.task.createTask).not.toHaveBeenCalled();
+    expect(outgoing()).toHaveLength(1);
+    await receive(restart, "second-id", "你好", member, "new-context");
+    await vi.waitFor(() => expect(restart.task.sendPrompt).toHaveBeenCalledOnce());
+    expect(restart.task.createTask).toHaveBeenCalledOnce();
+    expect(restart.task.sendPrompt.mock.calls[0]![0]).toMatchObject({
+      taskId: "fresh",
+      content: "你好",
+    });
+    expect([...credentials.values()]).toEqual(["new-context"]);
+    await receive(restart, "second-id", "你好");
+    expect(restart.task.sendPrompt).toHaveBeenCalledOnce();
+    const again = host(new BotsRepo(), credentials);
+    await receive(again, "welcome-id");
+    expect(again.task.sendPrompt).not.toHaveBeenCalled();
+    expect((await a.readState()).bots.wx?.weixinActivatedAt).toBe(state.weixinActivatedAt);
+  },
+);
+it.each(["/help", "/new", "/status", "/reconnect"])(
+  "微信首条命令 %s 按命令处理，下一条直接提交",
+  async (command) => {
+    await setupWeixin();
+    const A = host(a);
+    const result = await receive(A, "command", command);
+    expect(result.replies).toHaveLength(1);
+    expect(result.replies[0]!.text).not.toContain("已激活");
+    expect(result.replies[0]!.text).toContain(
+      command === "/help" ? "机器人命令" : command === "/reconnect" ? "不需要重连" : "草稿",
+    );
+    expect(A.task.createTask).not.toHaveBeenCalled();
+    await receive(A, "following", "next");
+    await vi.waitFor(() => expect(A.task.sendPrompt).toHaveBeenCalledOnce());
+  },
+);
+it.each(["task", "draft", "activated", "permission", "question"])(
+  "微信保留旧状态 %s，不能把首条业务输入吞作激活",
+  async (kind) => {
+    const active = kind === "task" || kind === "permission" || kind === "question";
+    await setupWeixin({
+      ...existing(wx),
+      mode: active ? "task" : "draft",
+      activeTaskId: active ? "old-wx" : null,
+      ...(kind === "draft" ? { draftOptions: { provider: "glm" as const } } : {}),
+      ...(kind === "activated" ? { weixinActivatedAt: 42 } : {}),
+      ...(kind === "permission" ? { pendingPermissionOptions: [permission] } : {}),
+      ...(kind === "question"
+        ? {
+            pendingElicitation: {
+              taskId: "old-wx",
+              runId: "run",
+              requestId: "q",
+              actorKey: "wx::weixin::sender",
+              currentQuestionIndex: 0,
+              questions: [
+                {
+                  question: "如何处理",
+                  header: "选择",
+                  options: [{ value: "yes", label: "继续" }],
+                },
+              ],
+              answers: {},
+            },
+          }
+        : {}),
+    });
+    const A = host(a);
+    if (kind === "question") {
+      await receive(A, "not-owner", "继续", "other", "wrong-context");
+      expect(A.save).not.toHaveBeenCalled();
+      expect(A.task.respondElicitation).not.toHaveBeenCalled();
+      expect(A.task.sendPrompt).not.toHaveBeenCalled();
+      expect((await b.readState()).bots.wx?.privateRecipientId).toBeUndefined();
+    }
+    const result = await receive(
+      A,
+      "old",
+      kind === "permission" ? "/permission 1" : kind === "question" ? "/status" : "work",
+    );
+    expect(result.ok).toBe(true);
+    expect(result.replies.every((r) => !r.text.includes("已激活"))).toBe(true);
+    if (kind === "question") {
+      expect((await a.readState()).bots.wx?.pendingElicitation?.requestId).toBe("q");
+      await receive(A, "answer", "继续");
+      expect(A.task.respondElicitation).toHaveBeenCalledWith(
+        expect.objectContaining({ taskId: "old-wx", requestId: "q", action: "accept" }),
+      );
+      expect((await a.readState()).bots.wx?.pendingElicitation).toBeUndefined();
+      expect(A.task.sendPrompt).not.toHaveBeenCalled();
+    } else if (kind === "permission") {
+      expect(A.task.respondPermission).toHaveBeenCalledOnce();
+      expect((await a.readState()).bots.wx?.pendingPermissionOptions?.[0]?.handledAt).toBeTruthy();
+    } else {
+      await vi.waitFor(() => expect(A.task.sendPrompt).toHaveBeenCalledOnce());
+      expect(A.task.sendPrompt.mock.calls[0]![0].taskId).toBe(active ? "old-wx" : "fresh");
+      if (kind === "activated") expect((await a.readState()).bots.wx?.weixinActivatedAt).toBe(42);
+    }
+  },
+);
+it("已绑定的微信接收人不被其他发送者覆盖，重新扫码后按新绑定激活", async () => {
+  await setupWeixin();
+  const credentials = new Map<string, string>();
+  const A = host(a, credentials);
+  await receive(A, "first");
+  const saved = (await a.readState()).bots.wx!;
+  await receive(A, "stray", "你好", "other", "other-context");
+  expect((await b.readState()).bots.wx).toEqual(saved);
+  expect([...credentials.values()]).toEqual(["synthetic-context"]);
+  expect(A.task.sendPrompt).not.toHaveBeenCalled();
+  await A.service.saveConfig({
+    version: 3,
+    bots: [{ ...wx, credentialRef: "ref-rebound", providerUserId: "other-bot" }],
+  });
+  const cleared = (await b.readState()).bots.wx!;
+  expect(cleared.privateRecipientId).toBeUndefined();
+  expect(cleared.weixinActivatedAt).toBeUndefined();
+  expect(credentials.size).toBe(0);
+  const next = await receive(A, "first", "你好", member, "replacement-context");
+  expect(next.replies[0]?.text).toContain("已激活");
+  expect(outgoing().at(-1)).toMatchObject({
+    from_user_id: "other-bot",
+    to_user_id: member,
+    context_token: "replacement-context",
+  });
+  expect((await b.readState()).bots.wx?.privateBindingId).not.toBe(saved.privateBindingId);
+  expect(A.task.createTask).not.toHaveBeenCalled();
+});
+it("微信账号、入站机器人和启用状态必须匹配，错误目标不占用激活", async () => {
+  await setupWeixin();
+  const A = host(a);
+  const sender = { ...actor(wx), providerUserId: member, providerContextToken: "fixture-context" };
+  await A.service.handleInboundMessage({ botId: "another", actor: sender, text: "hello" });
+  await A.inbound({ ...sender, chatType: "group", chatId: "room" }, "hello");
+  await a.writeConfig({ version: 3, bots: [{ ...wx, enabled: false }] });
+  await A.inbound(sender, "hello");
+  expect(A.save).not.toHaveBeenCalled();
+  expect((await a.readState()).bots.wx).toBeUndefined();
+  expect(A.task.createTask).not.toHaveBeenCalled();
+});
+it("旧版仅轮询生成的默认草稿没有接收人或绑定，首条消息仍需激活", async () => {
+  await setupWeixin({
+    botId: wx.id,
+    workspacePath,
+    hostId: "local",
+    mode: "draft",
+    activeTaskId: null,
+    draftOptions: { provider: "glm", mode: "yolo" },
+    weixinGetUpdatesBuf: "cursor",
+    updatedAt: 1,
+  });
+  const A = host(a);
+  expect((await receive(A, "first")).replies[0]?.text).toContain("已激活");
+  expect(A.task.createTask).not.toHaveBeenCalled();
+});
+it("保存上下文失败后仍可用原消息激活", async () => {
+  await setupWeixin();
+  const A = host(a);
+  A.save.mockRejectedValueOnce(new Error("fixture storage unavailable"));
+  expect((await receive(A, "first")).ok).toBe(false);
+  expect((await b.readState()).bots.wx?.weixinActivatedAt).toBeUndefined();
+  expect((await receive(A, "first")).replies[0]?.text).toContain("已激活");
+  expect(A.task.createTask).not.toHaveBeenCalled();
+});
+it("没有稳定编号的相同正文不按文本去重", async () => {
+  await setupWeixin();
+  const A = host(a);
+  expect((await receive(A, "")).replies[0]?.text).toContain("已激活");
+  await receive(A, "");
+  await vi.waitFor(() => expect(A.task.sendPrompt).toHaveBeenCalledOnce());
+});
+it("两窗口交错接收同一条微信激活消息只欢迎一次", async () => {
+  await setupWeixin();
+  const A = host(a),
+    B = host(b);
+  await A.weixin.writeWeixinGetUpdatesBuf(wx.id, "poll");
+  const results = await Promise.all([receive(A, "first"), receive(B, "first")]);
+  expect(results.every((r) => r.ok)).toBe(true);
+  expect(outgoing()).toHaveLength(1);
+  expect(outgoing()[0].item_list[0].text_item.text).toContain("已激活");
+  expect(A.task.createTask).not.toHaveBeenCalled();
+  expect(B.task.createTask).not.toHaveBeenCalled();
+});

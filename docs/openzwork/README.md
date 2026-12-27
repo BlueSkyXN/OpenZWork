@@ -119,7 +119,7 @@
 - [Source Server 状态快照的原子替换](patches/source-server-status-persistence.md)
 - [飞书 SDK 长连接缺陷（OW-P038）](patches/feishu-sdk-long-connection.md)
 - [飞书和 Lark 回复分段（OW-P092）](patches/feishu-card-delivery.md)
-- [IM 多窗口状态更新](patches/bot-state-updates.md)
+- [IM 多窗口状态更新和微信首次激活](patches/bot-state-updates.md)
 - [Host 断管护栏（OW-P039）](patches/host-broken-pipe-guard.md)
 - [弹层交错关闭后恢复页面点击（OW-P079）](patches/overlapping-modal-layers.md)
 

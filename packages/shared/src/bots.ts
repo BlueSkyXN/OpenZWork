@@ -202,6 +202,9 @@ export interface BotState {
   telegramOffset?: number;
   weixinGetUpdatesBuf?: string;
   weixinActivatedAt?: number;
+  /** OW-P094：区分轮询预建的草稿和旧会话；只保存激活消息身份摘要，供重启后去重。 */
+  weixinActivationPending?: boolean;
+  weixinActivationMessageKey?: string;
   /** 单聊绑定代际，阻止换绑后迟到事件恢复旧关联。 */
   privateBindingId?: string;
   /** iLink 登录返回机器人身份，单聊接收人来自已授权入站消息。 */
@@ -914,6 +917,8 @@ export const botsStateFileSchema = z
         telegramOffset: z.number().optional(),
         weixinGetUpdatesBuf: z.string().optional(),
         weixinActivatedAt: z.number().optional(),
+        weixinActivationPending: z.boolean().optional(),
+        weixinActivationMessageKey: z.string().min(1).optional(),
         privateBindingId: z.string().min(1).optional(),
         privateRecipientId: z.string().min(1).optional(),
         updatedAt: z.number(),
