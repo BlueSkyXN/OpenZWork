@@ -73,7 +73,9 @@ test("独立 Web 从包内动态加载飞书 SDK，SDK 和 Server 分别使用�
   );
   const http = await readFile(entry, "utf8");
   assert.ok(http.includes('import("@larksuiteoapi/node-sdk")'), "HTTP 必须保留 SDK 裸导入");
-  await copyRuntimeNodeModules(root, process.platform + "-" + process.arch);
+  // OW-P101：检查型 CI 用 --ignore-scripts 安装，Linux 没有编译出的 pty.node。
+  // 走发行脚本的通用依赖复制路径，平台 PTY 文件由下方专项用例验证。
+  await copyRuntimeNodeModules(root);
 
   const manifest = async (file) => JSON.parse(await readFile(file, "utf8"));
   const checked = new Set();
