@@ -99,12 +99,13 @@ export const ProjectSidebar = memo(function ProjectSidebar(props: ProjectSidebar
   // 上游 hook 签名更新（remoteSync 收窄、diiagnostics 增加 hostReadErrors）采纳。
   const { tree: unfilteredTree, pin } = useProjectPinIntent(authoritativeTree);
   const filters = preferences.filters;
-  const filtering = hasSidebarTaskFilters(filters);
+  // OpenZWork(OZ-F006)：列表头和空态都只使用当前视图生效的筛选，避免遮住未读任务。
+  const filtering = filters !== undefined && hasSidebarTaskFilters(filters);
   const zbot = useZbotSurface();
   const assistants = zbot?.overview;
   // OpenZWork(OZ-F015)：只去掉名册已绑定的普通行，不过滤 Host 目录或飞书的工作区选择。
   const { tree, unreadTree } = useMemo(() => {
-    const visible = filterSidebarTree(unfilteredTree, filters);
+    const visible = filters ? filterSidebarTree(unfilteredTree, filters) : unfilteredTree;
     if (!assistants?.enabled) return { tree: visible, unreadTree: authoritativeTree };
     const members = [assistants.core?.session, ...(assistants.companions ?? []).map(a => a.session)];
     const assistantKeys = new Set(members.flatMap(ref => ref

@@ -14,8 +14,9 @@ export function WebRemoteControlScanPage({
   const [link, setLink] = useState("");
   const [error, setError] = useState(false);
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-background px-4 py-8 text-foreground">
-      <section className="w-full max-w-sm rounded-xl border border-card-border bg-card p-5 shadow-sm">
+    // OpenZWork(OZ-F010)：根节点不滚动。出错后表单可能高于视口，只在有剩余空间时居中。
+    <main className="flex h-dvh items-start justify-center overflow-y-auto bg-background px-4 py-8 text-foreground">
+      <section className="my-auto w-full max-w-sm rounded-xl border border-card-border bg-card p-5 shadow-sm">
         <WebRemoteControlBrand className="mb-2" />
         <h1 className="text-ui-lg font-medium">
           {zh ? "请扫描桌面二维码" : "Scan the desktop QR code"}

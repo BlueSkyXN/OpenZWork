@@ -84,8 +84,12 @@ function DiscoveryContents({
         if (!savingRef.current) onOpenChange(value);
       }}
     >
-      <DialogContent className="max-w-lg" data-testid="provider-model-discovery-dialog">
-        <DialogHeader>
+      {/* 高度随视口立即更新，避免缩窗时沿用旧高度，把关闭和添加按钮挤出视口。 */}
+      <DialogContent
+        className="flex max-h-[calc(100dvh-2rem)] max-w-lg flex-col overflow-y-auto transition-none"
+        data-testid="provider-model-discovery-dialog"
+      >
+        <DialogHeader className="shrink-0 pr-7 [overflow-wrap:anywhere]">
           <DialogTitle>{t("title")}</DialogTitle>
           <DialogDescription>{providerName || providerId}</DialogDescription>
         </DialogHeader>
@@ -108,7 +112,7 @@ function DiscoveryContents({
           </p>
         ) : null}
         {candidates.length ? (
-          <div className="max-h-80 overflow-y-auto rounded-lg border border-border">
+          <div className="max-h-80 min-h-16 overflow-y-auto rounded-lg border border-border">
             {candidates.map((candidate) => {
               const added = existing.has(candidate.modelId);
               const incomplete = candidate.configComplete !== true;
@@ -162,7 +166,7 @@ function DiscoveryContents({
         {query.result?.ok && query.result.truncated ? (
           <p className="text-ui-sm text-foreground-subtle">{t("truncated")}</p>
         ) : null}
-        <DialogFooter>
+        <DialogFooter className="shrink-0">
           <Button variant="outline" disabled={saving} onClick={() => onOpenChange(false)}>
             {t("cancel")}
           </Button>

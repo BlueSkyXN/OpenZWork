@@ -347,6 +347,22 @@ describe("OpenZWork 对话管理增强", () => {
     await browser.saveScreenshot(
       join(process.env.ZCODE_E2E_ARTIFACT_DIR!, "OCC03-filter-empty.png"),
     );
+    // OZ-F006：普通筛选零命中时，按未读仍应显示第二条已完成的未读任务。
+    await openFilter();
+    await $('[data-testid="sidebar-view-unread"]').click();
+    await closeFilter();
+    await item(second).waitForDisplayed();
+    await item(first).waitForDisplayed({ reverse: true });
+    expect(await $('[data-testid="sidebar-filter-empty"]').isExisting()).toBe(false);
+    expect(await $('[data-testid="sidebar-filter-count"]').isExisting()).toBe(false);
+    expect(await $('[data-testid="sidebar-filter-chips"]').isExisting()).toBe(false);
+    await openFilter();
+    expect(await $('[data-testid="sidebar-filter-status"]').isExisting()).toBe(false);
+    expect(await $('[data-testid="sidebar-filter-unread"]').isExisting()).toBe(false);
+    await $('[data-testid="sidebar-view-projects"]').click();
+    await closeFilter();
+    await $('[data-testid="sidebar-filter-empty"]').waitForDisplayed();
+    expect(await $('[data-testid="sidebar-filter-count"]').getText()).toBe("2");
     await $('[data-testid="sidebar-filter-empty"] button').click();
     await item(first).waitForDisplayed();
     await item(second).waitForDisplayed();
