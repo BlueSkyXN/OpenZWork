@@ -461,8 +461,9 @@ export class ZbotStore {
       attention:
         settled || patch.attention === null ? undefined : (patch.attention ?? current.attention),
       title: patch.title ?? current.title,
+      // 截点若拆开代理对，SQLite 会把孤立的高代理项写成替换字符。只在写入预览时退一位。
       preview:
-        patch.preview !== undefined ? patch.preview.slice(0, PREVIEW_LIMIT) : current.preview,
+        patch.preview?.slice(0, PREVIEW_LIMIT).replace(/[\uD800-\uDBFF]$/u, "") ?? current.preview,
       settledAt: settled ? current.settledAt : patch.settledAt,
     };
     const reportable =

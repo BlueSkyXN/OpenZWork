@@ -406,6 +406,26 @@ it("相同会话中两条委托按命令取本轮最终正文，跨页、空回�
   expect(await read("first")).toBeUndefined();
 });
 
+it.each([
+  [3998, "🙂"],
+  [3999, ""],
+] as const)("ZB-41 工作台预览在 %i 个普通字符后只保存完整表情", async (length, kept) => {
+  const id = delegate("preview");
+  const prefix = "文".repeat(length);
+  const text = prefix + "🙂仍待验收";
+  await observe(
+    async (_ctx, query) => ({
+      status: "completed",
+      operations: [snapshot(query.operations[0]!, "completed")],
+    }),
+    store,
+    { readCommandReply: async () => [{ text: "前段" }, { text }] },
+  ).refresh();
+
+  // SQLite 会将半个代理对替换成乱码，必须检查写入后读回的预览。
+  expect(store.getDelegation(id)?.preview).toBe(prefix + kept);
+});
+
 it("ZB-41 同命令跨页交付不丢前段限制，工作台仍展示末段，长文可回查", async () => {
   const { readCommandReply } = await import("../src/zbot-openzwork/command-reply.js");
   const a = delegate("segments");

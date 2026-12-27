@@ -16,12 +16,7 @@ import type {
 import { delegationStatusOf, toAppRef, toRef } from "#src/zbot-openzwork/session-refs.js";
 import { completionReply } from "#src/zbot-openzwork/automatic-store.js";
 import { finalReplyText, type CommandReply } from "./command-reply.js";
-import {
-  PREVIEW_LIMIT,
-  type ObservationUpdate,
-  type TrackedDelegation,
-  type ZbotStore,
-} from "#src/zbot-openzwork/store.js";
+import type { ObservationUpdate, TrackedDelegation, ZbotStore } from "#src/zbot-openzwork/store.js";
 
 /** 每次读总览最多核对的最近会话数。 */
 const ATTENTION_PROBE_LIMIT = 20;
@@ -185,7 +180,7 @@ export function createZbotDelegationTracker(ports: ZbotTrackerPorts): ZbotDelega
           ...(SETTLED.includes(status) ? { settledAt: time } : {}),
           ...(reply
             ? {
-                preview: finalReplyText(reply)?.slice(0, PREVIEW_LIMIT),
+                preview: finalReplyText(reply),
                 completion: completionReply(reply),
               }
             : {}),
