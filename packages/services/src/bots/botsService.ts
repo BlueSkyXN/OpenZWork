@@ -5254,7 +5254,7 @@ export function createBotsService(
                 groupSourceCommandId: resultSourceCommandId,
                 groupCard: groupCardFor(actor, context),
                 replyToMessageId: actor.providerMessageId,
-                // OW-P091：公共格式化器也可能先拆段，createOutbound 给每段带的默认提醒只保留在首段。
+                // OW-P092：公共格式化器也可能先拆段，createOutbound 给每段带的默认提醒只保留在首段。
                 mentionedUserIds: message.selection || resultPart === 0
                   ? message.mentionedUserIds ?? resultMentionedUserIds
                   : undefined,
@@ -5359,7 +5359,7 @@ export function createBotsService(
     };
     const toolSummary = (id: string, locale: Locale | undefined) =>
       formatBotToolCallSummaryLine(toolCalls.get(id)!, { workspacePath: context.workspacePath, locale });
-    // OW-P091：工具状态和字节数会变化，重算全部历史再跳过固定卡数会漏字或重复。
+    // OW-P092：工具状态和字节数会变化，重算全部历史再跳过固定卡数会漏字或重复。
     // 只在该段投递成功后消费它的原始前缀；完整回复仍由 assistantParts 保留给失败重发。
     const consumeSealedBlocks = (blocks: BotStreamingReplyCardBlock[], locale: Locale | undefined) => {
       for (const sent of blocks) {
@@ -6098,7 +6098,7 @@ export function createBotsService(
           (await isPrivateAuthorized())
         ) {
           const locale = await readMessageLocale();
-          // OW-P091：飞书的显式重发由渠道自行切卡，不能把公共分段边界拼成正文中的空行。
+          // OW-P092：飞书的显式重发由渠道自行切卡，不能把公共分段边界拼成正文中的空行。
           const blocks = createAssistantReplyBlocks(assistantParts, toolCalls, "assistant_changes", undefined);
           const texts = isFeishuBotProvider(bot.provider)
             ? blocks.flatMap((block) => block.type === "content" ? [block.content] : [])

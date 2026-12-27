@@ -267,7 +267,7 @@ function formatToolStatus(
   return t(locale, "pending");
 }
 
-// OW-P091：公共回复先于渠道分段，任一层切开代理对都会让两张卡各自编码出错。
+// OW-P092：公共回复先于渠道分段，任一层切开代理对都会让两张卡各自编码出错。
 const replyGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 export function botTextSplitPoint(text: string, limit: number): number {

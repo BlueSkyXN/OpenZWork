@@ -1248,7 +1248,7 @@ function buildFeishuStreamingCardPayload(
   const elements: Array<Record<string, unknown>> = [];
   for (const block of state.blocks) {
     if (block.type === "message") {
-      // OW-P091：分段边界两侧的空白属于正文，不能逐卡 trim。
+      // OW-P092：分段边界两侧的空白属于正文，不能逐卡 trim。
       const text = block.text;
       if (text) {
         elements.push({
@@ -1303,7 +1303,7 @@ export function countFeishuCardTaggedElements(state: BotStreamingReplyCardState)
   return countTaggedElements(buildFeishuStreamingCardPayload(state));
 }
 
-// OW-P091：卡片嵌入外层 JSON 后还要再次转义。按实际请求计量，给状态和样式留余量。
+// OW-P092：卡片嵌入外层 JSON 后还要再次转义。按实际请求计量，给状态和样式留余量。
 const STREAMING_REQUEST_BUDGET = 29_000;
 const CARD_REQUEST_MAX_BYTES = 30_000;
 
@@ -2746,7 +2746,7 @@ export function createFeishuBotProvider(deps: FeishuProviderDeps): BotProviderAd
       }
       let partIndex = 0;
       let providerMessageId: string | null = null;
-      // OW-P091：已校验的原生节点是单条投递。分切其文本投影会让每一段重复渲染全部节点和提醒。
+      // OW-P092：已校验的原生节点是单条投递。分切其文本投影会让每一段重复渲染全部节点和提醒。
       for (const text of message.contentParts ? [message.text] : splitFeishuText(message.text)) {
         // Bugfix: Feishu 普通文本消息会把 Markdown 原样展示，和 Telegram 的 Markdown 回复不一致。
         // 改用交互卡片的 markdown 元素承载普通回复，选择消息也继续复用同一套卡片结构。

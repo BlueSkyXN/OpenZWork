@@ -16,7 +16,7 @@ import { BotsRepo } from "../src/bots/repo.js";
 import { setDataBaseDir } from "../src/paths.js";
 import type { IZCodeTaskService } from "../src/session/zcodeTaskService.js";
 
-// OW-P091：核对实际序列化的请求和持久回执，避免只断言逻辑投递次数。
+// OW-P092：核对实际序列化的请求和持久回执，避免只断言逻辑投递次数。
 type Write = { url: string; method: string; bytes: number; uuid?: string; text: string[] };
 const chatId = "oc_test";
 const taskId = "task";
