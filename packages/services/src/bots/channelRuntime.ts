@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { BotConfig, BotProviderCallbackResult, BotRuntimeInfo } from "@zcode/shared";
+import type { BotConfig, BotProviderCallbackResult, BotRuntimeInfo, BotsConfigFile } from "@zcode/shared";
 import { getAppConfigDir } from "../paths.js";
 
 export const BOT_RUNTIME_LOCK_RETRY_MS = 10_000;
@@ -81,6 +81,19 @@ interface BotRuntimeLockOwner {
 interface BotRuntimeLock {
   release(): Promise<void>;
 }
+
+// OW-P106：新入站也可能先于文件通知到达，按已提交的开关和连接身份决定能否交给业务层。
+export async function isBotConnectionCurrent(
+  bot: BotConfig,
+  readConfig: () => Promise<BotsConfigFile>,
+  signal: AbortSignal,
+): Promise<boolean> {
+  if (signal.aborted) return false;
+  const current = (await readConfig()).bots.find((item) => item.id === bot.id);
+  return !signal.aborted && !!current?.enabled && current.provider === bot.provider &&
+    current.credentialRef === bot.credentialRef && current.feishuAppId === bot.feishuAppId;
+}
+
 function isNodeError(error: unknown): error is NodeJS.ErrnoException {
   return error instanceof Error && "code" in error;
 }

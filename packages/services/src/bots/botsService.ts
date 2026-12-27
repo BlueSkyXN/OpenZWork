@@ -26,6 +26,7 @@ import {
 import { AsyncLocalStorage } from "node:async_hooks";
 import { Buffer } from "node:buffer";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { watch, type FSWatcher } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -129,6 +130,7 @@ import {
 } from "./providers/feishuAppRegistration.js";
 import {
   BOT_BIND_CODE_TTL_MS,
+  BOTS_CONFIG_FILE,
   buildBotCredentialKey,
   buildBotWebhookSecretKey,
   getDefaultBotReplyGranularity,
@@ -815,6 +817,7 @@ export function createBotsService(
   const privateWatches = new Map<string, { signature: string; key: string }>();
   const forwardedTaskEvents = new WeakSet<object>();
   let privateRecoveryTimer: ReturnType<typeof setInterval> | undefined;
+  let configWatcher: FSWatcher | undefined;
   let privateRecoveryPending = false;
   const streamingCardRequestControllers = new Set<AbortController>();
   const transientInteractionCards = new Map<
@@ -2481,6 +2484,7 @@ export function createBotsService(
             });
           },
         });
+        if (runStartupBackgroundTasks && !shutdownPromise && !configWatcher) watchBotConfig();
         // OpenZWork(OZ-C005)：分项迁移结束后按最新配置刷新，不能继续使用启动快照。
         if (migrated && runStartupBackgroundTasks) {
           const savedConfig = await repo.readConfig();
@@ -2494,6 +2498,45 @@ export function createBotsService(
       });
     }
     await botStorageMigrationPromise;
+  }
+
+  // OW-P106：配置按目录内原子替换提交，单独监听旧文件会错过下一次启用。
+  // 通知只触发刷新，各渠道仍通过自己的串行队列读取当前配置、停止旧连接和竞争账号锁。
+  function watchBotConfig(): void {
+    try {
+      configWatcher = watch(getAppConfigDir(), { persistent: false }, (_event, name) => {
+        if (name !== BOTS_CONFIG_FILE || shutdownPromise || storageRecoveryPromise) return;
+        telegramRuntime.scheduleRefresh();
+        weixinRuntime.scheduleRefresh();
+        feishuRuntime.scheduleRefresh();
+      });
+      configWatcher.on("error", () => {
+        configWatcher?.close();
+        configWatcher = undefined;
+        botsLogger.warn(undefined, "Bot config watcher stopped");
+      });
+    } catch {
+      botsLogger.warn(undefined, "Bot config watcher unavailable");
+    }
+  }
+
+  // 文件系统可能合并或漏发通知。沿用恢复周期核对开关，未变化时不重载凭据或同步菜单。
+  async function checkBotRuntimeConfig(): Promise<void> {
+    const config = await repo.readConfig();
+    if (shutdownPromise || storageRecoveryPromise) return;
+    const changed = new Set<BotProvider>();
+    for (const bot of config.bots) {
+      const runtime = runtimeByBotId.get(bot.id);
+      if (bot.enabled) {
+        if (!bot.credentialRef || (isFeishuBotProvider(bot.provider) && !bot.feishuAppId)) continue;
+        if (!runtime || runtime.status === "disabled") changed.add(bot.provider);
+      } else if (runtime && runtime.status !== "disabled") {
+        changed.add(bot.provider);
+      }
+    }
+    if (changed.has("telegram")) telegramRuntime.scheduleRefresh();
+    if (changed.has("weixin")) weixinRuntime.scheduleRefresh();
+    if (changed.has("feishu") || changed.has("lark")) feishuRuntime.scheduleRefresh();
   }
 
   async function listActiveTaskConfigOptions(
@@ -10343,6 +10386,7 @@ export function createBotsService(
         );
       })();
       if (privateRecoveryTimer) clearInterval(privateRecoveryTimer);
+      configWatcher?.close();
       inboundProcessingQueuesByContext.clear();
       // Bugfix：host 的异步资源回收会优先调用 disposeAllAndWait。保留统一 Promise，确保并发关闭
       // 只执行一次，并在返回前等三类 Provider runtime 的请求、WebSocket 和跨进程锁全部收口。
@@ -10358,7 +10402,9 @@ export function createBotsService(
   if (runStartupBackgroundTasks) {
     // 远端连接没有 Bot 专属事件源；只检查已存在的连接，不建立额外连接或重放历史。
     privateRecoveryTimer = setInterval(() => {
-      if (shutdownPromise || storageRecoveryPromise || privateRecoveryPending) return;
+      if (shutdownPromise || storageRecoveryPromise) return;
+      void checkBotRuntimeConfig().catch(() => botsLogger.warn(undefined, "Bot config unavailable"));
+      if (privateRecoveryPending) return;
       privateRecoveryPending = true;
       void repo
         .readState()

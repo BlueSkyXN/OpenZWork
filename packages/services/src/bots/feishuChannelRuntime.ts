@@ -13,6 +13,7 @@ import {
   BOT_RUNTIME_LOCK_RETRY_MS,
   createBotConnectionFingerprint,
   createLatestRuntimeRefreshQueue,
+  isBotConnectionCurrent,
   type BotRuntimeLogger,
   type BotRuntimeStatusSink,
   waitFor,
@@ -58,7 +59,7 @@ export function createFeishuChannelRuntime(deps: FeishuChannelRuntimeDeps) {
     ]);
   }
 
-  async function runBot(bot: BotConfig, signal: AbortSignal): Promise<void> {
+  async function runBot(bot: BotConfig, signal: AbortSignal): Promise<void | "refresh"> {
     let client: FeishuWebSocketClient | null = null;
     while (!signal.aborted) {
       let lock: Awaited<ReturnType<typeof acquireFeishuWebSocketLock>>;
@@ -84,6 +85,7 @@ export function createFeishuChannelRuntime(deps: FeishuChannelRuntimeDeps) {
         continue;
       }
       if (!lock) {
+        if (signal.aborted) return;
         deps.statusSink.setRuntimeStatus({
           botId: bot.id,
           provider: bot.provider,
@@ -95,6 +97,8 @@ export function createFeishuChannelRuntime(deps: FeishuChannelRuntimeDeps) {
       }
       let retryAfterError = false;
       try {
+        // OW-P106：等待方可能先拿锁、后收到停用通知。先复核配置，失效时由 finally 释放锁。
+        if (!(await isBotConnectionCurrent(bot, deps.readConfig, signal))) return "refresh";
         deps.statusSink.setRuntimeStatus({
           botId: bot.id,
           provider: bot.provider,
@@ -126,7 +130,8 @@ export function createFeishuChannelRuntime(deps: FeishuChannelRuntimeDeps) {
             loadCredential: (key) => deps.credentialService.load(key),
           },
           onPayload: async (payload) => {
-            if (signal.aborted) {
+            if (!(await isBotConnectionCurrent(bot, deps.readConfig, signal))) {
+              if (!signal.aborted) scheduleRefresh();
               return;
             }
             deps.logger.debug(
@@ -240,6 +245,9 @@ export function createFeishuChannelRuntime(deps: FeishuChannelRuntimeDeps) {
           });
         }
       }
+    }).then((result) => {
+      // 旧实例退出后再刷新，避免快速重新启用时复用正在退出的实例。
+      if (result === "refresh" && !controller.signal.aborted) scheduleRefresh();
     });
     runtimes.set(bot.id, runtime);
   }

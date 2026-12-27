@@ -1300,6 +1300,28 @@ patches:
     refs:
       - docs/openzwork/patches/weixin-provider.md
 
+  - id: OW-P106
+    title: 其他窗口停用机器人后旧轮询与长连接仍接收消息
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 飞书、Lark、Telegram 或微信的接收连接由另一窗口持有，或等待窗口在停用提交后才拿到账号锁。
+    impact: 已停用的机器人仍可收到新消息并回复未启用，旧等待方也可能重建连接。
+    cause: 保存只刷新本窗口的渠道，其他窗口仍按旧配置运行或等待账号锁，接管前未复核开关。
+    evidence: 合成多窗口场景中四个渠道的旧连接均未退出。让拿锁晚于停用提交，两个轮询渠道仍发起请求，两个长连接渠道仍创建连接。
+    fix: 各后台 Host 监听已提交的配置，沿用恢复周期补查开关。拿锁后及收到新事件或轮询批次时复核连接身份，停用后不再处理新入站或据此推进游标，退出并释放锁。未变的连接和同账号同命令菜单继续复用。
+    files:
+      - packages/services/src/bots/botsService.ts
+      - packages/services/src/bots/channelRuntime.ts
+      - packages/services/src/bots/feishuChannelRuntime.ts
+      - packages/services/src/bots/telegramChannelRuntime.ts
+      - packages/services/src/bots/weixinChannelRuntime.ts
+    regression:
+      - packages/services/test/botRuntimeConfig-openzwork.test.ts
+    retire: 上游各窗口都按已保存的开关启停，等待期间发生停用不会建立连接，重新启用后每个账号只有一条有效接收连接。
+    refs:
+      - docs/specs/onboarding-local-settings-openzwork.md
+
   - id: OW-P059
     title: 同机混合来源凭据库阻断 Bot 列表
     kind: product

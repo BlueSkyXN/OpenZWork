@@ -12,6 +12,7 @@ import {
   createBotConnectionFingerprint,
   createLatestRuntimeRefreshQueue,
   getBotPollingRetryDelayMs,
+  isBotConnectionCurrent,
   type BotRuntimeLogger,
   type BotRuntimeStatusSink,
   waitFor,
@@ -55,7 +56,7 @@ export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
     ]);
   }
 
-  async function pollBot(bot: BotConfig, signal: AbortSignal): Promise<void> {
+  async function pollBot(bot: BotConfig, signal: AbortSignal): Promise<void | "refresh"> {
     const token = bot.credentialRef
       ? await deps.credentialService.load(bot.credentialRef)
       : null;
@@ -90,6 +91,7 @@ export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
         continue;
       }
       if (!lock) {
+        if (signal.aborted) return;
         deps.statusSink.setRuntimeStatus({
           botId: bot.id,
           provider: "weixin",
@@ -100,6 +102,8 @@ export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
         continue;
       }
       try {
+        // OW-P106：等待方可能先拿锁、后收到停用通知。先复核配置，失效时由 finally 释放锁。
+        if (!(await isBotConnectionCurrent(bot, deps.readConfig, signal))) return "refresh";
         deps.statusSink.setRuntimeStatus({
           botId: bot.id,
           provider: "weixin",
@@ -116,9 +120,8 @@ export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
             buf,
             signal,
           });
-          if (signal.aborted) {
-            return;
-          }
+          // OW-P106：停用后才返回的批次不进入回调，也不推进 buf。
+          if (!(await isBotConnectionCurrent(bot, deps.readConfig, signal))) return "refresh";
           if ((result.rawMessageCount ?? 0) > 0 || result.messages.length > 0) {
             const attachmentCount = result.messages.reduce(
               (count, message) => count + (message.attachments?.length ?? 0),
@@ -258,6 +261,9 @@ export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
           });
         }
       }
+    }).then((result) => {
+      // 旧实例退出后再刷新，避免快速重新启用时复用正在退出的实例。
+      if (result === "refresh" && !controller.signal.aborted) scheduleRefresh();
     });
     runtimes.set(bot.id, runtime);
   }
