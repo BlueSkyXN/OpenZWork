@@ -2015,7 +2015,10 @@ export function createBotsService(
         }
       }
     } else clearPrivatePendingSelectionsForBot(context.botId);
-    await writeContext(draftContext, previous);
+    // OW-P093：与群输入最后一次校验及发起提交串行。已经发出的输入不等回执，也不撤回。
+    if (context.group)
+      await repo.withBotMutation(context.botId, () => writeContext(draftContext, previous));
+    else await writeContext(draftContext, previous);
     stopGroupSynchronization(context);
     return draftContext;
   }
@@ -7171,7 +7174,7 @@ export function createBotsService(
     // 原文已经寄存为文本附件；不能再通过来源元信息把整份历史塞进 command frame。
     const { topicContext: archive, ...runtimeSource } = source;
     if (!isCurrent()) return [];
-    const ack = await service.submitBotGroupInput({
+    const request = {
       taskId: context.activeTaskId,
       commandId,
       content: prepared.content,
@@ -7198,7 +7201,39 @@ export function createBotsService(
             }
           : {}),
       },
+    };
+    // OW-P093：pending 落盘后，订阅恢复仍可能等待。用与 /new 相同的跨窗口锁把
+    // 最后核对和发起调用排在一起；状态锁内只操作本条记录，不调用任务服务。
+    const started = await repo.withBotMutation(bot.id, async () => {
+      const currentBot = findBot(await repo.readConfig(), bot.id);
+      let ready = false;
+      await updateBotState((state) => {
+        const latest = state.bots[getBotStateKey(context)];
+        const input = latest?.group?.inputs?.[commandId];
+        if (!input || input.admission !== "pending" || input.taskId !== request.taskId ||
+            input.source.messageId !== messageId || input.source.authorizationId !== source.authorizationId) return;
+        if (currentBot?.enabled && currentBot.provider === bot.provider &&
+            currentBot.feishuAppId === bot.feishuAppId && latest?.group?.enabled &&
+            latest.group.ownerId === currentBot.providerUserId && sameBinding(latest, context) && isCurrent()) {
+          ready = true;
+          return;
+        }
+        // 确认本条尚未交给任务服务，保留原消息关联，防止重投时转到新任务。
+        input.admission = "rejected";
+        return true;
+      });
+      if (!ready || !isCurrent()) return;
+      // 先接住可能立即发生的失败，释放跨窗口锁后才等待回执。调用后的失败仍走原有对账路径。
+      const result = service.submitBotGroupInput!(request).then(
+        (ack) => ({ ack }),
+        (error: unknown) => ({ error }),
+      );
+      return { result };
     });
+    if (!started) return [];
+    const result = await started.result;
+    if ("error" in result) throw result.error;
+    const { ack } = result;
     // OW-P093：回执只推进同一授权、同一任务的该条输入。迟到回执不重写会话或触发重复提交。
     const recordAdmission = (admission: "accepted" | "rejected") =>
       updateBotState((state) => {

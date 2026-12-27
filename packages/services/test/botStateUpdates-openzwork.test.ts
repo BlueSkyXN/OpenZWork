@@ -1047,6 +1047,58 @@ for (const provider of ["feishu", "lark"] as const) {
       expect((await state()).activeTaskId).toBe("authorized");
     },
   );
+  // OW-P093：记录 pending 和发起任务调用之间可能发生连接交接。切入新草稿后，不能再发出旧输入。
+  it.each(["持久化后", "订阅准备中"])(
+    provider + " %s 切换草稿，只拒绝未提交的旧消息",
+    async (stage) => {
+      const { A, B, send, state, who } = await groupDraftFixture(provider);
+      A.task.createTask.mockResolvedValueOnce({ taskId: "old", workspacePath, provider: "glm" });
+      const inputs = async () => Object.values((await state()).group!.inputs ?? {});
+      let switched = false;
+      const switchDraft = async () => {
+        expect(await inputs()).toMatchObject([{ taskId: "old", admission: "pending" }]);
+        expect(A.task.submitBotGroupInput).not.toHaveBeenCalled();
+        switched = true;
+        expect((await send(B, "/new"))[0]?.text).toContain("草稿");
+        expect((await state()).activeTaskId).toBeNull();
+      };
+      if (stage === "持久化后") {
+        const update = a.updateState.bind(a);
+        vi.spyOn(a, "updateState").mockImplementation(async (...args) => {
+          const saved = await update(...args);
+          if (!switched && saved && (await inputs()).some((i) => i.admission === "pending"))
+            await switchDraft();
+          return saved;
+        });
+      } else {
+        vi.spyOn(A.task, "getBotGroupTaskBlockReason").mockImplementationOnce(async () => {
+          await switchDraft();
+          return null;
+        });
+      }
+      await send(A, "prior");
+      expect(switched).toBe(true);
+      expect.soft(A.task.submitBotGroupInput).not.toHaveBeenCalled();
+      expect.soft(await inputs()).toMatchObject([{ taskId: "old", admission: "rejected" }]);
+      expect(A.task.deleteTask).not.toHaveBeenCalled();
+      await send(B, "next");
+      const replay = host(new BotsRepo());
+      await replay.inbound({ ...who, providerMessageId: "om_1" }, "prior");
+      expect(replay.task.submitBotGroupInput).not.toHaveBeenCalled();
+      expect(B.task.submitBotGroupInput.mock.calls.map(([v]) => v.taskId)).toEqual(["fresh"]);
+      expect(await inputs()).toMatchObject([
+        { taskId: "old", admission: "rejected" },
+        { taskId: "fresh", admission: "accepted" },
+      ]);
+    },
+  );
+  it(provider + " 任务服务调用结果未知时原记录仍待核对", async () => {
+    const { A, send, state } = await groupDraftFixture(provider);
+    A.task.submitBotGroupInput.mockRejectedValueOnce(new Error("fixture lost acknowledgement"));
+    await expect(send(A, "submitted")).rejects.toThrow("fixture lost acknowledgement");
+    expect(A.task.submitBotGroupInput).toHaveBeenCalledOnce();
+    expect(Object.values((await state()).group!.inputs!)).toMatchObject([{ admission: "pending" }]);
+  });
   it(provider + " 已交任务服务的输入只接收一次，切换后迟到的回执不恢复任务", async () => {
     const { A, B, send, state } = await groupDraftFixture(provider);
     A.task.submitBotGroupInput.mockImplementationOnce(async ({ commandId }) => {
@@ -1061,5 +1113,6 @@ for (const provider of ["feishu", "lark"] as const) {
     expect(A.task.submitBotGroupInput).toHaveBeenCalledOnce();
     expect(A.task.deleteTask).not.toHaveBeenCalled();
     expect((await state()).activeTaskId).toBeNull();
+    expect(Object.values((await state()).group!.inputs!)).toMatchObject([{ admission: "pending" }]);
   });
 }
