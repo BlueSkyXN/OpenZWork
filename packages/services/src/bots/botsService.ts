@@ -4496,6 +4496,56 @@ export function createBotsService(
     return pending.answers[getElicitationAnswerKey(questionIndex)] ?? [];
   }
 
+  // OW-P104：序号只在原审批的选项列表内有效。标识由现有绑定和请求重算，不另存按钮状态。
+  function telegramPermissionToken(
+    actor: BotActor,
+    context: BotContextState,
+    requestId: string,
+    options: readonly { optionId: string; response: { decision: string } }[],
+  ): string {
+    return createHash("sha256")
+      .update(JSON.stringify([
+        actor.botId, actor.providerUserId, context.privateBindingId,
+        getWorkspaceKey(context.workspacePath, context.workspaceIdentity),
+        context.activeTaskId, requestId,
+        options.map((item) => [item.optionId, item.response.decision]),
+      ]))
+      .digest("base64url")
+      .slice(0, 24);
+  }
+
+  // OW-P104：按钮、手动回复和任务侧响应共用一个完成点。新审批可能先于旧 ACK 到来，
+  // 因此只在锁内更新仍属于这次请求的选项，不能用旧上下文覆盖新审批。
+  async function finishTelegramPermission(context: BotContextState, requestId: string) {
+    const guard = await guardBotStorage();
+    let current = false;
+    await serializeStateWrite(async () => {
+      guard.check();
+      await repo.updateState((state) => {
+        const latest = state.bots[context.botId];
+        if (
+          !latest || latest.activeTaskId !== context.activeTaskId ||
+          latest.privateBindingId !== context.privateBindingId ||
+          getWorkspaceKey(latest.workspacePath, latest.workspaceIdentity) !==
+            getWorkspaceKey(context.workspacePath, context.workspaceIdentity) ||
+          latest.pendingPermissionOptions?.[0]?.requestId !== requestId
+        ) return false;
+        current = true;
+        const handledAt = Date.now();
+        let changed = false;
+        for (const item of latest.pendingPermissionOptions) {
+          if (item.requestId === requestId && item.handledAt === undefined) {
+            item.handledAt = handledAt;
+            changed = true;
+          }
+        }
+        context.pendingPermissionOptions = latest.pendingPermissionOptions;
+        return changed;
+      }, guard.epoch);
+    });
+    return current;
+  }
+
   function getPendingElicitationSelectionToken(pending: BotPendingElicitation): string {
     return createHash("sha256")
       .update(
@@ -5926,7 +5976,16 @@ export function createBotsService(
           );
         }
       }
+      if (event.type === "permission_response" && bot.provider === "telegram") {
+        if (event.taskId === context.activeTaskId)
+          await finishTelegramPermission(context, event.requestId);
+        return;
+      }
       if (event.type === "permission_request") {
+        if (bot.provider === "telegram") {
+          const pending = (await repo.readState()).bots[bot.id]?.pendingPermissionOptions?.[0];
+          if (pending?.requestId === event.requestId && pending.handledAt !== undefined) return;
+        }
         const locale = await readMessageLocale();
         stopTyping(event.taskId);
         await sealStreamingCardReply();
@@ -5938,6 +5997,9 @@ export function createBotsService(
         const permissionOptions = sortBotPermissionOptions(event.options);
         const permissionSelection: SelectionPrompt = {
           id: `permission-${event.requestId}`,
+          ...(bot.provider === "telegram"
+            ? { token: telegramPermissionToken(actor, context, event.requestId, permissionOptions) }
+            : {}),
           title: formatBotPermissionRequestSummary(event, {
             locale,
             workspacePath: context.workspacePath,
@@ -5955,8 +6017,7 @@ export function createBotsService(
             };
           }),
         };
-        // Bugfix: Telegram callback_data 只有 64 字节，真实 toolCallId/requestId 可能过长。
-        // 因此按钮只回传短序号，真实 requestId/optionId 暂存在当前 bot context 中再解析。
+        // OW-P104：真实 requestId/optionId 保留在审批记录，Telegram 回传短标识和序号。
         const pendingPermissionOptions = permissionOptions.map((option) => {
           const isDenyCommand = isBotPermissionRejectOption(option);
           return {
@@ -10046,9 +10107,23 @@ export function createBotsService(
           case "permission.respond": {
             const auth = await withAuthorizedContext(message, "approve");
             if (!auth.ok) return auth.reply;
+            let value = command.value;
+            if (message.actor.provider === "telegram" && value.startsWith("button:")) {
+              const options = auth.context.pendingPermissionOptions;
+              const requestId = options?.[0]?.requestId;
+              const button = /^button:([A-Za-z0-9_-]{24}):([1-9]\d{0,9})$/u.exec(value);
+              if (
+                !button || !auth.context.activeTaskId || !requestId || !options ||
+                options.some((item) => item.requestId !== requestId) ||
+                button[1] !== telegramPermissionToken(message.actor, auth.context, requestId, options)
+              ) {
+                return [createOutbound(message.actor, msg(auth.locale, "permissionExpired"))];
+              }
+              value = button[2]!;
+            }
             if (!auth.context.activeTaskId)
               return [createOutbound(message.actor, msg(auth.locale, "noActiveTask"))];
-            const optionIndex = Number.parseInt(command.value, 10) - 1;
+            const optionIndex = Number.parseInt(value, 10) - 1;
             const option = Number.isFinite(optionIndex)
               ? auth.context.pendingPermissionOptions?.[optionIndex]
               : undefined;
@@ -10058,7 +10133,7 @@ export function createBotsService(
             );
             if (!option)
               return [createOutbound(message.actor, msg(auth.locale, "permissionExpired"))];
-            if (option.handledAt)
+            if (option.handledAt !== undefined)
               return [createOutbound(message.actor, msg(auth.locale, "permissionHandled"))];
             const zcodeTaskService = await resolveZCodeTaskServiceForContext(auth.context);
             const submitted = await zcodeTaskService.respondPermission({
@@ -10080,7 +10155,11 @@ export function createBotsService(
             if (!submitted) {
               return [createOutbound(message.actor, msg(auth.locale, "permissionHandled"))];
             }
-            if (!await patchInteraction(auth.context, { pendingPermissionOptions: nextPermissionOptions })) return [];
+            if (auth.bot.provider === "telegram") {
+              if (!await finishTelegramPermission(auth.context, option.requestId)) return [];
+            } else {
+              if (!await patchInteraction(auth.context, { pendingPermissionOptions: nextPermissionOptions })) return [];
+            }
             await broadcastTaskListChange(
               auth.context,
               auth.context.activeTaskId,
@@ -10134,7 +10213,7 @@ export function createBotsService(
               (option) =>
                 option.requestId === command.requestId && option.optionId === command.optionId,
             );
-            if (!pendingOption) {
+            if (!pendingOption || (auth.bot.provider === "telegram" && pendingOption.handledAt !== undefined)) {
               return [createOutbound(message.actor, msg(auth.locale, "permissionHandled"))];
             }
             const zcodeTaskService = await resolveZCodeTaskServiceForContext(auth.context);
@@ -10146,6 +10225,8 @@ export function createBotsService(
             });
             if (!submitted)
               return [createOutbound(message.actor, msg(auth.locale, "permissionHandled"))];
+            if (auth.bot.provider === "telegram")
+              await finishTelegramPermission(auth.context, command.requestId);
             await broadcastTaskListChange(
               auth.context,
               auth.context.activeTaskId,
@@ -10165,6 +10246,8 @@ export function createBotsService(
             const pendingOption = auth.context.pendingPermissionOptions?.find(
               (option) => option.requestId === command.requestId && option.command === "deny",
             );
+            if (auth.bot.provider === "telegram" && pendingOption?.handledAt !== undefined)
+              return [createOutbound(message.actor, msg(auth.locale, "permissionHandled"))];
             const zcodeTaskService = await resolveZCodeTaskServiceForContext(auth.context);
             const submitted = await zcodeTaskService.respondPermission({
               taskId: auth.context.activeTaskId,
@@ -10177,6 +10260,8 @@ export function createBotsService(
             });
             if (!submitted)
               return [createOutbound(message.actor, msg(auth.locale, "permissionHandled"))];
+            if (auth.bot.provider === "telegram")
+              await finishTelegramPermission(auth.context, command.requestId);
             await broadcastTaskListChange(
               auth.context,
               auth.context.activeTaskId,

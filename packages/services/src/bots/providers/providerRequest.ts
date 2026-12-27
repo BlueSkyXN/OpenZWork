@@ -12,7 +12,8 @@ export interface BotProviderResponse {
   status: number;
 }
 
-async function runBotProviderRequest<T>(
+// OW-P103：微信轮询需在数值舍入前取得编号原文，复用同一取消信号和响应体读取期限。
+export async function runBotProviderRequest<T>(
   input: string | URL | Request,
   init: RequestInit,
   timeoutMs: number,

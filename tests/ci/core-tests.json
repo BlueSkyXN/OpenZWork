@@ -298,7 +298,9 @@
         "packages/services/test/botStateUpdates-openzwork.test.ts",
         "packages/services/test/feishuCardDelivery-openzwork.test.ts",
         "packages/services/test/feishuSdkVersion.test.ts",
-        "packages/services/test/telegramDisabledRuntime.test.ts"
+        "packages/services/test/telegramDisabledRuntime.test.ts",
+        "packages/services/test/telegramProvider-openzwork.test.ts",
+        "packages/services/test/weixinProvider-openzwork.test.ts"
       ]
     },
     {

@@ -120,6 +120,8 @@
 - [飞书 SDK 长连接缺陷（OW-P038）](patches/feishu-sdk-long-connection.md)
 - [飞书和 Lark 回复分段（OW-P092）](patches/feishu-card-delivery.md)
 - [IM 多窗口状态更新和微信首次激活](patches/bot-state-updates.md)
+- [Telegram 审批按钮、回调反馈和长文本（OW-P102、OW-P104）](patches/telegram-provider.md)
+- [微信消息编号和输入提示（OW-P103、OW-P105）](patches/weixin-provider.md)
 - [Host 断管护栏（OW-P039）](patches/host-broken-pipe-guard.md)
 - [弹层交错关闭后恢复页面点击（OW-P079）](patches/overlapping-modal-layers.md)
 

@@ -8,7 +8,7 @@ import type {
   BotOutboundMessage,
 } from "@zcode/shared";
 import type { BotProviderAdapter, BotTypingTarget } from "./types.js";
-import { fetchBotProviderJson } from "#src/bots/providers/providerRequest.js";
+import { fetchBotProviderJson, runBotProviderRequest } from "#src/bots/providers/providerRequest.js";
 
 export const DEFAULT_WEIXIN_ILINK_BASE_URL = "https://ilinkai.weixin.qq.com";
 const WEIXIN_BOT_API_PREFIX = "/ilink/bot";
@@ -121,28 +121,54 @@ function appendBaseInfo(body: unknown): unknown {
   };
 }
 
+// OW-P103：JSON 数字进入 Number 后相邻长编号可能相同。只为本批消息记录原文，
+// 不改 JSON 对象中的业务值，也不把数字别名提前转换成优先级更高的字符串。
+type WeixinIdSources = WeakMap<object, Map<string, string>>;
+
+function parseWeixinUpdates(text: string, sources: WeixinIdSources): unknown {
+  return JSON.parse(text, function (this: object, key: string, value: unknown, context?: { source?: string }) {
+    if (
+      typeof value === "number" && !Number.isSafeInteger(value) &&
+      (key === "message_id" || key === "id" || key === "msgid" || key === "msgId") &&
+      context?.source && /^-?\d+$/u.test(context.source)
+    ) {
+      const fields = sources.get(this) ?? new Map<string, string>();
+      fields.set(key, context.source);
+      sources.set(this, fields);
+    }
+    return value;
+  });
+}
+
 async function requestWeixinJson(
   bot: BotConfig,
   deps: WeixinProviderDeps,
   path: string,
   body?: unknown,
   signal?: AbortSignal,
-  timeoutMs?: number,
+  idSources?: WeixinIdSources,
 ): Promise<unknown> {
   const token = await readAccessToken(bot, deps);
   if (!token?.trim()) {
     throw new Error("Weixin iLink bot token is missing. Scan the Weixin login QR code first.");
   }
-  const response = await fetchBotProviderJson<unknown>(
-    `${getWeixinApiBaseUrl()}${WEIXIN_BOT_API_PREFIX}${path}`,
-    {
-      method: "POST",
-      headers: buildHeaders(token.trim()),
-      body: JSON.stringify(appendBaseInfo(body ?? {})),
-      signal,
-    },
-    timeoutMs,
-  );
+  const url = `${getWeixinApiBaseUrl()}${WEIXIN_BOT_API_PREFIX}${path}`;
+  const init = {
+    method: "POST",
+    headers: buildHeaders(token.trim()),
+    body: JSON.stringify(appendBaseInfo(body ?? {})),
+    signal,
+  };
+  const response = idSources
+    ? await runBotProviderRequest(url, init, WEIXIN_GET_UPDATES_TIMEOUT_MS, async (res) => {
+        const text = await res.text();
+        return {
+          ok: res.ok,
+          status: res.status,
+          payload: res.ok && text ? parseWeixinUpdates(text, idSources) : undefined,
+        };
+      })
+    : await fetchBotProviderJson<unknown>(url, init);
   if (!response.ok) {
     throw new Error(`Weixin iLink ${path} failed: HTTP ${response.status}`);
   }
@@ -415,28 +441,37 @@ function readWeixinDisplayName(message: Record<string, unknown>): string | undef
   );
 }
 
-function readWeixinMessageId(message: Record<string, unknown>): string | undefined {
+function readWeixinMessageId(message: Record<string, unknown>, sources?: WeixinIdSources): string | undefined {
   const inner = isRecord(message.msg) ? message.msg : isRecord(message.message) ? message.message : null;
+  // OW-P103：已解码的对象没有原始数字文本时，不能用舍入结果伪造消息身份。
+  function numericId(record: Record<string, unknown> | null, key: string): string | undefined {
+    if (!record) return undefined;
+    const value = record[key];
+    if (typeof value !== "number") return undefined;
+    return Number.isSafeInteger(value) ? String(value) : sources?.get(record)?.get(key);
+  }
   const messageId =
     readString(message, "id") ||
     readString(message, "msgid") ||
     readString(message, "msgId") ||
-    readNumberOrString(message, "message_id") ||
+    readString(message, "message_id") ||
+    numericId(message, "message_id") ||
     readString(inner, "id") ||
     readString(inner, "msgid") ||
     readString(inner, "msgId") ||
-    readNumberOrString(inner, "message_id");
+    readString(inner, "message_id") ||
+    numericId(inner, "message_id");
   if (messageId) {
     return messageId;
   }
-  const numericId =
-    readNumber(message, "id") ??
-    readNumber(message, "msgid") ??
-    readNumber(message, "msgId") ??
-    readNumber(inner, "id") ??
-    readNumber(inner, "msgid") ??
-    readNumber(inner, "msgId");
-  return numericId === null ? undefined : String(numericId);
+  return (
+    numericId(message, "id") ??
+    numericId(message, "msgid") ??
+    numericId(message, "msgId") ??
+    numericId(inner, "id") ??
+    numericId(inner, "msgid") ??
+    numericId(inner, "msgId")
+  );
 }
 
 function readWeixinMessages(payload: unknown): Record<string, unknown>[] {
@@ -485,7 +520,7 @@ function buildWeixinText(message: BotOutboundMessage): string {
   return message.text.replace(/\r\n|\r|\n/g, "\r\n");
 }
 
-function buildInboundMessage(botId: string, rawMessage: Record<string, unknown>): BotInboundMessage | null {
+function buildInboundMessage(botId: string, rawMessage: Record<string, unknown>, sources?: WeixinIdSources): BotInboundMessage | null {
   if (readNumber(rawMessage, "message_type") === 2) {
     return null;
   }
@@ -507,7 +542,7 @@ function buildInboundMessage(botId: string, rawMessage: Record<string, unknown>)
       displayName: readWeixinDisplayName(rawMessage),
       chatType: chatId ? "group" : "private",
       chatId,
-      providerMessageId: readWeixinMessageId(rawMessage),
+      providerMessageId: readWeixinMessageId(rawMessage, sources),
       providerContextToken: readWeixinContextToken(rawMessage),
     },
   };
@@ -570,6 +605,7 @@ export async function getWeixinUpdates(params: {
   buf?: string;
   signal?: AbortSignal;
 }): Promise<WeixinGetUpdatesResult> {
+  const idSources: WeixinIdSources = new WeakMap();
   const payload = await requestWeixinJson(
     params.bot,
     params.deps,
@@ -578,14 +614,14 @@ export async function getWeixinUpdates(params: {
       get_updates_buf: params.buf ?? "",
     },
     params.signal,
-    WEIXIN_GET_UPDATES_TIMEOUT_MS,
+    idSources,
   );
   const rawMessages = readWeixinMessages(payload);
   return {
     rawMessageCount: rawMessages.length,
     rawMessageDiagnostics: rawMessages.map(summarizeWeixinRawMessage),
     messages: rawMessages
-      .map((message) => buildInboundMessage(params.bot.id, message))
+      .map((message) => buildInboundMessage(params.bot.id, message, idSources))
       .filter((message): message is BotInboundMessage => message !== null),
     buf: readNextBuf(payload) ?? params.buf,
   };
@@ -632,8 +668,9 @@ export function createWeixinBotProvider(deps: WeixinProviderDeps): BotProviderAd
       const config = (await requestWeixinJson(bot, deps, "/getconfig", {
         ilink_user_id: target.providerUserId,
         ...(target.providerContextToken ? { context_token: target.providerContextToken } : {}),
-      })) as WeixinTestResponse;
-      if (!config.typing_ticket) {
+      })) as WeixinTestResponse | null | undefined;
+      // OW-P105：可选提示的配置可能为空，与未返回票据一样无需发送输入状态。
+      if (!config?.typing_ticket) {
         return;
       }
       await requestWeixinJson(bot, deps, "/sendtyping", {

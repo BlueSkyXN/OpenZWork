@@ -1208,6 +1208,24 @@ patches:
       - packages/services/test/telegramDisabledRuntime.test.ts
     retire: 上游的停用配置可静默加载，运行中停用仍能清理当前账号菜单。
 
+  - id: OW-P102
+    title: Telegram 回调反馈未检查拒绝回执且长文本会拆开组合字素
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: Telegram 回调提示或按钮清理返回 HTTP 或业务失败，或长消息第 3900 个码元落在组合字素内。
+    impact: 服务未获知反馈失败，用户可能仍看到可操作按钮；按固定长度切片会破坏表情和组合文字。
+    cause: 回调只消费响应体且忽略状态，清理按钮还吞掉异常；正文直接按码元索引切片。
+    evidence: 合成拒绝回执在修复前正常返回，服务未记录反馈失败。代理对、肤色、旗帜、家庭表情及组合音标均可被切断。
+    fix: 两步分别检查 HTTP 和业务回执，异常由现有反馈边界处理；正文按完整字素分段，保留末段按钮。
+    files:
+      - packages/services/src/bots/providers/telegramProvider.ts
+    regression:
+      - packages/services/test/telegramProvider-openzwork.test.ts
+    retire: 上游报告两步反馈失败，已处理的审批不会因反馈失败重放，长消息分段保留完整字素和原文。
+    refs:
+      - docs/openzwork/patches/telegram-provider.md
+
   - id: OW-P058
     title: 回合开始事件的全字段测试缺少输入接纳字段
     kind: test
@@ -1225,6 +1243,62 @@ patches:
     regression:
       - apps/zcode-cli/packages/bootstrap/tests/session-mapper-turn-payload.test.ts
     retire: 上游测试样例可独立通过类型检查并覆盖开始事件字段。
+
+  - id: OW-P103
+    title: 微信轮询的相邻长消息编号被舍入为同一条消息
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 微信 iLink 轮询以 JSON 数字传入超出安全整数范围的消息编号。
+    impact: 两条私聊消息可能拥有同一去重键，后收到的消息被当作重投丢弃。
+    cause: 读取消息编号之前普通 JSON 解析已将数字舍入，后续转成字符串无法恢复原值。
+    evidence: 合成原始回执中的 9007199254740992 与 9007199254740993 均被解析为前者。修复后两条消息分别进入业务处理，重复投递只处理一次。
+    fix: 仅微信轮询在读取响应体时按对象和字段保留整数原文，构造消息身份时按原有字段优先级取值。没有原文时不用不安全数字构造身份。
+    files:
+      - packages/services/src/bots/providers/providerRequest.ts
+      - packages/services/src/bots/providers/weixinProvider.ts
+    regression:
+      - packages/services/test/weixinProvider-openzwork.test.ts
+    retire: 上游微信收消息能区分相邻长整数编号，兼容原字符串编号和重复投递，不改变其他渠道的数值类型。
+    refs:
+      - docs/openzwork/patches/weixin-provider.md
+
+  - id: OW-P104
+    title: Telegram 历史审批按钮会提交后来请求的同序号选项
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 审批 A 的按钮清理失败后被再次点击，或结果消息投递失败后重投，此时同一会话已经收到审批 B。
+    impact: 用户点击 A 的按钮可能意外提交 B。
+    cause: 回调只携带选项序号，服务按当前待审批列表解释，缺少原请求与用户绑定信息。
+    evidence: 合成任务流中分别让清理按钮或发送结果返回 429，点击 A 的原按钮会使审批提交记录同时出现 A 和 B。
+    fix: 按现有绑定、任务、请求与选项构造短标识，授权后校验归属。旧格式或失配时提示用户回到 OpenZWork 处理。
+    files:
+      - packages/services/src/bots/botsService.ts
+      - packages/services/src/bots/providers/telegramProvider.ts
+    regression:
+      - packages/services/test/telegramProvider-openzwork.test.ts
+    retire: 上游按钮能确认同一请求和选择，回调失效或重投时不会提交后续审批，原请求的有效按钮和手动指令仍可用。
+    refs:
+      - docs/openzwork/patches/telegram-provider.md
+
+  - id: OW-P105
+    title: 微信输入提示在配置响应为空时抛出异常
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 微信输入提示读取 /getconfig 时收到 HTTP 200 空正文、204 或 JSON null。
+    impact: Provider 读取 typing_ticket 时抛出 TypeError，服务层虽能继续回复，提示调用仍异常结束。
+    cause: 读取可选字段前假定配置一定是对象。
+    evidence: 三种合成空响应均在修复前抛出 TypeError，普通 /help 的命令回复仍可送出。
+    fix: 仅在输入提示处判空；无票据时结束，有票据时沿用原请求。
+    files:
+      - packages/services/src/bots/providers/weixinProvider.ts
+    regression:
+      - packages/services/test/weixinProvider-openzwork.test.ts
+    retire: 上游无配置时正常结束可选输入提示，有票据时正常发送，普通命令回复不受影响。
+    refs:
+      - docs/openzwork/patches/weixin-provider.md
 
   - id: OW-P059
     title: 同机混合来源凭据库阻断 Bot 列表
