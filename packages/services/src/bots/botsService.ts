@@ -23,6 +23,7 @@ import {
   canAnswerGroupQuestion,
 } from "./groupSessions.js";
 /* eslint-disable max-lines -- Bots 服务仍复用原 RPC 文件名，先把鉴权、命令路由、ZCode Agent 桥接收口集中在同一服务内。 */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { Buffer } from "node:buffer";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -82,6 +83,7 @@ import {
   type BotWorkspaceRef,
   type ModelSelection,
   type BotsConfigFile,
+  type BotsStateFile,
   type Locale,
   type SelectionPrompt,
 } from "@zcode/shared";
@@ -980,6 +982,7 @@ export function createBotsService(
     botId: string,
     patch: Pick<BotContextState, "telegramOffset" | "weixinGetUpdatesBuf">,
   ): Promise<void> {
+    const guard = await guardBotStorage();
     const bot = findBot(await repo.readConfig(), botId);
     if (!bot) return;
     const context = await readContext(
@@ -990,16 +993,23 @@ export function createBotsService(
         providerUserId: bot.providerUserId ?? "",
       },
       bot,
+      guard,
     );
     if (!context) return;
-    await serializeStateWrite(async () => {
-      await repo.updateContext(botId, (current) =>
-        current ? { ...current, ...patch, updatedAt: Date.now() } : undefined,
-      );
-    });
+    await updateBotState((state) => {
+      const current = state.bots[botId];
+      if (!current) return;
+      // OW-P093：任务切换不撤销轮询进度。微信游标不透明，只比较提交前后的值是否一致。
+      if (patch.weixinGetUpdatesBuf !== undefined &&
+          current.weixinGetUpdatesBuf !== context.weixinGetUpdatesBuf) return;
+      if (patch.telegramOffset !== undefined && (current.telegramOffset ?? -1) >= patch.telegramOffset) return;
+      Object.assign(current, patch, { updatedAt: Date.now() });
+      return true;
+    }, guard);
   }
 
-  async function readContext(actor: BotActor, bot: BotConfig): Promise<BotContextState | null> {
+  async function readContext(actor: BotActor, bot: BotConfig, operation?: BotStorageGuard): Promise<BotContextState | null> {
+    const guard = operation ?? stateGuard.getStore() ?? await guardBotStorage();
     await ensureBotStorageMigrated();
     const state = await repo.readState();
     const existing = state.bots[getBotConversationKey(actor)];
@@ -1018,9 +1028,12 @@ export function createBotsService(
         await readProjectCatalog(deps),
       );
       return (
-        (await repo.updateContext(getBotConversationKey(actor), (current) =>
-          current?.hostId !== undefined ? current : { ...current, ...next },
-        )) ?? null
+        (await repo.updateContext(getBotConversationKey(actor), (current) => {
+          if (!current || current.hostId !== undefined || !sameBinding(current, existing)) return current;
+          // OW-P093：只补齐旧工作区引用，保留迁移期间已接收的任务、交互和游标。
+          const { workspacePath, workspaceIdentity, workspaceId, projectId, hostId, additionalDirectories } = next;
+          return { ...current, workspacePath, workspaceIdentity, workspaceId, projectId, hostId, additionalDirectories };
+        }, guard.epoch)) ?? null
       );
     }
     if (actor.chatType === "group") {
@@ -1071,8 +1084,7 @@ export function createBotsService(
           currentOptions: { ...parent.group.currentOptions, mode: "default" },
         },
       };
-      await serializeStateWrite(async () => {
-        const latest = await repo.readState();
+      await updateBotState((latest) => {
         const currentParent = latest.bots[getBotStateKey(parent)];
         const key = getBotStateKey(topic);
         if (
@@ -1082,8 +1094,8 @@ export function createBotsService(
         )
           return;
         latest.bots[key] = topic;
-        await repo.writeState(latest);
-      });
+        return true;
+      }, guard);
       return (await repo.readState()).bots[getBotStateKey(topic)] ?? null;
     }
     const workspaces = await listWorkspaceRefs();
@@ -1102,19 +1114,16 @@ export function createBotsService(
       updatedAt: Date.now(),
     };
     return (
-      (await repo.updateContext(bot.id, (current) =>
-        current?.hostId !== undefined ? current : { ...current, ...context },
-      )) ?? null
+      (await repo.updateContext(bot.id, (current) => current ?? context, guard.epoch)) ?? null
     );
   }
 
   let stateWriteTail: Promise<void> = Promise.resolve();
-  async function readQueueCardScope(key: string) {
+  function queueCardScope(key: string, state: BotsStateFile, config: BotsConfigFile) {
     const [botId, chatId, taskId, authorizationId, inputId, threadId] = JSON.parse(key) as string[];
-    const state = await repo.readState();
     const context =
       state.bots[getBotConversationKey({ botId: botId!, chatType: "group", chatId, threadId })];
-    const bot = findBot(await repo.readConfig(), botId!);
+    const bot = findBot(config, botId!);
     const input = context?.group?.inputs?.[inputId!];
     if (
       !bot?.enabled ||
@@ -1125,18 +1134,22 @@ export function createBotsService(
       input?.taskId !== taskId
     )
       return undefined;
-    return { state, context, bot, input };
+    return { context, bot, input };
+  }
+  async function readQueueCardScope(key: string) {
+    return queueCardScope(key, await repo.readState(), await repo.readConfig());
   }
   const queueCards = createGroupQueueCardSync({
     read: async (key) => (await readQueueCardScope(key))?.input.progress ?? undefined,
     mutate: async (key, update) => {
       let result: BotGroupInputProgress | undefined;
-      await serializeStateWrite(async () => {
-        const scope = await readQueueCardScope(key);
+      const config = await repo.readConfig();
+      await updateBotState((state) => {
+        const scope = queueCardScope(key, state, config);
         if (!scope) return;
         result = update(scope.input.progress ?? { status: "waiting" });
         scope.input.progress = result;
-        await repo.writeState(scope.state);
+        return true;
       });
       return result;
     },
@@ -1198,6 +1211,41 @@ export function createBotsService(
     return { check, epoch };
   }
   type BotStorageGuard = Awaited<ReturnType<typeof guardBotStorage>>;
+
+  // OW-P093：窗口内队列只保证本窗口顺序。入站准备和订阅事件沿用开始时的恢复代次，
+  // 真正提交时由 Repo 在文件锁内复核代次并读取最新状态，锁内只做同步字段更新。
+  const stateGuard = new AsyncLocalStorage<BotStorageGuard>();
+  function guardedInbound(handle: (message: BotInboundMessage) => Promise<BotOutboundMessage[]>) {
+    return async (message: BotInboundMessage) =>
+      stateGuard.run(await guardBotStorage(), handle, message);
+  }
+
+  async function updateBotState(
+    change: (state: BotsStateFile) => boolean | void,
+    guard?: BotStorageGuard,
+  ): Promise<void> {
+    const current = guard ?? stateGuard.getStore() ?? await guardBotStorage();
+    await serializeStateWrite(async () => {
+      current.check();
+      let checked = false;
+      await repo.updateState((state) => {
+        checked = true;
+        return change(state) === true;
+      }, current.epoch);
+      if (!checked) throw new Error("Bot storage changed during recovery. Refresh and try again.");
+    });
+  }
+
+  function sameBinding(latest: BotContextState | undefined, expected: BotContextState) {
+    return latest?.botId === expected.botId &&
+      latest.activeTaskId === expected.activeTaskId &&
+      latest.privateBindingId === expected.privateBindingId &&
+      latest.privateRecipientId === expected.privateRecipientId &&
+      latest.group?.authorizationId === expected.group?.authorizationId &&
+      latest.group?.ownerId === expected.group?.ownerId &&
+      getWorkspaceKey(latest.workspacePath, latest.workspaceIdentity) ===
+        getWorkspaceKey(expected.workspacePath, expected.workspaceIdentity);
+  }
 
   // OW-P076：同一 Bot 的清理和保存必须串行。排队期间可能发生存储恢复，
   // 因此在排队前记录代次，取得操作锁后和最终合入配置时都要复核。
@@ -1351,34 +1399,41 @@ export function createBotsService(
     return change;
   }
 
+  // OW-P093：问答和审批各自只改自己的字段；旧请求完成时不能清掉后来出现的交互。
+  async function patchInteraction(
+    context: BotContextState,
+    patch: Pick<BotContextState, "pendingElicitation" | "pendingPermissionOptions">,
+  ) {
+    let applied = false;
+    await updateBotState((state) => {
+      const latest = state.bots[getBotStateKey(context)];
+      if (!latest || !sameBinding(latest, context)) return;
+      for (const field of Object.keys(patch) as (keyof typeof patch)[]) {
+        if (!isDeepStrictEqual(latest[field], context[field]) &&
+            !isDeepStrictEqual(latest[field], patch[field])) return;
+      }
+      Object.assign(latest, patch, { updatedAt: Date.now() });
+      applied = true;
+      return true;
+    });
+    if (applied) Object.assign(context, patch);
+    return applied;
+  }
+
   async function writeContext(
     context: BotContextState,
+    previous: BotContextState | null = context,
     updateAuthorization = false,
-    expectedTaskId?: string | null,
   ): Promise<void> {
-    const next = stateWriteTail
-      .catch(() => undefined)
-      .then(async () => {
-        const state = await repo.readState();
+    const guard = stateGuard.getStore() ?? await guardBotStorage();
+    await serializeStateWrite(async () => {
+      guard.check();
+      const saved = await repo.updateState((state) => {
         const key = getBotStateKey(context);
         const latest = state.bots[key];
         const latestGroup = latest?.group;
-        if (
-          !context.group &&
-          expectedTaskId !== undefined &&
-          (latest?.activeTaskId !== expectedTaskId ||
-            latest?.privateBindingId !== context.privateBindingId)
-        )
-          return;
-        // 群事件可能在停用、换绑或存储恢复前开始处理；旧事件也不能重新创建已清除的授权。
-        if (
-          context.group &&
-          !updateAuthorization &&
-          (!latestGroup ||
-            latestGroup.authorizationId !== context.group.authorizationId ||
-            (expectedTaskId !== undefined && latest?.activeTaskId !== expectedTaskId))
-        )
-          return;
+        // OW-P093：比较操作开始时的会话，不能拿切换后的目标任务作预期值。
+        if (previous ? !sameBinding(latest, previous) : latest !== undefined) return false;
         const group =
           context.group && latestGroup && !updateAuthorization
             ? {
@@ -1412,7 +1467,9 @@ export function createBotsService(
                 topicAliases: latestGroup.topicAliases,
                 deliveries: latestGroup.deliveries,
               }
-            : context.group;
+            : context.group && latestGroup && context.group.ownerId === latestGroup.ownerId
+              ? { ...latestGroup, enabled: context.group.enabled, authorizationId: context.group.authorizationId }
+              : context.group;
         // 自动互答次数由入口串行持久化；迟到的任务/授权回写不能用旧快照恢复额度。
         if (group && latestGroup?.autoReplyGuard) group.autoReplyGuard = latestGroup.autoReplyGuard;
         // 背景检查点由入口/接收提交更新，旧任务快照不能覆盖或复活它。
@@ -1431,12 +1488,16 @@ export function createBotsService(
             : group?.taskIds;
         state.bots[key] = {
           ...context,
-          telegramOffset: latest?.telegramOffset ?? context.telegramOffset,
-          weixinGetUpdatesBuf: latest?.weixinGetUpdatesBuf ?? context.weixinGetUpdatesBuf,
+          telegramOffset: latest?.telegramOffset,
+          weixinGetUpdatesBuf: latest?.weixinGetUpdatesBuf,
+          ...(latest?.weixinActivatedAt !== undefined ? { weixinActivatedAt: latest.weixinActivatedAt } : {}),
+          ...(latest && latest.activeTaskId === context.activeTaskId && context.mode === "task"
+            ? { pendingPermissionOptions: latest.pendingPermissionOptions, pendingElicitation: latest.pendingElicitation }
+            : {}),
           ...(!group
             ? {
                 privateBindingId:
-                  latest?.activeTaskId === context.activeTaskId &&
+                  context.mode === "task" && latest?.activeTaskId === context.activeTaskId &&
                   getWorkspaceKey(latest.workspacePath, latest.workspaceIdentity) ===
                     getWorkspaceKey(context.workspacePath, context.workspaceIdentity)
                     ? (latest.privateBindingId ?? randomUUID())
@@ -1493,12 +1554,13 @@ export function createBotsService(
             };
           }
         }
-        await repo.writeState(state);
-      });
-    stateWriteTail = next;
-    await next;
+        return true;
+      }, guard.epoch);
+      if (!saved) throw new Error("Bot conversation changed. Check the current task and try again.");
+      // 不重新读取其他窗口刚切换的绑定，否则旧订阅会冒用新身份。
+      if (!context.group) context.privateBindingId = saved.bots[context.botId]!.privateBindingId;
+    });
     if (!context.group) {
-      context.privateBindingId = (await repo.readState()).bots[context.botId]?.privateBindingId;
       await reconcilePrivateSynchronization(context.botId);
     }
     if (context.group)
@@ -1542,6 +1604,7 @@ export function createBotsService(
 
   async function restorePrivateSynchronization(botId: string): Promise<void> {
     const generation = storageGeneration;
+    const guard = stateGuard.getStore() ?? await guardBotStorage();
     const bot = findBot(await repo.readConfig(), botId);
     let context = (await repo.readState()).bots[botId];
     const recipient =
@@ -1562,15 +1625,16 @@ export function createBotsService(
       ) &&
       (await isRemoteWorkspaceConnected(context));
     if (valid && context && !context.privateBindingId) {
-      await serializeStateWrite(async () => {
-        const state = await repo.readState();
+      const expected = context;
+      const bindingId = randomUUID();
+      await updateBotState((state) => {
         const latest = state.bots[botId];
-        if (latest && !latest.privateBindingId) {
-          state.bots[botId] = { ...latest, privateBindingId: randomUUID() };
-          await repo.writeState(state);
-        }
-      });
+        if (!latest || !sameBinding(latest, expected)) return;
+        latest.privateBindingId = bindingId;
+        return true;
+      }, guard);
       context = (await repo.readState()).bots[botId];
+      if (!context || context.privateBindingId !== bindingId) return;
     }
     const signature = valid
       ? JSON.stringify([
@@ -1634,17 +1698,16 @@ export function createBotsService(
     const context = await readContext(message.actor, bot);
     if (!context) return;
     // iLink 的 config.providerUserId 是机器人身份，不能把它当成出站接收人。
-    await serializeStateWrite(async () => {
-      const state = await repo.readState();
+    await updateBotState((state) => {
       const latest = state.bots[bot.id];
-      if (!latest) return;
+      if (!latest || !sameBinding(latest, context)) throw new Error("Bot conversation changed");
       if (latest.privateRecipientId !== message.actor.providerUserId) {
         state.bots[bot.id] = {
           ...latest,
           privateRecipientId: message.actor.providerUserId,
           privateBindingId: randomUUID(),
         };
-        await repo.writeState(state);
+        return true;
       }
     });
     if (message.actor.providerContextToken)
@@ -1739,7 +1802,7 @@ export function createBotsService(
           ...existing,
           group: { ...existing.group, enabled, authorizationId: randomUUID() },
         };
-        await writeContext(updated, true);
+        await writeContext(updated, existing, true);
         if (!enabled) await cancelGroupTopicInputs(message.actor);
         if (enabled) {
           for (const candidate of Object.values((await repo.readState()).bots)) {
@@ -1795,7 +1858,7 @@ export function createBotsService(
         },
       },
     };
-    await writeContext(context, true);
+    await writeContext(context, existing ?? null, true);
     return [createOutbound(message.actor, msg(locale, "groupEnabled", activationValues))];
   }
 
@@ -1820,21 +1883,20 @@ export function createBotsService(
       conversationThreadId: undefined,
     });
     let active = false;
-    await serializeStateWrite(async () => {
-      const state = await repo.readState();
+    await updateBotState((state) => {
       const parent = state.bots[key];
       if (!parent?.group?.enabled || parent.group.ownerId !== message.actor.providerUserId)
         throw new Error("Group authorization changed");
       if (enabled !== undefined) {
         parent.group.historyEnabled = enabled;
-        await repo.writeState(state);
-      }
-      if (enabled !== undefined) {
-        const key = JSON.stringify([message.botId, parent.group.chatId]);
-        groupHistoryEpoch.set(key, (groupHistoryEpoch.get(key) ?? 0) + 1);
       }
       active = parent.group.historyEnabled !== false;
+      return enabled !== undefined;
     });
+    if (enabled !== undefined) {
+      const historyKey = JSON.stringify([message.botId, message.actor.chatId]);
+      groupHistoryEpoch.set(historyKey, (groupHistoryEpoch.get(historyKey) ?? 0) + 1);
+    }
     if (enabled === false) await cancelGroupTopicInputs(message.actor);
     return [
       createOutbound(
@@ -1853,6 +1915,7 @@ export function createBotsService(
   async function writeDraftContext(
     context: BotContextState,
     draftOptions?: BotDraftOptions,
+    previous = context,
   ): Promise<BotContextState> {
     // Bugfix: 新建草稿状态以前散落在 /new 和 /workspace 分支里，各自手写 activeTaskId=null。
     // workspace 切换后如果还带着旧 task/pending permission，Telegram 权限按钮会命中错误上下文。
@@ -1875,7 +1938,7 @@ export function createBotsService(
         }
       }
     } else clearPrivatePendingSelectionsForBot(context.botId);
-    await writeContext(draftContext);
+    await writeContext(draftContext, previous);
     stopGroupSynchronization(context);
     return draftContext;
   }
@@ -2779,7 +2842,7 @@ export function createBotsService(
       activeTaskId: null,
       draftOptions: normalizedDraftOptions,
     };
-    await writeContext(nextContext);
+    await writeContext(nextContext, context);
     return nextContext;
   }
 
@@ -3057,32 +3120,27 @@ export function createBotsService(
       read: async (id) => (await repo.readState()).bots[key]?.group?.deliveries?.[id],
       authorized,
       write: async (result) => {
-        const operation = stateWriteTail
-          .catch(() => undefined)
-          .then(async () => {
-            const state = await repo.readState();
-            const context = state.bots[key];
-            if (!context?.group) return;
-            const invalidated =
-              !context.group.enabled ||
-              context.activeTaskId !== result.taskId ||
-              (Boolean(result.authorizationId) &&
-                context.group.authorizationId !== result.authorizationId) ||
-              context.group.deliveries?.[result.id]?.status === "invalidated";
-            state.bots[key] = {
-              ...context,
-              group: {
-                ...context.group,
-                deliveries: {
-                  ...context.group.deliveries,
-                  [result.id]: invalidated ? { ...result, status: "invalidated" } : result,
-                },
+        await updateBotState((state) => {
+          const context = state.bots[key];
+          if (!context?.group) return;
+          const invalidated =
+            !context.group.enabled ||
+            context.activeTaskId !== result.taskId ||
+            (Boolean(result.authorizationId) &&
+              context.group.authorizationId !== result.authorizationId) ||
+            context.group.deliveries?.[result.id]?.status === "invalidated";
+          state.bots[key] = {
+            ...context,
+            group: {
+              ...context.group,
+              deliveries: {
+                ...context.group.deliveries,
+                [result.id]: invalidated ? { ...result, status: "invalidated" } : result,
               },
-            };
-            await repo.writeState(state);
-          });
-        stateWriteTail = operation;
-        await operation;
+            },
+          };
+          return true;
+        });
         await deps.broadcastService
           ?.send({ channel: "bots:group-state", payload: { botId: bot.id, chatId } })
           .catch(() => undefined);
@@ -3955,6 +4013,7 @@ export function createBotsService(
         if (state?.group) {
           await writeContext(
             { ...state, group: { ...state.group, enabled: false, authorizationId: randomUUID() } },
+            state,
             true,
           );
           await cancelGroupTopicInputs({
@@ -4759,7 +4818,7 @@ export function createBotsService(
       return;
     }
     clearPendingElicitationSelection(context.pendingElicitation);
-    await writeContext({ ...context, pendingElicitation: undefined }, false, context.activeTaskId);
+    await patchInteraction(context, { pendingElicitation: undefined });
   }
 
   async function submitPendingElicitation(
@@ -4792,12 +4851,9 @@ export function createBotsService(
     // 修复原因：v4 resolveInteraction 才是业务确认点。若在 ACK 前写 handledAt，
     // 瞬时失败后的同一按钮重试会被误判为已处理，Agent 将永久停在等待用户输入。
     const handledAt = Date.now();
-    await writeContext({
-      ...auth.context,
-      pendingElicitation: { ...pending, handledAt },
-    });
+    if (!await patchInteraction(auth.context, { pendingElicitation: { ...pending, handledAt } })) return [];
     clearPendingElicitationSelection(pending);
-    await writeContext({ ...auth.context, pendingElicitation: undefined });
+    await patchInteraction(auth.context, { pendingElicitation: undefined });
     await broadcastTaskListChange(auth.context, pending.taskId, "elicitation_resolved", {
       requestId: pending.requestId,
     });
@@ -4837,7 +4893,7 @@ export function createBotsService(
       currentQuestionIndex: pending.currentQuestionIndex + 1,
       answers,
     };
-    await writeContext({ ...auth.context, pendingElicitation: nextPending });
+    if (!await patchInteraction(auth.context, { pendingElicitation: nextPending })) return [];
     // Bugfix: Bot 侧代选 AskUserQuestion 后，UI 只收到最终响应会停留在旧本地草稿。
     // 每次推进题号都同步当前题号和已选答案，让桌面/移动 Web 能保持同一选中态。
     await broadcastPendingElicitationProgress(auth.context, nextPending);
@@ -4914,7 +4970,7 @@ export function createBotsService(
     }
     if (selectedValue === BOT_ELICITATION_CUSTOM_OPTION_ID) {
       const nextPending = toggleElicitationCustomAnswerExpanded(pending);
-      await writeContext({ ...auth.context, pendingElicitation: nextPending });
+      if (!await patchInteraction(auth.context, { pendingElicitation: nextPending })) return [];
       await broadcastPendingElicitationProgress(auth.context, nextPending);
       return createElicitationReply(actor, nextPending, auth.locale);
     }
@@ -4928,7 +4984,7 @@ export function createBotsService(
         ...pending,
         answers: { ...pending.answers, [answerKey]: nextValues },
       };
-      await writeContext({ ...auth.context, pendingElicitation: nextPending });
+      if (!await patchInteraction(auth.context, { pendingElicitation: nextPending })) return [];
       // Bugfix: 多选题在 Bot 里 toggle 后不会触发 ZCode Agent response，必须主动同步草稿给 UI。
       await broadcastPendingElicitationProgress(auth.context, nextPending);
       return createElicitationReply(actor, nextPending, auth.locale);
@@ -5049,8 +5105,7 @@ export function createBotsService(
     if (context.pendingElicitation) {
       clearPendingElicitationSelection(context.pendingElicitation);
     }
-    Object.assign(context, { pendingElicitation });
-    await writeContext({ ...context, pendingElicitation }, false, context.activeTaskId);
+    if (!await patchInteraction(context, { pendingElicitation })) return;
     await broadcastPendingElicitationProgress(context, pendingElicitation);
     for (const reply of await createElicitationReply(actor, pendingElicitation, locale)) {
       // 原因：临时交互卡绕过普通出站分支，曾丢失群任务和授权版本；选择传输方式前统一附加。
@@ -5112,6 +5167,7 @@ export function createBotsService(
     if (!context.activeTaskId) {
       return;
     }
+    const streamGuard = stateGuard.getStore() ?? await guardBotStorage();
     for (const [inputId, input] of Object.entries(context.group?.inputs ?? {})) {
       if (
         input.taskId !== context.activeTaskId ||
@@ -5634,7 +5690,7 @@ export function createBotsService(
         const currentBot = findBot(await repo.readConfig(), bot.id);
         if (
           !latest?.group?.enabled ||
-          latest.activeTaskId !== context.activeTaskId ||
+          !sameBinding(latest, context) ||
           latest.group.ownerId !== currentBot?.providerUserId ||
           !currentBot.enabled
         )
@@ -5737,7 +5793,7 @@ export function createBotsService(
           assistantPartToolIds.clear();
           toolCalls.clear();
           sentToolCallReplyIds.clear();
-          await writeContext(context, false, context.activeTaskId);
+          await writeContext(context);
         }
       }
       if (context.group && !resultRunId) {
@@ -5860,8 +5916,7 @@ export function createBotsService(
             response: option.response,
           };
         });
-        Object.assign(context, { pendingPermissionOptions });
-        await writeContext({ ...context, pendingPermissionOptions }, false, context.activeTaskId);
+        if (!await patchInteraction(context, { pendingPermissionOptions })) return;
         const [permissionReply] = await createSelectionReply(
           actor,
           permissionSelection,
@@ -5932,17 +5987,13 @@ export function createBotsService(
         runningTasks.delete(event.taskId);
         liveStatusProgressByTaskId.delete(event.taskId);
         stopTyping(event.taskId);
-        if (context.pendingElicitation?.taskId === event.taskId) {
-          clearPendingElicitationSelection(context.pendingElicitation);
-          await writeContext(
-            { ...context, pendingElicitation: undefined },
-            false,
-            context.activeTaskId,
-          );
+        const pendingElicitation = context.pendingElicitation;
+        if (pendingElicitation?.taskId === event.taskId) {
+          clearPendingElicitationSelection(pendingElicitation);
+          await patchInteraction(context, { pendingElicitation: undefined });
         }
         const transientCard = transientInteractionCards.get(getActorContextKey(actor));
         if (transientCard?.taskId === event.taskId) {
-          const pendingElicitation = context.pendingElicitation;
           await finalizeTransientInteractionCard(
             actor,
             pendingElicitation
@@ -6133,7 +6184,7 @@ export function createBotsService(
       const shouldBroadcast = !forwardedTaskEvents.has(event);
       forwardedTaskEvents.add(event);
       const nextStreamEvent = streamEventQueue.then(() =>
-        handleStreamEvent(event, shouldBroadcast),
+        stateGuard.run(streamGuard, handleStreamEvent, event, shouldBroadcast),
       );
       // Bugfix: ZCode Agent 事件分发不保证等待 async listener。微信这类离散消息如果并发发送，
       // task_complete 的 Change summary 可能抢在前面正文 flush 之前到达客户端，所以这里按任务串行消费。
@@ -7100,24 +7151,33 @@ export function createBotsService(
           : {}),
       },
     });
+    // OW-P093：回执只推进同一授权、同一任务的该条输入。迟到回执不重写会话或触发重复提交。
+    const recordAdmission = (admission: "accepted" | "rejected") =>
+      updateBotState((state) => {
+        const current = state.bots[getBotStateKey(context)];
+        const input = current?.group?.inputs?.[commandId];
+        if (!input || !sameBinding(current, context) || input.taskId !== context.activeTaskId ||
+            input.admission !== "pending") return;
+        input.admission = admission;
+        return true;
+      });
     if (ack.status !== "accepted" && ack.status !== "duplicate") {
-      context.group.inputs![commandId]!.admission = "rejected";
-      await writeContext(context, false, context.activeTaskId);
+      await recordAdmission("rejected");
       throw new Error(ack.message ?? ack.reasonCode ?? "Input rejected");
     }
     if (ack.result?.type !== "inputAccepted") throw new Error("Input admission outcome is unknown");
     adminAttention.clear(message.actor, bot.providerUserId);
+    await recordAdmission("accepted");
     context.group.inputs![commandId]!.admission = "accepted";
     if (context.group.threadId) context.group.topicActive = true;
-    await writeContext(context, false, context.activeTaskId);
     if (context.group.threadId && isCurrent() && history.generation) {
       topicHistoryReady.set(getBotStateKey(context), history.generation);
     }
     if (context.group.threadId && isCurrent()) {
-      await serializeStateWrite(async () => {
-        const state = await repo.readState();
+      await updateBotState((state) => {
         const current = state.bots[getBotStateKey(context)];
-        if (current?.group && isCurrent()) {
+        if (!current?.group || !sameBinding(current, context) || !isCurrent()) return;
+        if (current.group.threadId) {
           current.group.topicActive = true;
           // 只清除本轮已补读且没有被新背景替换的检查点；准备期间来的背景留给下一轮。
           if (
@@ -7134,7 +7194,7 @@ export function createBotsService(
             delete candidate.group.topicAliases?.[context.group!.threadId!];
           }
         }
-        await repo.writeState(state);
+        return true;
       });
     }
     if (isFirstTaskInput && service.renameTask) {
@@ -7426,12 +7486,12 @@ export function createBotsService(
         executionId,
       });
       if (sourceCommandId)
-        await serializeStateWrite(async () => {
-          const state = await repo.readState();
+        await updateBotState((state) => {
           const latest = state.bots[getBotStateKey(context)];
           const input = latest?.group?.inputs?.[sourceCommandId];
           if (
             !input ||
+            !sameBinding(latest, context) ||
             input.taskId !== taskId ||
             input.progress?.status === "done" ||
             input.progress?.status === "failed"
@@ -7442,7 +7502,7 @@ export function createBotsService(
             status: "stopped",
             interruptionReason: "newMessage",
           };
-          await repo.writeState(state);
+          return true;
         });
       if (sourceCommandId)
         await deps.broadcastService?.send({ channel: "bots:group-state", payload: {} });
@@ -7511,15 +7571,14 @@ export function createBotsService(
     let admitted = false;
     // 新消息 ID 去重不足以阻断两台机器人互答。必须在停止/准备前原子占用次数，
     // 与去重一起持久化；准备失败仍占一次，避免重投、并发和重启绕过上限。
-    await serializeStateWrite(async () => {
-      const state = await repo.readState();
+    const bot = findBot(await repo.readConfig(), message.botId);
+    await updateBotState((state) => {
       const context = state.bots[getBotConversationKey(message.actor)];
       const group = context?.group;
       if (!group?.enabled) {
         admitted = message.senderType !== "app";
         return;
       }
-      const bot = findBot(await repo.readConfig(), message.botId);
       if (!bot?.enabled || bot.providerUserId !== group.ownerId) return;
       if (
         !group.autoReplyGuard &&
@@ -7552,8 +7611,8 @@ export function createBotsService(
         consecutive: message.senderType === "app" ? guard.consecutive + 1 : 0,
         messageIds: [...guard.messageIds, id],
       };
-      await repo.writeState(state);
       admitted = true;
+      return true;
     });
     return admitted;
   }
@@ -7975,12 +8034,20 @@ export function createBotsService(
         task.taskId,
         preparedMessage.zcodeAttachments.length > 0,
       );
+      const context = {
+        ...auth.context,
+        mode: "task" as const,
+        activeTaskId: task.taskId,
+        draftOptions: undefined,
+      };
       try {
         await applyDraftConfigOptions(
           { ...auth.context, draftOptions: submissionDraftOptions },
           task.taskId,
           traceId,
         );
+        // OW-P093：准备期间 /new 或换绑使原草稿失效时，沿用首发前的临时任务清理。
+        await writeContext(context, auth.context);
       } catch (error) {
         // Bugfix: 初始配置失败时旧流程已把 context 切到 task，留下无法继续的空任务。
         // 在持久化 Bot task 状态前完成配置，并删除临时 task，让用户修正配置后可以直接重试。
@@ -7993,13 +8060,6 @@ export function createBotsService(
           .catch(() => undefined);
         throw error;
       }
-      const context = {
-        ...auth.context,
-        mode: "task" as const,
-        activeTaskId: task.taskId,
-        draftOptions: undefined,
-      };
-      await writeContext(context);
       // Bugfix: Bot 首发不经过 UI 本地 deriveTaskTitle/optimistic cache。
       // 如果 created 广播继续携带 createTask 的空标题，侧栏会一直显示 New task，直到整表刷新。
       await broadcastTaskListChange(context, task.taskId, "created", {
@@ -8220,9 +8280,7 @@ export function createBotsService(
       if (context.pendingElicitation || context.pendingPermissionOptions?.length) {
         if (context.pendingElicitation)
           clearPendingElicitationSelection(context.pendingElicitation);
-        context.pendingElicitation = undefined;
-        context.pendingPermissionOptions = undefined;
-        await writeContext(context, false, context.activeTaskId);
+        await patchInteraction(context, { pendingElicitation: undefined, pendingPermissionOptions: undefined });
         botsLogger.info(
           undefined,
           `cleared stale group interaction cache task=${context.activeTaskId}`,
@@ -8851,9 +8909,8 @@ export function createBotsService(
         threadId: params.threadId,
       });
       let reconciled: BotGroupDelivery | undefined;
-      await serializeStateWrite(async () => {
-        const bot = findBot(await repo.readConfig(), params.botId);
-        const state = await repo.readState();
+      const bot = findBot(await repo.readConfig(), params.botId);
+      await updateBotState((state) => {
         const context = state.bots[key];
         const result = context?.group?.deliveries?.[params.deliveryId];
         if (
@@ -8874,7 +8931,7 @@ export function createBotsService(
           updatedAt: Date.now(),
         };
         context.group.deliveries = { ...context.group.deliveries, [result.id]: reconciled };
-        await repo.writeState(state);
+        return true;
       });
       await deps.broadcastService
         ?.send({
@@ -8951,11 +9008,11 @@ export function createBotsService(
       }
     },
     async resetBotState(contextKey: string) {
-      await repo.updateContext(contextKey, () => undefined);
+      await repo.updateContext(contextKey, () => undefined, (await guardBotStorage()).epoch);
       await reconcilePrivateSynchronization(contextKey);
     },
     watchAutomationRun,
-    async handleInboundMessage(message: BotInboundMessage) {
+    handleInboundMessage: guardedInbound(async (message) => {
       await ensureBotStorageMigrated();
       if (shutdownPromise) return [];
       if (message.senderType === "app") {
@@ -9058,8 +9115,7 @@ export function createBotsService(
       ) {
         // 已接入话题曾把发给别人的任务也当成新指令；只记录补读边界，不触发停止或 CLI admission。
         if (message.actor.threadId)
-          await serializeStateWrite(async () => {
-            const state = await repo.readState();
+          await updateBotState((state) => {
             const current = state.bots[getBotConversationKey(message.actor)];
             if (!current?.group?.enabled || current.group.topicActive !== true) return;
             const accepted = Object.values(current.group.inputs ?? {}).filter(
@@ -9071,7 +9127,7 @@ export function createBotsService(
                 ? current.group.backgroundHistory.checkpoint
                 : accepted.at(-1)?.source.messageId,
             };
-            await repo.writeState(state);
+            return true;
           });
         return [];
       }
@@ -9234,6 +9290,7 @@ export function createBotsService(
             const draftContext = await writeDraftContext(
               context,
               await buildInitializedDraftOptions(context),
+              auth.context,
             );
             pendingWorkspaceSelectionsByContext.delete(getActorContextKey(message.actor));
             return createStatusReply(message.actor, draftContext, auth.locale);
@@ -9782,7 +9839,7 @@ export function createBotsService(
               mode: "task",
               activeTaskId: task.taskId,
             } satisfies BotContextState;
-            await writeContext(nextContext);
+            await writeContext(nextContext, auth.context);
             if (auth.context.activeTaskId !== nextContext.activeTaskId)
               stopGroupSynchronization(auth.context);
             await restoreGroupSynchronization(nextContext);
@@ -9842,11 +9899,11 @@ export function createBotsService(
                 ),
               ];
             await cancelTopicInputs(message.actor);
-            await serializeStateWrite(async () => {
-              const state = await repo.readState();
+            await updateBotState((state) => {
               const current = state.bots[getBotStateKey(auth.context)];
-              if (current?.group) current.group.topicActive = false;
-              await repo.writeState(state);
+              if (!current?.group || !sameBinding(current, auth.context)) return;
+              current.group.topicActive = false;
+              return true;
             });
             if (auth.context.activeTaskId) {
               const service = await resolveZCodeTaskServiceForContext(auth.context);
@@ -9942,10 +9999,7 @@ export function createBotsService(
             if (!submitted) {
               return [createOutbound(message.actor, msg(auth.locale, "permissionHandled"))];
             }
-            await writeContext({
-              ...auth.context,
-              pendingPermissionOptions: nextPermissionOptions,
-            });
+            if (!await patchInteraction(auth.context, { pendingPermissionOptions: nextPermissionOptions })) return [];
             await broadcastTaskListChange(
               auth.context,
               auth.context.activeTaskId,
@@ -10083,7 +10137,7 @@ export function createBotsService(
             }
           : reply,
       );
-    },
+    }),
     async handleProviderCallback(provider: BotProvider, payload: unknown) {
       await ensureBotStorageMigrated();
       return (await processProviderCallback(provider, payload)).replies;
