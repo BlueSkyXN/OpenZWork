@@ -162,7 +162,7 @@ beforeEach(async () => {
       code: 0,
       ret: 0,
       data: { message_id: "om_card" },
-      result: { message_id: 1 },
+      result: { message_id: url.endsWith("/sendMessage") ? writes.length : 1 },
     });
   });
   a = new BotsRepo();
@@ -673,18 +673,66 @@ async function interactionFixture(provider: "telegram" | "weixin", bound: boolea
   await a.writeState({ version: 3, bots: { [id]: entry } });
   const h = host(a);
   let n = 0;
+  // OW-P093：正常点击回传本次实际发送的按钮，校验选项和任务服务收到的回应，不拼装渠道编码。
+  const pressTelegram = async (seq: number) => {
+    const { activeTaskId, pendingPermissionOptions } = await state();
+    expect(pendingPermissionOptions).toHaveLength(1);
+    const option = pendingPermissionOptions![0]!;
+    expect(option).toMatchObject({
+      optionId: "allow",
+      command: "approve",
+      response: { decision: "allow" },
+    });
+    expect(option.handledAt).toBeUndefined();
+    const card = notifications().at(-1);
+    expect(card.chat_id).toBe(config.providerUserId);
+    const keyboard = card.reply_markup.inline_keyboard;
+    expect(keyboard).toEqual([
+      [{ text: option.label, callback_data: expect.stringMatching(/\S/u) }],
+    ]);
+    const data = keyboard[0][0].callback_data;
+    expect(Buffer.byteLength(data)).toBeLessThanOrEqual(64);
+    const before = h.task.respondPermission.mock.calls.length;
+    const result = await h.service.handleProviderCallbackResponse("telegram", {
+      botId: id,
+      update: {
+        update_id: seq,
+        callback_query: {
+          id: "cb-" + seq,
+          from: { id: 17 },
+          data,
+          message: {
+            message_id: writes.length,
+            chat: { id: 17, type: "private" },
+            text: card.text,
+            reply_markup: card.reply_markup,
+          },
+        },
+      },
+    });
+    expect(h.task.respondPermission.mock.calls.slice(before)).toEqual([
+      [
+        expect.objectContaining({
+          taskId: activeTaskId,
+          requestId: option.requestId,
+          optionId: option.optionId,
+          response: option.response,
+        }),
+      ],
+    ]);
+    return result;
+  };
   const submit = async (text?: string) => {
     const seq = ++n;
     const chat = { id: 17, type: "private" };
     const message = { message_id: seq, from: { id: 17 }, chat, text };
-    const update = text
-      ? { message }
-      : { callback_query: { id: "cb-" + seq, data: "zc:permission:1", from: { id: 17 }, message } };
     const result = telegram
-      ? await h.service.handleProviderCallbackResponse(provider, {
-          botId: id,
-          update: { update_id: seq, ...update },
-        })
+      ? text === undefined
+        ? await pressTelegram(seq)
+        : await h.service.handleProviderCallbackResponse(provider, {
+            botId: id,
+            update: { update_id: seq, message },
+          })
       : await receive(h, String(seq), text ?? "1");
     expect(result.ok).toBe(true);
   };
@@ -740,10 +788,6 @@ for (const provider of ["telegram", "weixin"] as const) {
         let emit = await begin("first");
         await emit(ask("p1"));
         expect((await state()).pendingPermissionOptions?.[0]?.requestId).toBe("p1");
-        if (provider === "telegram")
-          expect(notifications().at(-1).reply_markup.inline_keyboard[0][0].callback_data).toBe(
-            "zc:permission:1",
-          );
         let before = notifications().length;
         if (order === "上次回执前")
           h.task.respondPermission.mockImplementationOnce(async () => {
