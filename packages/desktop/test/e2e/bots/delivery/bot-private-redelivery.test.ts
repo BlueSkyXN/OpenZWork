@@ -133,6 +133,14 @@ function setupProvider(provider: BotProvider) {
     requests,
     broadcastEvents,
     send,
+    async activateWeixin(messageId: string) {
+      // OW-P094：微信首条普通消息只激活会话，消息 A 必须使用另一个编号才能进入重投流程。
+      await send(messageId, "你好");
+      assert.ok(h.readState().bots[bot.id]?.weixinActivatedAt, "微信会话应已激活");
+      assert.equal(h.createTaskCalls.length, 0, "激活消息不能创建任务");
+      assert.equal(h.sendPromptCalls.length, 0, "激活消息不能提交任务输入");
+      assert.equal(h.subscriptions.length, 0, "激活消息不能建立任务订阅");
+    },
     waitForPrompts,
     traceIdAt,
     completeTurn,
@@ -157,6 +165,7 @@ describe("BOT-E2E-RD-01 private redelivery keeps one command id", () => {
       assert.equal(fixture.caseId, "BOT-E2E-RD-01");
       const s = setupProvider(provider);
       harness = s.h;
+      if (provider === "weixin") await s.activateWeixin("e2e-activation-idle");
 
       await s.send("e2e-message-a", `${fixture.promptMarker} A`);
       await s.waitForPrompts(1);
@@ -199,6 +208,7 @@ describe("BOT-E2E-RD-01 private redelivery keeps one command id", () => {
       const fixture = await readBotSyntheticFixture("private-redelivery.json");
       const s = setupProvider(provider);
       harness = s.h;
+      if (provider === "weixin") await s.activateWeixin("e2e-activation-running");
 
       await s.send("e2e-message-a", `${fixture.promptMarker} A`);
       await s.waitForPrompts(1);

@@ -1528,6 +1528,7 @@ patches:
     files:
       - packages/services/src/bots/botsService.ts
       - packages/shared/src/bots.ts
+      - packages/desktop/test/e2e/bots/delivery/bot-private-redelivery.test.ts
     regression:
       - packages/services/test/botStateUpdates-openzwork.test.ts
     refs:
