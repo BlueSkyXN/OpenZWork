@@ -33,6 +33,8 @@ function createSharedDefines() {
 }
 
 export const SERVER_HTTP_EXTERNAL_DEPENDENCIES = [
+  // OW-P101：内联飞书 SDK 会让其 CommonJS 依赖在 ESM 中动态 require("util") 失败。
+  "@larksuiteoapi/node-sdk",
   "ssh2",
   "node-pty",
   "@napi-rs/keyring",

@@ -16,6 +16,10 @@ Extended 的七组单测按[平台与分片并行规范](../ci/extended-ci-paral
 
 启用 CLI 附件的构建使用 `pnpm build:zcode --archive-only`，输出运行包和摘要。该模式默认写入 `dist/zcode-archive/`。自托管下载继续使用 `pnpm build:zcode --base-url <url>` 生成安装脚本和版本索引。显式提供下载根时，macOS 与 Linux 的构建会另外保留这一份自托管目录，并复用构建结果生成平台附件。历史 tag 的附件范围由其源码决定。
 
+独立 CLI 的 `--web` 使用 HTTP Server 产物。`server/entry-http.js` 必须保留裸 `import("@larksuiteoapi/node-sdk")`，由 Node 按需加载飞书 / Lark SDK。发行脚本从声明依赖的 `@zcode/services` 解析 SDK，随包携带其运行依赖。SDK 与 Server 分别使用锁文件为各自解析的 Axios，不能用同名依赖覆盖另一方的版本。
+
+验收时在仓库外使用实际 HTTP 构建配置和发行脚本组装运行目录，检查 SDK 及其必需依赖均从包内解析，并动态加载 SDK，验证 `EventDispatcher` 和 `WSClient` 导出。此项检查无需创建客户端或连接飞书。
+
 CLI tar 的创建与解包命令必须按实际选中的 tar 实现处理 Windows 绝对归档路径。Git GNU tar 会把 `D:\...` 中的盘符解析成远程主机，需要显式携带 `--force-local`；Windows System32 tar 支持盘符路径但不支持该参数，不能携带。解包目录由子进程 `cwd` 提供，不再传给 `-C`。该要求由独立 CLI 分发回归测试锁定。
 
 Windows smoke 验收会在当前进程加载 `node-pty` 的 `conpty.node`；该 native 模块在进程退出前保持文件锁。Windows 在加载 ConPTY 后不尝试递归删除 smoke 临时目录，由 runner 生命周期回收；其他平台仍必须清理临时目录，清理错误使验收失败。Windows ConPTY 关闭 socket 时可能先触发 exit event，此时 node-pty 尚未写入数值退出码；键盘退出验收接受这一平台事件，其他平台仍要求退出码为 0。

@@ -1814,6 +1814,26 @@ patches:
     refs:
       - docs/specs/otel-export-openzwork.md
 
+  - id: OW-P101
+    title: 独立 Web 发行包内联飞书 SDK 导致动态加载失败
+    kind: build
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 从独立 CLI 发行包启动 Web，HTTP Server 首次按需加载飞书或 Lark SDK。
+    impact: SDK 初始化阶段抛出 Dynamic require of "util" is not supported，无法继续启动飞书连接。
+    cause: HTTP 构建将 SDK 的 CommonJS 依赖内联进 ESM，分发脚本未携带 SDK，且按包名扁平去重会让 SDK 使用 Server 的旧版 Axios。
+    evidence: 三个平台的 4.2.0+openzwork.7 发行包中，单独加载实际 SDK 代码块均报动态 require 错误。只做外置时，仓库外回归报 ERR_MODULE_NOT_FOUND。
+    fix: HTTP 保留 SDK 裸导入，分发时从 services 解析 SDK，隔离其依赖并在引用方下保留冲突版本。验证包内动态加载及 SDK 和 Server 各自的 Axios 版本。
+    files:
+      - packages/server/tsup.config.ts
+      - scripts/zcode-distribution/assets.mjs
+    regression:
+      - scripts/test/openzwork-cli-distribution.test.mjs
+    retire: 上游 HTTP 产物由 Node 加载 SDK，独立发行包在仓库外能完整解析 SDK 依赖并保持各自的 Axios 版本。
+    refs:
+      - docs/openzwork/release/automatic-github-release.md
+      - docs/bots.md
+
   - id: OW-P086
     title: Skill 目录监听用例的整例期限只够等待一次快照
     kind: test

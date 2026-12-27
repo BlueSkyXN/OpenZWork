@@ -15,8 +15,9 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
+import { findPackageJSON } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { finished } from "node:stream/promises";
 import { test } from "node:test";
 import {
@@ -25,6 +26,7 @@ import {
 } from "../zcode-distribution/platform-archive-openzwork.mjs";
 import {
   closeSmokeWebSocket,
+  copyRuntimeNodeModules,
   didTuiExitSuccessfully,
   isFirstRunTuiReady,
   shouldSkipSmokeCleanup,
@@ -47,6 +49,70 @@ async function write(root, path, text = "") {
   await mkdir(dirname(file), { recursive: true });
   await writeFile(file, text);
 }
+
+// OW-P101：用 HTTP 正式入口和发行复制逻辑，防止仓库的提升依赖掩盖缺包或版本冲突。
+test("独立 Web 从包内动态加载飞书 SDK，SDK 和 Server 分别使用锁定的 Axios", async (t) => {
+  const root = await realpath(await temp(t));
+  const server = join(root, "server");
+  const entry = join(server, "entry-http.js");
+  const packages = join(import.meta.dirname, "../../packages");
+  const run = promisify(execFile);
+  await write(root, "package.json", JSON.stringify({ type: "module" }));
+  // 只重定向输出，跳过写入工作区 dist 的声明文件钩子。
+  await run(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { build } from "tsup";
+       import config from "./tsup.config.ts";
+       await build({ ...config, config: false, onSuccess: undefined, outDir: process.argv[1] });`,
+      server,
+    ],
+    { cwd: join(packages, "server") },
+  );
+  const http = await readFile(entry, "utf8");
+  assert.ok(http.includes('import("@larksuiteoapi/node-sdk")'), "HTTP 必须保留 SDK 裸导入");
+  await copyRuntimeNodeModules(root, process.platform + "-" + process.arch);
+
+  const manifest = async (file) => JSON.parse(await readFile(file, "utf8"));
+  const checked = new Set();
+  async function checkDependency(name, source, staged) {
+    const expected = findPackageJSON(name, source);
+    const actual = findPackageJSON(name, staged);
+    assert.ok(actual.startsWith(root + sep), `${name} 解析到了发行包外`);
+    const pkg = await manifest(expected);
+    assert.equal((await manifest(actual)).version, pkg.version, name);
+    if (checked.has(actual)) return;
+    checked.add(actual);
+    for (const child of Object.keys(pkg.dependencies ?? {})) {
+      await checkDependency(child, expected, actual);
+    }
+  }
+  const sdk = "@larksuiteoapi/node-sdk";
+  await checkDependency(sdk, join(packages, "services/package.json"), entry);
+  assert.equal((await manifest(findPackageJSON(sdk, entry))).version, "1.74.0");
+  // 在独立进程中只执行 SDK 导入，从模块缓存确认它实际加载了自己的 Axios。
+  await run(
+    process.execPath,
+    [
+      "--no-global-search-paths",
+      "--input-type=module",
+      "-e",
+      `import assert from "node:assert/strict";
+       import { createRequire } from "node:module";
+       const server = createRequire(import.meta.url);
+       const sdk = await import("@larksuiteoapi/node-sdk");
+       assert.equal(typeof sdk.EventDispatcher, "function");
+       assert.equal(typeof sdk.WSClient, "function");
+       const fromSdk = createRequire(server.resolve("@larksuiteoapi/node-sdk"));
+       assert.equal(server.cache[fromSdk.resolve("axios")].exports.VERSION, "1.21.1");
+       assert.equal(server("axios/package.json").version, "1.13.6");
+       assert.equal(server.cache[server.resolve("axios")], undefined);`,
+    ],
+    { cwd: server, env: { ...process.env, NODE_OPTIONS: "", NODE_PATH: "" } },
+  );
+});
 
 test("OZ-C001 · 首启输入框早于模型检测出现时继续等待配置指引", () => {
   const prompt = "OpenZWork 4.2.0 Starting… Type a prompt";
