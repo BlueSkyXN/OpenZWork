@@ -30,6 +30,7 @@ import type {
   BotTransientInteractionCardHandle,
 } from "./types.js";
 import { formatBotMessage } from "../messages.js";
+import { botTextSplitPoint } from "../replyFormatter.js";
 import { fetchBotProviderJson } from "#src/bots/providers/providerRequest.js";
 import { createGroupInputReactionUpdater } from "#src/bots/providers/groupInputReaction.js";
 
@@ -1200,9 +1201,7 @@ function buildFeishuStreamingToolPanel(
   toolSummaries: readonly string[],
   options: { expanded: boolean; title: string },
 ): Record<string, unknown> | null {
-  const summaries = toolSummaries
-    .map((summary) => summary.trim())
-    .filter((summary) => summary.length > 0);
+  const summaries = toolSummaries.filter((summary) => summary.length > 0);
   if (summaries.length === 0) {
     return null;
   }
@@ -1249,7 +1248,8 @@ function buildFeishuStreamingCardPayload(
   const elements: Array<Record<string, unknown>> = [];
   for (const block of state.blocks) {
     if (block.type === "message") {
-      const text = block.text.trim();
+      // OW-P091：分段边界两侧的空白属于正文，不能逐卡 trim。
+      const text = block.text;
       if (text) {
         elements.push({
           tag: "markdown",
@@ -1303,24 +1303,90 @@ export function countFeishuCardTaggedElements(state: BotStreamingReplyCardState)
   return countTaggedElements(buildFeishuStreamingCardPayload(state));
 }
 
+// OW-P091：卡片嵌入外层 JSON 后还要再次转义。按实际请求计量，给状态和样式留余量。
+const STREAMING_REQUEST_BUDGET = 29_000;
+const CARD_REQUEST_MAX_BYTES = 30_000;
+
+type CardDelivery = { replyToMessageId?: string; uuid?: string; replyInThread?: boolean };
+
+function serializeCardRequest(card: Record<string, unknown>, receiveId?: string, delivery?: CardDelivery) {
+  return JSON.stringify({
+    ...(receiveId !== undefined && !delivery?.replyToMessageId ? { receive_id: receiveId } : {}),
+    ...(delivery?.uuid ? { uuid: delivery.uuid } : {}),
+    ...(delivery?.replyInThread ? { reply_in_thread: true } : {}),
+    msg_type: "interactive",
+    content: JSON.stringify(card),
+  });
+}
+
+function fitsStreamingCard(card: Record<string, unknown>, receiveId: string, limit: number): boolean {
+  // 创建请求比同一张卡的 PATCH 多收件人字段，按较大的请求预留空间。
+  return countTaggedElements(card) <= FEISHU_STREAMING_CARD_TAGGED_ELEMENT_BUDGET &&
+    Buffer.byteLength(serializeCardRequest(card, receiveId)) <= limit;
+}
+
+function checkedStreamingCard(state: BotStreamingReplyCardState) {
+  const card = buildFeishuStreamingCardPayload(state);
+  if (!fitsStreamingCard(card, state.providerUserId, CARD_REQUEST_MAX_BYTES)) {
+    throw Object.assign(new Error("Streaming card exceeds the request budget"), { deliveryRejected: true });
+  }
+  return card;
+}
+
+function fittingPrefix(length: number, fits: (end: number) => boolean): number {
+  let low = 0;
+  let high = Math.min(length, STREAMING_REQUEST_BUDGET);
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (fits(mid)) low = mid;
+    else high = mid - 1;
+  }
+  return low;
+}
+
 export function splitFeishuStreamingCardStates(
   state: BotStreamingReplyCardState,
 ): BotStreamingReplyCardState[] {
   const blockGroups: BotStreamingReplyCardState["blocks"][] = [];
   let current: BotStreamingReplyCardState["blocks"] = [];
-  for (const block of state.blocks) {
-    const candidate = [...current, block];
-    // 始终为状态行预留预算，使 running/completed 切换不会改变既有分段边界。
-    const candidateState = { ...state, blocks: candidate, status: "running" as const };
-    if (
-      current.length > 0 &&
-      countFeishuCardTaggedElements(candidateState) > FEISHU_STREAMING_CARD_TAGGED_ELEMENT_BUDGET
-    ) {
+  type Block = BotStreamingReplyCardState["blocks"][number];
+  const fits = (blocks: Block[]) =>
+    fitsStreamingCard(
+      buildFeishuStreamingCardPayload({ ...state, blocks, status: "running" }),
+      state.providerUserId,
+      STREAMING_REQUEST_BUDGET,
+    );
+  for (let block of state.blocks) {
+    if (current.length && !fits([...current, block])) {
       blockGroups.push(current);
-      current = [block];
-    } else {
-      current = candidate;
+      current = [];
     }
+    // 相邻流式增量会合并为一个块。先保留完整的工具行，单行也放不下时才按字素拆。
+    while (!current.length && !fits([block])) {
+      if (block.type === "tools" && block.summaries.length > 1) {
+        const panel = block;
+        const count = fittingPrefix(panel.summaries.length, (end) =>
+          fits([{ ...panel, summaries: panel.summaries.slice(0, end) }]),
+        );
+        if (count) {
+          blockGroups.push([{ ...panel, summaries: panel.summaries.slice(0, count) }]);
+          block = { ...panel, summaries: panel.summaries.slice(count) };
+          continue;
+        }
+      }
+      const source = block;
+      const text = source.type === "message" ? source.text : source.summaries[0] ?? "";
+      const prefix = (end: number): Block => source.type === "message"
+        ? { ...source, text: text.slice(0, end) }
+        : { ...source, summaries: [text.slice(0, end)] };
+      const end = botTextSplitPoint(text, fittingPrefix(text.length, (n) => fits([prefix(n)])));
+      if (end <= 0 || !fits([prefix(end)])) throw new Error("Cannot fit streaming card content");
+      blockGroups.push([prefix(end)]);
+      block = source.type === "message"
+        ? { ...source, text: text.slice(end) }
+        : { ...source, summaries: [text.slice(end), ...source.summaries.slice(1)] };
+    }
+    current.push(block);
   }
   blockGroups.push(current);
   return blockGroups.map((blocks, index) => ({
@@ -1333,10 +1399,12 @@ export function splitFeishuStreamingCardStates(
 export function splitFeishuText(text: string): string[] {
   const limit = 1900;
   const chunks: string[] = [];
-  for (let index = 0; index < text.length; index += limit) {
-    chunks.push(text.slice(index, index + limit));
+  while (text.length > limit) {
+    const end = botTextSplitPoint(text, limit);
+    chunks.push(text.slice(0, end));
+    text = text.slice(end);
   }
-  return chunks.length > 0 ? chunks : [text];
+  return [...chunks, text];
 }
 
 async function readTenantAccessToken(
@@ -1445,7 +1513,7 @@ async function sendFeishuInteractiveCard(
   receiveId: string,
   card: Record<string, unknown>,
   signal?: AbortSignal,
-  delivery?: { replyToMessageId?: string; uuid?: string; replyInThread?: boolean },
+  delivery?: CardDelivery,
 ): Promise<string | null> {
   const response = await fetchBotProviderJson<FeishuSendMessageResponse>(
     delivery?.replyToMessageId
@@ -1457,13 +1525,7 @@ async function sendFeishuInteractiveCard(
         authorization: `Bearer ${token}`,
         "content-type": "application/json",
       },
-      body: JSON.stringify({
-        ...(!delivery?.replyToMessageId ? { receive_id: receiveId } : {}),
-        ...(delivery?.uuid ? { uuid: delivery.uuid } : {}),
-        ...(delivery?.replyInThread ? { reply_in_thread: true } : {}),
-        msg_type: "interactive",
-        content: JSON.stringify(card),
-      }),
+      body: serializeCardRequest(card, receiveId, delivery),
       signal,
     },
   );
@@ -1498,10 +1560,7 @@ async function updateFeishuInteractiveMessage(
         authorization: `Bearer ${token}`,
         "content-type": "application/json",
       },
-      body: JSON.stringify({
-        msg_type: "interactive",
-        content: JSON.stringify(card),
-      }),
+      body: serializeCardRequest(card),
       signal,
     },
   );
@@ -2687,7 +2746,8 @@ export function createFeishuBotProvider(deps: FeishuProviderDeps): BotProviderAd
       }
       let partIndex = 0;
       let providerMessageId: string | null = null;
-      for (const text of splitFeishuText(message.text)) {
+      // OW-P091：已校验的原生节点是单条投递。分切其文本投影会让每一段重复渲染全部节点和提醒。
+      for (const text of message.contentParts ? [message.text] : splitFeishuText(message.text)) {
         // Bugfix: Feishu 普通文本消息会把 Markdown 原样展示，和 Telegram 的 Markdown 回复不一致。
         // 改用交互卡片的 markdown 元素承载普通回复，选择消息也继续复用同一套卡片结构。
         providerMessageId = await sendReplyCard(
@@ -2716,7 +2776,7 @@ export function createFeishuBotProvider(deps: FeishuProviderDeps): BotProviderAd
         bot,
         token,
         state.providerUserId,
-        buildFeishuStreamingCardPayload(state),
+        checkedStreamingCard(state),
         signal,
       );
       return providerMessageId ? { providerMessageId } : null;
@@ -2727,7 +2787,7 @@ export function createFeishuBotProvider(deps: FeishuProviderDeps): BotProviderAd
       if (!token) {
         return;
       }
-      await updateCard(bot, token, handle, buildFeishuStreamingCardPayload(state), signal);
+      await updateCard(bot, token, handle, checkedStreamingCard(state), signal);
     },
 
     async createTransientInteractionCard(bot, message) {

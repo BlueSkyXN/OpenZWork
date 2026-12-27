@@ -273,6 +273,7 @@ type StreamingCardTimelineBlock =
   | {
       type: "tools";
       toolIds: string[];
+      remainingSummary?: string;
     };
 
 const helpMessageByCommand = {
@@ -5253,9 +5254,10 @@ export function createBotsService(
                 groupSourceCommandId: resultSourceCommandId,
                 groupCard: groupCardFor(actor, context),
                 replyToMessageId: actor.providerMessageId,
-                mentionedUserIds:
-                  message.mentionedUserIds ??
-                  (message.selection || resultPart === 0 ? resultMentionedUserIds : undefined),
+                // OW-P091：公共格式化器也可能先拆段，createOutbound 给每段带的默认提醒只保留在首段。
+                mentionedUserIds: message.selection || resultPart === 0
+                  ? message.mentionedUserIds ?? resultMentionedUserIds
+                  : undefined,
                 ...(!message.selection && resultRunId
                   ? {
                       deliveryId: createHash("sha256")
@@ -5304,7 +5306,6 @@ export function createBotsService(
         ? "summary_changes"
         : normalizeBotReplyGranularity(bot.provider, user.replyMode);
     let streamingCardHandle: BotStreamingReplyCardHandle | null = null;
-    let streamingCardSegmentIndex = 0;
     const streamingCardBlocks: StreamingCardTimelineBlock[] = [];
     let streamingCardStatus: "running" | "sealed" | "completed" | "error" = "running";
     let streamingCardLastUpdateAt = 0;
@@ -5347,18 +5348,34 @@ export function createBotsService(
     const hasStreamingCardMessageText = (): boolean =>
       streamingCardBlocks.some((block) => block.type === "message" && block.text.trim().length > 0);
     const appendStreamingCardTool = (toolId: string): void => {
-      const existingBlock = streamingCardBlocks.find(
-        (block) => block.type === "tools" && block.toolIds.includes(toolId),
-      );
-      if (existingBlock) {
-        return;
-      }
+      // 已封存的工具仍在本轮记录中，迟到的状态更新不能把它重新插入新卡。
+      if (assistantPartToolIds.has(toolId)) return;
       const lastBlock = streamingCardBlocks.at(-1);
       if (lastBlock?.type === "tools") {
         lastBlock.toolIds.push(toolId);
         return;
       }
       streamingCardBlocks.push({ type: "tools", toolIds: [toolId] });
+    };
+    const toolSummary = (id: string, locale: Locale | undefined) =>
+      formatBotToolCallSummaryLine(toolCalls.get(id)!, { workspacePath: context.workspacePath, locale });
+    // OW-P091：工具状态和字节数会变化，重算全部历史再跳过固定卡数会漏字或重复。
+    // 只在该段投递成功后消费它的原始前缀；完整回复仍由 assistantParts 保留给失败重发。
+    const consumeSealedBlocks = (blocks: BotStreamingReplyCardBlock[], locale: Locale | undefined) => {
+      for (const sent of blocks) {
+        const source = streamingCardBlocks[0];
+        if (sent.type === "message" && source?.type === "message") {
+          source.text = source.text.slice(sent.text.length);
+          if (!source.text) streamingCardBlocks.shift();
+        } else if (sent.type === "tools" && source?.type === "tools") {
+          for (const summary of sent.summaries) {
+            const text = source.remainingSummary ?? toolSummary(source.toolIds[0]!, locale);
+            source.remainingSummary = text.slice(summary.length) || undefined;
+            if (!source.remainingSummary) source.toolIds.shift();
+          }
+          if (!source.toolIds.length) streamingCardBlocks.shift();
+        }
+      }
     };
     const buildStreamingCardBlocks = (locale: Locale | undefined): BotStreamingReplyCardBlock[] => {
       const toolSummaryTitle = buildStreamingToolSummaryTitle(locale);
@@ -5369,21 +5386,15 @@ export function createBotsService(
       const blocks: BotStreamingReplyCardBlock[] = [];
       for (const [index, block] of streamingCardBlocks.entries()) {
         if (block.type === "message") {
-          const text = block.text.trim();
+          const text = block.text;
           if (text) {
             blocks.push({ type: "message", text });
           }
           continue;
         }
-        const summaries = block.toolIds
-          .map((toolId) => toolCalls.get(toolId))
-          .filter((toolCall): toolCall is BotReplyToolCallState => Boolean(toolCall))
-          .map((toolCall) =>
-            formatBotToolCallSummaryLine(toolCall, {
-              workspacePath: context.workspacePath,
-              locale,
-            }),
-          );
+        const summaries = block.toolIds.map((id, i) =>
+          i === 0 && block.remainingSummary ? block.remainingSummary : toolSummary(id, locale),
+        );
         if (summaries.length === 0) {
           continue;
         }
@@ -5427,7 +5438,6 @@ export function createBotsService(
         blocks: buildStreamingCardBlocks(locale),
         status: streamingCardStatus,
       };
-      const states = adapter?.splitStreamingReplyCardStates?.(state) ?? [state];
       streamingCardQueue = streamingCardQueue
         .catch(() => undefined)
         .then(async () => {
@@ -5439,11 +5449,8 @@ export function createBotsService(
             requestController.abort(new Error("Feishu streaming card request timed out."));
           }, FEISHU_STREAMING_CARD_REQUEST_TIMEOUT_MS);
           try {
-            for (
-              let index = Math.min(streamingCardSegmentIndex, states.length - 1);
-              index < states.length;
-              index += 1
-            ) {
+            const states = adapter?.splitStreamingReplyCardStates?.(state) ?? [state];
+            for (let index = 0; index < states.length; index += 1) {
               if (disposed || !(await isPrivateAuthorized())) return;
               const segmentState = states[index]!;
               operation = streamingCardHandle ? "update" : "create";
@@ -5476,7 +5483,7 @@ export function createBotsService(
               if (index < states.length - 1) {
                 // 修复原因：当前卡片达到飞书元素预算后必须保留为 sealed 历史段，
                 // 后续 block 只写入新卡片，不能把已展示内容再次发送或继续更新旧 message_id。
-                streamingCardSegmentIndex = index + 1;
+                consumeSealedBlocks(segmentState.blocks, locale);
                 streamingCardHandle = null;
               }
             }
@@ -5528,7 +5535,6 @@ export function createBotsService(
       streamingCardStatus = "sealed";
       await syncStreamingCardReply("seal", true);
       streamingCardHandle = null;
-      streamingCardSegmentIndex = 0;
       streamingCardBlocks.length = 0;
       streamingCardStatus = "running";
       streamingCardLastUpdateAt = 0;
@@ -5600,7 +5606,6 @@ export function createBotsService(
           sentToolCallReplyIds.clear();
           streamingCardHandle = null;
           streamingCardBlocks.length = 0;
-          streamingCardSegmentIndex = 0;
           streamingCardStatus = "running";
           streamingCardLastUpdateAt = 0;
           streamingCardConsecutiveFailures = 0;
@@ -6093,10 +6098,11 @@ export function createBotsService(
           (await isPrivateAuthorized())
         ) {
           const locale = await readMessageLocale();
-          const texts = formatBotAssistantReplyBlocks(
-            createAssistantReplyBlocks(assistantParts, toolCalls, "assistant_changes", undefined),
-            { workspacePath: context.workspacePath, locale },
-          );
+          // OW-P091：飞书的显式重发由渠道自行切卡，不能把公共分段边界拼成正文中的空行。
+          const blocks = createAssistantReplyBlocks(assistantParts, toolCalls, "assistant_changes", undefined);
+          const texts = isFeishuBotProvider(bot.provider)
+            ? blocks.flatMap((block) => block.type === "content" ? [block.content] : [])
+            : formatBotAssistantReplyBlocks(blocks, { workspacePath: context.workspacePath, locale });
           const text =
             texts.join("\n\n") ||
             (event.type === "task_error" ? event.error : msg(locale, "received"));
