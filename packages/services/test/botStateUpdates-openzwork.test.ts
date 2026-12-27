@@ -936,6 +936,161 @@ for (const provider of ["telegram", "weixin"] as const) {
   );
 }
 
+// OW-P107：窗口 A 的旧订阅在窗口 B 切换开关后仍留在内存。手动驱动任务事件，
+// 固定在第一次恢复检查之前返回正文或审批，同时保留已退出订阅的回调。
+for (const provider of ["telegram", "weixin", "feishu", "lark"] as const) {
+  it.each(["正文", "审批"])(
+    provider + " 跨窗口重新启用后立即回传首轮%s，不复用旧绑定",
+    async (first) => {
+      const config = bot("resume", provider);
+      if (provider === "feishu" || provider === "lark") config.feishuAppId = "cli_0123456789abcdef";
+      const sender = actor(config);
+      const state = existing(config);
+      if (provider === "weixin") {
+        sender.providerUserId = member;
+        sender.providerContextToken = "fixture-context";
+        state.privateRecipientId = member;
+        state.weixinActivatedAt = 1;
+      }
+      await a.writeConfig({ version: 3, bots: [config] });
+      await a.writeState({ version: 3, bots: { resume: state } });
+      const A = host(a);
+      const B = host(b);
+      await A.service.saveConfig(await a.readConfig());
+      const old = A.subscriptions[0]!;
+      expect(old.taskId).toBe(state.activeTaskId);
+      for (const enabled of [false, true]) {
+        const previous = (await B.service.getConfig()).bots[0]!;
+        await B.service.saveBot({ previous, bot: { ...previous, enabled } });
+      }
+      const current = async () => (await a.readState()).bots.resume!;
+      expect((await current()).privateBindingId).not.toBe(state.privateBindingId);
+      const requests = () =>
+        writes.filter(({ url }) => /\/(sendMessage|sendmessage)$|\/im\/v1\/messages\?/u.test(url));
+      const begin = async (n: number) => {
+        await A.inbound({ ...sender, providerMessageId: "in-" + n }, "input-" + n);
+        await vi.waitFor(() => expect(A.task.sendPrompt).toHaveBeenCalledTimes(n));
+        const { taskId, traceId, content } = A.task.sendPrompt.mock.calls[n - 1]![0];
+        expect([taskId, content]).toEqual([state.activeTaskId, "input-" + n]);
+        const emit = (s: typeof old, event: Record<string, unknown>) =>
+          s.listener({ taskId, traceId, inputId: traceId, ...event } as ZCodeStreamEvent);
+        const start = { type: "task_run_started", startedAt: n, inputOrigin: "desktop" };
+        const ask = (requestId: string) => ({
+          type: "permission_request",
+          requestId,
+          kind: "read",
+          description: requestId,
+          raw: {},
+          options: [
+            {
+              optionId: "allow",
+              kind: "allow_once",
+              name: "Allow",
+              response: { decision: "allow" },
+            },
+          ],
+        });
+        const live = A.subscriptions.at(-1)!;
+        const before = writes.length;
+        await emit(old, start);
+        await emit(old, { type: "agent_message_chunk", content: "obsolete" });
+        await emit(old, ask("obsolete"));
+        await emit(old, { type: "task_complete", stopReason: "end_turn" });
+        expect(writes).toHaveLength(before);
+        expect((await current()).pendingPermissionOptions).toBeUndefined();
+        await emit(live, start);
+        if (first === "审批") {
+          await emit(live, ask("current"));
+          expect((await current()).pendingPermissionOptions?.[0]?.requestId).toBe("current");
+        } else {
+          const text = "response-" + n;
+          await emit(live, { type: "agent_message_chunk", content: text });
+          await emit(live, { type: "task_complete", stopReason: "end_turn" });
+          expect(writes.slice(before).some((w) => w.body.includes(text))).toBe(true);
+        }
+        expect(requests()).toHaveLength(n);
+        expect(A.subscriptions).toHaveLength(2);
+        expect(A.task.createTask).not.toHaveBeenCalled();
+        expect(B.task.sendPrompt).not.toHaveBeenCalled();
+        return live;
+      };
+      const active = await begin(1);
+      if (first === "正文") {
+        expect(await begin(2)).toBe(active);
+        // 再经保存入口执行一次同代恢复检查，确认未把本轮订阅重复注册。
+        await A.service.saveConfig(await a.readConfig());
+        expect(await begin(3)).toBe(active);
+      }
+    },
+  );
+}
+
+async function emitPrivateAnswer(
+  subscription: ReturnType<typeof host>["subscriptions"][number],
+  traceId: string,
+  content: string,
+) {
+  for (const event of [
+    { type: "task_run_started", startedAt: 1, inputOrigin: "desktop" },
+    { type: "agent_message_chunk", content },
+    { type: "task_complete", stopReason: "end_turn" },
+  ]) {
+    await subscription.listener({
+      taskId: subscription.taskId,
+      traceId,
+      inputId: traceId,
+      ...event,
+    } as ZCodeStreamEvent);
+  }
+}
+
+it("跨窗口重新启用并换绑后，只把新回复交给新接收人", async () => {
+  const A = host(a);
+  const B = host(b);
+  const config = { version: 3 as const, bots: [right] };
+  await A.service.saveConfig(config);
+  const old = A.subscriptions[0]!;
+  await B.service.saveConfig({ ...config, bots: [{ ...right, enabled: false }] });
+  const next = { ...right, providerUserId: "replacement" };
+  await B.service.saveConfig({ ...config, bots: [next] });
+  await A.inbound(actor(right), "no longer authorized");
+  expect(A.task.sendPrompt).not.toHaveBeenCalled();
+  await A.inbound(actor(next), "new recipient");
+  await vi.waitFor(() => expect(A.task.sendPrompt).toHaveBeenCalledOnce());
+  const { taskId, traceId } = A.task.sendPrompt.mock.calls[0]![0];
+  expect(taskId).toBe(old.taskId);
+  const start = writes.length;
+  await emitPrivateAnswer(old, traceId, "old response");
+  await emitPrivateAnswer(A.subscriptions.at(-1)!, traceId, "new response");
+  const sent = writes.slice(start).filter((w) => w.url.endsWith("/sendMessage"));
+  expect(sent).toHaveLength(1);
+  expect(JSON.parse(sent[0]!.body)).toMatchObject({
+    chat_id: next.providerUserId,
+    text: "new response",
+  });
+});
+
+it("跨窗口重新启用后恢复旧任务期间换绑，旧输入不能借用新接收人的订阅", async () => {
+  const A = host(a);
+  const B = host(b);
+  const config = { version: 3 as const, bots: [right] };
+  await A.service.saveConfig(config);
+  await B.service.saveConfig({ ...config, bots: [{ ...right, enabled: false }] });
+  await B.service.saveConfig(config);
+  A.task.resumeTask.mockImplementationOnce(async () => {
+    await B.service.saveConfig({ ...config, bots: [{ ...right, providerUserId: "replacement" }] });
+  });
+  await A.inbound(actor(right), "previous user input");
+  expect(A.task.resumeTask).toHaveBeenCalledOnce();
+  const input = A.task.sendPrompt.mock.calls[0]?.[0];
+  // 只核对旧回调的接收范围，不改变准备期间切换绑定时的输入接收约定。
+  expect(A.subscriptions.length).toBeGreaterThan(0);
+  for (const subscription of A.subscriptions) {
+    await emitPrivateAnswer(subscription, input?.traceId ?? "old", "previous response");
+  }
+  expect(writes.some((w) => w.body.includes("previous response"))).toBe(false);
+});
+
 // OW-P093：两个 Host 各自持有同一群的草稿，任务创建返回前另一窗口可完成 /new。
 async function groupDraftFixture(provider: "feishu" | "lark") {
   const config = bot("team", provider);

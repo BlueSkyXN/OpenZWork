@@ -1322,6 +1322,24 @@ patches:
     refs:
       - docs/specs/onboarding-local-settings-openzwork.md
 
+  - id: OW-P107
+    title: 跨窗口重新启用后，已有私聊任务的快速回复和审批漏发
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 窗口 A 已订阅原任务，窗口 B 停用机器人后重新启用，A 在订阅恢复周期前收到新的普通私聊输入。
+    impact: 飞书、Lark 和 Telegram 将输入交给原任务后，用户收不到快速返回的正文或审批通知。
+    cause: 启停会轮换私聊绑定，接收窗口复用同任务、同工作区和同会话的旧订阅，回传时被绑定校验拒绝。
+    evidence: 两个合成 Host 共用临时文件仓，三个渠道在恢复前漏发、恢复后正常，微信入站已核对订阅。另在等待期间更换接收人，验证旧回调不能向新绑定发送消息。
+    fix: 沿用常驻订阅的绑定签名，派发前仅在不匹配时按本次授权恢复。串行恢复时再次核对签名，未变的订阅继续复用。
+    files:
+      - packages/services/src/bots/botsService.ts
+    regression:
+      - packages/services/test/botStateUpdates-openzwork.test.ts
+    retire: 上游重新启用后首条私聊输入的快速正文和审批都能回传一次，未变的订阅继续复用，换绑时旧回调不发给新接收人。
+    refs:
+      - docs/openzwork/patches/bot-state-updates.md
+
   - id: OW-P059
     title: 同机混合来源凭据库阻断 Bot 列表
     kind: product

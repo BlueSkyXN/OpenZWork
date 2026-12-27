@@ -1613,11 +1613,22 @@ export function createBotsService(
     ].join("::");
   }
 
-  async function reconcilePrivateSynchronization(botId: string): Promise<void> {
+  function privateWatchSignature(context: BotContextState, provider: BotProvider, recipient: string) {
+    return JSON.stringify([
+      context.privateBindingId,
+      provider,
+      recipient,
+      context.activeTaskId,
+      context.workspacePath,
+      context.workspaceIdentity,
+    ]);
+  }
+
+  async function reconcilePrivateSynchronization(botId: string, expectedSignature?: string): Promise<void> {
     const previous = privateReconciliations.get(botId) ?? Promise.resolve();
     const pending = previous
       .catch(() => undefined)
-      .then(() => restorePrivateSynchronization(botId))
+      .then(() => restorePrivateSynchronization(botId, expectedSignature))
       .catch(async (error: unknown) => {
         const bot = findBot(await repo.readConfig(), botId);
         if (bot) onDeliveryResult(bot, error instanceof Error ? error.message : String(error));
@@ -1631,7 +1642,7 @@ export function createBotsService(
     }
   }
 
-  async function restorePrivateSynchronization(botId: string): Promise<void> {
+  async function restorePrivateSynchronization(botId: string, expectedSignature?: string): Promise<void> {
     const generation = storageGeneration;
     const guard = stateGuard.getStore() ?? await guardBotStorage();
     const bot = findBot(await repo.readConfig(), botId);
@@ -1653,7 +1664,7 @@ export function createBotsService(
         bot.allowedWorkspaces,
       ) &&
       (await isRemoteWorkspaceConnected(context));
-    if (valid && context && !context.privateBindingId) {
+    if (expectedSignature === undefined && valid && context && !context.privateBindingId) {
       const expected = context;
       const bindingId = randomUUID();
       await updateBotState((state) => {
@@ -1665,16 +1676,11 @@ export function createBotsService(
       context = (await repo.readState()).bots[botId];
       if (!context || context.privateBindingId !== bindingId) return;
     }
-    const signature = valid
-      ? JSON.stringify([
-          context?.privateBindingId,
-          bot?.provider,
-          recipient,
-          context?.activeTaskId,
-          context?.workspacePath,
-          context?.workspaceIdentity,
-        ])
+    const signature = valid && context
+      ? privateWatchSignature(context, bot.provider, recipient)
       : "";
+    // OW-P107：等待恢复期间可能已经换绑。旧输入不能把订阅切到新的接收人。
+    if (expectedSignature !== undefined && signature !== expectedSignature) return;
     const existing = privateWatches.get(botId);
     if (existing && existing.signature !== signature) {
       streamSubscriptions.get(existing.key)?.dispose();
@@ -8336,6 +8342,13 @@ export function createBotsService(
       throw new Error(msg(auth.locale, "sessionModelUnavailable"));
     }
     await broadcastTaskListChange(auth.context, auth.context.activeTaskId, "resumed");
+    // OW-P107：其他窗口重新启用后，任务和工作区可能没变，旧订阅持有的私聊绑定却已失效。
+    // 派发前只恢复本次已获授权的绑定，正常连续输入沿用已有订阅。
+    if (privateSyncSupported(auth.bot) && auth.context.privateBindingId) {
+      const signature = privateWatchSignature(auth.context, auth.bot.provider, message.actor.providerUserId);
+      if (privateWatches.get(auth.context.botId)?.signature !== signature)
+        await reconcilePrivateSynchronization(auth.context.botId, signature);
+    }
     runningTasks.add(auth.context.activeTaskId);
     await watchTaskStream(auth.bot, message.actor, auth.context, auth.user);
     const traceId = createInputTraceId(
