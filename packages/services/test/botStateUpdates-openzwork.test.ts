@@ -1091,6 +1091,173 @@ it("跨窗口重新启用后恢复旧任务期间换绑，旧输入不能借用�
   expect(writes.some((w) => w.body.includes("previous response"))).toBe(false);
 });
 
+// OW-P108：用同一份配置触发与周期检查相同的订阅恢复，精确控制恢复和旧操作返回的顺序。
+async function privateResumeRace(
+  provider: "telegram" | "weixin" | "feishu" | "lark",
+  change: "short" | "long" | "replace" | "unbind",
+) {
+  const config = bot("race", provider);
+  const state = existing(config);
+  const original = actor(config);
+  if (provider === "feishu" || provider === "lark") config.feishuAppId = "cli_0123456789abcdef";
+  if (provider === "weixin") {
+    original.providerUserId = member;
+    original.providerContextToken = "fixture-context";
+    state.privateRecipientId = member;
+    state.weixinActivatedAt = 1;
+  }
+  await a.writeConfig({ version: 3, bots: [config] });
+  await a.writeState({ version: 3, bots: { race: state } });
+  const A = host(a);
+  const B = host(b);
+  const refresh = async () => A.service.saveConfig(await a.readConfig());
+  const set = async (patch: Partial<BotConfig>) => {
+    const previous = (await B.service.getConfig()).bots[0]!;
+    return B.service.saveBot({ previous, bot: { ...previous, ...patch } });
+  };
+  await refresh();
+  const old = A.subscriptions[0]!;
+  const current = () => A.subscriptions.at(-1)!;
+  const taskId = state.activeTaskId!;
+  // 合成运行时收到终态后返回已完成的快照，模拟未订阅期间任务仍然可以结束。
+  let completed = false;
+  Object.assign(A.task, {
+    getTaskSnapshot: async () => ({ meta: { status: completed ? "completed" : "running" } }),
+    listTasks: async () => [{ taskId, status: completed ? "completed" : "running" }],
+  });
+  A.task.resumeTask.mockImplementationOnce(async () => {
+    if (change === "replace") await set({ providerUserId: "replacement" });
+    else if (change === "unbind") {
+      await set({ providerUserId: undefined, displayName: undefined });
+      await B.service.resetBotState(config.id);
+    } else await set({ enabled: false });
+    if (change !== "short") await refresh();
+  });
+  const submit = async (sender: BotActor, content: string) => {
+    const count = A.task.sendPrompt.mock.calls.length;
+    await A.inbound({ ...sender, providerMessageId: "message-" + content }, content);
+    await vi.waitFor(() => expect(A.task.sendPrompt).toHaveBeenCalledTimes(count + 1));
+    const prompt = A.task.sendPrompt.mock.calls[count]![0];
+    expect([prompt.taskId, prompt.content]).toEqual([taskId, content]);
+    expect(A.task.createTask).not.toHaveBeenCalled();
+    expect(B.task.sendPrompt).not.toHaveBeenCalled();
+    return prompt.traceId;
+  };
+  const oldId = await submit(original, "previous");
+  const emit = (traceId: string, event: Record<string, unknown>) =>
+    current().listener({ taskId, traceId, inputId: traceId, ...event } as ZCodeStreamEvent);
+  const start = (traceId: string) =>
+    emit(traceId, { type: "task_run_started", startedAt: 1, inputOrigin: "desktop" });
+  const ask = (traceId: string, direct = false) =>
+    emit(traceId, {
+      type: "permission_request",
+      requestId: "ask-" + traceId,
+      kind: "read",
+      description: "check",
+      // 直接 permission.request 由任务适配器单独生成 traceId，没有 inputId。
+      ...(direct ? { traceId: "request-" + traceId, inputId: undefined } : {}),
+      raw: {},
+      options: [
+        { optionId: "allow", kind: "allow_once", name: "Allow", response: { decision: "allow" } },
+      ],
+    });
+  const finish = async (traceId: string) => {
+    completed = true;
+    await emit(traceId, { type: "task_complete", stopReason: "end_turn" });
+  };
+  const requests = () =>
+    writes.filter(({ url }) => /\/(sendMessage|sendmessage)$|\/im\/v1\/messages\?/u.test(url));
+  const saved = async () => (await a.readState()).bots.race;
+  return {
+    A,
+    original,
+    old,
+    oldId,
+    current,
+    emit,
+    start,
+    ask,
+    finish,
+    submit,
+    requests,
+    saved,
+    refresh,
+    set,
+  };
+}
+
+for (const provider of ["telegram", "weixin", "feishu", "lark"] as const) {
+  it.each(["long", "short"] as const)(
+    provider + " 旧操作跨过停用检查 %s，重新启用后新轮正常回传",
+    async (change) => {
+      const h = await privateResumeRace(provider, change);
+      await h.start(h.oldId);
+      await h.emit(h.oldId, { type: "agent_message_chunk", content: "disabled output" });
+      await h.finish(h.oldId);
+      expect(h.requests()).toHaveLength(0);
+      await h.set({ enabled: true });
+      const first = await h.submit(h.original, "first");
+      await emitPrivateAnswer(h.current(), first, "fresh response");
+      expect(h.requests()).toHaveLength(1);
+      expect(writes.some((w) => w.body.includes("fresh response"))).toBe(true);
+      const live = h.current();
+      await h.refresh();
+      const next = await h.submit(h.original, "next");
+      await h.start(next);
+      await h.ask(next);
+      expect((await h.saved())?.pendingPermissionOptions?.[0]?.requestId).toBe("ask-" + next);
+      expect(h.requests()).toHaveLength(2);
+      expect(h.current()).toBe(live);
+      expect(h.A.task.sendPrompt).toHaveBeenCalledTimes(3);
+    },
+  );
+}
+
+for (const provider of ["telegram", "feishu", "lark"] as const) {
+  it.each(["text", "permission", "direct"])(
+    provider + " 同任务换人已恢复，旧轮 %s 不得借用新订阅",
+    async (kind) => {
+      const h = await privateResumeRace(provider, "replace");
+      expect(h.current()).not.toBe(h.old);
+      expect((await h.saved())?.activeTaskId).toBe(h.old.taskId);
+      const before = writes.length;
+      await h.start(h.oldId);
+      if (kind === "text")
+        await h.emit(h.oldId, { type: "agent_message_chunk", content: "previous output" });
+      else await h.ask(h.oldId, kind === "direct");
+      await h.finish(h.oldId);
+      expect(writes).toHaveLength(before);
+      expect((await h.saved())?.pendingPermissionOptions).toBeUndefined();
+      const sender = { ...h.original, providerUserId: "replacement" };
+      const first = await h.submit(sender, "current text");
+      await emitPrivateAnswer(h.current(), first, "current answer");
+      expect(h.requests()).toHaveLength(1);
+      expect(h.requests()[0]!.body).toContain("replacement");
+      expect(writes.some((w) => w.body.includes("current answer"))).toBe(true);
+      const next = await h.submit(sender, "current");
+      await h.start(next);
+      await h.ask(next, kind === "direct");
+      await h.ask(h.oldId);
+      await h.emit(h.oldId, { type: "agent_message_chunk", content: "late output" });
+      await h.finish(h.oldId);
+      expect((await h.saved())?.pendingPermissionOptions?.[0]?.requestId).toBe("ask-" + next);
+      expect(h.requests()).toHaveLength(2);
+      expect(h.requests()[1]!.body).toContain("replacement");
+      expect(writes.some((w) => w.body.includes("late output"))).toBe(false);
+      expect(h.A.task.sendPrompt).toHaveBeenCalledTimes(3);
+    },
+  );
+}
+
+it("同任务换人对照：设置页解绑重置任务后，旧订阅不能恢复原任务或发出消息", async () => {
+  const h = await privateResumeRace("telegram", "unbind");
+  await h.start(h.oldId);
+  await h.ask(h.oldId);
+  await h.finish(h.oldId);
+  expect((await h.saved())?.activeTaskId ?? null).toBeNull();
+  expect(h.requests()).toHaveLength(0);
+});
+
 // OW-P093：两个 Host 各自持有同一群的草稿，任务创建返回前另一窗口可完成 /new。
 async function groupDraftFixture(provider: "feishu" | "lark") {
   const config = bot("team", provider);

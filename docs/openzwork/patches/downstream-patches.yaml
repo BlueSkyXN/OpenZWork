@@ -1340,6 +1340,24 @@ patches:
     refs:
       - docs/openzwork/patches/bot-state-updates.md
 
+  - id: OW-P108
+    title: 私聊任务恢复期间停用或换绑，旧操作占用新订阅或向新用户回传
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 旧任务恢复仍在等待时，另一窗口停用或更换接收人并保留任务，原窗口完成周期性订阅恢复后旧操作才返回。
+    impact: 重新启用后的新输入持续漏回传，或旧输入的正文和审批被发送给新接收人。
+    cause: 旧操作仍可按任务键挂回失效订阅，恢复时未核实实际订阅身份。任务事件只记录是否来自 IM，丢失了发起时的绑定。
+    evidence: 四个渠道停用跨过恢复周期后，新输入立即和延时两轮均无回复。同任务换人后，飞书、Lark、Telegram 的旧正文和审批均进入新绑定。设置页解绑重置任务的对照未复现。
+    fix: 注册前复核授权，只登记实际建立的订阅。将本 Host 的 IM 输入关联到发起时的绑定，隔离失配轮次的正文、交互和收尾，任务仍沿用原执行路径。
+    files:
+      - packages/services/src/bots/botsService.ts
+    regression:
+      - packages/services/test/botStateUpdates-openzwork.test.ts
+    retire: 上游旧操作不再复活已失效的订阅，换绑后旧轮不能回传给新用户，合法新轮在恢复检查前后都只回传一次。
+    refs:
+      - docs/openzwork/patches/bot-state-updates.md
+
   - id: OW-P059
     title: 同机混合来源凭据库阻断 Bot 列表
     kind: product

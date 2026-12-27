@@ -812,7 +812,8 @@ export function createBotsService(
     }
   >();
   const privateReconciliations = new Map<string, Promise<void>>();
-  const privateImTraces = new Set<string>();
+  // OW-P108：同一任务可换绑，IM 输入的回传范围跟随发起时的绑定，不能跟随最新订阅。
+  const privateImTraces = new Map<string, string>();
   const watchStarts = new Map<string, Promise<void>>();
   const privateWatches = new Map<string, { signature: string; key: string }>();
   const forwardedTaskEvents = new WeakSet<object>();
@@ -830,7 +831,7 @@ export function createBotsService(
   >();
   const typingIntervals = new Map<string, ReturnType<typeof setInterval>>();
   const typingTargets = new Map<string, { bot: BotConfig; target: BotTypingTarget }>();
-  const runningTasks = new Set<string>();
+  const runningTasks = new Map<string, string>();
   const topicContinuations = new Map<
     string,
     ReturnType<typeof createTopicContinuation<PreparedTopicMessage>>
@@ -1714,9 +1715,7 @@ export function createBotsService(
       providerUserId: recipient!,
       chatType: "private",
     };
-    const key = taskStreamKey(context, actor);
     await watchTaskStream(bot, actor, context, bot);
-    privateWatches.set(botId, { signature, key });
   }
 
   function weixinContextKey(bot: BotConfig, userId: string): string {
@@ -5347,6 +5346,9 @@ export function createBotsService(
       return;
     }
     const persistentPrivate = !context.group && !automation && privateSyncSupported(bot);
+    const privateSignature = persistentPrivate
+      ? privateWatchSignature(context, bot.provider, actor.providerUserId)
+      : undefined;
     const bindingId = context.privateBindingId;
     let automationPending = automation === true;
     let automationRun = Boolean(automation);
@@ -5409,6 +5411,11 @@ export function createBotsService(
     let resultPart = 0;
     let resultMentionedUserIds: string[] | undefined;
     const terminalRuns = new Set<string>();
+    function rememberTerminal(runId: string): void {
+      if (runId) terminalRuns.add(runId);
+      // continuous 不重放旧轮；有界保留重复终态保护。
+      if (terminalRuns.size > 128) terminalRuns.delete(terminalRuns.values().next().value!);
+    }
     const sendTaskOutbound = async (
       targetBot: BotConfig,
       message: BotOutboundMessage,
@@ -5761,7 +5768,6 @@ export function createBotsService(
       event: ZCodeStreamEvent | TaskStreamMirrorableEvent,
       shouldBroadcast = true,
     ): Promise<void> => {
-      if (disposed) return;
       if (event.type === "task_stream_mirror_batch") {
         if (shouldBroadcast) {
           await broadcastTaskStreamEvent(context, event);
@@ -5787,7 +5793,7 @@ export function createBotsService(
         if (!authorized) return;
         const runId = event.inputId ?? event.traceId;
         if (event.type === "task_run_started") {
-          if (runId && (terminalRuns.has(runId) || resultRunId === runId)) return;
+          if (runId && resultRunId === runId) return;
           resultRunId = runId ?? "";
           privateDeliveryFailed = false;
           privateCardDeliveryUnknown = false;
@@ -5799,9 +5805,9 @@ export function createBotsService(
             automationPending;
           automationPending = false;
           // 桌面/手机轮次只能同步输出，不能凭常驻订阅增加 IM 审批入口。
-          imInteractionRun = privateImTraces.has(
-            JSON.stringify([streamSubscriptionKey, event.traceId]),
-          );
+          imInteractionRun = privateImTraces.get(
+            JSON.stringify([streamSubscriptionKey, runId]),
+          ) === privateSignature;
           // OW-P093：备用窗口可能在前一轮审批之前就已订阅。接管后的 IM 新轮次只在
           // 开始时对齐已核准绑定的审批快照；之后到达的请求和回执仍在状态锁内逐项核对。
           if (imInteractionRun) context.pendingPermissionOptions = authorized.pendingPermissionOptions;
@@ -5819,15 +5825,12 @@ export function createBotsService(
           streamingCardNextAttemptAt = 0;
           streamingCardCircuitOpen = false;
         } else {
-          if (runId && terminalRuns.has(runId)) return;
           if (!resultRunId && runId) resultRunId = runId;
           if (resultSourceCommandId && event.inputId && resultSourceCommandId !== event.inputId)
             return;
         }
         if (event.type === "task_complete" || event.type === "task_error") {
-          if (runId) terminalRuns.add(runId);
-          // continuous 不重放旧轮；有界保留重复终态保护。
-          if (terminalRuns.size > 128) terminalRuns.delete(terminalRuns.values().next().value!);
+          rememberTerminal(runId);
         }
         if (
           !imInteractionRun &&
@@ -6144,7 +6147,7 @@ export function createBotsService(
                 : "done",
           );
         }
-        privateImTraces.delete(JSON.stringify([streamSubscriptionKey, event.traceId]));
+        privateImTraces.delete(JSON.stringify([streamSubscriptionKey, event.inputId ?? event.traceId]));
         runningTasks.delete(event.taskId);
         liveStatusProgressByTaskId.delete(event.taskId);
         stopTyping(event.taskId);
@@ -6301,6 +6304,28 @@ export function createBotsService(
       event: ZCodeStreamEvent | TaskStreamMirrorableEvent,
       shouldBroadcast = true,
     ): Promise<void> => {
+      if (disposed) return;
+      // OW-P108：定期恢复可能先装好新接收人的订阅。旧轮不能当成桌面输入同步正文，
+      // 也不能写入新绑定的审批或触发失败重发。镜像批次由内层逐事件检查。
+      if (privateSignature && event.type !== "task_stream_mirror_batch") {
+        const runId = event.inputId ?? event.traceId;
+        if (terminalRuns.has(runId)) return;
+        const key = JSON.stringify([streamSubscriptionKey, runId]);
+        const owner = privateImTraces.get(key);
+        if (owner && owner !== privateSignature) {
+          // 直接审批事件可能只有自己的 traceId，不能继承上一轮的交互权限。
+          if (event.type === "task_run_started") imInteractionRun = false;
+          if (event.type === "task_complete" || event.type === "task_error") {
+            rememberTerminal(runId);
+            privateImTraces.delete(key);
+            if (runningTasks.get(event.taskId) === runId) {
+              runningTasks.delete(event.taskId);
+              stopTyping(event.taskId);
+            }
+          }
+          return;
+        }
+      }
       try {
         await handleStreamEventImpl(event, shouldBroadcast);
       } finally {
@@ -6364,6 +6389,8 @@ export function createBotsService(
     ).onDynamicTaskEvent;
     // Bugfix: 远控/共享 host 场景会通过 workspace+task mirror 分发流事件。
     // 这里优先订阅 workspace 级事件，避免只监听本地 taskId relay 时漏掉 channel 回复。
+    // OW-P108：任务恢复等待期间可能已经停用并清掉原订阅，旧操作不能把它挂回来。
+    if (persistentPrivate && !(await isPrivateAuthorized())) return;
     // 恢复可能发生在远端任务准备期间；旧 continuation 不能在状态重建后重新挂上订阅。
     if (generation !== storageGeneration || storageRecoveryPromise || shutdownPromise) return;
     const streamDisposable = taskStreamHub.add(
@@ -6402,6 +6429,10 @@ export function createBotsService(
         streamDisposable.dispose();
       },
     });
+    // OW-P108：只有实际建立订阅的入口登记签名，不能用后来请求的签名标记复用的旧实例。
+    if (privateSignature) {
+      privateWatches.set(bot.id, { signature: privateSignature, key: streamSubscriptionKey });
+    }
     if (!context.group && !persistentPrivate) startTyping(bot, actor, context.activeTaskId);
   }
 
@@ -7579,11 +7610,19 @@ export function createBotsService(
     modelSelection?: ModelSelection,
     modelSelectionBasis?: ModelSelection,
   ): void {
-    privateImTraces.add(JSON.stringify([taskStreamKey(context, actor), traceId]));
-    streamSubscriptions.get(taskStreamKey(context, actor))?.imInput();
-    // 私聊常驻订阅不再随每轮建立；必须在本次输入派发前接管 Typing，
-    // 否则回调收尾会将它当作短命令表情立即删除。终态/交互等待沿用原清理路径。
-    if (!context.group) startTyping(bot, actor, taskId);
+    const key = taskStreamKey(context, actor);
+    const signature = privateWatchSignature(context, bot.provider, actor.providerUserId);
+    const traceKey = JSON.stringify([key, traceId]);
+    const owner = privateImTraces.get(traceKey) ?? signature;
+    privateImTraces.set(traceKey, owner);
+    // OW-P108：旧操作仍走既有任务提交入口，但不能接管新订阅的交互和输入提示。
+    if (!privateSyncSupported(bot) ||
+        (owner === signature && privateWatches.get(bot.id)?.signature === signature)) {
+      streamSubscriptions.get(key)?.imInput();
+      // 私聊常驻订阅不再随每轮建立；必须在本次输入派发前接管 Typing，
+      // 否则回调收尾会将它当作短命令表情立即删除。终态/交互等待沿用原清理路径。
+      if (!context.group) startTyping(bot, actor, taskId);
+    }
     // Bugfix: Telegram polling 是单循环顺序处理 update。如果这里 await session/prompt，
     // 权限按钮 callback 会一直排队到整轮任务结束，导致用户点 inline keyboard 没反应。
     // 因此 prompt 必须后台跑，polling loop 才能继续接收 /permission 回调。
@@ -8285,7 +8324,7 @@ export function createBotsService(
           topicBatch,
           isCurrent,
         );
-      runningTasks.add(task.taskId);
+      runningTasks.set(task.taskId, traceId);
       await watchTaskStream(auth.bot, message.actor, context, auth.user);
       await broadcastTaskListChange(context, task.taskId, "prompt_sent", {
         task: broadcastTask,
@@ -8349,13 +8388,13 @@ export function createBotsService(
       if (privateWatches.get(auth.context.botId)?.signature !== signature)
         await reconcilePrivateSynchronization(auth.context.botId, signature);
     }
-    runningTasks.add(auth.context.activeTaskId);
-    await watchTaskStream(auth.bot, message.actor, auth.context, auth.user);
     const traceId = createInputTraceId(
       message,
       auth.context.activeTaskId,
       preparedMessage.zcodeAttachments.length > 0,
     );
+    runningTasks.set(auth.context.activeTaskId, traceId);
+    await watchTaskStream(auth.bot, message.actor, auth.context, auth.user);
     await broadcastTaskListChange(auth.context, auth.context.activeTaskId, "prompt_sent", {
       prompt: {
         content: preparedMessage.content,
