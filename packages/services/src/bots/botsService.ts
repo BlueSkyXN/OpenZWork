@@ -5339,7 +5339,8 @@ export function createBotsService(
       for (const message of messages.map((item) => item.trim()).filter(Boolean)) {
         const lastBlock = streamingCardBlocks.at(-1);
         if (lastBlock?.type === "message" && lastBlock.text.trim()) {
-          lastBlock.text = `${lastBlock.text.trim()}\n\n${message}`;
+          // OW-P092：首卡封存后此处可能只剩代码行的后半段，首尾空白仍属于原正文。
+          lastBlock.text = `${lastBlock.text}\n\n${message}`;
         } else {
           streamingCardBlocks.push({ type: "message", text: message });
         }

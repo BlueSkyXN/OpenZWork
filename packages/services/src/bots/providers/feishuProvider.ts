@@ -2130,6 +2130,10 @@ export function createFeishuBotProvider(deps: FeishuProviderDeps): BotProviderAd
       throw error;
     }
   }
+  // OW-P092：缺少发送配置时尚未写入任何卡片。必须让调用方保留待封存内容和重发入口，
+  // 不能静默返回，也不能把本地读取失败当成平台明确拒绝而自动重试流式请求。
+  const missingCardCredentials = (bot: BotConfig) =>
+    new Error(`${bot.provider === "lark" ? "Lark" : "Feishu"} credentials unavailable. Check bot settings.`);
   const sendCard = (...args: Parameters<typeof sendFeishuInteractiveCard>) =>
     trackDelivery(args[0], args[4], () => sendFeishuInteractiveCard(...args));
   const updateCard = (...args: Parameters<typeof updateFeishuInteractiveMessage>) =>
@@ -2725,11 +2729,9 @@ export function createFeishuBotProvider(deps: FeishuProviderDeps): BotProviderAd
       }
       const token = await readTenantAccessToken(bot, deps);
       if (!token) {
-        if (message.deliveryId)
-          throw Object.assign(new Error("Feishu credentials unavailable"), {
-            deliveryRejected: true,
-          });
-        return;
+        const error = missingCardCredentials(bot);
+        if (message.deliveryId) throw Object.assign(error, { deliveryRejected: true });
+        throw error;
       }
       if (message.selection) {
         const providerMessageId = await sendReplyCard(
@@ -2769,9 +2771,7 @@ export function createFeishuBotProvider(deps: FeishuProviderDeps): BotProviderAd
 
     async createStreamingReplyCard(bot, state, signal) {
       const token = await readTenantAccessToken(bot, deps, signal);
-      if (!token) {
-        return null;
-      }
+      if (!token) throw missingCardCredentials(bot);
       const providerMessageId = await sendCard(
         bot,
         token,
@@ -2784,9 +2784,7 @@ export function createFeishuBotProvider(deps: FeishuProviderDeps): BotProviderAd
 
     async updateStreamingReplyCard(bot, handle, state, signal) {
       const token = await readTenantAccessToken(bot, deps, signal);
-      if (!token) {
-        return;
-      }
+      if (!token) throw missingCardCredentials(bot);
       await updateCard(bot, token, handle, checkedStreamingCard(state), signal);
     },
 

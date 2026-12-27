@@ -97,7 +97,8 @@ function normalizeInlineText(value: string): string {
 }
 
 function truncateText(value: string, maxLength = MAX_FIELD_LENGTH): string {
-  return value.length > maxLength ? `${value.slice(0, maxLength - 3)}...` : value;
+  // OW-P092：工具错误和命令摘要在卡片分段前就会截短，两端都须保留完整字素。
+  return value.length > maxLength ? `${value.slice(0, botTextSplitPoint(value, maxLength - 3))}...` : value;
 }
 
 function truncateMiddleText(value: string, maxLength = MAX_COMMAND_FIELD_LENGTH): string {
@@ -106,7 +107,10 @@ function truncateMiddleText(value: string, maxLength = MAX_COMMAND_FIELD_LENGTH)
   }
   const headLength = Math.ceil((maxLength - 5) * 0.65);
   const tailLength = Math.max(0, maxLength - 5 - headLength);
-  return `${value.slice(0, headLength)} ... ${value.slice(value.length - tailLength)}`;
+  const tailStart = value.length - tailLength;
+  const cluster = replyGraphemes.segment(value).containing(tailStart);
+  const start = cluster && cluster.index < tailStart ? cluster.index + cluster.segment.length : tailStart;
+  return `${value.slice(0, botTextSplitPoint(value, headLength))} ... ${value.slice(start)}`;
 }
 
 function formatMarkdownInlineCode(value: string): string {

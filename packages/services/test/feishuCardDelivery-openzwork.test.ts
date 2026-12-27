@@ -26,6 +26,9 @@ const workspacePath = "/workspace";
 let root: string;
 let service: ReturnType<typeof createBotsService>;
 let writes: Write[];
+const visible = new Map<string, string[]>();
+const loadCredential = vi.fn<() => Promise<string | null>>();
+const getTaskSnapshot = vi.fn<() => Promise<unknown>>();
 let rejectAt: number;
 let emit: (event: ZCodeStreamEvent) => Promise<void> | void;
 
@@ -33,6 +36,9 @@ beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "bot-cards-"));
   setDataBaseDir(root);
   writes = [];
+  visible.clear();
+  loadCredential.mockReset().mockResolvedValue("fixture");
+  getTaskSnapshot.mockReset().mockResolvedValue(null);
   rejectAt = -1;
   vi.stubGlobal("fetch", async (input: string, init: RequestInit) => {
     const url = String(input);
@@ -53,7 +59,10 @@ beforeEach(async () => {
       ),
     });
     if (writes.length === rejectAt) return Response.json({ code: 230025, msg: "fixture refusal" });
-    return Response.json({ code: 0, data: { message_id: "om_" + writes.length } });
+    const id =
+      init.method === "PATCH" ? new URL(url).pathname.split("/").at(-1)! : "om_" + writes.length;
+    visible.set(id, writes.at(-1)!.text);
+    return Response.json({ code: 0, data: { message_id: id } });
   });
 });
 afterEach(async () => {
@@ -140,7 +149,7 @@ describe.each(["feishu", "lark"] as const)("%s 卡片投递", (provider) => {
       repo,
       runStartupBackgroundTasks: false,
       credentialService: {
-        load: async () => "fixture",
+        load: loadCredential,
         save: vi.fn(),
         delete: vi.fn(),
         inspectStore: vi.fn(),
@@ -151,7 +160,7 @@ describe.each(["feishu", "lark"] as const)("%s 卡片投递", (provider) => {
       zcodeTaskService: {
         listDeletedTaskIds: async () => [],
         listTasks: async () => [{ taskId, status: "completed" }],
-        getTaskSnapshot: async () => null,
+        getTaskSnapshot,
         onDynamicTaskEvent: () => (listener: typeof emit) => {
           emit = listener;
           return { dispose() {} };
@@ -363,6 +372,109 @@ describe.each(["feishu", "lark"] as const)("%s 卡片投递", (provider) => {
         .join(""),
     ).toBe(text);
     expect((await service.getStatus()).botRuntime[0]!.deliveryRetryId).toBeUndefined();
+  });
+  // OW-P092：只有真正写入并收到回执，才能封存前缀或清除用户的重发入口。
+  it("首卡封存缺少配置时不发完成尾卡，保留全文供用户重发", async () => {
+    await start(false);
+    const rest = "a".repeat(28800) + "尾";
+    await emit({ ...base, type: "task_run_started", startedAt: 1 } as ZCodeStreamEvent);
+    await emit({ ...base, type: "agent_message_chunk", content: "开头" } as ZCodeStreamEvent);
+    await emit({ ...base, type: "agent_message_chunk", content: rest } as ZCodeStreamEvent);
+    getTaskSnapshot.mockImplementationOnce(async () => {
+      loadCredential.mockResolvedValueOnce(null);
+      return null;
+    });
+    const finish = { ...base, type: "task_complete", stopReason: "end_turn" } as ZCodeStreamEvent;
+    await emit(finish);
+    await emit(finish);
+    expect(writes.map((w) => w.method)).toEqual(["POST"]);
+    expect([...visible.values()]).toEqual([["开头", expect.stringContaining("运行中")]]);
+    const info = (await service.getStatus()).botRuntime[0]!;
+    expect(info.deliveryError).toMatch(/credentials unavailable/i);
+    expect(info.deliveryRetryId).toBeTruthy();
+    await service.retryPrivateDelivery!({ botId: bot.id, deliveryId: info.deliveryRetryId! });
+    expect(
+      writes
+        .slice(1)
+        .flatMap((w) => w.text)
+        .join(""),
+    ).toBe("开头" + rest);
+    expect((await service.getStatus()).botRuntime[0]!.deliveryRetryId).toBeUndefined();
+  });
+  it("创建和重发都缺少配置时，保持同一重发入口直至实际发送成功", async () => {
+    await start(false);
+    await emit({ ...base, type: "task_run_started", startedAt: 1 } as ZCodeStreamEvent);
+    loadCredential.mockResolvedValue(null);
+    await emit({ ...base, type: "agent_message_chunk", content: "待重发" } as ZCodeStreamEvent);
+    await emit({ ...base, type: "task_complete", stopReason: "end_turn" } as ZCodeStreamEvent);
+    const info = (await service.getStatus()).botRuntime[0]!;
+    expect(info.deliveryRetryId).toBeTruthy();
+    const retry = () =>
+      service.retryPrivateDelivery!({ botId: bot.id, deliveryId: info.deliveryRetryId! });
+    await expect(retry()).rejects.toThrow(/credentials unavailable/i);
+    expect(writes).toHaveLength(0);
+    expect((await service.getStatus()).botRuntime[0]).toMatchObject({
+      deliveryError: expect.stringMatching(/credentials unavailable/i),
+      deliveryRetryId: info.deliveryRetryId,
+    });
+    loadCredential.mockResolvedValue("fixture");
+    await retry();
+    expect(writes.map((w) => w.method)).toEqual(["POST"]);
+    expect([...visible.values()]).toEqual([["待重发"]]);
+    const after = (await service.getStatus()).botRuntime[0]!;
+    expect(after.deliveryRetryId).toBeUndefined();
+    expect(after.deliveryError).toBeUndefined();
+  });
+  it.each(["    return 42", "\n    return 42", "\n\n    const n = 1;  "])(
+    "变更摘要不改变跨卡正文 %j",
+    async (tail) => {
+      await start(false);
+      const [first] = splitFeishuStreamingCardStates(state("x".repeat(30000)));
+      const block = first!.blocks[0]!;
+      if (block.type !== "message") throw new Error("缺少首段正文");
+      const original = block.text + tail;
+      getTaskSnapshot.mockResolvedValue({
+        messages: [{ role: "assistant", turnIndex: 1 }],
+        fileChanges: [
+          {
+            turnIndex: 1,
+            snapshots: [{ path: "test.ts", beforeContent: "", afterContent: "ok", writeCount: 1 }],
+          },
+        ],
+      });
+      const body = () => [...visible.values()].map((elements) => elements[0]).join("");
+      await emit({ ...base, type: "task_run_started", startedAt: 1 } as ZCodeStreamEvent);
+      await emit({ ...base, type: "agent_message_chunk", content: original } as ZCodeStreamEvent);
+      expect(visible.size).toBe(2);
+      expect(body()).toBe(original);
+      await emit({ ...base, type: "task_complete", stopReason: "end_turn" } as ZCodeStreamEvent);
+      expect(body().startsWith(original + "\n\n变更摘要")).toBe(true);
+      expect(writes.map((w) => w.method)).toEqual(["POST", "POST", "PATCH"]);
+    },
+  );
+  it("工具错误及命令摘要在截断两侧保持完整字素", async () => {
+    await start(false);
+    const input = { command: "a".repeat(59) + "👍🏽" + "x".repeat(60) + "🙂" + "b".repeat(30) };
+    await emit({ ...base, type: "task_run_started", startedAt: 1 } as ZCodeStreamEvent);
+    await emit({
+      ...base,
+      type: "tool_call",
+      toolId: "cmd",
+      kind: "tool",
+      title: "执行",
+      input,
+    } as ZCodeStreamEvent);
+    await emit({
+      ...base,
+      type: "tool_call_update",
+      toolId: "cmd",
+      status: "failed",
+      error: "A".repeat(156) + "🙂结束！",
+    } as ZCodeStreamEvent);
+    const summary = writes.at(-1)!.text[0]!;
+    expect(Buffer.from(summary).toString()).toBe(summary);
+    expect(summary).toContain("A".repeat(156) + "...");
+    expect(summary).toContain("a".repeat(59) + " ... " + "b".repeat(30));
   });
   it("跳过分段的超限创建和更新都在发请求前失败", async () => {
     const oversized = state("字".repeat(12000));
