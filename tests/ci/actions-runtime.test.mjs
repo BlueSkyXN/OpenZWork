@@ -496,6 +496,37 @@ test("interactive E2E matrix required-cases cross-check real spec it() titles (b
   }
 });
 
+test("桌面 E2E 仅在工作流中枢复用本作业刚构建的 Agent，保留入口校验和独立的 Zbot 构建", () => {
+  const job = ci.jobs["workflows-hub-e2e"];
+  const { steps } = job;
+  const builds = steps.filter((step) => step.run === "node scripts/build-desktop-agent-cli.mjs");
+  assert.equal(builds.length, 1);
+  const [build] = builds;
+  const report = steps.find((step) => step.run === "pnpm --filter @zcode/e2e-report build:node");
+  const hub = steps.find((step) => step.id === "hub_e2e");
+  const restart = steps.find((step) => step.id === "restart_e2e");
+  const zbot = steps.find((step) => step.id === "zbot_e2e");
+  assert.ok(report && hub && restart && zbot);
+  assert.ok(
+    steps.indexOf(build) < steps.indexOf(hub) && steps.indexOf(report) < steps.indexOf(hub),
+  );
+  for (const step of [build, report, hub]) {
+    assert.equal(step.if, undefined);
+    assert.equal(step["continue-on-error"], undefined);
+  }
+  assert.equal(hub.env.ZCODE_DESKTOP_AGENT_PREBUILT, "1");
+  for (const scope of [ci, job, ...steps.filter((step) => step !== hub)]) {
+    assert.equal(scope.env?.ZCODE_DESKTOP_AGENT_PREBUILT, undefined);
+  }
+  assert.equal(build.env?.ZCODE_ENV, "test");
+  for (const step of [hub, zbot]) {
+    assert.equal(step.env.ZCODE_E2E_SKIP_BUILD, undefined);
+    assert.equal(step.env.ZCODE_E2E_SKIP_AGENT_BUILD, undefined);
+  }
+  assert.equal(restart.env.ZCODE_E2E_SKIP_BUILD, "1");
+  assert.equal(restart.env.ZCODE_E2E_SKIP_AGENT_BUILD, "1");
+});
+
 test("workflows-hub-e2e verifies Zbot E2E summary completeness before uploading artifacts", () => {
   const job = ci.jobs["workflows-hub-e2e"];
   const zbotIndex = job.steps.findIndex((step) => step.id === "zbot_e2e");

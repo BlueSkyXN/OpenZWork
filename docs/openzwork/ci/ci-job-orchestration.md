@@ -63,7 +63,8 @@ OpenZWork 以 [third-party/inventory.json](../../../third-party/inventory.json) 
 | Desktop Main baseline audit | Linux                               | Linux                                        |
 
 - 桌面 E2E 在 Linux 上用 `xvfb-run` 提供虚拟显示；Electron 启动参数已固定 `--no-sandbox`，有 X 显示时走 X11。macOS 桌面 E2E 留在完整层，作为平台差异的保底。
-- 三组桌面 E2E 中，工作流中枢先构建；项目与插件重启组复用同一构建（`ZCODE_E2E_SKIP_BUILD`、`ZCODE_E2E_SKIP_AGENT_BUILD`，与 Windows 分片脚本同一机制）；Zbot 与网页远控组仍单独构建一次。
+- `workflows-hub-e2e` 在每个选中的平台上用 `ZCODE_ENV=test` 从当前检出完整构建 Agent CLI 和 MCP，再构建报告运行时。仅工作流中枢步骤设置 `ZCODE_DESKTOP_AGENT_PREBUILT=1`，WDIO 仍构建桌面端、校验插件入口并重新暂存 Agent。准备失败或缺少必需产物时作业失败。不同平台、作业和重跑之间不复用这些产物。
+- 项目与插件重启组复用中枢组的桌面和 Agent 构建（`ZCODE_E2E_SKIP_BUILD`、`ZCODE_E2E_SKIP_AGENT_BUILD`）。Zbot 与网页远控组的夹具改变构建期环境，仍独立构建桌面端和 Agent。
 - 测试作业时限统一 180 分钟；`plan` 与汇总作业保留短时限。超过时限的作业由我们自己取消，与 GitHub 因排队取消是两回事，后者只能重跑。
 - PR 加 `ci:full` 标签时，这次运行按完整层执行，Extended 全量分片也一起跑。其他标签产生的事件进入独立的并发组，不取消在跑的运行，所有作业跳过。
 
@@ -84,7 +85,10 @@ flowchart LR
     E[事件与改动文件] --> P[plan]
     P --> S[static checks]
     P --> C[core lane × 平台]
-    P --> D[desktop e2e × 平台]
+    P --> A[选中的桌面 E2E 平台构建 Agent CLI、MCP 和报告运行时]
+    A --> H[工作流中枢：构建桌面端，校验并暂存 Agent]
+    H --> U[项目与插件重启：复用同一构建]
+    U --> D[Zbot 与网页远控：独立构建]
     S --> R[CI result]
     C --> R
     D --> R
@@ -105,5 +109,5 @@ CLI 的 `skills.test.ts` 会在空目录中初始化内置插件，与 `plugins.
 
 1. `tests/ci/ci-plan.test.mjs`：事件与路径到层级、组件、矩阵的映射，包括纯文档、全局配置、无法归类的路径、`ci:full` 标签、其他标签、tag 与定时。
 2. `tests/ci/core-scope.test.mjs`：原有步骤全部仍在某个作业内执行，平台无关检查只在 `static checks`，平台相关回归按 lane 分配，核心报告只由 unit 上传；汇总对失败、取消和计划外跳过退出非零。
-3. 执行 Node 回归、actionlint、typecheck、lint、架构检查和正常 pre-push。
+3. `tests/ci/actions-runtime.test.mjs`：完整构建先于工作流中枢，只有中枢复用预构建 Agent，重启组和 Zbot 组各自保留原有构建方式。执行 Node 回归、actionlint、typecheck、lint、架构检查和正常 pre-push。
 4. PR 实跑 PR 层：只调度 Linux 作业，桌面 E2E 在 Linux 上三组通过；加 `ci:full` 后调度完整层。记录最长路径、排队和累计 runner 用时，与 2026-12-08 的基线比较。
