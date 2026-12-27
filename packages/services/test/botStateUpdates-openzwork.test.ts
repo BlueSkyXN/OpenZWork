@@ -660,7 +660,11 @@ it("两窗口交错接收同一条微信激活消息只欢迎一次", async () =
 });
 
 // OW-P093：交互从任务订阅发起，从渠道的另一份会话快照确认。按钮和数字选项都走真实解析入口。
-async function interactionFixture(provider: "telegram" | "weixin", bound: boolean) {
+async function interactionFixture(
+  provider: "telegram" | "weixin",
+  bound: boolean,
+  standby?: BotsRepo,
+) {
   const telegram = provider === "telegram";
   const config = telegram ? { ...right, providerUserId: "17" } : wx;
   const id = config.id;
@@ -669,10 +673,14 @@ async function interactionFixture(provider: "telegram" | "weixin", bound: boolea
     ...(!bound ? { activeTaskId: null, mode: "draft" as const } : {}),
     ...(!telegram ? { privateRecipientId: member, weixinActivatedAt: 1 } : {}),
   };
-  await a.writeConfig({ version: 3, bots: [config] });
-  await a.writeState({ version: 3, bots: { [id]: entry } });
-  const h = host(a);
-  let n = 0;
+  if (!standby) {
+    await a.writeConfig({ version: 3, bots: [config] });
+    await a.writeState({ version: 3, bots: { [id]: entry } });
+  }
+  const h = host(standby ?? a);
+  // 在不启动联网轮询的核心测试里，复用配置刷新入口提前建立同一任务的订阅。
+  if (standby) await h.service.saveConfig(await standby.readConfig());
+  let n = standby ? 100 : 0;
   // OW-P093：正常点击回传本次实际发送的按钮，校验选项和任务服务收到的回应，不拼装渠道编码。
   const pressTelegram = async (seq: number) => {
     const { activeTaskId, pendingPermissionOptions } = await state();
@@ -777,6 +785,53 @@ async function interactionFixture(provider: "telegram" | "weixin", bound: boolea
   return { h, id, submit, begin, state, ask, question, notifications };
 }
 for (const provider of ["telegram", "weixin"] as const) {
+  // OW-P093：备用窗口在第一次审批前已经订阅。接管后只刷新本轮起点，不放开后续写回。
+  it.each(["先确认", "迟到确认", "其他窗口的新请求"])(
+    provider + " 复用旧订阅接管私聊，%s",
+    async (order) => {
+      const A = await interactionFixture(provider, true);
+      const B = await interactionFixture(provider, true, b);
+      const subscription = B.h.subscriptions[0]!;
+      expect(subscription).toBeDefined();
+      const first = await A.begin("first");
+      await first(A.ask("p1"));
+      const next = async () => {
+        const second = await B.begin("second");
+        expect(B.h.subscriptions[0]).toBe(subscription);
+        if (order === "其他窗口的新请求") {
+          await a.updateContext(B.id, (latest) => ({
+            ...latest!,
+            pendingPermissionOptions: [{ ...permission, requestId: "other" }],
+          }));
+        }
+        const before = B.notifications().length;
+        await second(B.ask("p2"));
+        expect(B.notifications()).toHaveLength(before + (order === "其他窗口的新请求" ? 0 : 1));
+      };
+      if (order === "迟到确认")
+        A.h.task.respondPermission.mockImplementationOnce(async () => {
+          await next();
+          return true;
+        });
+      await A.submit();
+      if (order !== "迟到确认") {
+        expect((await B.state()).pendingPermissionOptions?.[0]?.handledAt).toBeTruthy();
+        await first({ type: "task_complete", stopReason: "end_turn" });
+        await A.h.service.disposeAllAndWait();
+        await next();
+      }
+      const pending = (await B.state()).pendingPermissionOptions?.[0];
+      expect(pending?.requestId).toBe(order === "其他窗口的新请求" ? "other" : "p2");
+      expect(pending?.handledAt).toBeUndefined();
+      if (order !== "其他窗口的新请求") {
+        await B.submit();
+        expect(B.h.task.respondPermission.mock.calls.map(([request]) => request.requestId)).toEqual(
+          ["p2"],
+        );
+        expect((await B.state()).pendingPermissionOptions?.[0]?.handledAt).toBeTruthy();
+      }
+    },
+  );
   for (const bound of [false, true])
     it.each(["同轮", "下一轮", "上次回执前"])(
       provider + (bound ? " 已有任务" : " 新任务") + " %s 再次审批",

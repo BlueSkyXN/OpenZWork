@@ -5252,23 +5252,12 @@ export function createBotsService(
     let imInteractionRun = !persistentPrivate;
     let privateDeliveryFailed = false;
     let privateCardDeliveryUnknown = false;
-    const isPrivateAuthorized = async (): Promise<boolean> => {
-      if (!persistentPrivate) {
-        if (context.group) return true;
-        const currentBot = findBot(await repo.readConfig(), bot.id);
-        return Boolean(
-          currentBot?.enabled &&
-          currentBot.provider === bot.provider &&
-          currentBot.providerUserId === bot.providerUserId &&
-          currentBot.credentialRef === bot.credentialRef,
-        );
-      }
+    const readAuthorizedPrivateContext = async (): Promise<BotContextState | undefined> => {
       const currentBot = findBot(await repo.readConfig(), bot.id);
       const latest = (await repo.readState()).bots[bot.id];
       const recipient =
         currentBot?.provider === "weixin" ? latest?.privateRecipientId : currentBot?.providerUserId;
-      return Boolean(
-        currentBot?.enabled &&
+      return currentBot?.enabled &&
         currentBot.provider === bot.provider &&
         recipient === actor.providerUserId &&
         latest &&
@@ -5279,7 +5268,19 @@ export function createBotsService(
         ) &&
         latest?.activeTaskId === context.activeTaskId &&
         getWorkspaceKey(latest.workspacePath, latest.workspaceIdentity) ===
-          getWorkspaceKey(context.workspacePath, context.workspaceIdentity),
+          getWorkspaceKey(context.workspacePath, context.workspaceIdentity)
+        ? latest
+        : undefined;
+    };
+    const isPrivateAuthorized = async (): Promise<boolean> => {
+      if (persistentPrivate) return Boolean(await readAuthorizedPrivateContext());
+      if (context.group) return true;
+      const currentBot = findBot(await repo.readConfig(), bot.id);
+      return Boolean(
+        currentBot?.enabled &&
+        currentBot.provider === bot.provider &&
+        currentBot.providerUserId === bot.providerUserId &&
+        currentBot.credentialRef === bot.credentialRef,
       );
     };
     const zcodeTaskService = await resolveZCodeTaskServiceForContext(context);
@@ -5680,7 +5681,8 @@ export function createBotsService(
       )
         return;
       if (persistentPrivate) {
-        if (!(await isPrivateAuthorized())) return;
+        const authorized = await readAuthorizedPrivateContext();
+        if (!authorized) return;
         const runId = event.inputId ?? event.traceId;
         if (event.type === "task_run_started") {
           if (runId && (terminalRuns.has(runId) || resultRunId === runId)) return;
@@ -5698,6 +5700,9 @@ export function createBotsService(
           imInteractionRun = privateImTraces.has(
             JSON.stringify([streamSubscriptionKey, event.traceId]),
           );
+          // OW-P093：备用窗口可能在前一轮审批之前就已订阅。接管后的 IM 新轮次只在
+          // 开始时对齐已核准绑定的审批快照；之后到达的请求和回执仍在状态锁内逐项核对。
+          if (imInteractionRun) context.pendingPermissionOptions = authorized.pendingPermissionOptions;
           assistantParts = [];
           assistantReplyBuffer = "";
           sentAnyAssistantReply = false;
