@@ -1,5 +1,5 @@
 import { windowLimit } from "./budget.js";
-import { effectiveChapters, passiveFacts } from "./constraints.js";
+import { effectiveChapters, independentReply } from "./constraints.js";
 import { ESTIMATED_TOKEN_CHAR_DIVISOR } from "@zcode/shared";
 import type { RuntimeMessageEntry } from "../../agent/message-history.js";
 import type { Chapter, ChapterDecision, ChapterPlan, HistoricalToolExcerpt } from "./contract.js";
@@ -25,9 +25,12 @@ export function packChapterQuotes(
   const tools = plan.tools.filter((tool) => decision?.evidence?.includes(tool.id));
   const fragments = plan.fragments?.filter((f) => decision?.fragments?.includes(f.id)) ?? [];
   const { chapters, retainedFacts, excluded, blockedDerived } = effectiveChapters(plan, decision);
-  const ranked = rank(chapters, plan.focus, recommended, decision?.pinned)
+  // 项目名可能恰好在已失效的分句中。只用原问题定位，交付时一律使用筛过的原文。
+  const ranked = rank(plan.chapters, plan.focus, recommended, decision?.pinned)
     .map((item) =>
-      retainedFacts.has(item.chapter.id) ? { ...item, revision: true, pinned: false } : item,
+      retainedFacts.has(item.chapter.id)
+        ? { ...item, chapter: chapters[item.index]!, revision: true, pinned: false }
+        : item,
     )
     .filter(
       (item) =>
@@ -82,10 +85,13 @@ export function packChapterQuotes(
     for (const f of fragments) {
       const index = plan.chapters.findIndex((c) => c.id === f.chapter);
       const old = records.get(index)?.quote;
-      if (old && !blockedDerived.has(f.chapter) && passiveFacts(f.text) === f.text)
+      const revision = retainedFacts.get(f.chapter);
+      if (!old || (blockedDerived.has(f.chapter) && !revision)) continue;
+      const text = independentReply(f.text, revision);
+      if (text)
         put(index, {
           ...old,
-          reply: old.reply ? old.reply + "\n[…]\n" + f.text : f.text,
+          reply: old.reply ? old.reply + "\n[…]\n" + text : text,
           replyExcerpt: true,
         });
     }
@@ -107,19 +113,18 @@ export function packChapterQuotes(
       if (
         !record ||
         conflict ||
-        blockedDerived.has(chapter.id) ||
         !chapter.reply ||
         record.reply ||
-        record.excerpt ||
-        chapter.reply.length > remaining ||
-        passiveFacts(chapter.reply) !== chapter.reply
+        ((blockedDerived.has(chapter.id) || record.excerpt) && !retainedFacts.has(chapter.id))
       )
         return;
       if (!recommended && (decision?.reviewed || !overlap)) return;
+      const reply = independentReply(chapter.reply, retainedFacts.get(chapter.id));
+      if (!reply || reply.length > remaining) return;
       put(index, {
         ...record,
-        reply: chapter.reply,
-        ...(chapter.replyExcerpt ? { replyExcerpt: true } : {}),
+        reply,
+        ...(chapter.replyExcerpt || reply !== chapter.reply ? { replyExcerpt: true } : {}),
       });
     }
     for (const item of ranked) addReply(item);

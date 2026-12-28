@@ -38,7 +38,7 @@ type Quotation = Omit<Chapter, "id"> & {
 };
 
 // 仅从已标记的压缩边界读一层引文。普通用户即使粘贴同样的文本也只是普通输入。
-function priorQuotes(text: string): Quotation[] {
+export function priorQuotes(text: string): Quotation[] {
   if (!text.startsWith(QUOTE_HEADER)) return [];
   const end = text.indexOf("\n", QUOTE_HEADER.length);
   if (end < 0) return [];

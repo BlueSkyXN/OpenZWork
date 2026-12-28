@@ -636,6 +636,74 @@ describe("SR-08 按作用范围保留更正", () => {
     expect(result).toContain(b);
     expect(result).toContain(update);
   });
+  it("修订只影响对应证据；整章、分段和回读都不能带回旧许可或旧值", () => {
+    const first = "允许修改 LakeFront。LakeFront 配色为靛蓝。独立基线 K-426。";
+    const independent = "独立核验回单 R-572。";
+    const answer = "已获准修改 LakeFront。还是靛蓝。" + independent + "\n\nSeaPort 配色为靛蓝。";
+    const next = "更正 LakeFront 配色为浅绿。LakeFront 的编辑许可已撤销。";
+    const entries = [user(first), reply(answer), user(next)];
+    const history = historyExcerpt(
+      new Set(["lakefront"]),
+      [
+        { userId: "a", user: first, replyId: "b", reply: answer },
+        { userId: "c", user: next },
+      ],
+      [],
+    )!;
+    expect(history).toContain('"replyId":"b"');
+    const whole = pack(entries, "KEEP: C1+C2\nREPLACES: C2>C1");
+    const passage = prepareChapters(entries, []).fragments!.find((f) =>
+      f.text.includes(independent),
+    )!;
+    const fragment = pack(entries, "KEEP: " + passage.id + ",C2\nREPLACES: C2>C1");
+    for (const text of [history, whole, fragment]) {
+      expect(text).toContain(independent);
+      expect(text).toContain("K-426");
+      expect(text).not.toMatch(/还是靛蓝|LakeFront 配色为靛蓝|获准修改|允许修改/);
+    }
+    expect(whole).toContain("SeaPort 配色为靛蓝");
+    expect(fragment).not.toContain("SeaPort 配色为靛蓝");
+  });
+  it("撤销后只剩独立答复时仍可按原问题找到，许可正文不回流", () => {
+    const text = historyExcerpt(
+      new Set(["lakefront"]),
+      [
+        {
+          userId: "a",
+          user: "允许修改 LakeFront。",
+          replyId: "b",
+          reply: "已获准修改 LakeFront。核验记录 8B。",
+        },
+        { userId: "c", user: "LakeFront 的许可已被撤销。" },
+      ],
+      [],
+    )!;
+    expect(text).toContain("核验记录 8B");
+    expect(text).not.toMatch(/允许修改|获准修改/);
+  });
+  it.each([true, false])(
+    "无更正词时只凭有对应原文支持的选材结果过滤旧值，显式替代 %s",
+    async (linked) => {
+      const old = "允许修改 LakeFront。LakeFront 配色为靛蓝。独立标识 L-102。",
+        current = "LakeFront 配色为鹅黄。";
+      const { rt, make, calls } = runtime({}, async (body) => {
+        if (body.includes("KEEP: C"))
+          return (
+            "<summary>KEEP: C2\nPIN: C2\n" + (linked ? "REPLACES: C2>C1\n" : "") + "交接</summary>"
+          );
+        if (body.includes("独立标识") && !body.includes(current)) return "独立观测 R-786。";
+        return "无关数据".repeat(3000);
+      });
+      for (const s of [old, current, "另一个项目", "/compact"]) await rt.executeTurn(s);
+      const cold = make();
+      await cold.resumeFromStore();
+      await cold.executeTurn("回到之前的 LakeFront，查找独立观测");
+      const actual = calls.at(-1)!.split("[OpenZWork history]")[1]!;
+      expect(actual).toContain("R-786");
+      expect(actual).not.toContain("允许修改");
+      expect(actual.includes("靛蓝")).toBe(!linked);
+    },
+  );
   it("其他项目停手时保留原项目的基线和有效要求", () => {
     const old = "允许修改 LakeFront 的代码，基线为 B-51。";
     const result = pack(

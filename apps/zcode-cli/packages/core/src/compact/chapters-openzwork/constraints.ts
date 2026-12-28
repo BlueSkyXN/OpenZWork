@@ -48,7 +48,7 @@ function stopsAction(text: string) {
 
 const correction = /更正|纠正|修正|仅改|只改|改为|改成|更新为/u;
 // 只匹配简单的字段赋值，用原文中的字段名而非值的格式判断是否是同一事实。
-function fieldName(part: string, scope: Set<string>) {
+function assignment(part: string, scope: Set<string>) {
   if (grant.test(part) || isWithdrawal(part) || part.length > 512) return;
   let text = part
     .trim()
@@ -56,13 +56,13 @@ function fieldName(part: string, scope: Set<string>) {
     .toLowerCase();
   for (const id of scope) text = text.replace(id, " ");
   text = text.trim().replace(/^(?:更正|纠正|修正|仅改|只改)[：:\s]*/u, "");
-  const key = /^(.+?)(?:改为|改成|更新为|为|是|[:：=]|\s+)\s*\S+$/u.exec(text.trim())?.[1];
-  return (
-    key
-      ?.replace(correction, "")
-      .replace(/[\s：:]/gu, "")
-      .replace(/^的/u, "") || undefined
-  );
+  const match = /^(.+?)(?:改为|改成|更新为|为|是|[:：=]|\s+)\s*(\S+)$/u.exec(text.trim());
+  if (!match) return;
+  const field = match[1]!
+    .replace(correction, "")
+    .replace(/[\s：:]/gu, "")
+    .replace(/^的/u, "");
+  if (field) return { field, value: match[2]! };
 }
 
 function statements(text: string) {
@@ -76,7 +76,7 @@ function statements(text: string) {
       return {
         raw: part,
         scope,
-        field: fieldName(part.replace(/[，,]$/u, ""), scope),
+        ...assignment(part.replace(/[，,]$/u, ""), scope),
         stop: stopsAction(part),
         corrects: correction.test(raw),
       };
@@ -84,11 +84,46 @@ function statements(text: string) {
   });
 }
 
-export function createRevisionFilter(mode: "active" | "history" = "active") {
+type RetiredFact = { scope: Set<string>; field: string; value: string };
+type Fields = Map<string, Set<string>>;
+export interface Revision {
+  user: string;
+  retired: RetiredFact[];
+}
+
+// 只去掉与被替代事实相关的答复分句。旧值作为独立词项比较，不能因编号含有同一子串就删掉整个回单。
+function echoes(raw: string, value: string) {
+  const lower = raw.toLowerCase();
+  for (let pos = lower.indexOf(value); pos >= 0; pos = lower.indexOf(value, pos + value.length)) {
+    if (!/[\w-]/u.test(lower[pos - 1] ?? "") && !/[\w-]/u.test(lower[pos + value.length] ?? ""))
+      return true;
+  }
+  return false;
+}
+export function independentReply(text: string, revision?: Revision) {
+  const passive = passiveFacts(text);
+  if (!revision?.retired.length) return passive;
+  return statements(passive)
+    .filter(
+      ({ raw, scope, field, value }) =>
+        !revision.retired.some(
+          (old) =>
+            !distinct(scope, old.scope) &&
+            ((old.field === field && old.value === value) || echoes(raw, old.value)),
+        ),
+    )
+    .map((part) => part.raw)
+    .join("")
+    .trim();
+}
+
+// 从新到旧逐条消费。活动窗口和回读共用此判定；回读按原始问答定位，展示前另行剔除许可。
+export function createRevisionFilter() {
   const stops = new Set<string>();
   let generalStop = false;
   const edits = new Map<string, Set<string>>();
-  function apply(text: string, wholeReplacement = false, explicit?: Map<string, Set<string>>) {
+  function apply(text: string, wholeReplacement = false, explicit?: Fields): Revision {
+    const retired: RetiredFact[] = [];
     const sentences = statements(text);
     let changed = false;
     const kept: string[] = [];
@@ -100,8 +135,8 @@ export function createRevisionFilter(mode: "active" | "history" = "active") {
       const stale =
         (replacement && !distinct(scope, replacement)) ||
         (targets && scope.size > 0 && !distinct(scope, targets));
-      // 回读需要先用完整问题定位，再把许可从问题和答复中分别剔除。
-      const remaining = stale ? "" : mode === "active" && stopped ? passiveFacts(raw) : raw;
+      if (stale && field && sentence.value) retired.push({ scope, field, value: sentence.value });
+      const remaining = stale ? "" : stopped ? passiveFacts(raw) : raw;
       if (remaining !== raw) changed = true;
       if (remaining) kept.push(remaining);
       // 倒序扫描，先处理当前原句再登记它的影响，不会让较早的撤销覆盖后续重新授权。
@@ -115,17 +150,52 @@ export function createRevisionFilter(mode: "active" | "history" = "active") {
         edits.set(field, targets);
       }
     }
-    if (wholeReplacement && !changed) return "";
-    return changed ? kept.reverse().join("").trim() : text;
+    const user = changed ? kept.reverse().join("").trim() : wholeReplacement ? "" : text;
+    return { user, retired };
   }
   return apply;
+}
+
+// REPLACES 的临时编号不会持久化。缺少明确改向词时，只有当较晚原句和较早原句
+// 删去对应字段后的剩余文字都能在当前边界逐字核对，才可排除矛盾旧值。
+export function confirmedUpdates(
+  pairs: readonly { user: string }[],
+  quotes: readonly { user: string; pinned?: boolean; excerpt?: boolean }[],
+) {
+  const pins = new Set(quotes.filter((q) => q.pinned && !q.excerpt).map((q) => q.user));
+  const excerpts = new Set(quotes.filter((q) => q.excerpt).map((q) => q.user));
+  const confirmed = new Map<number, Fields>();
+  if (!pins.size || !excerpts.size) return confirmed;
+  const later: ReturnType<typeof statements> = [];
+  for (let i = pairs.length - 1; i >= 0; i--) {
+    const text = pairs[i]!.user;
+    const parts = statements(text);
+    if (pins.has(text)) {
+      later.push(...parts);
+      continue;
+    }
+    const keys: Fields = new Map();
+    for (const { scope, field, value } of parts) {
+      if (!field || scope.size !== 1) continue;
+      const matching = later.filter(
+        (s) => s.field === field && s.scope.size === 1 && !distinct(s.scope, scope),
+      );
+      if (matching.length !== 1 || matching[0]!.value === value) continue;
+      const selected = keys.get(field) ?? new Set<string>();
+      for (const name of scope) selected.add(name);
+      keys.set(field, selected);
+    }
+    if (keys.size && excerpts.has(createRevisionFilter()(text, false, keys).user))
+      confirmed.set(i, keys);
+  }
+  return confirmed;
 }
 
 // 查明替代关系后，旧要求和更正之间的模型答复不能独立证明原要求仍有效。
 // 章节编号只定位原文；存在明确局部更正时，不能据此删除整个章节。
 export function effectiveChapters(plan: ChapterPlan, decision?: ChapterDecision) {
   const chapters = [...plan.chapters];
-  const retainedFacts = new Set<string>(),
+  const retainedFacts = new Map<string, Revision>(),
     excluded = new Set<string>(),
     blockedDerived = new Set<string>();
   const byId = new Map(chapters.map((c, i) => [c.id, i]));
@@ -167,11 +237,11 @@ export function effectiveChapters(plan: ChapterPlan, decision?: ChapterDecision)
       replacedIds.has(chapter.id),
       targetedFields.get(chapter.id),
     );
-    if (!current) excluded.add(chapter.id);
-    else if (current !== chapter.user) {
-      retainedFacts.add(chapter.id);
+    if (!current.user) excluded.add(chapter.id);
+    else if (current.user !== chapter.user) {
+      retainedFacts.set(chapter.id, current);
       blockedDerived.add(chapter.id);
-      chapters[i] = { id: chapter.id, user: current, excerpt: true };
+      chapters[i] = { id: chapter.id, user: current.user, excerpt: true, reply: chapter.reply };
     }
   }
   return { chapters, retainedFacts, excluded, blockedDerived };

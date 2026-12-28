@@ -12,6 +12,7 @@ import {
   type MessageId,
 } from "../../../runtime/deps.js";
 import type { AgentRuntimeInternal } from "../../../runtime/internal.js";
+import { priorQuotes } from "../module.js";
 import { storedReconstructionInput } from "../origin.js";
 import { settingsFor } from "../segments.js";
 
@@ -66,7 +67,8 @@ export async function maybeRecallChapters(
   const stale = () =>
     signal.aborted || runtime.shutdownSignal.aborted || generation !== runtime.branchGeneration;
   const live = runtime.messageHistory.borrowReadOnlyRuntimeEntries();
-  const boundary = live.findLast((e) => e.metadata?.compactBoundary)?.metadata?.compactBoundary;
+  const summary = live.findLast((e) => e.metadata?.compactBoundary);
+  const boundary = summary?.metadata?.compactBoundary;
   if (!boundary) return;
 
   try {
@@ -122,7 +124,12 @@ export async function maybeRecallChapters(
       boundary.boundaryId
     )
       return;
-    const body = historyExcerpt(query, visiblePairs(full), bodies);
+    // 只采信经存储边界核对的合成引文，普通输入即便粘贴相同帧头也不提供替代依据。
+    const quotes =
+      summary && summary.kind !== "attachment" && typeof summary.message.content === "string"
+        ? priorQuotes(summary.message.content)
+        : [];
+    const body = historyExcerpt(query, visiblePairs(full), bodies, quotes);
     if (!body || stale()) return;
     // 只投影到这一条请求。写成隐藏消息再检查取消，会让已取消的内容在冷恢复后重新出现。
     return systemReminderAttachmentEntry("resume_referenced_session_context", body);

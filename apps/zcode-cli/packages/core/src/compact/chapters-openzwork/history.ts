@@ -1,4 +1,10 @@
-import { createRevisionFilter, passiveFacts } from "./constraints.js";
+import {
+  confirmedUpdates,
+  createRevisionFilter,
+  independentReply,
+  passiveFacts,
+  type Revision,
+} from "./constraints.js";
 import { excerpt, json, overlap, terms } from "./content.js";
 
 export interface HistoricalPair {
@@ -66,25 +72,26 @@ export function historyExcerpt(
   query: ReadonlySet<string>,
   pairs: readonly HistoricalPair[],
   live: readonly string[],
+  quotes: readonly { user: string; pinned?: boolean; excerpt?: boolean }[] = [],
 ) {
-  // 回读按完整材料的时间顺序核对更正。旧值与旧答复仅留在原始存储，不作为独立事实注入。
-  const filter = createRevisionFilter("history");
-  const current = [...pairs];
-  for (let i = current.length - 1; i >= 0; i--) {
-    const pair = current[i]!;
-    const effective = filter(pair.user);
-    if (effective !== pair.user) current[i] = { userId: pair.userId, user: effective };
+  const filter = createRevisionFilter();
+  const confirmed = confirmedUpdates(pairs, quotes);
+  const revisions: Revision[] = [];
+  for (let i = pairs.length - 1; i >= 0; i--) {
+    revisions[i] = filter(pairs[i]!.user, false, confirmed.get(i));
   }
-  const ranked = rankPairs(query, current);
+  const ranked = rankPairs(query, pairs);
   const selected: { index: number; encoded: string }[] = [];
   const seen = new Set<string>();
   let remaining = MAX_CHARS - HEADER.length - 2;
   for (const { pair, index } of ranked) {
-    const facts = passiveFacts(pair.user);
+    const revision = revisions[index]!;
+    const facts = passiveFacts(revision.user);
     const user = facts.length <= 960 ? facts : excerpt(facts, query, 960);
-    if (!user || seen.has(pair.userId)) continue;
-    const answer = pair.reply && passiveFacts(pair.reply);
+    if (seen.has(pair.userId)) continue;
+    const answer = pair.reply && independentReply(pair.reply, revision);
     const reply = answer && answer.length > 1930 ? excerpt(answer, query, 1930) : answer;
+    if (!user && !reply) continue;
     // 同一句确认可以对应完全不同的问题；只有同一组可见原文才算重复。
     const key = json([user, reply]);
     if (seen.has(key)) continue;
