@@ -101,6 +101,8 @@ export function BotsDialog({
   const [config, setConfig] = useState<BotsConfigFile>(() => createEmptyConfig());
   const [workspaceRefs, setWorkspaceRefs] = useState<BotWorkspaceRef[]>([]);
   const [status, setStatus] = useState<BotServiceStatus | null>(null);
+  const statusRequest = useRef(0);
+  const configRequest = useRef(0);
   const [botStates, setBotStates] = useState<BotState[]>([]);
   const [selectedBotId, setSelectedBotId] = useState<string | null>(null);
   const [creatingBot, setCreatingBot] = useState(false);
@@ -136,6 +138,11 @@ export function BotsDialog({
 
   const selectedBot = config.bots.find((bot) => bot.id === selectedBotId) ?? null;
   const selectedBotState = botStates.find((state) => state.botId === selectedBotId) ?? null;
+  const selectedRuntime = selectedBot
+    ? status?.botRuntime.find((item) => item.botId === selectedBot.id && item.provider === selectedBot.provider)
+    : undefined;
+  // OW-P113：无项目也能激活。旧 Host 才从会话读取，换号后的明确 false 优先于旧会话。
+  const weixinActivated = selectedRuntime?.weixinActivated ?? Boolean(selectedBotState?.weixinActivatedAt);
   const selectedBotName =
     selectedBot && botNameDraft?.previous.id === selectedBot.id
       ? botNameDraft.value
@@ -228,9 +235,10 @@ export function BotsDialog({
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const pollStatus = async () => {
+      const request = ++statusRequest.current;
       try {
         const nextStatus = await botsService.getStatus();
-        if (!cancelled) setStatus(nextStatus);
+        if (!cancelled && request === statusRequest.current) setStatus(nextStatus);
       } catch (error) {
         logger.debug("[BotsDialog] 刷新 Bot 运行状态失败", error);
       } finally {
@@ -246,6 +254,9 @@ export function BotsDialog({
   }, [botsService, hasStorageIssue, open, recoveringStorage]);
 
   const refresh = useCallback(async () => {
+    // 换号和移除都会触发刷新，之前在途的配置或状态不能恢复旧账号的激活提示。
+    const configRead = ++configRequest.current;
+    const statusRead = ++statusRequest.current;
     try {
       const [nextConfig, nextStatus, nextWorkspaces, nextBotStates] = await Promise.all([
         botsService.getConfig(),
@@ -253,8 +264,9 @@ export function BotsDialog({
         botsService.listWorkspaceRefs(),
         botsService.getBotStates(),
       ]);
+      if (configRead !== configRequest.current) return;
       setConfig(nextConfig);
-      setStatus(nextStatus);
+      if (statusRead === statusRequest.current) setStatus(nextStatus);
       setWorkspaceRefs(nextWorkspaces);
       setBotStates(nextBotStates);
       setStorageIssues([]);
@@ -285,7 +297,8 @@ export function BotsDialog({
       selectedBot?.provider !== "weixin" ||
       !selectedBot.enabled ||
       !selectedBot.credentialRef ||
-      selectedBotState?.weixinActivatedAt
+      selectedRuntime?.weixinActivated !== undefined ||
+      weixinActivated
     ) {
       return undefined;
     }
@@ -317,7 +330,9 @@ export function BotsDialog({
     selectedBot?.credentialRef,
     selectedBot?.enabled,
     selectedBot?.provider,
-    selectedBotState?.weixinActivatedAt,
+    selectedBotId,
+    selectedRuntime?.weixinActivated,
+    weixinActivated,
   ]);
 
   useEffect(() => {
@@ -989,9 +1004,6 @@ export function BotsDialog({
     }
   };
 
-  const selectedRuntime = selectedBot
-    ? status?.botRuntime.find((item) => item.botId === selectedBot.id)
-    : undefined;
   const formatChannelName = (provider: BotProviderEntryId) =>
     intl.formatMessage({ id: `bots.channel.${provider}` });
   const renderChannelName = (provider: BotProviderEntryId) => {
@@ -1235,7 +1247,7 @@ export function BotsDialog({
                 feishuRegistrationLoading={feishuRegistrationLoading}
                 weixinRegistration={weixinRegistration}
                 weixinRegistrationLoading={weixinRegistrationLoading}
-                weixinActivated={Boolean(selectedBotState?.weixinActivatedAt)}
+                weixinActivated={weixinActivated}
                 secretSaving={secretSaving}
                 onCredentialValueChange={setCredentialValue}
                 onSaveSecret={() => void handleSaveSecret()}

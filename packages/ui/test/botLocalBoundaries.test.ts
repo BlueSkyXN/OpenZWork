@@ -47,6 +47,7 @@ vi.mock("@/BotsDialog/BoundGroupsCard.js", () => ({ BoundGroupsCard: () => null 
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   bots.length = 0;
   service.listWorkspaceRefs.mockReset();
   vi.clearAllMocks();
@@ -126,6 +127,104 @@ it.each(["feishu", "lark", "telegram", "weixin"] as const)(
     expect(view.queryByText("bots.connected")).toBeNull();
   },
 );
+
+// OW-P113：真实设置卡使用既有运行状态刷新，激活不以创建会话为前提。
+it("微信激活投影在没有会话时收起提示，不增加状态请求", async () => {
+  const bot = configuredBot("weixin", true);
+  bots.push(bot);
+  const current = await service.getStatus();
+  let activated = false;
+  const status = vi.spyOn(service, "getStatus").mockImplementation(async () => ({
+    botRuntime: current.botRuntime.map((item) => ({ ...item, weixinActivated: activated })),
+  }));
+  const states = vi.spyOn(service, "getBotStates");
+  const timeouts = vi.spyOn(globalThis, "setTimeout");
+  const view = openBot("weixin");
+  await view.findByText("bots.weixinActivationHint");
+  const poll = timeouts.mock.calls.find(([, ms]) => ms === 2000)?.[0];
+  if (typeof poll !== "function") throw new Error("missing status poll");
+  const prior = status.mock.calls.length;
+  activated = true;
+  await act(async () => {
+    poll();
+  });
+  expect(status).toHaveBeenCalledTimes(prior + 1);
+  expect(view.queryByText("bots.weixinActivationHint")).toBeNull();
+  expect(view.getByText("bots.connected")).toBeTruthy();
+  expect(states).toHaveBeenCalledOnce();
+  expect(service.saveBot).not.toHaveBeenCalled();
+});
+
+it.each([true, false])("微信激活投影为 %s 时不被旧会话、过期刷新覆盖", async (active) => {
+  const bot = configuredBot("weixin", true);
+  bots.push(bot);
+  const current = await service.getStatus();
+  const projection = (value: boolean) => ({
+    botRuntime: current.botRuntime.map((item) => ({ ...item, weixinActivated: value })),
+  });
+  const stale = Promise.withResolvers<ReturnType<typeof projection>>();
+  vi.spyOn(service, "getStatus")
+    .mockReturnValueOnce(stale.promise)
+    .mockResolvedValue(projection(active));
+  vi.spyOn(service, "getBotStates").mockResolvedValue(
+    active ? [] : [{ botId: bot.id, weixinActivatedAt: 1 } as never],
+  );
+  const view = openBot("weixin");
+  await view.findByText("bots.connected");
+  const hint = () => Boolean(view.queryByText("bots.weixinActivationHint"));
+  expect(hint()).toBe(!active);
+  await act(async () => {
+    stale.resolve(projection(!active));
+    await stale.promise;
+  });
+  expect(hint()).toBe(!active);
+});
+
+it("微信激活投影在同一机器人更换账号后忽略旧配置与状态回执", async () => {
+  bots.push({ ...configuredBot("weixin", true), providerUserId: "first" });
+  const read = service.getStatus.bind(service);
+  const status = vi.spyOn(service, "getStatus").mockImplementation(async () => {
+    const current = await read();
+    return {
+      botRuntime: current.botRuntime.map((item) => ({
+        ...item,
+        weixinActivated: bots[0]?.providerUserId === "first",
+      })),
+    };
+  });
+  const view = openBot("weixin");
+  const toggle = await view.findByRole("switch");
+  expect(view.queryByText("bots.weixinActivationHint")).toBeNull();
+  const stale = Promise.withResolvers<Awaited<ReturnType<typeof service.getStatus>>>();
+  const old = await status();
+  status.mockReturnValueOnce(stale.promise);
+  fireEvent.click(toggle);
+  await view.findByText("bots.enableToConnect");
+  service.saveBot.mockImplementationOnce(async ({ bot }) => {
+    const next = { ...bot, providerUserId: "second", credentialRef: "second-ref" };
+    bots.splice(0, bots.length, next);
+    return next;
+  });
+  fireEvent.click(toggle);
+  await view.findByText("bots.weixinActivationHint");
+  await act(async () => {
+    stale.resolve(old);
+    await stale.promise;
+  });
+  expect(view.getByText("bots.weixinActivationHint")).toBeTruthy();
+  expect(view.queryByText("bots.enableToConnect")).toBeNull();
+});
+
+it("微信激活投影缺省时兼容旧 Host 的会话激活时间", async () => {
+  const bot = configuredBot("weixin", true);
+  bots.push(bot);
+  vi.spyOn(service, "getBotStates").mockResolvedValue([
+    { botId: bot.id, weixinActivatedAt: 1 } as never,
+  ]);
+  const view = openBot("weixin");
+  await view.findByText("bots.connected");
+  expect(view.queryByText("bots.weixinActivationHint")).toBeNull();
+});
 
 it("飞书绑定码在停用后返回时，关闭的面板不显示旧码或开始轮询", async () => {
   bots.push(configuredBot("feishu", true));

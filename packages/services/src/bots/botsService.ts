@@ -9058,16 +9058,17 @@ export function createBotsService(
         enabledBotsCount: config.bots.filter((bot) => bot.enabled).length,
         contextsCount: Object.keys(state.bots).length,
         botRuntime: config.bots.map((bot) => {
-          const runtime = runtimeByBotId.get(bot.id);
-          return (
-            runtime ?? {
-              botId: bot.id,
-              provider: bot.provider,
-              status: bot.enabled ? "idle" : "disabled",
-              message: bot.enabled ? "Bot is configured." : "Bot is disabled.",
-              offset: state.bots[bot.id]?.telegramOffset ?? state.polling?.[bot.id]?.telegramOffset,
-            }
-          );
+          const runtime: BotRuntimeInfo = runtimeByBotId.get(bot.id) ?? {
+            botId: bot.id,
+            provider: bot.provider,
+            status: bot.enabled ? "idle" : "disabled",
+            message: bot.enabled ? "Bot is configured." : "Bot is disabled.",
+            offset: state.bots[bot.id]?.telegramOffset ?? state.polling?.[bot.id]?.telegramOffset,
+          };
+          // OW-P113：激活早于首个工作区时，设置页只需要当前机器人的布尔状态。
+          if (bot.provider !== "weixin") return runtime;
+          const owner = state.bots[bot.id] ?? state.polling?.[bot.id];
+          return { ...runtime, weixinActivated: Boolean(bot.credentialRef && owner?.weixinActivatedAt) };
         }),
       };
     },

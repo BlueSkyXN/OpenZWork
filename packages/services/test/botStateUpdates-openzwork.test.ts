@@ -1261,6 +1261,54 @@ for (const provider of ["telegram", "weixin"] as const) {
   );
 }
 
+// OW-P113：只要求运行状态投影当前微信激活，不为设置页创建工作区或返回接收人信息。
+it.each([false, true])("微信激活投影覆盖无项目、重启、换号，迁移至项目 %s", async (migrate) => {
+  await setupWeixin();
+  const A = host(a);
+  A.readProjects.mockResolvedValue([]);
+  const status = async (h: ReturnType<typeof host>) =>
+    (await h.service.getStatus()).botRuntime.find((s) => s.botId === wx.id)!;
+  const before = await status(A);
+  expect.soft(before).toMatchObject({ weixinActivated: false });
+  await receive(A, "activate");
+  expect((await a.readState()).polling?.wx?.weixinActivatedAt).toBeTruthy();
+  expect(await A.service.getBotStates()).toEqual([]);
+  expect((await A.service.getStatus()).contextsCount).toBe(0);
+  const activated = await status(A);
+  expect.soft(activated).toMatchObject({ weixinActivated: true });
+  expect(activated).not.toHaveProperty("privateRecipientId");
+  expect(activated).not.toHaveProperty("polling");
+  expect(activated).not.toHaveProperty("weixinActivatedAt");
+  await A.service.disposeAllAndWait();
+  const B = host(b);
+  expect.soft(await status(B)).toMatchObject({ weixinActivated: true });
+  if (migrate) {
+    await receive(B, "follow", "follow");
+    expect(B.task.sendPrompt).toHaveBeenCalledOnce();
+    expect((await b.readState()).polling?.wx?.weixinActivatedAt).toBeUndefined();
+    expect((await B.service.getBotStates())[0]?.weixinActivatedAt).toBeTruthy();
+    expect.soft(await status(B)).toMatchObject({ weixinActivated: true });
+  }
+  await B.service.removeBotSecret(wx.id);
+  expect.soft(await status(B)).toMatchObject({ weixinActivated: false });
+  const previous = (await b.readConfig()).bots[0]!;
+  await B.service.saveBot({
+    previous,
+    bot: { ...previous, providerUserId: "another" },
+    credentialValue: "fixture-next",
+  });
+  expect.soft(await status(B)).toMatchObject({ weixinActivated: false });
+  await receive(B, "new-account", "hello", "new-recipient");
+  expect.soft(await status(B)).toMatchObject({ weixinActivated: true });
+});
+it("微信激活投影兼容只有旧会话的文件，不影响其他渠道", async () => {
+  await a.writeConfig({ version: 3, bots: [wx, right] });
+  await a.writeState({ version: 3, bots: { wx: { ...existing(wx), weixinActivatedAt: 1 } } });
+  const status = await host(a).service.getStatus();
+  expect(status.botRuntime.find((s) => s.botId === wx.id)).toMatchObject({ weixinActivated: true });
+  expect(status.botRuntime.find((s) => s.botId === right.id)).not.toHaveProperty("weixinActivated");
+});
+
 // OW-P109：同一轮询连接完成 /bind 后继续使用原 Telegram 队列，不要求重启或换连接。
 it.each([false, true])("Telegram 原连接绑定后连续确认，存在项目 %s", async (available) => {
   const config = { ...polledBot("telegram"), providerUserId: undefined };
