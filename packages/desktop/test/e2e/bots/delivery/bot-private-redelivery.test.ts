@@ -219,6 +219,7 @@ describe("BOT-E2E-RD-01 private redelivery keeps one command id", () => {
       const eventsBefore = s.broadcastEvents.length;
       await s.send("e2e-message-a", `${fixture.promptMarker} A`);
       await s.waitForPrompts(2);
+      assert.equal(s.traceIdAt(1), s.traceIdAt(0), "同一条消息重投必须复用同一个 commandId");
       const typingAtDuplicate = typingRequests(s.requests).length;
       await sleep(TYPING_OBSERVE_MS);
 
