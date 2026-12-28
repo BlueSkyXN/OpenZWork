@@ -1358,6 +1358,26 @@ patches:
     refs:
       - docs/openzwork/patches/bot-state-updates.md
 
+  - id: OW-P109
+    title: 无项目时轮询进度丢失，重投会再次提示或执行旧消息
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: Telegram 或微信首次私聊没有可用项目和会话，随后重启或新增项目。
+    impact: 相同消息反复触发提示，项目恢复后旧输入可能成为新任务。
+    cause: 游标只能写在带工作区的会话内，无项目时提前返回，进程内去重无法跨重启识别已提示的消息。
+    evidence: 两渠道空目录时游标均未保存。恢复项目后，Telegram 提交旧消息，微信对旧消息再次发送帮助。
+    fix: 没有可用项目时按机器人记录轮询进度、消息摘要和微信接收关系，提示本人选好项目重新发送。新会话承接已有进度，读取异常保留重试。
+    files:
+      - packages/services/src/bots/botsService.ts
+      - packages/services/src/bots/messages.ts
+      - packages/shared/src/bots.ts
+    regression:
+      - packages/services/test/botStateUpdates-openzwork.test.ts
+    refs:
+      - docs/openzwork/patches/bot-state-updates.md
+    retire: 上游无项目时正确消费并提示重发，重启、重投和项目恢复不再执行旧输入。
+
   - id: OW-P059
     title: 同机混合来源凭据库阻断 Bot 列表
     kind: product

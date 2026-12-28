@@ -467,6 +467,14 @@ export type BotGroupInputSource = z.infer<typeof botGroupInputSourceSchema>;
 export interface BotsStateFile {
   version: 3;
   bots: Record<string, BotState>;
+  /** OW-P109：轮询可能先于首个可用项目。此时只记录消费和接收关系，不伪造工作区。 */
+  polling?: Record<string, {
+    telegramOffset?: number;
+    weixinGetUpdatesBuf?: string;
+    privateRecipientId?: string;
+    weixinActivatedAt?: number;
+    consumed?: string[];
+  }>;
 }
 
 export interface BotRuntimeInfo {
@@ -836,6 +844,13 @@ export const botsConfigFileSchema = z
 export const botsStateFileSchema = z
   .object({
     version: z.literal(3),
+    polling: z.record(z.string(), z.object({
+      telegramOffset: z.number().optional(),
+      weixinGetUpdatesBuf: z.string().optional(),
+      privateRecipientId: z.string().min(1).optional(),
+      weixinActivatedAt: z.number().optional(),
+      consumed: z.array(z.string().length(64)).optional(),
+    })).optional(),
     bots: z.record(
       z.string(),
       z.object({

@@ -967,7 +967,8 @@ export function createBotsService(
   });
 
   async function readTelegramOffset(botId: string): Promise<number | undefined> {
-    return (await repo.readState()).bots[botId]?.telegramOffset;
+    const state = await repo.readState();
+    return state.bots[botId]?.telegramOffset ?? state.polling?.[botId]?.telegramOffset;
   }
 
   async function writeTelegramOffset(botId: string, offset: number): Promise<void> {
@@ -975,7 +976,8 @@ export function createBotsService(
   }
 
   async function readWeixinGetUpdatesBuf(botId: string): Promise<string | undefined> {
-    return (await repo.readState()).bots[botId]?.weixinGetUpdatesBuf;
+    const state = await repo.readState();
+    return state.bots[botId]?.weixinGetUpdatesBuf ?? state.polling?.[botId]?.weixinGetUpdatesBuf;
   }
 
   async function writeWeixinGetUpdatesBuf(botId: string, buf: string): Promise<void> {
@@ -989,7 +991,8 @@ export function createBotsService(
     const guard = await guardBotStorage();
     const bot = findBot(await repo.readConfig(), botId);
     if (!bot) return;
-    const context = await readContext(
+    const snapshot = await repo.readState();
+    const previous = snapshot.bots[botId] ?? snapshot.polling?.[botId] ?? await readContext(
       {
         botId,
         chatType: "private",
@@ -999,13 +1002,12 @@ export function createBotsService(
       bot,
       guard,
     );
-    if (!context) return;
+    // OW-P109：没有项目也要记住已处理的批次，否则重启后会反复提示或误执行旧输入。
     await updateBotState((state) => {
-      const current = state.bots[botId];
-      if (!current) return;
+      const current = state.bots[botId] ?? ((state.polling ??= {})[botId] ??= {});
       // OW-P093：任务切换不撤销轮询进度。微信游标不透明，只比较提交前后的值是否一致。
       if (patch.weixinGetUpdatesBuf !== undefined &&
-          current.weixinGetUpdatesBuf !== context.weixinGetUpdatesBuf) return;
+          current.weixinGetUpdatesBuf !== previous?.weixinGetUpdatesBuf) return;
       if (patch.telegramOffset !== undefined && (current.telegramOffset ?? -1) >= patch.telegramOffset) return;
       Object.assign(current, patch, { updatedAt: Date.now() });
       return true;
@@ -1102,12 +1104,19 @@ export function createBotsService(
       }, guard);
       return (await repo.readState()).bots[getBotStateKey(topic)] ?? null;
     }
-    const workspaces = await listWorkspaceRefs();
+    const catalog = await readProjectCatalog(deps);
+    const workspaces = workspaceRefsFromCatalog(catalog);
     const workspace = firstAllowedWorkspace(workspaces, {
       ...bot,
       allowedWorkspaces: normalizeConfiguredAllowedWorkspaces(bot.allowedWorkspaces, workspaces),
     });
-    if (!workspace) return null;
+    if (!workspace) {
+      // 目录仍有远端入口时，离线或远端读取失败不能当成确认无项目。
+      if ((bot.provider === "telegram" || bot.provider === "weixin") &&
+          !workspaces.length && catalog.directory.entries.length)
+        throw new Error(msg(await readMessageLocale(), "projectsUnavailable"));
+      return null;
+    }
     const execution = await bindProject(workspace);
     const context: BotContextState = {
       botId: bot.id,
@@ -1118,9 +1127,24 @@ export function createBotsService(
       ...(bot.provider === "weixin" ? { weixinActivationPending: true } : {}),
       updatedAt: Date.now(),
     };
-    return (
-      (await repo.updateContext(bot.id, (current) => current ?? context, guard.epoch)) ?? null
-    );
+    await updateBotState((latest) => {
+      if (latest.bots[bot.id]) return;
+      const poll = latest.polling?.[bot.id];
+      if (poll) {
+        context.telegramOffset = poll.telegramOffset;
+        context.weixinGetUpdatesBuf = poll.weixinGetUpdatesBuf;
+        if (poll.weixinActivatedAt) {
+          context.weixinActivatedAt = poll.weixinActivatedAt;
+          context.privateRecipientId = poll.privateRecipientId;
+          delete context.weixinActivationPending;
+          context.privateBindingId = randomUUID();
+        }
+        latest.polling![bot.id] = { consumed: poll.consumed };
+      }
+      latest.bots[bot.id] = context;
+      return true;
+    }, guard);
+    return (await repo.readState()).bots[bot.id] ?? null;
   }
 
   let stateWriteTail: Promise<void> = Promise.resolve();
@@ -1326,6 +1350,15 @@ export function createBotsService(
         const obsoleteKeys: string[] = [];
         await repo.updateState((state) => {
           let changed = false;
+          for (const id of changedBindings) {
+            const poll = state.polling?.[id];
+            if (!poll) continue;
+            const before = findBot(previous, id);
+            if (before?.provider === "weixin" && poll.privateRecipientId)
+              obsoleteKeys.push(weixinContextKey(before, poll.privateRecipientId));
+            delete state.polling![id];
+            changed = true;
+          }
           for (const [key, context] of Object.entries(state.bots)) {
             // 只撤销预检时存在的那一代授权。新授权可能已经由另一 Host 建立。
             const existing = checked.bots[key];
@@ -1750,7 +1783,7 @@ export function createBotsService(
     // iLink 扫码返回机器人账号。接收人来自授权私聊，不以机器人账号替代，也不让其他人接管。
     if (!actor.providerUserId.trim()) return [];
     const context = await readContext(actor, bot);
-    if (!context) return null;
+    if (!context) return projectRequired(message, bot, await readMessageLocale(), ordinary);
     const key = callbackDeliveryKey(message, bot);
     // 老状态可能只有未答问题记录了原发送者。先核对归属，再保存接收人及渠道上下文。
     const shouldIgnore = (state: BotContextState) =>
@@ -3424,6 +3457,45 @@ export function createBotsService(
     const key = buildInboundDeliveryKey(message);
     if (!key || bot?.provider !== "weixin") return key;
     return createHash("sha256").update(JSON.stringify([key, bot.providerUserId, bot.credentialRef])).digest("hex");
+  }
+
+  function pollingKey(message: BotInboundMessage) {
+    if (message.actor.chatType !== "private" ||
+        (message.actor.provider !== "telegram" && message.actor.provider !== "weixin")) return;
+    const key = buildInboundDeliveryKey(message);
+    return key ? createHash("sha256").update(key).digest("hex") : undefined;
+  }
+
+  // OW-P109：项目为空时也要确认接收人和本条消费。原消息只提示一次，用户重发使用新消息编号。
+  async function projectRequired(message: BotInboundMessage, bot: BotConfig, locale: Locale | undefined, ordinary: boolean) {
+    const { actor } = message;
+    const key = pollingKey(message);
+    let reply: BotOutboundMessage[] = [];
+    await repo.withBotMutation(bot.id, async () => {
+      const current = findAuthorizedBot(await repo.readConfig(), actor);
+      if (current?.id !== bot.id || current.providerUserId !== bot.providerUserId ||
+          current.credentialRef !== bot.credentialRef) return;
+      const prior = (await repo.readState()).polling?.[bot.id];
+      if (prior?.privateRecipientId && prior.privateRecipientId !== actor.providerUserId) return;
+      if (bot.provider === "weixin" && actor.providerContextToken)
+        await deps.credentialService.save(weixinContextKey(bot, actor.providerUserId), actor.providerContextToken);
+      await updateBotState((state) => {
+        if (state.bots[bot.id]) throw new Error(msg(locale, "projectsUnavailable"));
+        const poll = (state.polling ??= {})[bot.id] ??= {};
+        if (key && poll.consumed?.includes(key)) return;
+        const parts = [];
+        if (bot.provider === "weixin" && !poll.weixinActivatedAt) {
+          poll.weixinActivatedAt = Date.now();
+          poll.privateRecipientId = actor.providerUserId;
+          if (ordinary) parts.push(msg(locale, "weixinActivatedWelcome"), buildHelpText(locale, bot));
+        }
+        if (key) poll.consumed = [...(poll.consumed ?? []), key].slice(-256);
+        parts.push(msg(locale, "selectProjectAndResend"));
+        reply = [createOutbound(actor, parts.join("\n\n"))];
+        return true;
+      });
+    });
+    return reply;
   }
 
   function releaseInboundDelivery(deliveryKey: string | null): void {
@@ -6815,6 +6887,8 @@ export function createBotsService(
     }
     const context = groupContext ?? (await readContext(message.actor, bot));
     if (!context) {
+      if (message.actor.chatType === "private" && bot.provider === "telegram")
+        return { ok: false, reply: await projectRequired(message, bot, locale, requestedCommand === "message") };
       return {
         ok: false,
         reply: [
@@ -8694,7 +8768,7 @@ export function createBotsService(
               provider: bot.provider,
               status: bot.enabled ? "idle" : "disabled",
               message: bot.enabled ? "Bot is configured." : "Bot is disabled.",
-              offset: state.bots[bot.id]?.telegramOffset,
+              offset: state.bots[bot.id]?.telegramOffset ?? state.polling?.[bot.id]?.telegramOffset,
             }
           );
         }),
@@ -9389,6 +9463,8 @@ export function createBotsService(
             "elicitation.submit",
           ].includes(commandType));
       const processInbound = async () => {
+        const key = pollingKey(message);
+        if (key && (await repo.readState()).polling?.[message.botId]?.consumed?.includes(key)) return [];
         const activation = await prepareWeixinInbound(
           message, commandType === "message" && !message.elicitationResponse,
         );

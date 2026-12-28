@@ -104,6 +104,7 @@ function host(repo: BotsRepo, credentials = new Map<string, string>()) {
     deleted: false,
     position: 0,
   };
+  const readProjects = vi.fn(async () => [project]);
   const service = createBotsService({
     repo,
     runStartupBackgroundTasks: false,
@@ -117,7 +118,7 @@ function host(repo: BotsRepo, credentials = new Map<string, string>()) {
       recoverStore: vi.fn(),
     },
     projectService: {
-      readProjects: vi.fn(async () => [project]),
+      readProjects,
       readTree: vi.fn(async () => ({ projects: [project], tasks: [] })),
       prepareSession: vi.fn(async () => ({
         workspacePath,
@@ -139,7 +140,7 @@ function host(repo: BotsRepo, credentials = new Map<string, string>()) {
     service.handleInboundMessage({ botId: who.botId, actor: who, text });
   const cursor = vi.mocked(createTelegramChannelRuntime).mock.calls.at(-1)![0];
   const weixin = vi.mocked(createWeixinChannelRuntime).mock.calls.at(-1)![0];
-  return { service, task, subscriptions, inbound, cursor, weixin, save };
+  return { service, task, subscriptions, inbound, cursor, weixin, save, readProjects, project };
 }
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "bot-state-"));
@@ -449,6 +450,151 @@ const outgoing = () =>
 async function setupWeixin(state?: BotContextState) {
   await a.writeConfig({ version: 3, bots: [wx] });
   await a.writeState({ version: 3, bots: state ? { wx: state } : {} });
+}
+
+function polledBot(provider: "telegram" | "weixin") {
+  return { ...bot("poll", provider), providerUserId: provider === "telegram" ? "17" : "account" };
+}
+
+function polledMessage(h: ReturnType<typeof host>, config: BotConfig, id: number, text = "输入") {
+  return h.service.handleProviderCallbackResponse(
+    config.provider,
+    config.provider === "weixin"
+      ? {
+          botId: config.id,
+          messages: [{ id: String(id), from: member, text, context_token: "fixture" }],
+        }
+      : {
+          botId: config.id,
+          update: {
+            update_id: id,
+            message: { message_id: id, from: { id: 17 }, chat: { type: "private", id: 17 }, text },
+          },
+        },
+  );
+}
+
+// 使用真实轮询状态机和服务回调，只替换获取批次的 HTTP，下一轮请求由 dispose 中止。
+async function pollBatch(h: ReturnType<typeof host>, config: BotConfig, ids: number[]) {
+  const telegram = config.provider === "telegram";
+  const original = globalThis.fetch;
+  let requests = 0;
+  const payload = telegram
+    ? {
+        ok: true,
+        result: ids.map((id) => ({
+          update_id: id,
+          message: {
+            message_id: id,
+            from: { id: 17 },
+            chat: { type: "private", id: 17 },
+            text: "输入" + id,
+          },
+        })),
+      }
+    : {
+        ret: 0,
+        get_updates_buf: "next",
+        msgs: ids.map((id) => ({
+          message_id: id,
+          from_user_id: member,
+          message_type: 1,
+          context_token: "fixture",
+          item_list: [{ type: 1, text_item: { text: "输入" + id } }],
+        })),
+      };
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (!/\/getupdates$/iu.test(url)) return original(url, init);
+    if (++requests === 1) return Response.json(payload);
+    return new Promise<Response>((_, reject) => {
+      const abort = () => reject(new Error("stopped"));
+      if (init.signal?.aborted) abort();
+      else init.signal!.addEventListener("abort", abort, { once: true });
+    });
+  });
+  const runtime = telegram
+    ? createTelegramChannelRuntime({ ...h.cursor, runBackgroundTasks: true })
+    : createWeixinChannelRuntime({ ...h.weixin, runBackgroundTasks: true });
+  await runtime.refresh();
+  return { runtime, requests: () => requests };
+}
+
+// OW-P109：没有会话时也必须确认这次消费，项目恢复不能让旧输入变成新任务。
+for (const provider of ["telegram", "weixin"] as const) {
+  it(provider + " 无项目时真实轮询完成本条消费并开始下一轮", async () => {
+    const config = polledBot(provider);
+    await a.writeConfig({ version: 3, bots: [config] });
+    await a.writeState({ version: 3, bots: {} });
+    const A = host(a);
+    A.readProjects.mockResolvedValue([]);
+    const poll = await pollBatch(A, config, [41]);
+    try {
+      await vi.waitFor(() => expect(poll.requests()).toBe(2));
+      expect(writes).toHaveLength(1);
+      expect(writes[0]?.body).toContain("重新发送");
+      expect(A.task.createTask).not.toHaveBeenCalled();
+      expect(
+        provider === "telegram"
+          ? await A.cursor.readTelegramOffset(config.id)
+          : await A.weixin.readWeixinGetUpdatesBuf(config.id),
+      ).toBe(provider === "telegram" ? 42 : "next");
+    } finally {
+      await poll.runtime.dispose();
+    }
+  });
+  it(provider + " 无项目只提示一次，重启后保留游标并只提交用户重发的新消息", async () => {
+    const config = polledBot(provider);
+    await a.writeConfig({ version: 3, bots: [config] });
+    await a.writeState({ version: 3, bots: {} });
+    const A = host(a);
+    A.readProjects.mockResolvedValue([]);
+    const result = await polledMessage(A, config, 31, "旧输入");
+    expect(result.ok).toBe(true);
+    expect(result.replies).toHaveLength(1);
+    expect.soft(result.replies[0]?.text).toMatch(/项目.*重新发送/);
+    if (provider === "weixin") {
+      expect.soft(result.replies[0]?.text).toContain("已激活");
+      await A.weixin.writeWeixinGetUpdatesBuf(config.id, "next");
+    } else await A.cursor.writeTelegramOffset(config.id, 32);
+    expect(A.task.createTask).not.toHaveBeenCalled();
+    expect(A.task.sendPrompt).not.toHaveBeenCalled();
+    expect((await a.readState()).bots.poll).toBeUndefined();
+    expect(JSON.stringify(await a.readState())).not.toMatch(/旧输入|fixture/);
+    await A.service.disposeAllAndWait();
+    const B = host(b);
+    const cursor = () =>
+      provider === "telegram"
+        ? B.cursor.readTelegramOffset(config.id)
+        : B.weixin.readWeixinGetUpdatesBuf(config.id);
+    expect.soft(await cursor()).toBe(provider === "telegram" ? 32 : "next");
+    expect.soft((await polledMessage(B, config, 31, "旧输入")).replies).toHaveLength(0);
+    expect.soft(B.task.createTask).not.toHaveBeenCalled();
+    expect.soft(writes).toHaveLength(1);
+    await polledMessage(B, config, 32, "用户重发");
+    await vi.waitFor(() => expect(B.task.sendPrompt).toHaveBeenCalledOnce());
+    expect(B.task.sendPrompt.mock.calls[0]?.[0].content).toBe("用户重发");
+    expect(await cursor()).toBe(provider === "telegram" ? 32 : "next");
+  });
+  it(provider + " 无项目不能由读取失败推断，已有任务仍可续聊", async () => {
+    const config = polledBot(provider);
+    await a.writeConfig({ version: 3, bots: [config] });
+    await a.writeState({ version: 3, bots: {} });
+    const A = host(a);
+    A.readProjects.mockRejectedValueOnce(new Error("temporary failure"));
+    const failed = await polledMessage(A, config, 33);
+    expect(failed.ok).toBe(false);
+    expect(failed.replies[0]?.text).not.toContain("重新发送");
+    expect((await a.readState()).bots.poll).toBeUndefined();
+    const context = existing(config);
+    if (provider === "weixin")
+      Object.assign(context, { privateRecipientId: member, weixinActivatedAt: 1 });
+    await a.writeState({ version: 3, bots: { poll: context } });
+    A.readProjects.mockResolvedValue([]);
+    expect((await polledMessage(A, config, 33)).ok).toBe(true);
+    await vi.waitFor(() => expect(A.task.sendPrompt).toHaveBeenCalledOnce());
+    expect(A.task.sendPrompt.mock.calls[0]?.[0].taskId).toBe(context.activeTaskId);
+    expect(A.task.createTask).not.toHaveBeenCalled();
+  });
 }
 it.each([false, true])(
   "微信首次普通入站只激活，重投与重启不误建任务，先有轮询游标 %s",

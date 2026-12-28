@@ -19,6 +19,9 @@ const messages = {
     userNotBound: "当前 bot 未绑定。请先在 OpenZWork 中生成绑定码，然后发送 **/bind <code>**。",
     commandNotAllowed: "当前 bot 未启用这个命令。",
     noWorkspaceAllowed: "没有可用 workspace，请先在 Bots 设置里允许 workspace。",
+    // OW-P109：本条已经结束，选项目后需要用户重新发送。
+    selectProjectAndResend: "请先在 OpenZWork 中为机器人选择可用项目，再重新发送这条消息。",
+    projectsUnavailable: "暂时无法读取项目，请稍后再试。",
     workspaceOutOfScope: "当前聊天上下文的 workspace 已不在授权范围内，请重新选择 **/项目**。",
     bindCodeInvalid: "绑定码无效或已过期，请在 OpenZWork 中重新生成。",
     bindBotMissing: "绑定失败：bot 不存在。",
@@ -146,6 +149,8 @@ const messages = {
       "This bot is not bound. Generate a bind code in OpenZWork, then send **/bind <code>**.",
     commandNotAllowed: "This command is disabled for the current bot.",
     noWorkspaceAllowed: "No workspace is available. Allow a workspace in Bots settings first.",
+    selectProjectAndResend: "Select an available project for this bot in OpenZWork, then send this message again.",
+    projectsUnavailable: "Projects are temporarily unavailable. Please try again later.",
     workspaceOutOfScope:
       "The workspace in this chat is no longer authorized. Please select **/workspace** again.",
     bindCodeInvalid: "The bind code is invalid or expired. Generate a new one in OpenZWork.",
