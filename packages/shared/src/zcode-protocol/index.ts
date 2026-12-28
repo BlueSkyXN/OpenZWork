@@ -90,7 +90,7 @@ import {
 } from "../browser-use/backend.js";
 import { browserClientModeSchema, browserCommandSchema } from "../browser-use/commands.js";
 import { browserCommandResultSchema } from "../browser-use/result.js";
-import { appToolSearchModeSchema } from "../app-runtime-preferences.js";
+import { appToolSearchModeSchema, compactionStrategySchema, reconstructionOptionsSchema } from "../app-runtime-preferences.js";
 import {
   integratedTerminalShellSelectionSchema,
   replyLanguageSchema,
@@ -2172,6 +2172,9 @@ export const zcodeSessionRuntimePreferencesResultSchema = z
     // 旧 Host 缺席即不注册 App 控制工具；只由 Host 装配能力声明。
     appControlEnabled: z.boolean().optional(),
     memoryEnabled: z.boolean().default(false),
+    // OpenZWork(OZ-F019)：标准策略不增加字段，和旧 Host 互通。
+    compactionStrategy: compactionStrategySchema.optional(),
+    reconstructionOptions: reconstructionOptionsSchema.optional(),
     // OpenZWork(OZ-F016)：后台记忆与上下文压缩使用的模型。null 表示用会话模型；缺席（旧 Host）同样用会话模型。
     auxiliaryModels: z
       .object({

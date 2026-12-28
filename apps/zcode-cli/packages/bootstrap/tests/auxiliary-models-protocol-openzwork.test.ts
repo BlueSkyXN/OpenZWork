@@ -37,7 +37,13 @@ describe("辅助模型的运行时偏好", () => {
     attachSessionRuntimePreferencesResponder(server, () => ({
       nativeSearchEnhancementsEnabled: true,
       memoryEnabled: true,
-      ...(auxiliaryModels ? { auxiliaryModels } : {}),
+      ...(auxiliaryModels
+        ? {
+            auxiliaryModels,
+            compactionStrategy: "semantic-reconstruction" as const,
+            reconstructionOptions: { extraRequests: 3, parallel: true },
+          }
+        : {}),
     }));
 
     const first = zcodeSessionStateSnapshotSchema.parse(
@@ -57,5 +63,11 @@ describe("辅助模型的运行时偏好", () => {
     expect(first.session.sessionId).toBeTruthy();
     expect(created[0]?.auxiliaryModels).toEqual({ memory, compaction: null });
     expect(created[1]?.auxiliaryModels).toBeUndefined();
+    expect(created[0]?.compact?.strategy).toBe("semantic-reconstruction");
+    expect(created[0]?.compact?.reconstructionOptions).toMatchObject({
+      extraRequests: 3,
+      parallel: true,
+    });
+    expect(created[1]?.compact?.strategy).toBeUndefined();
   });
 });

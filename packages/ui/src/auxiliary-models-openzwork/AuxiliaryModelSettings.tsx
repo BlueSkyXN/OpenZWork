@@ -1,6 +1,8 @@
 import { useState } from "react";
-import type { ModelSelection } from "@zcode/shared";
+import type { ModelSelection, ReconstructionOptions } from "@zcode/shared";
 import type { IServiceAccessor } from "@/auxiliary-models-openzwork/contract.js";
+import { ReconstructionSettings } from "./ReconstructionSettings.js";
+import { Switch } from "@/components/ui/switch.js";
 import { toast } from "@/components/ui/toast.js";
 import { useModelSelectionServiceView } from "@/hooks/useModelSelectionView.js";
 import { updateSettingsAndRefreshSnapshot, useSettings } from "@/hooks/useSettingService.js";
@@ -9,7 +11,8 @@ import { logger } from "@/logger.js";
 import { SettingsGroupCard, SettingsRow } from "@/settings/SettingsPageParts.js";
 import { ModelChoiceField } from "@/auxiliary-models-openzwork/ModelChoiceField.js";
 
-type Key = "memoryModelSelection" | "compactionModelSelection";
+type ModelKey = "memoryModelSelection" | "compactionModelSelection";
+type Key = ModelKey | "compactionStrategy" | "reconstructionOptions";
 
 /**
  * OpenZWork(OZ-F016)：本设备后台记忆与上下文压缩的模型。未设置时用会话模型；
@@ -23,7 +26,12 @@ export function AuxiliaryModelSettings({ services }: { services: IServiceAccesso
   const [saving, setSaving] = useState<Key | null>(null);
   if (!settings) return null;
 
-  const save = async (key: Key, next: ModelSelection | null) => {
+  const save = async (
+    ...[key, next]:
+      | [ModelKey, ModelSelection | null]
+      | ["compactionStrategy", "standard" | "semantic-reconstruction"]
+      | ["reconstructionOptions", ReconstructionOptions]
+  ) => {
     setSaving(key);
     try {
       await updateSettingsAndRefreshSnapshot({
@@ -41,7 +49,7 @@ export function AuxiliaryModelSettings({ services }: { services: IServiceAccesso
   const inheritOptions = [
     { key: "session", label: intl.formatMessage({ id: "auxiliaryModels.inheritSession" }) },
   ];
-  const row = (key: Key, titleId: string, descriptionId: string) => (
+  const row = (key: ModelKey, titleId: string, descriptionId: string) => (
     <SettingsRow
       label={intl.formatMessage({ id: titleId })}
       description={intl.formatMessage({ id: descriptionId })}
@@ -68,6 +76,28 @@ export function AuxiliaryModelSettings({ services }: { services: IServiceAccesso
         "compactionModelSelection",
         "auxiliaryModels.compaction",
         "auxiliaryModels.compactionDescription",
+      )}
+      <SettingsRow
+        label={intl.formatMessage({ id: "auxiliaryModels.chapters" })}
+        description={intl.formatMessage({ id: "auxiliaryModels.chaptersDescription" })}
+        control={
+          <Switch
+            data-testid="settings-compaction-chapters"
+            aria-label={intl.formatMessage({ id: "auxiliaryModels.chapters" })}
+            checked={settings.compactionStrategy === "semantic-reconstruction"}
+            disabled={saving !== null}
+            onCheckedChange={(checked) =>
+              void save("compactionStrategy", checked ? "semantic-reconstruction" : "standard")
+            }
+          />
+        }
+      />
+      {settings.compactionStrategy === "semantic-reconstruction" && (
+        <ReconstructionSettings
+          value={settings.reconstructionOptions}
+          disabled={saving !== null}
+          onChange={(value) => void save("reconstructionOptions", value)}
+        />
       )}
     </SettingsGroupCard>
   );

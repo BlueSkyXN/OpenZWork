@@ -160,6 +160,7 @@ import type { ProjectMemoryExtractionScheduler } from "./helpers/project-memory-
 import type { ProjectMemoryUpdate } from "./helpers/project-memory-dream.js";
 import { projectPersistentAgentMemoryTools } from "../subagent/persistent-memory.js";
 import type { WorkspaceHookRuntimeAdmissionPort } from "../hooks/workspace-hook-runtime-admission.js";
+import { invalidateAnalysis } from "../compact/chapters-openzwork/adapters/analysis.js"; // OpenZWork(OZ-F019)
 import { disposeNodeReplSession } from "../tool/handlers/node-repl.js";
 import { cloneModelSelection } from "./model-selection.js";
 
@@ -482,6 +483,7 @@ export class AgentRuntime {
 
   closeOwnedWork(): Promise<void> {
     this.beginShutdown();
+    invalidateAnalysis(this); // OpenZWork(OZ-F019)：关闭会话时取消后台预处理。
     this.stopActiveForegroundExecution({ reason: "session_closed" });
     this.ownedWorkClose ??= (async () => {
       const results = await Promise.allSettled([

@@ -141,6 +141,21 @@ describe("Desktop Memory continuous 链路 WDIO", () => {
     await openMemorySettings();
     expect(await readMemorySwitch()).toBe(false);
     expect((await readSettings()).memoryEnabled).toBe(false);
+    // OpenZWork(OZ-F019)：即便记忆关闭也可独立切换压缩策略，切回后再继续原场景。
+    const strategy = await browser.$('[data-testid="settings-compaction-chapters"]');
+    await strategy.waitForEnabled({ timeout: 15_000 });
+    expect(await strategy.getAttribute("aria-checked")).toBe("false");
+    for (const value of ["semantic-reconstruction", "standard"] as const) {
+      await strategy.click();
+      await browser.waitUntil(
+        async () =>
+          (await readSettings()).compactionStrategy === value &&
+          (await strategy.getAttribute("aria-checked")) === String(value === "semantic-reconstruction") &&
+          (await strategy.isEnabled()),
+        { timeout: 15_000, timeoutMsg: "压缩策略没有切换为 " + value },
+      );
+    }
+    expect(await readMemorySwitch()).toBe(false);
     expect(await hasTestId(TID_SETTINGS_MEMORY_REFRESH)).toBe(false);
     await closeSettings();
 

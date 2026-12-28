@@ -8,6 +8,7 @@ import { modelSelectionSchema } from "./model-selection.js"; // OpenZWork(OZ-F01
 import { z } from "zod";
 import {
   appToolSearchModeSchema,
+  compactionStrategySchema, reconstructionOptionsSchema, // OpenZWork(OZ-F019)
   DEFAULT_APP_TOOL_SEARCH_MODE,
 } from "./app-runtime-preferences.js";
 import { SUPPORTED_LOCALES, type AppSettings } from "./protocol.js";
@@ -625,6 +626,8 @@ const appSettingsObjectSchema = z.object({
   // OpenZWork(OZ-F016)：手改出的非法选择按未设置处理（继承会话模型）。
   memoryModelSelection: modelSelectionSchema.nullable().optional().catch(undefined),
   compactionModelSelection: modelSelectionSchema.nullable().optional().catch(undefined),
+  compactionStrategy: compactionStrategySchema.optional().catch(undefined),
+  reconstructionOptions: reconstructionOptionsSchema.optional().catch(undefined), // OpenZWork(OZ-F019)
   // 手改出的非法值（空串、超长）按未设置处理，不能让这一项把整份设置读坏。
   replyLanguage: replyLanguageSchema.optional().catch(undefined),
   lastWorkspaceSession: z.array(appWorkspaceSessionEntrySchema).default([]),
@@ -748,6 +751,8 @@ export const appSettingsPatchSchema = z.object({
   memoryEnabled: z.boolean().optional(),
   memoryModelSelection: modelSelectionSchema.nullable().optional(), // OpenZWork(OZ-F016)
   compactionModelSelection: modelSelectionSchema.nullable().optional(), // OpenZWork(OZ-F016)
+  compactionStrategy: compactionStrategySchema.optional(),
+  reconstructionOptions: reconstructionOptionsSchema.optional(), // OpenZWork(OZ-F019)
   replyLanguage: replyLanguageSchema.optional(),
   lastWorkspaceSession: z.array(appWorkspaceSessionEntrySchema).optional(),
   lastActiveWorkspace: appWorkspaceSessionEntrySchema.nullable().optional(),

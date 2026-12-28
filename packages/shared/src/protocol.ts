@@ -381,6 +381,9 @@ export interface AppSettings {
   memoryModelSelection?: ModelSelection | null;
   /** OpenZWork(OZ-F016)：上下文压缩总结的模型；未设置时用会话模型。新建或冷恢复时读取。 */
   compactionModelSelection?: ModelSelection | null;
+  /** OpenZWork(OZ-F019)：按设备选择压缩算法，缺省使用标准摘要。 */
+  compactionStrategy?: "standard" | "semantic-reconstruction";
+  reconstructionOptions?: import("./app-runtime-preferences.js").ReconstructionOptions;
   /** Agent 回复语言（自由文本，未设置时跟随对话语言）；只由 Main 写入，见 docs/i18n/agent-reply-language.md。 */
   replyLanguage?: string;
   onboardingOccupation?:

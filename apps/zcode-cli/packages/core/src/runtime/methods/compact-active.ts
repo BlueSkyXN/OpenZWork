@@ -83,6 +83,9 @@ import {
   persistCompactTimelineEvent,
   warnCompactSummaryOutputLimit,
 } from "./compact-active-helpers.js";
+// OpenZWork(OZ-F019)：在同一条压缩路径上组装短摘要和原文。
+import { invalidateAnalysis, reconstructionWindow } from "../../compact/chapters-openzwork/adapters/analysis.js";
+import { assembleChapterContext, type ChapterPlan } from "../../compact/chapters-openzwork/index.js";
 import { runCompactSummaryModelRequest } from "./compact-summary-model-request.js";
 import { configuredAuxiliaryModel } from "../helpers/auxiliary-models-openzwork.js"; // OpenZWork(OZ-F016)
 import { resolveAutoCompactPolicyConfig } from "./model-token-limits.js";
@@ -189,8 +192,15 @@ async function compactActiveConversationImpl(
     ...(options.activeEntries ?? this.messageHistory.borrowReadOnlyRuntimeEntries()),
   ];
   const useMidConversationSystem = shouldUseMidConversationSystem(this.config, sessionModel);
+  const preCompactTokenCount = estimateRuntimeEntryTokens(activeEntries, {
+    useMidConversationSystem,
+  });
+  // OpenZWork(OZ-F019)：目标取续写模型的输入预算，不能使用较小的摘要模型窗口。
+  const chapterWindow = reconstructionWindow(this, sessionModel, compactModel, preCompactTokenCount, options.autoCompactThreshold, options.abortSignal);
+  const chapterBudget = chapterWindow?.budget;
   const initialSelection = selectInitialCompactEntriesForActiveConversation({
     activeEntries,
+    chapterTailBudget: chapterBudget === undefined ? undefined : Math.floor(chapterBudget / 3),
     initialPromptTooLongCause: options.initialPromptTooLongCause,
     trigger,
     useMidConversationSystem,
@@ -200,9 +210,6 @@ async function compactActiveConversationImpl(
   const initialEntriesForSummary = currentSelection.entriesForSummary;
   let entriesForSummary = initialEntriesForSummary;
   let entriesToSummarize = getRuntimeEntriesToSummarize(entriesForSummary);
-  const preCompactTokenCount = estimateRuntimeEntryTokens(activeEntries, {
-    useMidConversationSystem,
-  });
   const maxAttempts = trigger === CompactTrigger.Auto ? AUTO_COMPACT_MAX_ATTEMPTS : 1;
   let attempt = 1;
   const compactTimeline: CompactTimelineContext = {
@@ -269,7 +276,8 @@ async function compactActiveConversationImpl(
           querySource: "compact",
         },
       });
-      const compactPrompt = buildCompactPrompt(customInstructions);
+      // OpenZWork(OZ-F019)：请求级目录放末尾，重选后按新范围生成，编号不跨请求。
+      let chapterPlan: ChapterPlan | undefined;
       let result: RuntimeModelTextResult;
       let compactPromptTooLongAttempts = 0;
       let stripMediaForSummary = false;
@@ -310,13 +318,15 @@ async function compactActiveConversationImpl(
       };
 
       while (true) {
+        chapterPlan = await chapterWindow?.plan(entriesToSummarize, preservedEntries, customInstructions, modelTraceContext,
+          compactPromptTooLongAttempts === 0 && !stripMediaForSummary);
         const prepared = prepareRuntimeProviderRequest(this, {
           model: compactModel,
           tools: compactCandidates,
           registry,
           // 已发现工具按本次请求的消息计算：只在保留段里发现的工具不发送。
           entries: entriesForSummary,
-          prompt: compactPrompt,
+          prompt: chapterPlan?.prompt ?? buildCompactPrompt(customInstructions),
           applyCacheControl: true,
           skipCacheWrite: true,
         });
@@ -477,8 +487,10 @@ async function compactActiveConversationImpl(
         break;
       }
 
-      const summary = formatCompactSummaryOrThrow(this, result, modelTraceContext);
-      const persistedSummary = summary;
+      // OpenZWork(OZ-F019)：推荐编号不作为摘要落盘。只有编号的输出沿用空摘要失败路径。
+      const formatted = formatCompactSummaryOrThrow(this, result, modelTraceContext);
+      const chapterDecision = chapterWindow && chapterPlan ? await chapterWindow.decide(chapterPlan, formatted, modelTraceContext) : undefined;
+      const persistedSummary = chapterDecision?.summary ?? formatted;
       // 修复原因：文件恢复曾用读取状态里缓存的视图，补回的可能是旧内容或片段；现在重读当前文件。
       // plan 文件、补回文件和指令文件互不依赖，并行读取。
       const [planFileReferenceEntry, fileRestore, instructionReread] = await Promise.all([
@@ -612,7 +624,7 @@ async function compactActiveConversationImpl(
       const modelCompleteEvent = this.createEvent(
         SessionEventType.ModelComplete,
         {
-          content: summary,
+          content: persistedSummary,
           stopReason: result.finishReason,
           usage: result.usage,
           querySource: "compact",
@@ -624,7 +636,7 @@ async function compactActiveConversationImpl(
       events.push(modelCompleteEvent);
 
       const summaryMessageId = createMessageId();
-      const summaryMessageContent = buildCompactSummaryMessage(persistedSummary, {
+      const summaryText = buildCompactSummaryMessage(persistedSummary, {
         // 与 summary 之前的请求前公告用同一判定：保留段非空。
         preservedMessagesKept: preservedEntries.length > 0,
         suppressFollowup: true,
@@ -644,19 +656,20 @@ async function compactActiveConversationImpl(
         entries.map((entry) => ({ ...entry, time: compactCreated }));
       const leadingEntries = withCompactTime(leadingReminderEntries);
       const postCompactAttachmentEntries = withCompactTime(postCompactReminderEntries);
-      const summaryEntry = {
-        message: { role: "user" as const, content: summaryMessageContent },
-        metadata: { ...legacySyntheticRuntimeMetadata(), compactBoundary: discovery },
-        ...(toolSearchDelivery ? { toolSearchDelivery } : {}),
-        time: compactCreated,
-      };
-      const postCompactEntries = buildPostCompactRuntimeEntries(activeEntries, summaryEntry, {
-        leadingReminderEntries: leadingEntries,
-        postCompactReminderEntries: postCompactAttachmentEntries,
-        preservedEntries,
-      });
-      const truePostCompactTokenCount = estimateRuntimeEntryTokens(postCompactEntries, {
-        useMidConversationSystem,
+      // OpenZWork(OZ-F019)：引文随合成摘要正文一次提交。原生保留段仍是唯一连续区间。
+      const { postCompactEntries, summaryMessageContent, truePostCompactTokenCount } = assembleChapterContext({
+        content: summaryText, budget: chapterBudget, window: chapterWindow, plan: chapterPlan, decision: chapterDecision,
+        build: (content) => buildPostCompactRuntimeEntries(activeEntries, {
+          message: { role: "user", content },
+          metadata: { ...legacySyntheticRuntimeMetadata(), compactBoundary: discovery },
+          ...(toolSearchDelivery ? { toolSearchDelivery } : {}),
+          time: compactCreated,
+        }, {
+          leadingReminderEntries: leadingEntries,
+          postCompactReminderEntries: postCompactAttachmentEntries,
+          preservedEntries,
+        }),
+        measure: (entries) => estimateRuntimeEntryTokens(entries, { useMidConversationSystem }),
       });
       const providerPostCompactTokenCount = getUsageTotalTokens(result.usage);
       const compactBoundary = buildManualCompactBoundary({
@@ -686,6 +699,8 @@ async function compactActiveConversationImpl(
       });
 
       // 发现检查点跟随 summary 原子保存；持久化成功后才替换 Runtime 历史。
+      // OpenZWork(OZ-F019)：同一分支也可能追加或替换消息。提交前按不可变 entry 逐一确认快照，不能覆盖新增历史。
+      chapterWindow?.validate();
       await this.persistCompactSummary(
         summaryMessageId,
         summaryMessageContent,
@@ -702,6 +717,7 @@ async function compactActiveConversationImpl(
         },
       );
 
+      if (chapterWindow) invalidateAnalysis(this);
       const compactBoundaryEvent = this.createEvent(
         SessionEventType.CompactBoundary,
         compactBoundary,
@@ -829,6 +845,7 @@ function canUseCompactSummaryTruncationFallback(trigger: CompactTrigger): boolea
 }
 
 function selectInitialCompactEntriesForActiveConversation(input: {
+  chapterTailBudget?: number; // OpenZWork(OZ-F019)
   activeEntries: readonly RuntimeMessageEntry[];
   initialPromptTooLongCause?: unknown;
   trigger: CompactTrigger;
@@ -836,20 +853,21 @@ function selectInitialCompactEntriesForActiveConversation(input: {
 }) {
   const baseSelection = selectCompactEntries({
     entries: input.activeEntries,
+    chapterTailBudget: input.chapterTailBudget,
     trigger: input.trigger,
   });
   if (input.initialPromptTooLongCause === undefined) {
     return baseSelection;
   }
 
-  return (
-    selectCompactEntriesForInitialPromptTooLong({
-      entries: input.activeEntries,
-      promptTooLongCause: input.initialPromptTooLongCause,
-      trigger: input.trigger,
-      useMidConversationSystem: input.useMidConversationSystem,
-    }) ?? baseSelection
-  );
+  const overflowSelection = selectCompactEntriesForInitialPromptTooLong({
+    entries: input.activeEntries,
+    promptTooLongCause: input.initialPromptTooLongCause,
+    trigger: input.trigger,
+    useMidConversationSystem: input.useMidConversationSystem,
+  });
+  // OpenZWork(OZ-F019)：超窗所需的尾段是下限，不缩短已选好的连续近期历史。
+  return overflowSelection && overflowSelection.groupsPreserved > baseSelection.groupsPreserved ? overflowSelection : baseSelection;
 }
 
 function capCompactSummaryMaxOutputTokens(runtime: AgentRuntimeInternal, model: Model): number {

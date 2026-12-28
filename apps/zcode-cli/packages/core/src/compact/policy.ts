@@ -14,6 +14,9 @@ export const DEFAULT_AUTOCOMPACT_THRESHOLD_PERCENT = 100;
 export const MAX_CONSECUTIVE_AUTOCOMPACT_FAILURES = 3;
 
 export interface AutoCompactPolicyConfig {
+  /** OpenZWork(OZ-F019)：未设置时沿用原先的压缩行为。 */
+  strategy?: "standard" | "semantic-reconstruction";
+  reconstructionOptions?: import("@zcode/shared").ReconstructionOptions;
   enabled?: boolean;
   contextWindow?: number;
   maxOutputTokens?: number;

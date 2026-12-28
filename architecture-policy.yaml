@@ -100,6 +100,18 @@ modules:
       - apps/zcode-cli/packages/bootstrap/src/active-transcript/contract.ts
     layers: {adapters: .}
     owner: conversation
+  # OpenZWork(OZ-F019)：分片、候选调度与同会话回读。
+  - id: cli-chapter-compaction
+    roots: [apps/zcode-cli/packages/core/src/compact/chapters-openzwork]
+    managed: true
+    requires: [shared, zcode-cli]
+    publicEntrypoints:
+      - apps/zcode-cli/packages/core/src/compact/chapters-openzwork/index.ts
+      - apps/zcode-cli/packages/core/src/compact/chapters-openzwork/contract.ts
+      - apps/zcode-cli/packages/core/src/compact/chapters-openzwork/adapters/recall-adapter.ts
+      - apps/zcode-cli/packages/core/src/compact/chapters-openzwork/adapters/analysis.ts
+    layers: {domain: ., adapters: adapters}
+    owner: conversation
   - id: cli-session-fork-commit
     roots: [apps/zcode-cli/packages/core/src/runtime/session-fork-commit]
     managed: true

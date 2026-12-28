@@ -152,6 +152,8 @@ interface SessionStartupPreferences {
   additionalDirectories?: readonly string[];
   subagentRuntimeConfigEnabled?: boolean;
   memoryEnabled: boolean;
+  compactionStrategy?: ZCodeSessionRuntimePreferencesResult["compactionStrategy"];
+  reconstructionOptions?: ZCodeSessionRuntimePreferencesResult["reconstructionOptions"]; // OpenZWork(OZ-F019)
   auxiliaryModels?: ZCodeSessionRuntimePreferencesResult["auxiliaryModels"]; // OpenZWork(OZ-F016)
   assignedModel?: ZCodeSessionRuntimePreferencesResult["assignedModel"]; // OpenZWork(OZ-F015)
   modelContextBudgetStrategy: ZCodeModelContextBudgetStrategy;
@@ -3652,6 +3654,8 @@ async function resolveSessionStartupPreferences(
     return {
       appControlEnabled: source.parent.appControlEnabled === true,
       memoryEnabled: source.parent.memoryEnabled,
+      compactionStrategy: source.parent.compactionStrategy, // OpenZWork(OZ-F019)
+      reconstructionOptions: source.parent.reconstructionOptions,
       ...(source.parent.auxiliaryModels ? { auxiliaryModels: source.parent.auxiliaryModels } : {}), // OpenZWork(OZ-F016)
       systemPromptSettings: source.parent.systemPromptSettings,
       subagentRuntimeConfigEnabled: source.parent.subagentRuntimeConfigEnabled,
@@ -3681,6 +3685,8 @@ async function resolveSessionStartupPreferences(
     additionalDirectories: runtimePreferences.additionalDirectories,
     subagentRuntimeConfigEnabled: runtimePreferences.subagentRuntimeConfigEnabled,
     memoryEnabled: runtimePreferences.memoryEnabled,
+    compactionStrategy: runtimePreferences.compactionStrategy, // OpenZWork(OZ-F019)
+    reconstructionOptions: runtimePreferences.reconstructionOptions,
     ...(runtimePreferences.auxiliaryModels ? { auxiliaryModels: runtimePreferences.auxiliaryModels } : {}), // OpenZWork(OZ-F016)
     ...(runtimePreferences.assignedModel ? { assignedModel: runtimePreferences.assignedModel } : {}), // OpenZWork(OZ-F015)
     systemPromptSettings: runtimePreferences.systemPromptSettings,
@@ -3817,6 +3823,10 @@ async function createRecord(
       // Agent 是否总在后台运行（07-subagent.md「ZCode 当前实现」）；bootstrap 合并 subagents 时保留其余字段。
       subagents: { alwaysBackground: startupPreferences.agentAlwaysBackgroundEnabled },
       modelContextBudgetStrategy: startupPreferences.modelContextBudgetStrategy,
+      // OpenZWork(OZ-F019)：压缩选择与 preflight 输入预算分别生效。
+      ...(startupPreferences.compactionStrategy === "semantic-reconstruction"
+        ? { compact: { strategy: startupPreferences.compactionStrategy, reconstructionOptions: startupPreferences.reconstructionOptions } }
+        : {}),
       // Memory Settings 是现有 CLI features.memory/use 之外的总开关。只在关闭时
       // 写入 override，避免开启值反向覆盖用户已有的 CLI 禁用配置。
       ...(startupPreferences.memoryEnabled ? {} : { memory: { enabled: false } }),
@@ -3931,6 +3941,8 @@ async function createRecord(
     createdAt: now,
     eventStore,
     memoryEnabled: startupPreferences.memoryEnabled,
+    compactionStrategy: startupPreferences.compactionStrategy, // OpenZWork(OZ-F019)
+    reconstructionOptions: startupPreferences.reconstructionOptions,
     ...(startupPreferences.auxiliaryModels ? { auxiliaryModels: startupPreferences.auxiliaryModels } : {}), // OpenZWork(OZ-F016)
     ...(startupPreferences.assignedModel ? { assignedModel: startupPreferences.assignedModel } : {}), // OpenZWork(OZ-F015)
     systemPromptSettings: startupPreferences.systemPromptSettings,

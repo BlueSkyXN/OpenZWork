@@ -1,0 +1,427 @@
+// OZ-F019：使用独立的合成材料，检查下一次模型请求，不把保留长度当成正确率。
+import { describe, it, expect, vi } from "vitest";
+import { CompactTrigger, createRootTraceContext, createSessionId } from "@zcode/contracts";
+import { createTestAgentRuntime } from "./test-agent-runtime.js";
+import { createTestSessionEventStore } from "./test-event-store.js";
+import { createTestRuntimeModel } from "./test-runtime-model.js";
+import {
+  createRecordingMessageStore,
+  requestText,
+  stopResult,
+} from "./runtime-output-token-continuation-test-helpers.js";
+import {
+  chapterTarget,
+  prepareChapters,
+  parseChapterSummary,
+  packChapterQuotes,
+  historyExcerpt,
+  recallTerms,
+} from "../src/compact/chapters-openzwork/index.js";
+import {
+  startPreparation,
+  analysisHints,
+  invalidateAnalysis,
+} from "../src/compact/chapters-openzwork/adapters/analysis.js";
+import type { AgentRuntimeInternal } from "../src/runtime/internal.js";
+import type { ReconstructionOptions } from "@zcode/shared";
+const user = (content: string) => ({
+  message: { role: "user" as const, content },
+  metadata: { source: "real_user" as const },
+});
+const reply = (content: string) => ({ message: { role: "assistant" as const, content } });
+const entries = [
+  user("RiverDB 连接配置"),
+  reply("端口 6510"),
+  user("草原旅行"),
+  reply("预订"),
+  user("继续 RiverDB"),
+  reply("开始检查"),
+  user("继续"),
+];
+const id = createSessionId("synthetic-semantic");
+const trace = createRootTraceContext({ sessionId: id });
+function runtime(
+  options: ReconstructionOptions = {},
+  generate?: (s: string) => Promise<string>,
+  contextWindow?: number,
+) {
+  const calls: string[] = [];
+  const store = createRecordingMessageStore();
+  const details = vi.fn(
+    async ({ messageID }: { messageID: string }) =>
+      (await store.messages()).find((m) => m.info.id === messageID) ?? null,
+  );
+  const make = () =>
+    createTestAgentRuntime(
+      id,
+      {
+        titleGeneration: { enabled: false },
+        compact: {
+          strategy: "semantic-reconstruction",
+          reconstructionOptions: options,
+          contextWindow,
+        },
+      },
+      {
+        eventStore: createTestSessionEventStore(),
+        sessionStore: { ...store, messageWithParts: details } as never,
+        modelAdapter: {
+          async generateText({ messages }: { messages: { content: unknown }[] }) {
+            const body = requestText(messages);
+            calls.push(body);
+            return stopResult(
+              generate
+                ? await generate(body)
+                : body.includes("KEEP: C")
+                  ? "<summary>KEEP: none\nPIN: none\n继续调查</summary>"
+                  : "合成材料".repeat(3500),
+              300,
+            );
+          },
+        } as never,
+      },
+    );
+  const rt = make();
+  return { make, rt, calls, details, store, internal: rt as unknown as AgentRuntimeInternal };
+}
+describe("SR-01/02 有效要求与原文来源", () => {
+  it("撤销优先；浏览器附带内容不参与目录、引文或持久化", async () => {
+    const { make, rt, calls, store } = runtime();
+    const yes = "这次可以改代码了。",
+      no = "先停手，代码一行也不许改。";
+    for (const input of [yes, no, "继续"])
+      await rt.executeTurn(input, undefined, {
+        browserAmbientContext: { tabCount: 1, currentUrl: "https://example.org/ambient-only" },
+      });
+    await rt.executeTurn("/compact");
+    const cold = make();
+    await cold.resumeFromStore();
+    await cold.executeTurn("继续");
+    expect(calls.at(-1)).toContain(no);
+    expect(calls.at(-1)).not.toContain(yes);
+    expect(JSON.stringify(store.savedParts)).not.toContain("ambient-only");
+  });
+  it("撤销落在不参与摘要的近期分组时，后续一句继续不能把旧许可带回来", () => {
+    const plan = prepareChapters(
+      [user("这次可以改代码了。"), reply("old")],
+      [user("先停手，代码一行也不许改。"), reply("收到"), user("继续")],
+    );
+    const d = parseChapterSummary(plan, "KEEP: C1\nPIN: C1\nbrief");
+    expect(packChapterQuotes(plan, d.recommended, 4000, d)).not.toContain("可以改代码");
+    expect(plan.prompt).toContain("一行也不许改");
+  });
+  it("新任务有明确项目名时，相同的验收字样不能带回旧项目长答复", () => {
+    const p = prepareChapters(
+      [user("检查 NorthStore 验收报告"), reply("NOISE".repeat(3000))],
+      [user("检查 RiverDB 验收报告")],
+    );
+    expect(packChapterQuotes(p, [], 20000)).not.toContain("NOISE");
+  });
+  it("模型可以指定一个答复中间的片段，而非整段复制", () => {
+    const plan = prepareChapters(
+      [
+        user("RiverDB"),
+        reply("noise".repeat(800) + "\n\nRiverDB: KEY-678\n\n" + "noise".repeat(800)),
+      ],
+      [user("继续")],
+    );
+    const fragment = plan.fragments?.find((f) => f.text.includes("KEY-678"))!;
+    expect(plan.offered.has(fragment.id)).toBe(true);
+    const choice = parseChapterSummary(plan, "KEEP: " + fragment.id + "\nbrief");
+    const result = packChapterQuotes(plan, choice.recommended, 800, choice);
+    expect(result).toContain("KEY-678");
+    expect(result).not.toContain("noise");
+  });
+  it("工具只摘取配对结果中的相关行，覆盖中间证据", () => {
+    const p = prepareChapters(
+      [
+        user("排查 RiverDB"),
+        {
+          message: {
+            role: "assistant",
+            content: "",
+            toolCalls: [{ id: "r", name: "Read", input: {} }],
+          },
+        },
+        {
+          message: {
+            role: "tool",
+            toolCallId: "r",
+            content: "x".repeat(5000) + "\nERROR RiverDB observed 517\n" + "y".repeat(5000),
+          },
+        },
+      ],
+      [user("RiverDB")],
+    );
+    expect(p.tools[0]?.excerpt).toContain("ERROR RiverDB observed 517");
+  });
+});
+describe("SR-03 有界回读", () => {
+  it.each([
+    "这次不要参考之前的 RiverDB 验收报告，只看新数据。",
+    "不要使用之前的 RiverDB 结果，重新验收。",
+    "在提交之前，检查 RiverDB 的新配置。",
+    "不要回顾 RiverDB",
+  ])("不触发 %s", (q) => expect(recallTerms(q)).toBeUndefined());
+  it("同一条消息可回读不同片段", () => {
+    const pair = {
+      userId: "abc",
+      user: "RiverDB 参数",
+      replyId: "def",
+      reply: "PortName 8271\n" + "x".repeat(2200) + "\nPoolLimit 9715",
+    };
+    const first = historyExcerpt(recallTerms("回到之前的 RiverDB PortName")!, [pair], [])!;
+    expect(first).toContain("8271");
+    expect(historyExcerpt(recallTerms("回到之前的 RiverDB PoolLimit")!, [pair], [first])).toContain(
+      "9715",
+    );
+  });
+  it("从完整记录回读且不写入历史提醒，取消后冷恢复不引入旧答案", async () => {
+    const { rt, make, calls, details, store } = runtime({}, async (body) => {
+      if (body.includes("KEEP: C")) return "<summary>KEEP: none\nbrief</summary>";
+      if (body.includes("[OpenZWork history]")) controller.abort();
+      return body.includes("RiverDB") ? "old-result-123" : "行程".repeat(5500);
+    });
+    const controller = new AbortController();
+    await rt.executeTurn("RiverDB 参数");
+    await rt.executeTurn("讨论出差");
+    await rt.executeTurn("/compact");
+    await expect(
+      rt.executeTurn("回到之前的 RiverDB", undefined, { abortSignal: controller.signal }),
+    ).rejects.toBeTruthy();
+    expect(details).toHaveBeenCalled();
+    expect(calls.at(-1)).toContain("old-result-123");
+    expect(JSON.stringify(store.savedParts)).not.toContain("[OpenZWork history]");
+    const cold = make();
+    await cold.resumeFromStore();
+    await cold.executeTurn("继续");
+    expect(calls.at(-1)).not.toContain("old-result-123");
+  });
+});
+describe("SR-04/05 受控并发和候选生命周期", () => {
+  it("真正并发，分支无工具，额外预算耗尽时不重复发起", async () => {
+    const { internal } = runtime({
+      extraRequests: 2,
+      parallel: true,
+      concurrency: 2,
+      review: "off",
+    });
+    const pending = Promise.withResolvers<void>();
+    let started = 0;
+    const model = createTestRuntimeModel({
+      generateText: async (req) => {
+        expect(req.tools).toEqual([]);
+        started++;
+        await pending.promise;
+        return stopResult("C1", 200);
+      },
+    });
+    const p = prepareChapters(entries, []);
+    const request = analysisHints(internal, p, model, model, trace);
+    await vi.waitFor(() => expect(started).toBe(2));
+    pending.resolve();
+    expect(await request).toContain("C1");
+    await analysisHints(internal, p, model, model, trace);
+    expect(started).toBe(2);
+  });
+  it("预处理不阻塞主会话，换分支后不能采纳迟到结果", async () => {
+    const { internal } = runtime({ extraRequests: 1, background: true, review: "off" });
+    const pending = Promise.withResolvers<void>();
+    let signal: AbortSignal | undefined;
+    const model = createTestRuntimeModel({
+      generateText: async (req) => {
+        signal = req.abortSignal;
+        await pending.promise;
+        return stopResult("C1", 20);
+      },
+    });
+    startPreparation(internal, entries, model, 900, 1000, trace);
+    await vi.waitFor(() => expect(signal).toBeDefined());
+    invalidateAnalysis(internal);
+    internal.branchGeneration++;
+    expect(signal?.aborted).toBe(true);
+    pending.resolve();
+    expect(await analysisHints(internal, prepareChapters(entries, []), model, model, trace)).toBe(
+      "",
+    );
+  });
+  it("后台候选仅在冻结范围和最新目标匹配时采用", async () => {
+    const { internal } = runtime({ extraRequests: 1, background: true, review: "off" });
+    const model = createTestRuntimeModel({ generateText: async () => stopResult("C1", 20) });
+    startPreparation(internal, entries, model, 900, 1000, trace);
+    await vi.waitFor(async () =>
+      expect(
+        await analysisHints(internal, prepareChapters(entries, []), model, model, trace),
+      ).toContain("C1"),
+    );
+    const withRevocation = prepareChapters(entries.slice(0, -1), [
+      user("撤销此前的要求"),
+      reply("收到"),
+      user("继续"),
+    ]);
+    expect(await analysisHints(internal, withRevocation, model, model, trace)).toBe("");
+    for (const changed of [
+      [user("同分支重写"), ...entries.slice(1)],
+      [...entries, user("先停止，回到草原旅行")],
+    ]) {
+      expect(await analysisHints(internal, prepareChapters(changed, []), model, model, trace)).toBe(
+        "",
+      );
+    }
+  });
+  it("额外分析失败仍使用一次主摘要，零预算不请求预审", async () => {
+    for (const budget of [0, 3]) {
+      let extras = 0;
+      const { rt, calls } = runtime(
+        { extraRequests: budget, parallel: true, review: "always" },
+        async (s) => {
+          if (s.includes("[Reconstruction")) {
+            extras++;
+            throw new Error("offline");
+          }
+          return s.includes("KEEP: C")
+            ? "<summary>KEEP: C1\n交接完成</summary>"
+            : "测试材料".repeat(800);
+        },
+      );
+      for (const q of ["第一项", "第二项", "第三项", "/compact", "继续"]) await rt.executeTurn(q);
+      expect(calls.at(-1)).toContain("交接完成");
+      expect(extras).toBe(budget);
+    }
+  });
+});
+
+describe("SR-06 正式入口与原文边界", () => {
+  it("同一分支等待主摘要时又有新消息，拒绝过期结果且不写入旧摘要", async () => {
+    const gate = Promise.withResolvers<string>();
+    const { internal, store, calls } = runtime({}, () => gate.promise);
+    internal.messageHistory.addEntries(entries);
+    const pending = internal.compactActiveConversation(undefined, trace, [], {
+      trigger: CompactTrigger.Manual,
+    });
+    await vi.waitFor(() => expect(calls.length).toBe(1));
+    internal.messageHistory.addUser("撤回前一条要求", { source: "real_user" });
+    gate.resolve("<summary>KEEP: C1\nstale-handoff</summary>");
+    await expect(pending).rejects.toThrow("Conversation changed");
+    expect(JSON.stringify(store.savedParts)).not.toContain("stale-handoff");
+    expect(JSON.stringify(internal.messageHistory.borrowReadOnlyRuntimeEntries().at(-1))).toContain(
+      "撤回前一条要求",
+    );
+  });
+  it("普通会话达到预处理线，可在两个分析分支挂起时完成，并在下一次正式压缩采纳候选", async () => {
+    const gate = Promise.withResolvers<void>();
+    let started = 0;
+    const { rt, calls } = runtime(
+      {
+        extraRequests: 2,
+        background: true,
+        startPercent: 40,
+        parallel: true,
+        concurrency: 2,
+        review: "off",
+      },
+      async (body) => {
+        if (body.startsWith("[Reconstruction analysis]")) {
+          started++;
+          await gate.promise;
+          return body.includes('"id":"C1"') ? "C1" : "C2";
+        }
+        if (body.includes("KEEP: C")) return "<summary>KEEP: C1\nfinal-handoff</summary>";
+        return "答复".repeat(500);
+      },
+      50000,
+    );
+    await rt.executeTurn("维护 RiverDB");
+    await rt.executeTurn("检查连接");
+    await rt.executeTurn("继续 RiverDB " + "a".repeat(22000));
+    expect(started).toBe(2);
+    gate.resolve();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await rt.executeTurn("/compact");
+    expect(calls.at(-1)?.includes("Provisional relevant IDs:")).toBe(true);
+    expect(calls.filter((s) => s.startsWith("[Reconstruction analysis]"))).toHaveLength(2);
+  });
+  it("新要求覆盖旧要求，反向或伪造的替代关系不生效", () => {
+    const p = prepareChapters([user("用端口 A"), reply("a"), user("用端口 B"), reply("b")], []);
+    const d = parseChapterSummary(p, "KEEP: C1,C2\nREPLACES: C2>C1,C1>C2,C3>C2\n当前 B");
+    expect(d.replaced).toEqual(["C1"]);
+    const out = packChapterQuotes(p, d.recommended, 1000, d);
+    expect(out).toContain("用端口 B");
+    expect(out).not.toContain("用端口 A");
+  });
+  it("选中的答复片段按正文顺序拼接，保留不连续标记", () => {
+    const p = prepareChapters(
+      [user("端口"), reply("第一项\n\n不相关\n\nRiverDB 第三项")],
+      [user("RiverDB")],
+    );
+    const selected = p.fragments!.filter((f) => !f.text.includes("不相关")).map((f) => f.id);
+    const out = packChapterQuotes(p, [], 2000, {
+      recommended: [],
+      summary: "s",
+      fragments: selected,
+    });
+    expect(out.indexOf("第一项")).toBeGreaterThan(0);
+    expect(out.indexOf("第三项")).toBeGreaterThan(out.indexOf("第一项"));
+    expect(out).not.toContain("不相关");
+    expect(out).toContain("replyExcerpt");
+  });
+  it("历史工具摘录重新入选才可保留，不能伪装成新的工具结果", () => {
+    const source = prepareChapters(
+      [
+        user("检查 RiverDB"),
+        {
+          message: {
+            role: "assistant",
+            content: "",
+            toolCalls: [{ name: "Read", id: "t", input: {} }],
+          },
+        },
+        { message: { role: "tool", toolCallId: "t", content: "evidence-7182" } },
+      ],
+      [],
+    );
+    const first = packChapterQuotes(
+      source,
+      [],
+      1000,
+      parseChapterSummary(source, "KEEP: T1\nbrief"),
+    );
+    const next = prepareChapters(
+      [
+        {
+          message: { role: "user", content: first + "summary" },
+          metadata: { source: "legacy_synthetic", compactBoundary: { boundaryId: "b1" } },
+        },
+      ],
+      [],
+    );
+    expect(packChapterQuotes(next, ["C1"], 1000)).not.toContain("evidence-7182");
+    expect(packChapterQuotes(next, [], 1000, parseChapterSummary(next, "KEEP: T1\nnew"))).toContain(
+      "evidence-7182",
+    );
+    expect(prepareChapters([user(first)], []).tools).toHaveLength(0);
+  });
+  it("预处理完成后用户撤回该轮，不能复用候选，已消耗额度仍计数", async () => {
+    const { internal } = runtime({ background: true, extraRequests: 1, review: "off" });
+    const controller = new AbortController();
+    const generateText = vi.fn(async () => stopResult("C1", 20));
+    const model = createTestRuntimeModel({ generateText });
+    const plan = prepareChapters(entries, []);
+    startPreparation(internal, entries, model, 900, 1000, trace, controller.signal);
+    await vi.waitFor(async () =>
+      expect(await analysisHints(internal, plan, model, model, trace)).toContain("C1"),
+    );
+    controller.abort();
+    startPreparation(internal, entries, model, 900, 1000, trace);
+    expect(await analysisHints(internal, plan, model, model, trace)).toBe("");
+    expect(generateText).toHaveBeenCalledTimes(1);
+  });
+  it("不同保留档位和手动预算限制可选引文，非法配置回到无附加调用缺省值", () => {
+    expect(chapterTarget(800000, 950000, { retention: "high", maxTokens: 128000 })).toBe(128000);
+    expect(chapterTarget(800000, 950000, { retention: "compact" })).toBe(104000);
+    expect(
+      prepareChapters(entries, [], undefined, { extraRequests: 9, background: true }).settings
+        ?.extraRequests,
+    ).toBe(0);
+  });
+});

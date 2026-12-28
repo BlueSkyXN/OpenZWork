@@ -87,6 +87,7 @@ export interface RegularTurnLoopState {
   drainedSteerForNextRequest?: DrainedPendingInputDiagnostics;
   events: SessionEvent[];
   input: string;
+  reconstructionInput?: string; // OpenZWork(OZ-F019)：仅本次真实输入触发历史回读。
   inputId?: string;
   modelResponse: string;
   /** 本轮固定使用的可调用模型；配置变化只影响以后创建的 Loop。 */
