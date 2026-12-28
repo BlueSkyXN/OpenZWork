@@ -7908,6 +7908,7 @@ export function createBotsService(
     botDeliveryTarget?: ZCodeAutomationBotDeliveryTarget,
     modelSelection?: ModelSelection,
     modelSelectionBasis?: ModelSelection,
+    created?: { task: ZCodeTaskMeta; broadcastTask: ZCodeTaskMeta },
   ): Promise<BotOutboundMessage[]> {
     const zcodeTaskService = await resolveZCodeTaskServiceForContext(context);
     // OW-P111：仅核对实际路由，不允许用私聊参数指定目标。原接收范围必须贯穿回查与补交。
@@ -7955,7 +7956,25 @@ export function createBotsService(
       }
       return send();
     }, target);
-    if (!started) return [];
+    // OW-P110：已绑定的空任务仍能续办，不展示未提交的正文或标题，也不覆盖原任务状态。
+    if (!started) {
+      if (created) await broadcastTaskListChange(context, taskId, "updated", { task: created.task });
+      return [];
+    }
+    // 派发后才通知其他窗口。锁外发起通知，不等待通知回执，也不让迟到的开始通知覆盖终态。
+    if (runningTasks.get(taskId) === traceId) {
+      const meta = created ? { task: created.broadcastTask } : {};
+      void broadcastTaskListChange(context, taskId, created ? "created" : "resumed", meta);
+      void broadcastTaskListChange(context, taskId, "prompt_sent", {
+        ...meta,
+        prompt: {
+          content,
+          attachments: attachments.length ? attachments : undefined,
+          messageId: `bot-${traceId}`,
+          sentAt: Date.now(),
+        },
+      });
+    }
     if (bot.provider === "telegram" || bot.provider === "weixin") {
       // OW-P111：等待 CLI 接收回执，不等任务完成。仅原命令明确查无记录时允许同号重试一次。
       let result = await started.result;
@@ -8661,7 +8680,7 @@ export function createBotsService(
       }
       // Bugfix: Bot 首发不经过 UI 本地 deriveTaskTitle/optimistic cache。
       // 如果 created 广播继续携带 createTask 的空标题，侧栏会一直显示 New task，直到整表刷新。
-      await broadcastTaskListChange(context, task.taskId, "created", {
+      if (context.group) await broadcastTaskListChange(context, task.taskId, "created", {
         task: broadcastTask,
       });
       if (deletedTaskId) {
@@ -8692,18 +8711,6 @@ export function createBotsService(
           isCurrent,
         );
       await watchTaskStream(auth.bot, message.actor, context, auth.user);
-      await broadcastTaskListChange(context, task.taskId, "prompt_sent", {
-        task: broadcastTask,
-        prompt: {
-          content: preparedMessage.content,
-          attachments:
-            preparedMessage.zcodeAttachments.length > 0
-              ? preparedMessage.zcodeAttachments
-              : undefined,
-          messageId: `bot-${traceId}`,
-          sentAt: Date.now(),
-        },
-      });
       return submitPrivatePrompt(
         auth.bot,
         message.actor,
@@ -8714,6 +8721,8 @@ export function createBotsService(
         preparedMessage.zcodeAttachments,
         resolveAutomationBotDeliveryTarget(message.actor),
         submissionDraftOptions.modelSelection,
+        undefined,
+        { task, broadcastTask },
       );
     }
     if (auth.context.group)
@@ -8746,7 +8755,6 @@ export function createBotsService(
       throw new Error(msg(auth.locale, "sessionModelUnavailable"));
     }
     if (!sameInboundAuthorization(auth.bot, findBot(await repo.readConfig(), auth.bot.id))) return [];
-    await broadcastTaskListChange(auth.context, auth.context.activeTaskId, "resumed");
     // OW-P107：其他窗口重新启用后，任务和工作区可能没变，旧订阅持有的私聊绑定却已失效。
     // 派发前只恢复本次已获授权的绑定，正常连续输入沿用已有订阅。
     if (privateSyncSupported(auth.bot) && auth.context.privateBindingId) {
@@ -8760,17 +8768,6 @@ export function createBotsService(
       preparedMessage.zcodeAttachments.length > 0,
     );
     await watchTaskStream(auth.bot, message.actor, auth.context, auth.user);
-    await broadcastTaskListChange(auth.context, auth.context.activeTaskId, "prompt_sent", {
-      prompt: {
-        content: preparedMessage.content,
-        attachments:
-          preparedMessage.zcodeAttachments.length > 0
-            ? preparedMessage.zcodeAttachments
-            : undefined,
-        messageId: `bot-${traceId}`,
-        sentAt: Date.now(),
-      },
-    });
     return submitPrivatePrompt(
       auth.bot,
       message.actor,

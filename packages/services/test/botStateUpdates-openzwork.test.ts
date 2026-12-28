@@ -14,6 +14,8 @@ import { getAppConfigDir, setDataBaseDir } from "../src/paths.js";
 import type { IZCodeTaskService } from "../src/session/zcodeTaskService.js";
 import { createZCodeTaskServiceAdapter } from "../src/zcode-agent/zcodeTaskServiceAdapter.js";
 import type { CommandAck } from "@zcode/shared/zcode-protocol-v4";
+import type { BroadcastMessage } from "../src/broadcast/broadcast.js";
+import type { BotTaskBroadcastPayload } from "@zcode/shared";
 
 // OW-P093：只截取 Host 交给轮询器的读写入口，不启动联网轮询。
 vi.mock("../src/bots/telegramChannelRuntime.js", { spy: true });
@@ -59,7 +61,11 @@ function existing(bot: BotConfig): BotContextState {
     updatedAt: 1,
   };
 }
-function host(repo: BotsRepo, credentials = new Map<string, string>()) {
+function host(
+  repo: BotsRepo,
+  credentials = new Map<string, string>(),
+  broadcast?: (message: BroadcastMessage) => Promise<void>,
+) {
   const save = vi.fn(async (key: string, value: string) => {
     credentials.set(key, value);
   });
@@ -123,6 +129,7 @@ function host(repo: BotsRepo, credentials = new Map<string, string>()) {
   }));
   const service = createBotsService({
     repo,
+    ...(broadcast ? { broadcastService: { send: broadcast } as never } : {}),
     runStartupBackgroundTasks: false,
     credentialService: {
       load: async (key) => credentials.get(key) ?? (key.startsWith("ref-") ? "fixture" : null),
@@ -1984,6 +1991,98 @@ it("跨窗口重新启用后恢复旧任务期间换绑，旧输入不能借用�
   }
   expect(writes.some((w) => w.body.includes("previous response"))).toBe(false);
 });
+
+// OW-P110：观察实际派发与通知顺序，覆盖通知触发停用和提交前停用两种不同边界。
+for (const provider of ["feishu", "lark", "telegram", "weixin"] as const) {
+  for (const first of [false, true]) {
+    it.each(["none", "early", "at-prompt", "before"] as const)(
+      provider + " 跨窗发送通知 first=" + first + " %s",
+      async (phase) => {
+        const config = bot("sample", provider);
+        if (provider === "feishu" || provider === "lark") config.feishuAppId = "cli_fixture";
+        const state = existing(config);
+        if (first)
+          Object.assign(state, {
+            mode: "draft",
+            activeTaskId: null,
+            draftOptions: { provider: "glm" },
+          });
+        if (provider === "weixin")
+          Object.assign(state, { privateRecipientId: config.providerUserId, weixinActivatedAt: 1 });
+        await a.writeConfig({ version: 3, bots: [config] });
+        await a.writeState({ version: 3, bots: { sample: state } });
+        const events: string[] = [];
+        const delivered: BroadcastMessage[] = [];
+        const B = host(b);
+        let stopping: Promise<void> | undefined;
+        const stop = async () => {
+          await B.service.saveBot({ previous: config, bot: { ...config, enabled: false } });
+          events.push("disabled");
+        };
+        const opening = first ? "created" : "resumed";
+        const A = host(a, new Map(), async (message) => {
+          const { event } = message.payload as BotTaskBroadcastPayload;
+          if (typeof event !== "string") return;
+          delivered.push(message);
+          events.push(event);
+          if (
+            (phase === "early" && event === opening) ||
+            (phase === "at-prompt" && event === "prompt_sent")
+          )
+            await (stopping ??= stop());
+        });
+        const mutate = a.withBotMutation.bind(a);
+        if (phase === "before")
+          vi.spyOn(a, "withBotMutation").mockImplementation(async (id, operation) => {
+            if (A.subscriptions.length && !stopping) await (stopping = stop());
+            return mutate(id, operation);
+          });
+        A.task.sendPrompt.mockImplementationOnce(async () => {
+          events.push("dispatch");
+        });
+        const submit = (text: string) =>
+          A.inbound({ ...actor(config), providerMessageId: text }, text);
+        await submit("first-input");
+        await stopping;
+        const sends = A.task.sendPrompt.mock.calls.length;
+        expect((await b.readConfig()).bots[0]?.enabled).toBe(phase === "none");
+        expect(A.task.stopGeneration).not.toHaveBeenCalled();
+        expect(A.task.deleteTask).not.toHaveBeenCalled();
+        expect(B.task.stopGeneration).not.toHaveBeenCalled();
+        const taskId = first ? "fresh" : state.activeTaskId;
+        expect((await b.readState()).bots.sample?.activeTaskId).toBe(taskId);
+        if (phase === "before") {
+          expect(sends).toBe(0);
+          expect(events).toEqual(first ? ["disabled", "updated"] : ["disabled"]);
+          if (first) {
+            expect(delivered[0]?.payload).toMatchObject({ task: { taskId, workspacePath } });
+            expect(delivered[0]?.payload).not.toHaveProperty("prompt");
+            expect(JSON.stringify(delivered[0])).not.toContain("first-input");
+          }
+          const current = (await b.readConfig()).bots[0]!;
+          await B.service.saveBot({ previous: current, bot: { ...current, enabled: true } });
+          await submit("following");
+          expect(A.task.sendPrompt).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ taskId, content: "following" }),
+          );
+          expect(A.task.createTask).toHaveBeenCalledTimes(first ? 1 : 0);
+        } else {
+          expect(sends).toBe(1);
+          expect(events).toEqual([
+            "dispatch",
+            opening,
+            "prompt_sent",
+            ...(phase === "none" ? [] : ["disabled"]),
+          ]);
+          expect(delivered[1]?.payload).toMatchObject({
+            taskId,
+            prompt: { content: "first-input" },
+          });
+        }
+      },
+    );
+  }
+}
 
 // OW-P110：停用时仍在等模型的输入没有交给工作台。新授权只接收后续输入。
 for (const provider of ["feishu", "lark", "telegram", "weixin"] as const) {
