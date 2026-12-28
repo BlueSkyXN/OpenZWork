@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +11,9 @@ import {
 import type { BindingPort } from "../src/bot-bind-routing/contract.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { BotConfig, BotProvider } from "@zcode/shared";
+import { withFileLock } from "@zcode/shared/node";
+import { ChannelClient, ChannelServer, createQueuePair, ProxyChannel } from "@zcode/rpc";
+import { IBotsService } from "../src/bots/bots.js";
 import { createBotsService } from "../src/bots/botsService.js";
 import { createDefaultBotCommands } from "../src/bots/config.js";
 import { createFeishuChannelRuntime } from "../src/bots/feishuChannelRuntime.js";
@@ -1041,6 +1044,158 @@ it.each(channels)(
     expect(active(provider)).toHaveLength(0);
   },
 );
+
+// OW-P112：真实 RPC 断开时客户端已结束等待，但服务内已经申请的文件锁仍会继续执行。
+it.each([
+  ["getStatus", "config"],
+  ["getConfig", "config"],
+  ["getStorageIssues", "config"],
+  ["createBindCode", "config"],
+  ["getStatus", "state"],
+  ["getBotStates", "state"],
+] as const)("OW-P112：设置页 %s 在 %s 文件锁上等待时关闭不会重建目录", async (method, kind) => {
+  const target = { ...bot("lark"), providerUserId: undefined };
+  await repo.writeConfig({ version: 3, bots: [target] });
+  const link = windows().requester.bridge;
+  const owner = host(false, link, repo);
+  await owner.getConfig();
+  const attachment = link.attach(owner);
+  const [left, right] = createQueuePair();
+  const client = new ChannelClient(left);
+  const server = new ChannelServer(right, "fixture");
+  server.registerChannel(IBotsService.channelName, ProxyChannel.fromService(attachment.service));
+  const remote = ProxyChannel.toService<IBotsService>(client.getChannel(IBotsService.channelName));
+  const blocked = vi.spyOn(
+    repo,
+    method === "createBindCode" ? "prepareBindCode" : kind === "state" ? "readState" : "readConfig",
+  );
+  const otherFile = kind === "state" ? repo.readConfig.bind(repo) : repo.readState.bind(repo);
+  const folder = getAppConfigDir();
+  let closed = false,
+    early = false;
+  const close = () => {
+    attachment.dispose();
+    client.dispose();
+    server.dispose();
+  };
+  try {
+    await withFileLock(join(folder, `bot-${kind}.v3.json`), async () => {
+      const pending =
+        method === "createBindCode"
+          ? remote.createBindCode({ botId: target.id, requestId: crypto.randomUUID() })
+          : remote[method]();
+      void pending.catch(() => undefined);
+      await wait(() => expect(blocked.mock.calls.length).toBeGreaterThan(0));
+      close();
+      void owner.disposeAllAndWait().then(() => {
+        closed = true;
+      });
+      await otherFile();
+      await nextTurn();
+      early = closed;
+      if (early) await rename(folder, join(root, "retired"));
+    });
+    await owner.disposeAllAndWait();
+    await Promise.allSettled(blocked.mock.results.map((entry) => entry.value));
+    await nextTurn();
+    if (!early) await rename(folder, join(root, "retired"));
+    const created = await readdir(folder).catch((e: NodeJS.ErrnoException) => {
+      if (e.code === "ENOENT") return [];
+      throw e;
+    });
+    expect({ early, created: created.length }).toEqual({ early: false, created: 0 });
+  } finally {
+    close();
+    await owner.disposeAllAndWait();
+  }
+});
+
+it("OW-P112：设置页已关闭后拒绝新读取和签发，不再初始化存储", async () => {
+  const owner = host(false, undefined, repo);
+  await owner.getConfig();
+  await owner.disposeAllAndWait();
+  const folder = getAppConfigDir();
+  await rename(folder, join(root, "retired"));
+  const calls = await Promise.allSettled([
+    owner.getConfig(),
+    owner.getStatus(),
+    owner.getBotStates(),
+    owner.getStorageIssues(),
+    owner.createBindCode({ botId: "fixture" }),
+  ]);
+  expect(calls.every((result) => result.status === "rejected")).toBe(true);
+  await expect(readdir(folder)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("OW-P112：主动恢复还在等待任务快照时关闭，迟到快照不提交恢复", async () => {
+  const target = bot("feishu");
+  await repo.writeConfig({ version: 3, bots: [target] });
+  await repo.updateContext(target.id, () => ({
+    botId: target.id,
+    workspacePath: "/fixture",
+    mode: "task",
+    activeTaskId: "pending",
+    privateBindingId: "initial",
+    updatedAt: 1,
+  }));
+  const entered = Promise.withResolvers<void>();
+  const snapshot = Promise.withResolvers<null>();
+  const recover = vi.spyOn(repo, "recoverStorage");
+  const owner = host(true, undefined, repo, async () => {
+    entered.resolve();
+    return snapshot.promise;
+  });
+  await entered.promise;
+  const folder = getAppConfigDir();
+  await writeFile(join(folder, "bot-state.v3.json"), "{");
+  const issues = await owner.getStorageIssues();
+  expect(issues.map((issue) => issue.kind)).toEqual(["state"]);
+  const pending = owner.recoverStorage(issues).then(
+    () => true,
+    () => false,
+  );
+  try {
+    await owner.disposeAllAndWait();
+    await rename(folder, join(root, "retired"));
+    snapshot.resolve(null);
+    await pending;
+    expect(recover).not.toHaveBeenCalled();
+    await expect(readdir(folder)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    snapshot.resolve(null);
+    await pending;
+  }
+});
+
+it("OW-P112：主动恢复已经进入本机提交时关闭要等待它完成", async () => {
+  const owner = host(false, undefined, repo);
+  await owner.getConfig();
+  await writeFile(join(getAppConfigDir(), "bot-state.v3.json"), "{");
+  const issues = await owner.getStorageIssues();
+  const entered = Promise.withResolvers<void>(),
+    resume = Promise.withResolvers<void>();
+  const commit = repo.recoverStorage.bind(repo);
+  vi.spyOn(repo, "recoverStorage").mockImplementation(async (input) => {
+    entered.resolve();
+    await resume.promise;
+    await commit(input);
+  });
+  const pending = owner.recoverStorage(issues);
+  await entered.promise;
+  let early = false;
+  const done = owner.disposeAllAndWait().then(() => {
+    early = true;
+  });
+  try {
+    await repo.readConfig();
+    await nextTurn();
+    expect(early).toBe(false);
+  } finally {
+    resume.resolve();
+    await Promise.all([done, pending]);
+  }
+  expect(await repo.getStorageIssues()).toEqual([]);
+});
 
 it("OW-P112：关闭不等挂起的任务快照，迟到的失败不会重新读取配置", async () => {
   const target = bot("feishu");

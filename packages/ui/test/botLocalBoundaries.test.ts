@@ -424,6 +424,176 @@ it("OW-P112：Telegram 工作区保存迟到，保留微信选择和草稿且不
   }
 });
 
+it.each([
+  ["扩展", true],
+  ["扩展", false],
+  ["收窄", true],
+  ["收窄", false],
+] as const)(
+  "OW-P112：%s工作区切走再切回，保存成功=%s，结果前不签发",
+  async (direction, success) => {
+    const old = direction === "扩展" ? ["a"] : ["a", "b"];
+    const draft = direction === "扩展" ? ["a", "b"] : ["a"];
+    const tg = {
+      ...configuredBot("telegram", true),
+      id: "tg",
+      name: "First",
+      allowedWorkspaces: old,
+    };
+    const wx = {
+      ...configuredBot("weixin", true),
+      id: "wx",
+      name: "Other",
+      providerUserId: "synthetic",
+    };
+    bots.push(wx, tg);
+    const desktop = desktopBindingStatus();
+    const save = Promise.withResolvers<void>();
+    service.listWorkspaceRefs.mockResolvedValue(
+      ["a", "b"].map((id) => ({ id, label: id, workspacePath: "/" + id })),
+    );
+    service.saveBot.mockImplementationOnce(async ({ bot }) => {
+      await save.promise;
+      if (!success) throw new Error("synthetic rejection");
+      bots[1] = bot;
+      return bot;
+    });
+    const scopes = () =>
+      service.createBindCode.mock.calls.map(
+        (call) => (call as unknown as [{ allowedWorkspaces: string[] }])[0].allowedWorkspaces,
+      );
+    try {
+      const view = openBot("weixin");
+      await view.findByText("bots.weixinActivationHint");
+      fireEvent.click(view.getByText("First"));
+      await view.findByText("bots.bindCommand");
+      fireEvent.click(view.getByTitle("b"));
+      expect(service.saveBot).toHaveBeenCalledOnce();
+      fireEvent.click(view.getByText("Other"));
+      await view.findByText("bots.weixinActivationHint");
+      fireEvent.click(view.getByText("First"));
+      await act(async () => {});
+      const workspace = view.getByTitle("b");
+      expect.soft(workspace.hasAttribute("disabled")).toBe(true);
+      expect.soft(workspace.getAttribute("aria-pressed")).toBe(String(draft.includes("b")));
+      expect.soft(scopes()).toEqual([old]);
+      expect.soft(Boolean(view.queryByText("bots.bindCommand"))).toBe(false);
+      await act(async () => save.resolve());
+      await view.findByText("bots.bindCommand");
+      expect(scopes()).toEqual([old, success ? draft : old]);
+      expect(view.getByTitle("b").getAttribute("aria-pressed")).toBe(
+        String((success ? draft : old).includes("b")),
+      );
+      expect(view.getByTitle("b").hasAttribute("disabled")).toBe(false);
+    } finally {
+      save.resolve();
+      desktop.restore();
+    }
+  },
+);
+
+it("OW-P112：保存被拒后等待最新配置，按其他窗口真正保存的范围申请", async () => {
+  const tg = { ...configuredBot("telegram", true), allowedWorkspaces: ["a", "b"] };
+  bots.push(tg);
+  const desktop = desktopBindingStatus();
+  const reading = Promise.withResolvers<void>(),
+    finish = Promise.withResolvers<void>();
+  service.listWorkspaceRefs.mockResolvedValue(
+    ["a", "b"].map((id) => ({ id, label: id, workspacePath: "/" + id })),
+  );
+  service.saveBot.mockImplementationOnce(async () => {
+    bots[0] = { ...tg, allowedWorkspaces: ["b"] };
+    service.getConfig.mockImplementationOnce(async () => {
+      reading.resolve();
+      await finish.promise;
+      return { version: 3, bots: [...bots] };
+    });
+    throw new Error("synthetic concurrent edit");
+  });
+  try {
+    const view = openBot("telegram");
+    await view.findByText("bots.bindCommand");
+    fireEvent.click(view.getByTitle("b"));
+    await reading.promise;
+    expect(service.createBindCode).toHaveBeenCalledOnce();
+    expect(view.queryByText("bots.bindCommand")).toBeNull();
+    await act(async () => finish.resolve());
+    await view.findByText("bots.bindCommand");
+    expect(service.createBindCode).toHaveBeenCalledTimes(2);
+    expect(service.createBindCode).toHaveBeenLastCalledWith(
+      expect.objectContaining({ allowedWorkspaces: ["b"] }),
+    );
+  } finally {
+    finish.resolve();
+    desktop.restore();
+  }
+});
+
+it.each([true, false])(
+  "OW-P112：保存成功=%s 时停留在另一个机器人，独立编辑和开关不受影响",
+  async (success) => {
+    const tg = {
+      ...configuredBot("telegram", true),
+      id: "tg",
+      name: "First",
+      allowedWorkspaces: ["a", "b"],
+    };
+    const wx = {
+      ...configuredBot("weixin", true),
+      id: "wx",
+      name: "Other",
+      providerUserId: "synthetic",
+      allowedWorkspaces: ["a"],
+    };
+    bots.push(wx, tg);
+    const desktop = desktopBindingStatus();
+    const save = Promise.withResolvers<void>();
+    service.listWorkspaceRefs.mockResolvedValue(
+      ["a", "b"].map((id) => ({ id, label: id, workspacePath: "/" + id })),
+    );
+    service.getConfig.mockImplementation(async () => ({
+      version: 3,
+      bots: bots.map((item) => ({ ...item })),
+    }));
+    const persist = async ({ bot }: { bot: BotConfig }) => {
+      bots[bots.findIndex((item) => item.id === bot.id)] = bot;
+      return bot;
+    };
+    service.saveBot
+      .mockImplementationOnce(async (params) => {
+        await save.promise;
+        if (!success) throw new Error("synthetic rejection");
+        return persist(params);
+      })
+      .mockImplementationOnce(persist)
+      .mockImplementationOnce(persist);
+    try {
+      const view = openBot("weixin");
+      await view.findByText("bots.weixinActivationHint");
+      fireEvent.click(view.getByText("First"));
+      await view.findByText("bots.bindCommand");
+      fireEvent.click(view.getByTitle("b"));
+      fireEvent.click(view.getByText("Other"));
+      await view.findByText("bots.weixinActivationHint");
+      fireEvent.click(view.getByTitle("b"));
+      await waitFor(() => expect(bots[0]?.allowedWorkspaces).toEqual(["a", "b"]));
+      fireEvent.click(view.getByRole("switch"));
+      await view.findByText("bots.enableToConnect");
+      await act(async () => save.resolve());
+      expect(Boolean(view.queryByText("bots.enableToConnect"))).toBe(true);
+      expect(bots[0]?.enabled).toBe(false);
+      expect(bots[0]?.allowedWorkspaces).toEqual(["a", "b"]);
+      expect(bots[1]?.allowedWorkspaces).toEqual(success ? ["a"] : ["a", "b"]);
+      expect(service.createBindCode).toHaveBeenCalledOnce();
+    } finally {
+      save.resolve();
+      desktop.restore();
+      service.getConfig.mockReset();
+      service.saveBot.mockReset();
+    }
+  },
+);
+
 it("OW-P112：两次刷新间授权撤销又恢复，收起旧码，按当前范围重新申请", async () => {
   bots.push(configuredBot("telegram", true));
   const desktop = desktopBindingStatus();

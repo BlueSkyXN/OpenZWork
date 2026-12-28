@@ -917,6 +917,14 @@ export function createBotsService(
     }
   }
 
+  // OW-P112：RPC 断开只结束客户端等待，排在文件锁后的读取仍会初始化文件。
+  // 分段接纳本机读写，关闭后不再开始下一段，避免把任务快照或渠道请求也纳入等待。
+  async function settingsStorage<T>(run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (signal && (signal.aborted || shutdownPromise || storageRecoveryPromise)) throw bindingUnavailable();
+    if (shutdownPromise) throw new Error("Bot service is shutting down.");
+    return trackBackgroundStorage(run());
+  }
+
   function onDeliveryResult(bot: BotConfig, deliveryError: string | undefined): void {
     // 收消息正常不代表回复已投递，不能把投递错误混成连接错误。
     const current = runtimeByBotId.get(bot.id);
@@ -9155,8 +9163,9 @@ export function createBotsService(
 
   // OW-P112：交接、切换凭据和撤销都可能发生在等待配置锁期间，双方在展示前独立核验。
   async function currentBinding(query: BindingQuery, signal: AbortSignal, ownerPid: number) {
-    const grant = await repo.prepareBindCode(query.botId, query.allowedWorkspaces);
-    const bot = findBot(await repo.readConfig(), query.botId);
+    const grant = await settingsStorage(() => repo.prepareBindCode(query.botId, query.allowedWorkspaces), signal);
+    const bot = findBot(await settingsStorage(() => repo.readConfig(), signal), query.botId);
+    if (signal.aborted || shutdownPromise) throw bindingUnavailable();
     const lease = bot && await readBindingLease(bot, channelCredentials.load);
     if (signal.aborted || shutdownPromise || storageRecoveryPromise ||
       lease?.pid !== ownerPid || lease.nonce !== query.nonce || grantProof(grant) !== query.proof) throw bindingUnavailable();
@@ -9166,7 +9175,7 @@ export function createBotsService(
   async function issueBinding(query: BindingQuery, signal: AbortSignal) {
     const receiver = receivers.get(query.botId);
     if (!receiver || receiver.nonce !== query.nonce ||
-        !await isBotConnectionCurrent(receiver.bot, () => repo.readConfig(), receiver.signal)) {
+        !await isBotConnectionCurrent(receiver.bot, () => settingsStorage(() => repo.readConfig(), signal), receiver.signal)) {
       throw bindingUnavailable();
     }
     const grant = await currentBinding(query, signal, process.pid);
@@ -9181,7 +9190,9 @@ export function createBotsService(
         if (!ready()) return false;
         await currentBinding(query, signal, process.pid);
         // OW-P112：租约核对期间其他窗口可能已经撤销旧授权，核验与内存激活之间不能再让出锁。
-        return (await repo.withCurrentBinding(query.botId, grant, () => ready() && issued.accept())) === true;
+        return (await settingsStorage(() => repo.withCurrentBinding(
+          query.botId, grant, () => ready() && issued.accept(),
+        ), signal)) === true;
       },
     };
   }
@@ -9191,17 +9202,18 @@ export function createBotsService(
     signal: AbortSignal,
     observe?: (check: () => Promise<boolean>) => void,
   ) {
-    await ensureBotStorageMigrated();
+    await settingsStorage(ensureBotStorageMigrated, signal);
     const botId = params.botId;
     if (!botId) throw new Error("Bot id is required.");
-    const grant = await repo.prepareBindCode(botId, params.allowedWorkspaces);
+    const grant = await settingsStorage(() => repo.prepareBindCode(botId, params.allowedWorkspaces), signal);
     const ttlMs = params.ttlMs ?? BOT_BIND_CODE_TTL_MS;
     if (!deps.bindingBridge) {
       const issued = mintBinding(botId, grant, ttlMs);
       if (!issued.accept()) throw bindingUnavailable();
       return issued.result;
     }
-    const bot = findBot(await repo.readConfig(), botId);
+    const bot = findBot(await settingsStorage(() => repo.readConfig(), signal), botId);
+    if (signal.aborted || shutdownPromise) throw bindingUnavailable();
     const lease = bot && await readBindingLease(bot, channelCredentials.load);
     if (!lease || signal.aborted) throw bindingUnavailable();
     // OW-P112：授权没变也可能已换接收方。新持有方无法兑换旧进程内的码，同代续签仍然有效。
@@ -9232,9 +9244,9 @@ export function createBotsService(
       await deps.remoteWorkspaceService?.syncAppRuntimePreferences?.(preferences);
     },
     async getStatus() {
-      await ensureBotStorageMigrated();
-      const config = await repo.readConfig();
-      const state = await repo.readState();
+      await settingsStorage(ensureBotStorageMigrated);
+      const config = await settingsStorage(() => repo.readConfig());
+      const state = await settingsStorage(() => repo.readState());
       return {
         botsCount: config.bots.length,
         enabledBotsCount: config.bots.filter((bot) => bot.enabled).length,
@@ -9255,11 +9267,12 @@ export function createBotsService(
       };
     },
     async getConfig() {
-      await ensureBotStorageMigrated();
-      return repo.readConfig();
+      await settingsStorage(ensureBotStorageMigrated);
+      return settingsStorage(() => repo.readConfig());
     },
-    getStorageIssues: () => repo.getStorageIssues(),
+    getStorageIssues: () => settingsStorage(() => repo.getStorageIssues()),
     recoverStorage(issues) {
+      if (shutdownPromise) return Promise.reject(new Error("Bot service is shutting down."));
       if (storageRecoveryPromise) return storageRecoveryPromise;
       const recovery = (async () => {
         // 先失效旧准备和订阅，再等待渠道收口；不能把 dispose 放进状态队列，避免回调等待同一队列死锁。
@@ -9275,7 +9288,9 @@ export function createBotsService(
           ...watchStarts.values(),
           ...privateReconciliations.values(),
         ]);
-        await serializeStateWrite(() => repo.recoverStorage(issues));
+        // 任务恢复可能跨越 Host 关闭。只登记真正进入存储的提交，在状态队列轮到它时再次判定。
+        if (shutdownPromise) throw new Error("Bot service is shutting down.");
+        await serializeStateWrite(() => settingsStorage(() => repo.recoverStorage(issues)));
         botStorageMigrationPromise = null;
         bindCodes.clear();
         pendingSelectionsByContext.clear();
@@ -9650,8 +9665,8 @@ export function createBotsService(
       });
     },
     async getBotStates() {
-      await ensureBotStorageMigrated();
-      return Object.entries((await repo.readState()).bots).map(([key, context]) => {
+      await settingsStorage(ensureBotStorageMigrated);
+      return Object.entries((await settingsStorage(() => repo.readState())).bots).map(([key, context]) => {
         if (context.group)
           context = {
             ...context,
@@ -10983,6 +10998,7 @@ export function createBotsService(
       // 材料下载可能晚于 Host 关闭返回；先同步失效，再回收上传侧的取消代次。
       const pendingTopicKeys = invalidateBotActivity();
       const cancelUploads = (async () => {
+        if (pendingTopicKeys.length === 0) return;
         const states = (await repo.readState()).bots;
         await Promise.all(
           pendingTopicKeys.map(async (key) => {

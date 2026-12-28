@@ -133,7 +133,8 @@ export function BotsDialog({
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [credentialValue, setCredentialValue] = useState("");
   const [secretSaving, setSecretSaving] = useState(false);
-  const [workspaceAccessSaving, setWorkspaceAccessSaving] = useState(false);
+  // OW-P112：未提交的工作区只给选择卡展示。按机器人保留草稿，切换页面不结束原保存。
+  const [workspaceDrafts, setWorkspaceDrafts] = useState(() => new Map<string, string[]>());
   const [botNameDraft, setBotNameDraft] = useState<{
     previous: BotConfig;
     value: string;
@@ -152,6 +153,8 @@ export function BotsDialog({
   }, [botsService, creatingBot, open, selectedBotId]);
 
   const selectedBot = config.bots.find((bot) => bot.id === selectedBotId) ?? null;
+  const workspaceDraft = selectedBot && workspaceDrafts.get(selectedBot.id);
+  const workspaceAccessSaving = Boolean(workspaceDraft);
   const selectedBotState = botStates.find((state) => state.botId === selectedBotId) ?? null;
   const selectedRuntime = selectedBot
     ? status?.botRuntime.find((item) => item.botId === selectedBot.id && item.provider === selectedBot.provider)
@@ -168,7 +171,7 @@ export function BotsDialog({
   const selectedBotDisplayName = formatBotDisplayName(selectedBotName, fallbackBotName);
   // OZ-C005：禁用再启用时 id 可保持不变。每次离开启用状态，都要使在途签发和旧工作区范围失效。
   // OW-P112：工作区先乐观显示，保存完成前不能按尚未提交的范围签发。
-  const bindingDraftSaving = status?.bindingWatch && (workspaceAccessSaving || secretSaving);
+  const bindingDraftSaving = workspaceAccessSaving || (status?.bindingWatch && secretSaving);
   const bindScope = open && !creatingBot && !bindingDraftSaving ? bindingScopeFor(selectedBot) : null;
   const bindCode = issuedBindCode?.scope === bindScope ? issuedBindCode : null;
   useLayoutEffect(() => {
@@ -240,7 +243,6 @@ export function BotsDialog({
   useEffect(() => {
     setCredentialValue("");
     setSecretSaving(false);
-    setWorkspaceAccessSaving(false);
     setFeishuRegistration(null);
     setWeixinRegistration(null);
   }, [selectedBotId, selectedBot?.provider]);
@@ -390,17 +392,18 @@ export function BotsDialog({
   }, [entryProvider, open]);
 
   // OW-P076：创建与编辑分开。把编辑前的配置一同交给 Host，避免旧表单覆盖别处的凭据或授权。
+  const commitBotEdit = useCallback(
+    (bot: BotConfig, previous: BotConfig | null, credentialValue?: string) =>
+      botsService.saveBot({ bot, previous, credentialValue }),
+    [botsService],
+  );
   const saveBot = useCallback(
     async (bot: BotConfig, previous: BotConfig | null, secrets?: { credentialValue?: string }) => {
       const origin = activeForm.current;
       // 快捷入口会在同一次操作里进入新建页并提交，允许该页选中新建结果。
       const stillHere = () => activeForm.current !== null &&
         (activeForm.current === origin || (!previous && activeForm.current.creating));
-      const saved = await botsService.saveBot({
-        bot,
-        previous,
-        credentialValue: secrets?.credentialValue,
-      }).catch((error: unknown) => {
+      const saved = await commitBotEdit(bot, previous, secrets?.credentialValue).catch((error: unknown) => {
         if (stillHere()) void refresh();
         throw error;
       });
@@ -426,7 +429,7 @@ export function BotsDialog({
       void refresh();
       return saved;
     },
-    [botsService, refresh],
+    [commitBotEdit, refresh],
   );
 
   const showSaveFailure = useCallback((error: unknown) => {
@@ -756,33 +759,37 @@ export function BotsDialog({
   const patchAllowedWorkspaces = useCallback(
     async (allowedWorkspaces: string[]) => {
       // OW-P076：只有显式选择全部才能写入通配符，拒绝空选择。
-      if (!selectedBot || allowedWorkspaces.length === 0) return;
-      const origin = activeForm.current;
-      setWorkspaceAccessSaving(true);
-      const previousBot = selectedBot;
-      const optimisticBot = {
-        ...selectedBot,
-        allowedWorkspaces,
+      if (!selectedBot || workspaceAccessSaving || allowedWorkspaces.length === 0) return;
+      const { id } = selectedBot;
+      setWorkspaceDrafts((current) => new Map(current).set(id, allowedWorkspaces));
+      const applySaved = (saved: BotConfig) => {
+        // 只合并本次编辑的字段，保留其他表单和保存期间已更新的开关。
+        setConfig((current) => ({
+          ...current,
+          bots: current.bots.map((bot) => bot.id === id && bot.provider === saved.provider
+            ? { ...bot, allowedWorkspaces: saved.allowedWorkspaces } : bot),
+        }));
       };
-      setConfig((previous) => ({
-        ...previous,
-        bots: previous.bots.map((bot) => (bot.id === optimisticBot.id ? optimisticBot : bot)),
-      }));
       try {
-        await saveBot(optimisticBot, previousBot);
+        applySaved(await commitBotEdit({ ...selectedBot, allowedWorkspaces }, selectedBot));
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         logger.error("[BotsDialog] 保存工作区访问范围失败", message);
-        setConfig((previous) => ({
-          ...previous,
-          bots: previous.bots.map((bot) => (bot === optimisticBot ? previousBot : bot)),
-        }));
+        // 拒绝可能来自其他窗口已修改授权。核对完成前保持保存中，读取失败仍保留原已提交值。
+        const latest = await botsService.getConfig().catch(() => undefined);
+        const saved = latest?.bots.find((bot) => bot.id === id);
+        if (saved) applySaved(saved);
         toast(intl.formatMessage({ id: "bots.saveFailed" }, { error: message }));
       } finally {
-        if (activeForm.current === origin) setWorkspaceAccessSaving(false);
+        setWorkspaceDrafts((current) => {
+          if (current.get(id) !== allowedWorkspaces) return current;
+          const next = new Map(current);
+          next.delete(id);
+          return next;
+        });
       }
     },
-    [intl, saveBot, selectedBot],
+    [botsService, commitBotEdit, intl, selectedBot, workspaceAccessSaving],
   );
 
   const toggleWorkspaceAccess = useCallback(
@@ -1351,7 +1358,7 @@ export function BotsDialog({
                   */}
 
                 <WorkspaceAccessCard
-                  bot={selectedBot}
+                  bot={workspaceDraft ? { ...selectedBot, allowedWorkspaces: workspaceDraft } : selectedBot}
                   workspaceRefs={workspaceRefs}
                   loading={workspaceAccessSaving}
                   onPatchAllowedWorkspaces={patchAllowedWorkspaces}
