@@ -3603,6 +3603,10 @@ export function createBotsService(
           ? "rejected" : await queryPrivateInput(service, context, commandId, true);
         if (status === "accepted" || status === "duplicate") return true;
         if (status !== "rejected") throw error;
+      } else if (context.workspaceIdentity &&
+          !(isRecord(error) && error.code === "ZCODE_V4_COMMAND_REJECTED")) {
+        // OW-P111：RPC 不携带本进程的命令观察回调。远端无可靠拒绝时不能释放占位让轮询换号再答。
+        throw error;
       }
       const { key, bot } = source;
       if (key) await updateBotState((state) => {
@@ -8003,7 +8007,8 @@ export function createBotsService(
           });
           return [];
         }
-        if (status === "unknown" && stableText && attempt === 0) {
+        // 远端 RPC 可能只支持按编号回查，未核对实际发送目标时不能据此补交。
+        if (status === "unknown" && stableText && attempt === 0 && (!context.workspaceIdentity || session !== undefined)) {
           const retry = await beginInboundOperation(bot, context, send, target);
           if (retry) {
             result = await retry.result;

@@ -16,6 +16,8 @@ import { createZCodeTaskServiceAdapter } from "../src/zcode-agent/zcodeTaskServi
 import type { CommandAck } from "@zcode/shared/zcode-protocol-v4";
 import type { BroadcastMessage } from "../src/broadcast/broadcast.js";
 import type { BotTaskBroadcastPayload } from "@zcode/shared";
+import { buildServerRemoteWorkspaceIdentity } from "@zcode/shared";
+import { ChannelClient, ChannelServer, createQueuePair, ProxyChannel } from "@zcode/rpc";
 
 // OW-P093：只截取 Host 交给轮询器的读写入口，不启动联网轮询。
 vi.mock("../src/bots/telegramChannelRuntime.js", { spy: true });
@@ -65,6 +67,7 @@ function host(
   repo: BotsRepo,
   credentials = new Map<string, string>(),
   broadcast?: (message: BroadcastMessage) => Promise<void>,
+  remote?: IZCodeTaskService,
 ) {
   const save = vi.fn(async (key: string, value: string) => {
     credentials.set(key, value);
@@ -151,6 +154,16 @@ function host(
     } as never,
     modelSelectionService: { getView: getView as never },
     remoteProjectService: { readDirectory } as never,
+    ...(remote
+      ? {
+          remoteWorkspaceService: {
+            isConnected: async () => true,
+            ensureConnected: async () => ({ ok: true as const }),
+            getZCodeTaskService: async () => remote,
+            getModelSelectionService: async () => ({ getView: getView as never }),
+          },
+        }
+      : {}),
     zcodeTaskService: task as unknown as IZCodeTaskService,
   });
   services.push(service);
@@ -1072,6 +1085,92 @@ it.each(["text", "flat", "image", "same", "insert"] as const)(
     expect(B.task.sendPrompt).toHaveBeenCalledTimes(2);
   },
 );
+
+// OW-P111：真实 RPC 会移除 Host 内的 Symbol，不能把未收到命令号当作未提交。
+for (const provider of ["telegram", "weixin"] as const) {
+  it.each(["lost", "denied", "accepted", "text"] as const)(
+    provider + " 远端 RPC 回执 %s",
+    async (kind) => {
+      const config = polledBot(provider);
+      const context = {
+        ...existing(config),
+        hostId: "remote",
+        workspaceIdentity: buildServerRemoteWorkspaceIdentity({
+          serverId: "fixture",
+          workspacePath,
+        }),
+        ...(provider === "weixin" ? { privateRecipientId: member, weixinActivatedAt: 1 } : {}),
+        ...(kind === "text" ? {} : { pendingPermissionOptions: [permission] }),
+      };
+      await a.writeConfig({ version: 3, bots: [config] });
+      await a.writeState({ version: 3, bots: { poll: context } });
+      const [left, right] = createQueuePair();
+      const client = new ChannelClient(left),
+        server = new ChannelServer(right, "fixture");
+      const respond = vi.fn(async (_input: object) => true);
+      if (kind === "denied")
+        respond.mockRejectedValueOnce(
+          Object.assign(new Error("denied"), { code: "ZCODE_V4_COMMAND_REJECTED" }),
+        );
+      if (kind === "lost") respond.mockRejectedValueOnce(new Error("missing reply"));
+      const send = vi.fn(async (_input: { traceId: string }) => {
+        throw new Error("missing reply");
+      });
+      const query = vi.fn(async () => "unknown");
+      const remote = {
+        respondPermission: respond,
+        sendPrompt: send,
+        queryBotInput: query,
+        getTaskModelSelection: async () => selection,
+        resumeTask: async () => {},
+        getTaskSnapshot: async () => null,
+        getTaskConfigOptions: async () => [],
+        listDeletedTaskIds: async () => [],
+        listTasks: async () => [],
+        onDynamicTaskEvent: () => () => ({ dispose() {} }),
+      };
+      server.registerChannel("task", ProxyChannel.fromService(remote));
+      const proxy = ProxyChannel.toService<IZCodeTaskService>(client.getChannel("task"));
+      const h = host(a, undefined, undefined, proxy);
+      const deliver = () =>
+        polledMessage(h, config, 88, kind === "text" ? "remote" : "/permission 1");
+      try {
+        const first = await deliver();
+        expect(first.ok).toBe(kind !== "denied");
+        if (kind === "lost" || kind === "text")
+          expect(first.replies[0]?.text).toContain("无法确认");
+        const handled = async () =>
+          Boolean((await a.readState()).bots.poll?.pendingPermissionOptions?.[0]?.handledAt);
+        expect(await handled()).toBe(kind === "accepted");
+        expect((await deliver()).ok).toBe(true);
+        expect(await handled()).toBe(kind === "accepted" || kind === "denied");
+        if (kind === "text") {
+          expect(send).toHaveBeenCalledOnce();
+          expect(query).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+              commandId: send.mock.calls[0]![0].traceId,
+              workspaceIdentity: context.workspaceIdentity,
+            }),
+          );
+        } else {
+          expect(respond).toHaveBeenCalledTimes(kind === "denied" ? 2 : 1);
+          expect(Object.getOwnPropertySymbols(respond.mock.calls[0]![0])).toHaveLength(0);
+          expect(query).not.toHaveBeenCalled();
+        }
+        await h.service.disposeAllAndWait();
+        const restart = host(b, undefined, undefined, proxy);
+        await polledMessage(restart, config, 88, kind === "text" ? "remote" : "/permission 1");
+        expect(send).toHaveBeenCalledTimes(kind === "text" ? 1 : 0);
+        expect(respond).toHaveBeenCalledTimes(kind === "text" ? 0 : kind === "denied" ? 2 : 1);
+        await restart.service.disposeAllAndWait();
+      } finally {
+        await h.service.disposeAllAndWait();
+        client.dispose();
+        server.dispose();
+      }
+    },
+  );
+}
 
 // OW-P111：真实适配器生成交互命令号，不能用渠道消息号查询或假定可以重发。
 for (const provider of ["telegram", "weixin"] as const) {
