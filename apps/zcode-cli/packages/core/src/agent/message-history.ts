@@ -107,6 +107,8 @@ export interface RuntimeMessageMetadata {
   toolSearchHiddenNames?: readonly string[];
   toolSearchMcpDelta?: ToolSearchMcpDelta;
   source: RuntimeMessageSource;
+  /** OpenZWork(OZ-F019)：仅供选材的真实正文，排除模型环境与展开后的命令。 */
+  reconstructionInput?: string;
   agentListingDelta?: AgentListingDelta;
   /** skills_listing 公告列出的 skill 与整行指纹；之后的请求据此只追加增量。 */
   skillsListingDelta?: SkillsListingDelta;
@@ -114,8 +116,6 @@ export interface RuntimeMessageMetadata {
   /** context_prefix 公告了哪些指令文件；之后的请求据此判断是否追加增量。 */
   instructions?: InstructionAnnouncement;
   inputPresentation?: RuntimeInputPresentation;
-  /** OpenZWork(OZ-F019)：仅供选材的真实正文，排除模型环境与展开后的命令。 */
-  reconstructionInput?: string;
   /** 这条输入的页面状态 reminder 正文；provider 投影排序结束后才在输入旁派生 reminder。 */
   genUiState?: string;
 }
