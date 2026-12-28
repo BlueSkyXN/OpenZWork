@@ -112,6 +112,8 @@ interface FeishuUserInfoResponse {
 const accessTokenCache = new Map<string, { token: string; expiresAt: number }>();
 // OW-P117：同一表情的清理请求由登记项持有，重投创建的新表情独立收尾。
 const typingReactions = new Map<string, { id: string; deleting?: Promise<void> }>();
+// OW-P117：只有创建尚未结束时才保留需求，任务收尾无需等待渠道回执。
+const typingCreations = new Map<string, { needed: boolean }>();
 const userDisplayNameCache = new Map<string, { name: string | null; expiresAt: number }>();
 const FEISHU_ELICITATION_FORM_FIELD_NAME = "answer";
 const FEISHU_ELICITATION_FORM_VALUE_PREFIX = "__form__:";
@@ -1744,17 +1746,43 @@ async function addFeishuTypingReaction(
   bot: BotConfig,
   deps: FeishuProviderDeps,
   messageId: string,
+  source: "inbound" | "takeover",
 ): Promise<void> {
   const key = getFeishuTypingReactionKey(bot, messageId);
-  // 长任务接管已有提示时先检查登记，避免等到旧提示已删除后才补发一次 POST。
-  const previous = typingReactions.get(key);
-  if (previous && !previous.deleting) return;
-  const token = await readTenantAccessToken(bot, deps);
-  if (!token) {
+  const pending = typingCreations.get(key);
+  if (pending) {
+    pending.needed = true;
     return;
   }
-  const current = typingReactions.get(key);
-  if (current && (current !== previous || !current.deleting)) return;
+  const previous = typingReactions.get(key);
+  if (previous && !previous.deleting) return;
+  const creation = { needed: true };
+  typingCreations.set(key, creation);
+  let id: string | undefined;
+  try {
+    // OW-P117：重投返回原编号或创建失败时，后台接管不能再抢发一次 POST。
+    // 旧删除成功后，仅仍运行的任务需要补回提示。入站消息不等待这一步。
+    if (source === "takeover" && previous?.deleting) {
+      await previous.deleting;
+      if (!creation.needed || typingReactions.has(key)) return;
+    }
+    const token = await readTenantAccessToken(bot, deps);
+    if (!token || !creation.needed) return;
+    id = await requestTypingReactionCreation(bot, messageId, token);
+  } finally {
+    typingCreations.delete(key);
+  }
+  if (!id || typingReactions.get(key)?.id === id) return;
+  typingReactions.set(key, { id });
+  // 已发出的创建不能撤回。迟到后按实际返回的编号清理，仍有人接管则保留。
+  if (!creation.needed) await deleteFeishuTypingReaction(bot, deps, messageId);
+}
+
+async function requestTypingReactionCreation(
+  bot: BotConfig,
+  messageId: string,
+  token: string,
+): Promise<string | undefined> {
   const response = await fetchBotProviderJson<FeishuReactionResponse>(
     `${getFeishuBaseUrl(bot)}/open-apis/im/v1/messages/${messageId}/reactions`,
     {
@@ -1777,10 +1805,7 @@ async function addFeishuTypingReaction(
   if (payload.code !== 0) {
     throw new Error(payload.msg || "Feishu add typing reaction failed.");
   }
-  const id = payload.data?.reaction_id;
-  if (id && typingReactions.get(key)?.id !== id) {
-    typingReactions.set(key, { id });
-  }
+  return payload.data?.reaction_id;
 }
 
 async function deleteFeishuTypingReaction(
@@ -1789,6 +1814,8 @@ async function deleteFeishuTypingReaction(
   messageId: string,
 ): Promise<void> {
   const key = getFeishuTypingReactionKey(bot, messageId);
+  const creation = typingCreations.get(key);
+  if (creation) creation.needed = false;
   const reaction = typingReactions.get(key);
   if (!reaction) return;
   // OW-P117：任务终态和入站回调可能同时删除。失败保留原登记供重试，
@@ -2893,7 +2920,7 @@ export function createFeishuBotProvider(deps: FeishuProviderDeps): BotProviderAd
       }
       // Bugfix: 飞书/Lark 普通命令不会进入长任务 stream，之前只实现 startTyping/stopTyping，
       // 所以 /状态、/项目 等命令没有任何处理中反馈。这里只加 Typing reaction，删除由 BotService 在同步回复发送完成后显式收口。
-      await addFeishuTypingReaction(bot, deps, target.providerMessageId);
+      await addFeishuTypingReaction(bot, deps, target.providerMessageId, "inbound");
     },
 
     async startTyping(bot, target) {
@@ -2902,7 +2929,7 @@ export function createFeishuBotProvider(deps: FeishuProviderDeps): BotProviderAd
       }
       // Bugfix: 飞书没有原生 typing 状态，只能用 Typing reaction 模拟。
       // reaction 不会自动消失，所以必须记录 reaction_id，任务结束或进入权限等待时再删除。
-      await addFeishuTypingReaction(bot, deps, target.providerMessageId);
+      await addFeishuTypingReaction(bot, deps, target.providerMessageId, "takeover");
     },
 
     async stopTyping(bot, target) {

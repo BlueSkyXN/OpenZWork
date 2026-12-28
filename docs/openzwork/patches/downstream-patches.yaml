@@ -1497,10 +1497,10 @@ patches:
     status: fixed
     upstream: { since: 4.2.0, checked: 4.2.0 }
     trigger: 同一私聊消息在去重窗口外重投，任务服务确认已接收且当前空闲，两个清理入口同时运行。
-    impact: 渠道对同一表情收到两次删除请求，旧请求的迟到回执还可能清除新表情登记。
-    cause: 本地任务移除了输入提示登记，但渠道删除仍在等待。Provider 只记录机器人和消息对应的表情编号，没有区分账号或在途删除。
-    evidence: 合成私聊从完整回调入口跨过去重窗口后，首次表情删除一次，重投表情删除两次。分别暂停读取凭据和渠道回执可复现并发清理。
-    fix: 按当前账号、接收代次和原消息登记表情。只对同一表情共用删除结果，失败允许重试，成功时核对原登记仍有效。回放分别等待桌面完成事件和本次重投表情的删除请求。
+    impact: 渠道可能对同一表情重复删除。重投与旧删除交错时，任务结束后还可能留下迟到的输入提示。
+    cause: 本地任务已移除输入提示登记，渠道删除仍在等待。仅合并删除时，重投返回旧编号或创建失败，任务接管可能在旧删除完成前再次创建，迟到的新表情没有清理方。
+    evidence: 合成私聊从完整回调入口跨过去重窗口后，首次表情删除一次，重投表情删除两次。暂停旧删除，分别模拟重投同号、创建失败及新号，前两种在接管创建迟到时留下表情。
+    fix: 按当前账号、接收代次和原消息登记表情。同一表情共用删除结果，失败允许重试，成功只清除原登记。接管时按任务是否仍需提示决定是否补发，收尾后清理迟到的新表情。回放分别等待桌面完成事件和对应表情的删除请求。
     files:
       - packages/services/src/bots/providers/feishuProvider.ts
       - packages/desktop/test/e2e/bots/delivery/bot-private-redelivery.test.ts
@@ -1508,7 +1508,7 @@ patches:
       - packages/services/test/feishuCardDelivery-openzwork.test.ts
     refs:
       - docs/openzwork/patches/bot-state-updates.md
-    retire: 上游合并同一表情的在途清理，失败重试、跨账号隔离和迟到回执回归通过。
+    retire: 上游合并同一表情的在途清理，失败重试、跨账号隔离、运行中接管和迟到创建回归通过。
 
   - id: OW-P059
     title: 同机混合来源凭据库阻断 Bot 列表

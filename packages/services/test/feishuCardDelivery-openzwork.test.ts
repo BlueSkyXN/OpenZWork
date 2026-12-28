@@ -88,7 +88,11 @@ describe.each(["feishu", "lark"] as const)("%s 卡片投递", (provider) => {
   };
   const adapter = createFeishuBotProvider({ loadCredential: async () => "fixture" });
   // OW-P117：记录渠道实际收到的删除目标。两个入口的先后顺序由回执控制。
-  function typingTransport(remove?: (attempt: number) => Promise<Response>, sameId = false) {
+  function typingTransport(
+    remove?: (attempt: number) => Promise<Response>,
+    sameId = false,
+    create?: (attempt: number) => Promise<Response>,
+  ) {
     const deleted: string[] = [];
     let created = 0;
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
@@ -97,6 +101,7 @@ describe.each(["feishu", "lark"] as const)("%s 卡片投递", (provider) => {
       if (!url.includes("/reactions")) throw new Error("unexpected request");
       if (init.method === "POST") {
         created++;
+        if (create) return create(created);
         return Response.json({
           code: 0,
           data: { reaction_id: sameId ? "shared" : String(created) },
@@ -108,6 +113,119 @@ describe.each(["feishu", "lark"] as const)("%s 卡片投递", (provider) => {
     });
     return { deleted, created: () => created };
   }
+
+  // OW-P117：先由入站消息创建表情，再由长任务接管。旧删除、重投与任务终态独立到达。
+  it.each(["same-id", "rejected", "distinct-id"])(
+    "OW-P117：首轮删除未完成时，空闲重投不遗留接管表情（%s）",
+    async (mode) => {
+      const target = { providerUserId: senderId, providerMessageId: "idle-" + mode };
+      const deleting = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const late = Promise.withResolvers<void>();
+      const transport = typingTransport(
+        async (attempt) => {
+          if (attempt === 1) {
+            deleting.resolve();
+            await release.promise;
+          }
+          return Response.json({ code: 0 });
+        },
+        false,
+        async (attempt) => {
+          if (attempt === 2 && mode === "rejected") return Response.json({}, { status: 503 });
+          if (attempt === 3) await late.promise;
+          const id = attempt === 1 || (attempt === 2 && mode === "same-id") ? "first" : "fresh";
+          return Response.json({ code: 0, data: { reaction_id: id } });
+        },
+      );
+      await adapter.sendTyping!(bot, target);
+      const old = adapter.stopTyping!(bot, target);
+      let takeover: Promise<void> | undefined;
+      try {
+        await deleting.promise;
+        const replay = adapter.sendTyping!(bot, target);
+        if (mode === "rejected") await expect(replay).rejects.toThrow(/503/);
+        else await replay;
+        takeover = adapter.startTyping!(bot, target);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        const stop = adapter.stopTyping!(bot, target);
+        release.resolve();
+        await Promise.all([old, stop]);
+      } finally {
+        release.resolve();
+        late.resolve();
+        await Promise.all([old, takeover]);
+      }
+      expect(transport.created()).toBe(2);
+      expect(transport.deleted).toEqual(mode === "distinct-id" ? ["first", "fresh"] : ["first"]);
+    },
+  );
+
+  it("OW-P117：重投返回旧编号时，仍运行的任务在旧删除成功后恢复提示", async () => {
+    const target = { providerUserId: senderId, providerMessageId: "live-overlap" };
+    const release = Promise.withResolvers<void>();
+    const transport = typingTransport(
+      async (attempt) => {
+        if (attempt === 1) await release.promise;
+        return Response.json({ code: 0 });
+      },
+      false,
+      async (attempt) =>
+        Response.json({ code: 0, data: { reaction_id: attempt < 3 ? "first" : "live" } }),
+    );
+    await adapter.sendTyping!(bot, target);
+    const old = adapter.stopTyping!(bot, target);
+    try {
+      await adapter.sendTyping!(bot, target);
+      const live = adapter.startTyping!(bot, target);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect.soft(transport.created()).toBe(2);
+      release.resolve();
+      await Promise.all([old, live]);
+      expect(transport.created()).toBe(3);
+      expect(transport.deleted).toEqual(["first"]);
+    } finally {
+      release.resolve();
+      await old;
+      await adapter.stopTyping!(bot, target);
+    }
+    expect(transport.deleted).toEqual(["first", "live"]);
+  });
+
+  it.each([false, true])(
+    "OW-P117：创建回执晚于任务收尾时只清理不再需要的表情（再次接管 %s）",
+    async (resume) => {
+      const target = { providerUserId: senderId, providerMessageId: "late-create-" + resume };
+      const entered = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const transport = typingTransport(undefined, false, async () => {
+        entered.resolve();
+        await release.promise;
+        return Response.json({ code: 0, data: { reaction_id: "late" } });
+      });
+      const creating = adapter.startTyping!(bot, target);
+      let resumed: Promise<void> | undefined;
+      try {
+        await entered.promise;
+        await adapter.stopTyping!(bot, target);
+        if (resume) {
+          let returned = false;
+          resumed = adapter.startTyping!(bot, target).then(() => {
+            returned = true;
+          });
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          expect.soft(returned).toBe(true);
+        }
+      } finally {
+        release.resolve();
+        await Promise.all([creating, resumed]);
+      }
+      expect(transport.created()).toBe(1);
+      expect(transport.deleted).toEqual(resume ? [] : ["late"]);
+      await adapter.stopTyping!(bot, target);
+      expect(transport.deleted).toEqual(["late"]);
+    },
+  );
 
   it.each(["success", "http", "business", "network"])(
     "OW-P117：两个清理入口共用 Typing 删除结果，失败后仍可重试（%s）",
