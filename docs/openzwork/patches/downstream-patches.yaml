@@ -1367,11 +1367,16 @@ patches:
     impact: 相同消息反复触发提示，项目恢复后旧输入可能成为新任务。
     cause: 游标只能写在带工作区的会话内，无项目时提前返回，进程内去重无法跨重启识别已提示的消息。
     evidence: 两渠道空目录时游标均未保存。恢复项目后，Telegram 提交旧消息，微信对旧消息再次发送帮助。
-    fix: 没有可用项目时按机器人记录轮询进度、消息摘要和微信接收关系，提示本人选好项目重新发送。新会话承接已有进度，读取异常保留重试。
+    fix: 在授权范围内区分目录读取失败与确认空目录。没有项目时记录轮询进度、消息摘要和微信接收关系，明确拒绝后只补提示。新会话承接进度，换号后拒绝原账号迟到的游标。
     files:
       - packages/services/src/bots/botsService.ts
       - packages/services/src/bots/messages.ts
       - packages/shared/src/bots.ts
+      - packages/services/src/bots/telegramChannelRuntime.ts
+      - packages/services/src/bots/weixinChannelRuntime.ts
+      - packages/services/src/bots/providers/weixinProvider.ts
+      - packages/services/src/project-catalog/contract.ts
+      - packages/services/src/project-catalog/index.ts
     regression:
       - packages/services/test/botStateUpdates-openzwork.test.ts
     refs:

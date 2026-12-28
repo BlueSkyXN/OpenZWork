@@ -26,7 +26,7 @@ interface WeixinChannelRuntimeDeps {
   ensureBotStorageMigrated(): Promise<void>;
   readConfig(): Promise<BotsConfigFile>;
   readWeixinGetUpdatesBuf(botId: string): Promise<string | undefined>;
-  writeWeixinGetUpdatesBuf(botId: string, buf: string): Promise<void>;
+  writeWeixinGetUpdatesBuf(botId: string, buf: string, source?: BotConfig): Promise<void>;
   processProviderCallback(
     provider: "weixin",
     payload: unknown,
@@ -168,7 +168,8 @@ export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
           if (result.buf) {
             // Bugfix: 微信 get_updates_buf 代表服务端游标，必须等本批消息全部进入业务处理后再持久化。
             // 之前先写游标再处理回复，进程在中途失败会跳过未完成消息，导致 AskUserQuestion 回复顺序错乱或丢失。
-            await deps.writeWeixinGetUpdatesBuf(bot.id, result.buf);
+            // OW-P109：迟到的整批确认只能提交给取得该批次的账号。
+            await deps.writeWeixinGetUpdatesBuf(bot.id, result.buf, bot);
           }
           consecutiveFailures = 0;
           deps.statusSink.setRuntimeStatus({

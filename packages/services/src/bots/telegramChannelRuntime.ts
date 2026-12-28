@@ -42,7 +42,7 @@ interface TelegramChannelRuntimeDeps {
   ensureBotStorageMigrated(): Promise<void>;
   readConfig(): Promise<BotsConfigFile>;
   readTelegramOffset(botId: string): Promise<number | undefined>;
-  writeTelegramOffset(botId: string, offset: number): Promise<void>;
+  writeTelegramOffset(botId: string, offset: number, source?: BotConfig): Promise<void>;
   processProviderCallback(
     provider: "telegram",
     payload: unknown,
@@ -283,7 +283,8 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
             if (updateId !== null) {
               // Bugfix: offset 是 Telegram 外部队列的消费确认点。业务回调失败前推进会让
               // 用户消息、权限和 elicitation 响应永久跳过；成功后逐条提交才能安全重试。
-              await deps.writeTelegramOffset(bot.id, updateId + 1);
+              // OW-P109：处理期间可能已经换号，提交游标必须携带原轮询账号。
+              await deps.writeTelegramOffset(bot.id, updateId + 1, bot);
             }
           }
           consecutiveFailures = 0;

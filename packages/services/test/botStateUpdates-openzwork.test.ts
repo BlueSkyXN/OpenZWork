@@ -7,6 +7,7 @@ import { createBotsService } from "../src/bots/botsService.js";
 import { BOTS_STATE_FILE, createDefaultBotCommands } from "../src/bots/config.js";
 import { getBotConversationKey } from "../src/bots/groupSessions.js";
 import { BotsRepo } from "../src/bots/repo.js";
+import { projectSelectionId } from "../src/project-catalog/index.js";
 import { createTelegramChannelRuntime } from "../src/bots/telegramChannelRuntime.js";
 import { createWeixinChannelRuntime } from "../src/bots/weixinChannelRuntime.js";
 import { getAppConfigDir, setDataBaseDir } from "../src/paths.js";
@@ -111,7 +112,10 @@ function host(repo: BotsRepo, credentials = new Map<string, string>()) {
     deleted: false,
     position: 0,
   };
-  const readProjects = vi.fn(async () => [project]);
+  const readProjects = vi.fn(async (_target?: { hostId?: string }) => [project]);
+  const readDirectory = vi.fn(
+    async (): Promise<{ hosts: unknown[]; entries: unknown[] }> => ({ hosts: [], entries: [] }),
+  );
   const getView = vi.fn(async () => ({
     preferredSelection: selection,
     effectiveSelection: selection,
@@ -139,6 +143,7 @@ function host(repo: BotsRepo, credentials = new Map<string, string>()) {
       })),
     } as never,
     modelSelectionService: { getView: getView as never },
+    remoteProjectService: { readDirectory } as never,
     zcodeTaskService: task as unknown as IZCodeTaskService,
   });
   services.push(service);
@@ -155,6 +160,7 @@ function host(repo: BotsRepo, credentials = new Map<string, string>()) {
     weixin,
     save,
     readProjects,
+    readDirectory,
     project,
     getView,
   };
@@ -901,6 +907,118 @@ for (const provider of ["telegram", "weixin"] as const) {
 
 // OW-P109：没有会话时也必须确认这次消费，项目恢复不能让旧输入变成新任务。
 for (const provider of ["telegram", "weixin"] as const) {
+  it.each(["unavailable", "offline", "deleted", "other"] as const)(
+    provider + " 授权目录边界 %s",
+    async (kind) => {
+      const config = polledBot(provider);
+      const remote = { hostId: "remote", id: "selected" };
+      config.allowedWorkspaces = [
+        projectSelectionId(kind === "other" ? { hostId: "local", id: "absent" } : remote),
+      ];
+      await a.writeConfig({ version: 3, bots: [config] });
+      await a.writeState({ version: 3, bots: {} });
+      const A = host(a);
+      A.readDirectory.mockResolvedValue({
+        hosts: [
+          {
+            id: remote.hostId,
+            membershipId: "membership",
+            connectionStatus: kind === "offline" ? "offline" : "online",
+          },
+        ],
+        entries: [
+          {
+            id: "entry",
+            hostId: remote.hostId,
+            projectId: remote.id,
+            roots: [],
+            deleted: kind === "deleted",
+          },
+        ],
+      });
+      A.readProjects.mockImplementation(async (target) => {
+        if (!target?.hostId) return kind === "deleted" ? [] : [A.project];
+        if (kind === "deleted") return [];
+        throw new Error("remote unavailable");
+      });
+      const result = await polledMessage(A, config, 91);
+      const empty = kind === "deleted" || kind === "other";
+      expect(result.ok).toBe(empty);
+      expect(result.replies[0]?.text).toContain(empty ? "重新发送" : "暂时无法读取项目");
+      expect(A.task.createTask).not.toHaveBeenCalled();
+      expect(A.task.sendPrompt).not.toHaveBeenCalled();
+      if (!empty) expect((await a.readState()).polling?.[config.id]?.consumed).toBeUndefined();
+    },
+  );
+  it(provider + " 无项目提示被明确拒绝，恢复项目后重投只补一次提示", async () => {
+    const config = polledBot(provider);
+    await a.writeConfig({ version: 3, bots: [config] });
+    await a.writeState({ version: 3, bots: {} });
+    const A = host(a);
+    A.readProjects.mockResolvedValue([]);
+    const original = globalThis.fetch;
+    let attempts = 0;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (/\/sendmessage$/iu.test(url) && ++attempts === 1)
+        return provider === "telegram"
+          ? Response.json({ ok: false, error_code: 429 }, { status: 429 })
+          : Response.json({ ret: -1 });
+      return original(url, init);
+    });
+    await expect(polledMessage(A, config, 92)).rejects.toThrow();
+    expect.soft((await a.readState()).polling?.[config.id]?.consumed ?? []).toHaveLength(0);
+    await A.service.disposeAllAndWait();
+    const B = host(b);
+    const resent = await polledMessage(B, config, 92);
+    expect(resent.ok).toBe(true);
+    expect(resent.replies[0]?.text).toContain("重新发送");
+    if (provider === "weixin") expect(resent.replies[0]?.text).toContain("已激活");
+    await polledMessage(B, config, 92);
+    expect(attempts).toBe(2);
+    expect(writes).toHaveLength(1);
+    expect(B.task.createTask).not.toHaveBeenCalled();
+    expect(B.task.sendPrompt).not.toHaveBeenCalled();
+  });
+  it(provider + " 无项目时旧账号提示迟到不写入换绑后的游标", async () => {
+    const config = polledBot(provider);
+    await a.writeConfig({ version: 3, bots: [config] });
+    await a.writeState({ version: 3, bots: {} });
+    const A = host(a),
+      B = host(b);
+    A.readProjects.mockResolvedValue([]);
+    const original = globalThis.fetch;
+    const entered = Promise.withResolvers<void>(),
+      resume = Promise.withResolvers<void>();
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (/\/sendmessage$/iu.test(url)) {
+        entered.resolve();
+        await resume.promise;
+      }
+      return original(url, init);
+    });
+    const poll = await pollBatch(A, config, [93]);
+    try {
+      await entered.promise;
+      await B.service.removeBotSecret(config.id);
+      const previous = (await B.service.getConfig()).bots[0]!;
+      await B.service.saveBot({
+        previous,
+        bot: { ...previous, providerUserId: "other" },
+        credentialValue: "fixture-next",
+      });
+      resume.resolve();
+      await vi.waitFor(() => expect(poll.requests()).toBeGreaterThan(1));
+      expect(
+        provider === "telegram"
+          ? await B.cursor.readTelegramOffset(config.id)
+          : await B.weixin.readWeixinGetUpdatesBuf(config.id),
+      ).toBeUndefined();
+      expect((await a.readState()).bots[config.id]).toBeUndefined();
+    } finally {
+      resume.resolve();
+      await poll.runtime.dispose();
+    }
+  });
   it(provider + " 无项目时真实轮询完成本条消费并开始下一轮", async () => {
     const config = polledBot(provider);
     await a.writeConfig({ version: 3, bots: [config] });

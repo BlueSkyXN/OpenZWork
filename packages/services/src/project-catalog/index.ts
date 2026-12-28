@@ -14,6 +14,8 @@ export async function readProjectCatalog(
   const directory = (await port.remoteProjectService?.readDirectory()) ?? before;
   const foreign = new Set(before.hosts.map((host) => host.id));
   const projects = owned.filter((project) => !project.deleted && !foreign.has(project.hostId));
+  // OW-P109：保留本次读取的结果边界，调用方才能区分无项目与授权远端暂时不可用。
+  const verifiedEntries = new Set<string>();
   for (let index = 0; index < hosts.length; index++) {
     const host = hosts[index]!;
     const result = results[index]!;
@@ -30,6 +32,7 @@ export async function readProjectCatalog(
     for (const entry of directory.entries.filter(
       (entry) => entry.hostId === host.id && before.entries.some((old) => old.id === entry.id),
     )) {
+      verifiedEntries.add(entry.id);
       const candidates = result.value.filter(
         (project) => !project.deleted && project.hostId === host.id,
       );
@@ -51,5 +54,6 @@ export async function readProjectCatalog(
         projects.push(selected);
     }
   }
-  return { projects, directory };
+  const unavailableEntries = directory.entries.filter((entry) => !verifiedEntries.has(entry.id));
+  return { projects, directory, ...(unavailableEntries.length ? { unavailableEntries } : {}) };
 }

@@ -855,7 +855,7 @@ export const botsStateFileSchema = z
       privateRecipientId: z.string().min(1).optional(),
       weixinActivatedAt: z.number().optional(),
       consumed: z.array(z.string().length(64)).optional(),
-      pending: z.record(z.string().length(64), z.union([z.literal("action"), z.string().length(64)])).optional(),
+      pending: z.record(z.string().length(64), z.union([z.enum(["action", "project", "welcome"]), z.string().length(64)])).optional(),
     })).optional(),
     bots: z.record(
       z.string(),

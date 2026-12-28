@@ -11,4 +11,6 @@ export interface ProjectCatalogPort {
 export interface ProjectCatalogSnapshot {
   projects: VirtualProject[];
   directory: RemoteProjectDirectory;
+  /** OW-P109：没有成功核对的远端入口不等于已确认的空目录。 */
+  unavailableEntries?: RemoteProjectDirectory["entries"];
 }

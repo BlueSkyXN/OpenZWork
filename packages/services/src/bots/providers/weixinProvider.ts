@@ -178,7 +178,10 @@ async function requestWeixinJson(
   const errcode = readNumber(data, "errcode");
   if ((ret !== null && ret !== 0) || (errcode !== null && errcode !== 0)) {
     const message = readString(data, "errmsg") || readString(data, "message") || `ret=${ret ?? ""} errcode=${errcode ?? ""}`.trim();
-    throw new Error(`Weixin iLink ${path} failed: ${message}`);
+    // OW-P109：明确的业务拒绝允许重试项目指引，传输中断不能据此判为未送达。
+    throw Object.assign(new Error(`Weixin iLink ${path} failed: ${message}`), {
+      deliveryRejected: path === "/sendmessage",
+    });
   }
   return payload;
 }
