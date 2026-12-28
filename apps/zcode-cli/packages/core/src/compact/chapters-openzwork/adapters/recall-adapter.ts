@@ -12,7 +12,8 @@ import {
   type MessageId,
 } from "../../../runtime/deps.js";
 import type { AgentRuntimeInternal } from "../../../runtime/internal.js";
-import { requestBody, settingsFor } from "../segments.js";
+import { storedReconstructionInput } from "../origin.js";
+import { settingsFor } from "../segments.js";
 
 function visiblePairs(messages: readonly MessageWithParts[]) {
   const pairs = new Map<string, HistoricalPair>();
@@ -32,7 +33,8 @@ function visiblePairs(messages: readonly MessageWithParts[]) {
       .trim();
     if (!text) continue;
     if (info.role === "user" && policy === "realUserInput") {
-      pairs.set(info.id, { userId: info.id, user: requestBody(text) });
+      const user = storedReconstructionInput(text, info.metadata);
+      if (user.trim()) pairs.set(info.id, { userId: info.id, user });
     } else if (
       info.role === "assistant" &&
       policy === "visibleAssistant" &&

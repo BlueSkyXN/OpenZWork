@@ -13,6 +13,7 @@ import {
   stageSessionStartContext,
 } from "./hooks.js";
 import { refreshWorkspaceTrustAdmission } from "./mcp.js";
+import { ownReconstructionInput } from "../../compact/chapters-openzwork/index.js"; // OpenZWork(OZ-F019)
 import { withConversationQuotes } from "../helpers/conversation-quotes.js";
 import {
   ensureGroupTaskPermissionScope,
@@ -588,6 +589,9 @@ export async function executeTurnCommand(
           }
         }
         await this.persistPendingModelChangeTimeline(turnTraceContext);
+        // OpenZWork(OZ-F019)：主轮仍接收引用和代发材料，选材与回读触发只读本人正文和批注。
+        const reconstructionInput = this.config.compact?.strategy === "semantic-reconstruction"
+          ? ownReconstructionInput(displayInput, options?.intent) : undefined;
         if (options?.skipInputRecord !== true && options?.inputVisibility === "model-only") {
           const inputSource = options.inputSource ?? "goal-continuation";
           const userContent = buildUserContentFromTurn(input, resolvedAttachments);
@@ -624,6 +628,7 @@ export async function executeTurnCommand(
               ),
               resolvedAttachments,
               {
+                reconstructionInput,
                 browserAmbientContext: options?.browserAmbientContext,
                 genUiContext: options?.intent?.genUiContext,
                 // 设计模式能力信号只认 Host 在 v4 命令里可信注入的 intent.inputOrigin，不用 trace 属性兜底：
@@ -639,10 +644,6 @@ export async function executeTurnCommand(
               // 合并而不是替换：输入 entry 上还挂着页面状态（genUiState）。
               // 修复原因：整体替换会删掉它，抢占运行中轮次的立即发送在热态请求里丢失页面状态，
               // 冷恢复按合并恢复又带上，前后请求不一致。写法与冷恢复相同。
-              // OpenZWork(OZ-F019)：浏览器 ambient、引用和 slash 展开都可能包含禁止词，必须用真实提交正文选材。
-              if (this.config.compact?.strategy === "semantic-reconstruction" && entry.kind !== "attachment" && entry.metadata?.source === "real_user") {
-                return { ...entry, metadata: { ...entry.metadata, ...metadata, reconstructionInput: displayInput } };
-              }
               return entry.kind !== "attachment" && metadata
                 ? { ...entry, metadata: { ...entry.metadata, ...metadata } }
                 : entry;
@@ -728,7 +729,7 @@ export async function executeTurnCommand(
           // OpenZWork(OZ-F019)：历史回读只跟随本轮真实输入，不进入持久化历史。
           ...(this.config.compact?.strategy === "semantic-reconstruction" && input === displayInput &&
             options?.skipInputRecord !== true && options?.inputVisibility !== "model-only" && !options?.inputSource &&
-            (!options?.inputPresentation || options.inputPresentation === "user_steer") ? { reconstructionInput: displayInput } : {}),
+            (!options?.inputPresentation || options.inputPresentation === "user_steer") ? { reconstructionInput } : {}),
           pluginReferenceInput:
             options?.inputVisibility === "model-only" ? undefined : displayInput,
           ...(userPromptHookContext ? { userPromptHookContext } : {}),

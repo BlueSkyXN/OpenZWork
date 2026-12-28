@@ -5,6 +5,7 @@ import {
 } from "../permission-grant-recovery.js";
 import { runtimeInputMetadata } from "../../agent/runtime-input-presentation.js";
 import { refreshWorkspaceTrustAdmission } from "./mcp.js";
+import { ownReconstructionInput } from "../../compact/chapters-openzwork/index.js"; // OpenZWork(OZ-F019)
 import { withConversationQuotes } from "../helpers/conversation-quotes.js";
 import {
   CoreErrorType,
@@ -1458,6 +1459,10 @@ async function drainPendingInputUnlocked(
       ),
       runtimeInputMetadata(inputPresentation) ?? realUserRuntimeMetadata(),
     );
+    // OpenZWork(OZ-F019)：队列和插话也按准入时的代发身份判断，不能从模型可见文本推断。
+    if (this.config.compact?.strategy === "semantic-reconstruction" && runtimeEntry.metadata?.source === "real_user") {
+      runtimeEntry.metadata.reconstructionInput = ownReconstructionInput(pendingInput.input, pendingInput.intent);
+    }
     await this.persistUserPrompt(
       messageId,
       pendingInput.input,

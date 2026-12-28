@@ -1,3 +1,4 @@
+import { storedReconstructionInput } from "../compact/chapters-openzwork/index.js"; // OpenZWork(OZ-F019)
 import type { SystemPromptSettings } from "@zcode/shared";
 import { isPromptAnnouncementDisabled } from "../context/prompt-settings/contract.js";
 import { genUiModelContextSchema, type GenUiModelContext } from "@zcode/shared/gen-ui";
@@ -185,6 +186,11 @@ export async function hydrateMessageHistoryFromSession(input: {
         input.systemPromptSettings,
       );
       if (entries.length === 0) continue;
+      // OpenZWork(OZ-F019)：持久化正文包含引用投影。按结构化来源恢复本人批注，空串表示只供主轮参考。
+      if (intent && entries[0]?.metadata?.source === "real_user") {
+        const body = parts.flatMap(part => part.type === "text" && !part.synthetic && !part.ignored ? [part.text] : []).join("\n");
+        entries[0].metadata.reconstructionInput = storedReconstructionInput(body, message.info.metadata);
+      }
       const boundaryPart = parts.find(isActiveCompactionBoundaryPart);
       const compactBoundary =
         boundaryPart?.type === "compaction"

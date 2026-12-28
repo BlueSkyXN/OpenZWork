@@ -1,4 +1,5 @@
 // OZ-F019：使用独立的合成材料，检查下一次模型请求，不把保留长度当成正确率。
+import { ZBOT_PLUGIN_ID } from "@zcode/shared";
 import { describe, it, expect, vi } from "vitest";
 import { CompactTrigger, createRootTraceContext, createSessionId } from "@zcode/contracts";
 import { createTestAgentRuntime } from "./test-agent-runtime.js";
@@ -423,5 +424,53 @@ describe("SR-06 正式入口与原文边界", () => {
       prepareChapters(entries, [], undefined, { extraRequests: 9, background: true }).settings
         ?.extraRequests,
     ).toBe(0);
+  });
+});
+
+describe("SR-07 本人输入、引用和代发", () => {
+  const zbot = { kind: "extension", pluginId: ZBOT_PLUGIN_ID } as const;
+  it.each([
+    ["直接输入", undefined, "startNow", true],
+    ["Zbot 首发", zbot, "startNow", true],
+    ["Zbot 请教", { ...zbot, textOnly: true }, "startNow", false],
+    ["Zbot 回流", zbot, "queue", false],
+    ["其他扩展", { kind: "extension", pluginId: "helper" }, "startNow", false],
+    ["跨会话", { kind: "session", sessionId: "fixture" }, "queue", false],
+  ] as const)("%s 只允许本人正文和批注入选，冷热一致", async (_name, source, delivery, own) => {
+    const { rt, make, calls } = runtime({}, async () => "答复");
+    const text = "RiverDB 约定 6218",
+      comment = "更正：只用 K-72";
+    const intent = {
+      text,
+      sourceCommandId: "cmd",
+      queueItemId: "q",
+      kind: "sendText" as const,
+      clientId: "synthetic",
+      admissionSeq: 1,
+      admittedAt: 1,
+      requestedDelivery: delivery,
+      admittedDelivery: delivery,
+      source,
+      conversationQuotes: [{ text: "引用 QUOTED-473", comment }],
+    };
+    await rt.executeTurn(text, undefined, { intent });
+    expect(calls[0]).toContain(text);
+    expect(calls[0]).toContain(comment);
+    expect(calls[0]).toContain("QUOTED-473");
+    const cold = make();
+    await cold.resumeFromStore();
+    for (const instance of [rt, cold]) {
+      const plan = prepareChapters(
+        (instance as unknown as AgentRuntimeInternal).messageHistory.borrowReadOnlyRuntimeEntries(),
+        [],
+      );
+      const d = parseChapterSummary(plan, "KEEP: C1\nPIN: C1\n简述");
+      const block = packChapterQuotes(plan, d.recommended, 1000, d);
+      expect(plan.focus.includes(text)).toBe(own);
+      expect(block.includes(text)).toBe(own);
+      expect(block.includes(comment)).toBe(own);
+      expect(block.includes('"pinned":true')).toBe(own);
+      expect(block).not.toContain("QUOTED-473");
+    }
   });
 });
