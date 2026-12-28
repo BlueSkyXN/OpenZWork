@@ -645,14 +645,10 @@ export function createRuntimeToolResultEntry(
   modelCallWrapper?: ModelCallWrapper,
   toolOutputTruncated?: boolean,
 ): RuntimeMessageMessageEntry {
-  return {
-    ...(toolOutputTruncated ? { toolOutputTruncated: true as const } : {}),
-    message: {
-      role: "tool", content, toolCallId, toolName,
-      ...(modelCallWrapper ? { modelCallWrapper } : {}),
-      isError,
-    },
-  };
+  const message: ModelInputMessage = { role: "tool", content, toolCallId, toolName };
+  if (modelCallWrapper) message.modelCallWrapper = modelCallWrapper;
+  message.isError = isError;
+  return toolOutputTruncated ? { message, toolOutputTruncated: true } : { message };
 }
 
 export function isKnownSystemReminderSource(value: unknown): value is SystemReminderSource {

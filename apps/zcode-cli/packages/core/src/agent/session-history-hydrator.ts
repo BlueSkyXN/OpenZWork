@@ -428,11 +428,9 @@ async function addToolResultsFromParts(
       // 修复原因：原来固定传 isError=false，错误结果冷恢复后丢掉 live 请求里的 is_error。按结算时存下的
       // providerIsError 还原；旧 part 没有这个标记，按成功结果回放，不按输出文字推断。
       // OpenZWork(OZ-F019)：旧存储的 serialization 是未校验的附加字段。
-      const serialization = part.state.metadata?.serialization;
+      const { providerIsError, serialization } = part.state.metadata ?? {};
       addToolResult(
-        part.callID, toolName, content,
-        part.state.metadata?.providerIsError === true,
-        modelCallWrapper,
+        part.callID, toolName, content, providerIsError === true, modelCallWrapper,
         isRecord(serialization) && serialization.truncated === true,
       );
       continue;
