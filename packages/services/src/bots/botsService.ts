@@ -102,7 +102,7 @@ import {
   remoteHostIdFromWorkspaceIdentity,
   toZhOrEnLocale,
 } from "@zcode/shared";
-import { botInteractionCommand, checkBotInputTarget, type IZCodeTaskService } from "../session/zcodeTaskService.js";
+import { botInteractionCommand, type IZCodeTaskService } from "../session/zcodeTaskService.js";
 import { COMMAND_QUERY_UNAVAILABLE_REASON, type CommandAck } from "@zcode/shared/zcode-protocol-v4";
 import { resolveProviderModeIdFromConfigOptions } from "#src/session/sessionModeOptions.js";
 import { deriveSessionTitle as deriveTaskTitle } from "#src/session/sessionTitle.js";
@@ -3565,19 +3565,25 @@ export function createBotsService(
   }
 
   async function queryPrivateInput(
-    taskService: IZCodeTaskService, context: BotContextState, commandId: string, interaction = false,
-    checkTarget?: (workspaceKey: string, remoteSessionId?: string) => void,
+    taskService: IZCodeTaskService, context: BotContextState, commandId: string,
+    operation: "recover" | "interaction" | "submit" = "recover",
   ) {
     if (!context.activeTaskId || !taskService.queryBotInput) return "uncertain";
     try {
       const result = await taskService.queryBotInput({
         taskId: context.activeTaskId, workspacePath: context.workspacePath,
         workspaceIdentity: context.workspaceIdentity, commandId,
-        ...(checkTarget ? { [checkBotInputTarget]: checkTarget } : {}),
+        ...(operation === "submit" ? { verifyTarget: true } : {}),
       });
-      if (interaction && result !== "unknown" && result.commandId === commandId &&
+      // 旧远端只返回查无记录，不能证明下一次发送会核对目标。保留本机原有的同号重试。
+      if (result === "unknown") return context.workspaceIdentity ? "uncertain" : "unknown";
+      if (result.status === "unknown")
+        return operation === "submit" && result.commandId === commandId && result.taskId === context.activeTaskId &&
+          result.workspaceKey === getWorkspaceKey(context.workspacePath, context.workspaceIdentity) &&
+          result.remoteSessionId === undefined ? "unknown" : "uncertain";
+      if (operation === "interaction" && result.commandId === commandId &&
           result.status === "noop" && result.reasonCode !== COMMAND_QUERY_UNAVAILABLE_REASON) return "accepted";
-      return result === "unknown" ? "unknown" : classifyAdmission(result, commandId);
+      return classifyAdmission(result, commandId);
     } catch {
       return "uncertain";
     }
@@ -3600,7 +3606,7 @@ export function createBotsService(
         const ack = isRecord(error) && error.code === "ZCODE_V4_COMMAND_REJECTED" && isRecord(error.ack)
           ? error.ack as CommandAck : undefined;
         const status = ack && classifyAdmission(ack, commandId) === "rejected"
-          ? "rejected" : await queryPrivateInput(service, context, commandId, true);
+          ? "rejected" : await queryPrivateInput(service, context, commandId, "interaction");
         if (status === "accepted" || status === "duplicate") return true;
         if (status !== "rejected") throw error;
       } else if (context.workspaceIdentity &&
@@ -7921,15 +7927,9 @@ export function createBotsService(
   ): Promise<BotOutboundMessage[]> {
     const zcodeTaskService = await resolveZCodeTaskServiceForContext(context);
     // OW-P111：仅核对实际路由，不允许用私聊参数指定目标。原接收范围必须贯穿回查与补交。
-    const workspace = getWorkspaceKey(context.workspacePath, context.workspaceIdentity);
-    let session: string | null | undefined;
-    const checkTarget = (key: string, remoteSessionId?: string) => {
-      if (key !== workspace || (session !== undefined && session !== (remoteSessionId ?? null)))
-        throw new Error("Bot task workspace changed");
-      session = remoteSessionId ?? null;
-    };
+    const expectedBotWorkspace = { workspacePath: context.workspacePath, workspaceIdentity: context.workspaceIdentity };
     const send = () => zcodeTaskService.sendPrompt({
-      [checkBotInputTarget]: checkTarget,
+      expectedBotWorkspace,
       taskId,
       traceId,
       content,
@@ -7999,7 +7999,7 @@ export function createBotsService(
           isZCodeAgentModelSelectionBasisUnsupportedError(error) ||
           (isRecord(error) && error.code === "ZCODE_V4_COMMAND_REJECTED") ? "rejected" : "uncertain";
         if (status === "uncertain" && !attachments.length)
-          status = await queryPrivateInput(zcodeTaskService, context, traceId, false, checkTarget);
+          status = await queryPrivateInput(zcodeTaskService, context, traceId, "submit");
         if (status === "accepted") return [];
         if (status === "duplicate") {
           await settleDuplicatePrivateInput(context, actor, taskId, traceId).catch(() => {
@@ -8008,7 +8008,7 @@ export function createBotsService(
           return [];
         }
         // 远端 RPC 可能只支持按编号回查，未核对实际发送目标时不能据此补交。
-        if (status === "unknown" && stableText && attempt === 0 && (!context.workspaceIdentity || session !== undefined)) {
+        if (status === "unknown" && stableText && attempt === 0) {
           const retry = await beginInboundOperation(bot, context, send, target);
           if (retry) {
             result = await retry.result;

@@ -1086,6 +1086,104 @@ it.each(["text", "flat", "image", "same", "insert"] as const)(
   },
 );
 
+// OW-P111：经过真实序列化，回查时与回查后的切换都必须在接收端派发前截住。
+for (const provider of ["telegram", "weixin"] as const) {
+  it.each(["other", "during", "after"] as const)(
+    provider + " 远端 RPC 同号补交 %s",
+    async (kind) => {
+      const config = polledBot(provider);
+      const identity = (path: string) =>
+        buildServerRemoteWorkspaceIdentity({ serverId: "fixture", workspacePath: path });
+      const context = {
+        ...existing(config),
+        hostId: "remote",
+        workspaceIdentity: identity(workspacePath),
+        ...(provider === "weixin" ? { privateRecipientId: member, weixinActivatedAt: 1 } : {}),
+      };
+      await a.writeConfig({ version: 3, bots: [config] });
+      await a.writeState({ version: 3, bots: { poll: context } });
+      const [left, right] = createQueuePair();
+      const client = new ChannelClient(left),
+        server = new ChannelServer(right, "fixture");
+      const taskId = context.activeTaskId!;
+      const load = (path: string, id: string) =>
+        adapter.onDynamicTaskEvent({
+          taskId: id,
+          workspacePath: path,
+          workspaceIdentity: identity(path),
+          deliveryKind: "bot-channel-continuous",
+        });
+      const send = vi.fn(async ({ envelope }) => decision(envelope.commandId));
+      send.mockRejectedValueOnce(new Error("lost"));
+      const query = vi.fn(async ({ commands: [key] }) => {
+        if (kind !== "after") load("/different", kind === "other" ? "other" : taskId);
+        return { results: [{ key, result: "unknown" }] };
+      });
+      const event = () => ({ dispose() {} });
+      const adapter = createZCodeTaskServiceAdapter({
+        zcodeAgentService: {
+          sendConversationCommandV4: send,
+          queryConversationCommandsV4: query,
+          disposeAll: vi.fn(),
+        },
+        taskIndexRepo: { close: vi.fn() },
+        taskIndexSyncer: {
+          onSessionReadyEvent: event,
+          onSessionTerminalEvent: event,
+          ensureSessionSubscription: vi.fn(),
+          disposeAll: vi.fn(),
+        },
+      } as never);
+      const requests: Parameters<IZCodeTaskService["sendPrompt"]>[0][] = [];
+      const remote = {
+        sendPrompt: (request: Parameters<IZCodeTaskService["sendPrompt"]>[0]) => {
+          requests.push(request);
+          if (kind === "after" && requests.length === 2) load("/different", taskId);
+          return adapter.sendPrompt(request);
+        },
+        queryBotInput: adapter.queryBotInput,
+        getTaskModelSelection: async () => selection,
+        resumeTask: async () => {
+          load(workspacePath, taskId);
+        },
+        getTaskSnapshot: async () => null,
+        getTaskConfigOptions: async () => [],
+        listDeletedTaskIds: async () => [],
+        listTasks: async () => [],
+        onDynamicTaskEvent: () => () => ({ dispose() {} }),
+      };
+      server.registerChannel("task", ProxyChannel.fromService(remote));
+      const h = host(
+        a,
+        undefined,
+        undefined,
+        ProxyChannel.toService<IZCodeTaskService>(client.getChannel("task")),
+      );
+      try {
+        const result = await polledMessage(h, config, 90);
+        expect(result.ok).toBe(true);
+        expect(query).toHaveBeenCalledOnce();
+        expect(requests).toHaveLength(kind === "during" ? 1 : 2);
+        expect(send).toHaveBeenCalledTimes(kind === "other" ? 2 : 1);
+        if (requests.length === 2) expect(requests[1]).toEqual(requests[0]);
+        for (const [request] of send.mock.calls)
+          expect(request).toMatchObject({
+            workspacePath,
+            workspaceIdentity: context.workspaceIdentity,
+            envelope: { sessionId: taskId, commandId: requests[0]!.traceId },
+          });
+        if (kind === "other") expect(result.replies).toEqual([]);
+        else expect(result.replies[0]?.text).toContain("无法确认");
+      } finally {
+        await h.service.disposeAllAndWait();
+        client.dispose();
+        server.dispose();
+        (adapter as unknown as { disposeAll(): void }).disposeAll();
+      }
+    },
+  );
+}
+
 // OW-P111：真实 RPC 会移除 Host 内的 Symbol，不能把未收到命令号当作未提交。
 for (const provider of ["telegram", "weixin"] as const) {
   it.each(["lost", "denied", "accepted", "text"] as const)(

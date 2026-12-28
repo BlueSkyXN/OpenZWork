@@ -127,7 +127,7 @@ import type {
   ZCodeTaskReadyOutcome,
   ZCodeTaskTerminalOutcome,
 } from "../session/zcodeTaskService.js";
-import { botInteractionCommand, checkBotInputTarget } from "../session/zcodeTaskService.js";
+import { botInteractionCommand } from "../session/zcodeTaskService.js";
 import { createServiceLogger } from "#src/logger/serviceLogger.js";
 import { AUTOMATION_MUTATION_TOOL_NAMES } from "#src/zcode-agent/automationToolPolicy.js";
 import type { ISettingService } from "#src/setting/setting.js";
@@ -988,6 +988,12 @@ export function createZCodeTaskServiceAdapter(
       });
     }
     return target;
+  }
+
+  // OW-P111：查询和派发必须使用同一目标判定，不能只按历史 taskId 或远端路径匹配。
+  function matchesBotInputTarget(target: TaskTarget, expected: ZCodeAgentWorkspaceTarget) {
+    return workspaceKey(target) === workspaceKey(expected) && target.workspacePath === expected.workspacePath &&
+      target.remoteSessionId === expected.remoteSessionId;
   }
 
   function getToolProjectionMemory(params: TaskTarget): ZCodeToolProjectionMemory {
@@ -2069,8 +2075,7 @@ export function createZCodeTaskServiceAdapter(
     // OW-P111：沿用 Bot 的可信连接和 CLI 命令账本。不能把查询失败或错配结果当成查无记录。
     async queryBotInput(params) {
       const target = taskTargets.get(params.taskId);
-      if (target && (taskKey(target) !== taskKey(params) ||
-          (params.remoteSessionId && params.remoteSessionId !== target.remoteSessionId)))
+      if (target && !matchesBotInputTarget(target, params))
         throw new Error("Bot task workspace changed");
       const workspace = {
         workspacePath: params.workspacePath,
@@ -2078,13 +2083,22 @@ export function createZCodeTaskServiceAdapter(
         remoteSessionId: target?.remoteSessionId ?? params.remoteSessionId,
       };
       const key = { sessionId: params.taskId, commandId: params.commandId };
-      params[checkBotInputTarget]?.(workspaceKey(workspace), workspace.remoteSessionId);
       const query = await botAgent(workspace).queryConversationCommandsV4({ ...workspace, commands: [key] });
       const entry = query.results[0];
       if (query.results.length !== 1 || entry?.key.sessionId !== key.sessionId ||
           entry.key.commandId !== key.commandId ||
           (entry.result !== "unknown" && entry.result.commandId !== key.commandId))
         throw new Error("Bot command query result mismatch");
+      // OW-P111：查询期间可能加载了其他工作区的同号任务。只在原目标仍有效时确认支持安全补交。
+      if (entry.result === "unknown" && params.verifyTarget) {
+        const current = taskTargets.get(params.taskId);
+        if (!target || !current || !matchesBotInputTarget(current, params))
+          throw new Error("Bot task workspace changed");
+        return {
+          status: "unknown" as const, taskId: params.taskId, commandId: params.commandId,
+          workspaceKey: workspaceKey(current), remoteSessionId: current.remoteSessionId,
+        };
+      }
       return entry.result;
     },
 
@@ -2095,7 +2109,9 @@ export function createZCodeTaskServiceAdapter(
         ...(params.remoteSessionId ? { remoteSessionId: params.remoteSessionId } : {}),
       };
       // OW-P111：历史数据允许不同工作区出现同号任务，回查后按 taskId 重新查到的目标可能已经改变。
-      params[checkBotInputTarget]?.(workspaceKey(target), target.remoteSessionId);
+      const expected = params.expectedBotWorkspace;
+      if (expected && !matchesBotInputTarget(storedTarget, { ...expected, remoteSessionId: params.remoteSessionId }))
+        throw new Error("Bot task workspace changed");
       return sendPromptToAgent(target, {
         traceId: params.traceId,
         queryId: params.queryId,
