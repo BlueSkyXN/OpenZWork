@@ -1849,7 +1849,7 @@ patches:
       - apps/zcode-cli/docs/design/v2/memory/extraction-openzwork.md
     retire: 上游支持无空格中文和中英混排的有效正文判定，且仍能过滤短回复、忽略的内容和隐藏输入。
 
-  - id: OW-P092
+  - id: OW-P114
     title: 压缩结果落库后事件写入失败导致活动窗口与冷恢复不一致
     kind: product
     status: fixed

@@ -98,7 +98,7 @@ export function warnCompactSummaryOutputLimit(
   });
 }
 
-// OW-P092：消息组已落库后，事件失败不能让外层重试压缩或继续使用旧历史。
+// OW-P114：消息组已落库后，事件失败不能让外层重试压缩或继续使用旧历史。
 // 两项通知分别尝试，只返回写入已确认的事件。无存储时仍按原来的事件失败路径处理。
 export async function publishCommittedCompact(
   runtime: AgentRuntimeInternal,

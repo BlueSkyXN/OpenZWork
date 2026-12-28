@@ -735,7 +735,7 @@ async function compactActiveConversationImpl(
         tailStartMessageId: lastSummarizedMessageId,
         truePostCompactTokenCount,
       });
-      // OW-P092：持久化已成功，通知异常也要交付这个窗口，避免冷热状态分叉。
+      // OW-P114：持久化已成功，通知异常也要交付这个窗口，避免冷热状态分叉。
       const published = await publishCommittedCompact(
         this, compactBoundaryEvent, compactCompletedPayload, turnTraceContext, events,
       );

@@ -702,7 +702,7 @@ describe("SR-10 工具证据完整度", () => {
   });
 });
 
-// OW-P092：真实故障顺序为先保存消息组，再写边界和完成事件。
+// OW-P114：真实故障顺序为先保存消息组，再写边界和完成事件。
 describe("SR-11 已提交摘要不能因通知失败而回退", () => {
   it.each(["standard", "semantic-reconstruction"] as const)(
     "%s 采用已落库窗口并报告失败",
@@ -729,7 +729,7 @@ describe("SR-11 已提交摘要不能因通知失败而回退", () => {
                 async generateText() {
                   calls++;
                   return stopResult(
-                    calls === 3 ? "<summary>BRIEF-089</summary>" : "材料".repeat(3000),
+                    calls === 3 ? "<summary>BRIEF-114</summary>" : "材料".repeat(3000),
                     300,
                   );
                 },
@@ -751,7 +751,7 @@ describe("SR-11 已提交摘要不能因通知失败而回退", () => {
             instance as unknown as AgentRuntimeInternal
           ).messageHistory.borrowReadOnlyRuntimeEntries();
           expect(active.filter((e) => e.metadata?.compactBoundary)).toHaveLength(1);
-          expect(JSON.stringify(active)).toContain("BRIEF-089");
+          expect(JSON.stringify(active)).toContain("BRIEF-114");
         }
       }
     },
