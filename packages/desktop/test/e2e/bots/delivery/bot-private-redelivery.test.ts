@@ -35,6 +35,7 @@ function feishuReactionDeletes(requests: RecordedRequest[]): number {
 
 function setupProvider(provider: BotProvider) {
   const requests: RecordedRequest[] = [];
+  const typingDeleteUrls: string[] = [];
   const feishuFetch = createRecordingFeishuFetch(requests);
   globalThis.fetch = async (input, init) => {
     if (provider === "feishu") {
@@ -42,7 +43,9 @@ function setupProvider(provider: BotProvider) {
       // 真实飞书返回 reaction_id，这里按真实响应补上，才能观察 Typing reaction 的删除。
       if (String(input).includes("/reactions") && init?.method === "POST") {
         requests.push({ url: String(input), method: "POST" });
-        return Response.json({ code: 0, data: { reaction_id: "e2e-typing-reaction" } });
+        const reactionId = `e2e-typing-reaction-${typingDeleteUrls.length + 1}`;
+        typingDeleteUrls.push(`${input}/${reactionId}`);
+        return Response.json({ code: 0, data: { reaction_id: reactionId } });
       }
       return feishuFetch(input, init);
     }
@@ -131,6 +134,7 @@ function setupProvider(provider: BotProvider) {
   return {
     h,
     requests,
+    typingDeleteUrls,
     broadcastEvents,
     send,
     async activateWeixin(messageId: string) {
@@ -171,7 +175,7 @@ describe("BOT-E2E-RD-01 private redelivery keeps one command id", () => {
       await s.waitForPrompts(1);
       await s.completeTurn(s.traceIdAt(0));
       s.setTaskStatus("completed");
-      const deletesBefore = feishuReactionDeletes(s.requests);
+      const reactionsBefore = s.typingDeleteUrls.length;
       const eventsBefore = s.broadcastEvents.length;
       // 直接进入业务处理，等同于内存去重过期后、或游标未提交时的重投。
       await s.send("e2e-message-a", `${fixture.promptMarker} A`);
@@ -184,10 +188,15 @@ describe("BOT-E2E-RD-01 private redelivery keeps one command id", () => {
         { timeout: 5_000, timeoutMsg: `${provider} duplicate 后没有向桌面广播 completed` },
       );
       if (provider === "feishu") {
-        assert.ok(
-          feishuReactionDeletes(s.requests) > deletesBefore,
-          "飞书 duplicate 后必须删除 Typing reaction",
+        // OW-P117：completed 不等待渠道清理；只认这次重投创建的表情，首轮迟到的删除不能代替它。
+        const expected = s.typingDeleteUrls[reactionsBefore];
+        assert.ok(expected?.includes("/messages/e2e-message-a/reactions/"), "重投必须创建原消息的 Typing 表情");
+        const deletions = () => s.requests.filter((r) => r.method === "DELETE" && r.url === expected);
+        await browser.waitUntil(
+          async () => deletions().length > 0,
+          { timeout: 5_000, timeoutMsg: "飞书 duplicate 后必须删除本次 Typing reaction" },
         );
+        assert.equal(deletions().length, 1, "同一条 Typing 表情只能删除一次");
       } else {
         const settled = typingRequests(s.requests).length;
         await sleep(TYPING_OBSERVE_MS);

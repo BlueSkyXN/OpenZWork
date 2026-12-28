@@ -1500,9 +1500,10 @@ patches:
     impact: 渠道对同一表情收到两次删除请求，旧请求的迟到回执还可能清除新表情登记。
     cause: 本地任务移除了输入提示登记，但渠道删除仍在等待。Provider 只记录机器人和消息对应的表情编号，没有区分账号或在途删除。
     evidence: 合成私聊从完整回调入口跨过去重窗口后，首次表情删除一次，重投表情删除两次。分别暂停读取凭据和渠道回执可复现并发清理。
-    fix: 按当前账号、接收代次和原消息登记表情。只对同一表情共用删除结果，失败允许重试，成功时核对原登记仍有效。
+    fix: 按当前账号、接收代次和原消息登记表情。只对同一表情共用删除结果，失败允许重试，成功时核对原登记仍有效。回放分别等待桌面完成事件和本次重投表情的删除请求。
     files:
       - packages/services/src/bots/providers/feishuProvider.ts
+      - packages/desktop/test/e2e/bots/delivery/bot-private-redelivery.test.ts
     regression:
       - packages/services/test/feishuCardDelivery-openzwork.test.ts
     refs:
