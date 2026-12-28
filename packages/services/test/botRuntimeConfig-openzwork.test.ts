@@ -1,3 +1,4 @@
+import type { FSWatcher } from "node:fs";
 import { mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { tmpdir } from "node:os";
@@ -42,14 +43,27 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 const connections = vi.hoisted(() => [] as { provider: string; closed: boolean }[]);
 const incoming = vi.hoisted(() => new Map<string, (data: unknown) => void | Promise<void>>());
 // OW-P110：只在恢复周期测试里模拟丢失目录通知，其他用例继续走真实文件监听。
-const watcher = vi.hoisted(() => ({ missed: false, count: 0 }));
+const watcher = vi.hoisted(() => ({
+  missed: false,
+  count: 0,
+  ready: undefined as Set<FSWatcher> | undefined,
+}));
 vi.mock("node:fs", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs")>();
   const { EventEmitter } = await import("node:events");
   return {
     ...fs,
     watch: (...args: unknown[]) => {
-      if (!watcher.missed) return Reflect.apply(fs.watch, fs, args);
+      if (!watcher.missed) {
+        const subscription = Reflect.apply(fs.watch, fs, args) as FSWatcher;
+        const ready = watcher.ready;
+        if (ready) {
+          subscription.on("change", (_event, name) => {
+            if (name === ".ow-watch-ready") ready.add(subscription);
+          });
+        }
+        return subscription;
+      }
       watcher.count++;
       return Object.assign(new EventEmitter(), { close() {} });
     },
@@ -684,6 +698,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await Promise.all(hosts.splice(0).map((service) => service.disposeAllAndWait()));
   watcher.missed = false;
+  watcher.ready = undefined;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   setDataBaseDir(null);
@@ -693,6 +708,8 @@ afterEach(async () => {
 it.each(channels)(
   "%s 在其他窗口停用后关闭接收并退出等待，重开和重启均只连一次",
   async (provider) => {
+    const ready = new Set<FSWatcher>();
+    watcher.ready = ready;
     const other = provider === "telegram" ? "feishu" : "telegram";
     const target = bot(provider);
     await repo.writeConfig({ version: 3, bots: [target, bot(other)] });
@@ -723,6 +740,12 @@ it.each(channels)(
         expect((await status(service, provider)).message).toContain("another"),
       );
     }
+    // OW-P106：新目录的监听可能晚于连接就绪。先验证三个 Host 都能收到真实通知，
+    // 再计时检查配置变化；漏通知时的恢复路径由 OW-P110 单独覆盖。
+    await wait(async () => {
+      if (ready.size < 3) await writeFile(join(getAppConfigDir(), ".ow-watch-ready"), "ready");
+      expect(ready.size).toBe(3);
+    });
     await enable(writer, provider, false);
     await wait(() => expect(original.closed).toBe(true));
     for (const service of [owner, writer, standby]) {
