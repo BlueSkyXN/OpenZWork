@@ -71,6 +71,7 @@ function host(
   broadcast?: (message: BroadcastMessage) => Promise<void>,
   remote?: IZCodeTaskService,
   readSetting?: () => Promise<{ locale: string }>,
+  readCredential?: (key: string) => Promise<string | null>,
 ) {
   const save = vi.fn(async (key: string, value: string) => {
     credentials.set(key, value);
@@ -139,7 +140,9 @@ function host(
     runStartupBackgroundTasks: false,
     ...(readSetting ? { settingService: { get: readSetting } as never } : {}),
     credentialService: {
-      load: async (key) => credentials.get(key) ?? (key.startsWith("ref-") ? "fixture" : null),
+      load:
+        readCredential ??
+        (async (key) => credentials.get(key) ?? (key.startsWith("ref-") ? "fixture" : null)),
       save,
       delete: async (key) => {
         credentials.delete(key);
@@ -1006,16 +1009,17 @@ async function interruptBatch(
     missingId?: boolean;
     catalog?: boolean;
     disabled?: boolean;
+    reSave?: { config: BotConfig; store: Map<string, string>; early: boolean };
   },
 ) {
-  const config = polledBot(provider);
+  const config = options?.reSave?.config ?? polledBot(provider);
   const state = existing(config);
   if (provider === "weixin")
     Object.assign(state, { privateRecipientId: member, weixinActivatedAt: 1 });
   await a.writeConfig({ version: 3, bots: [config] });
   await a.writeState({ version: 3, bots: options?.catalog ? {} : { poll: state } });
-  const { h, settings, entered, release, pause } = receivingHost();
-  const B = host(b);
+  const { h, settings, entered, release, pause } = receivingHost(options?.reSave?.store);
+  const B = host(b, options?.reSave?.store);
   if (options?.catalog)
     h.readProjects.mockImplementationOnce(async () => {
       await pause();
@@ -1037,13 +1041,20 @@ async function interruptBatch(
   let enabled: BotConfig;
   try {
     await entered.promise;
-    const off = await B.service.saveBot({ previous: config, bot: { ...config, enabled: false } });
+    let off = await B.service.saveBot({ previous: config, bot: { ...config, enabled: false } });
+    const resave = () =>
+      B.service.saveBot({ previous: off, bot: off, credentialValue: "fixture-original" });
+    if (options?.reSave?.early) off = await resave();
     if (!options?.disabled)
       enabled = await B.service.saveBot({ previous: off, bot: { ...off, enabled: true } });
     release.resolve();
     expect((await dispatch.mock.results[0]!.value).ok).toBe(false);
     if (options?.disabled) {
       await run.runtime.dispose();
+      if (options?.reSave && !options.reSave.early) {
+        off = await resave();
+        off = await resave();
+      }
       enabled = await B.service.saveBot({ previous: off, bot: { ...off, enabled: true } });
     } else await vi.waitFor(() => expect(run.requests()).toBe(2));
   } finally {
@@ -1173,6 +1184,222 @@ for (const provider of ["telegram", "weixin"] as const) {
     expect(B.task.sendPrompt).not.toHaveBeenCalled();
   });
 }
+
+// OW-P110：原值重存不能换掉旧回调持有的队列身份，也不能抹去已提交的消费和待查证据。
+for (const provider of ["telegram", "weixin"] as const) {
+  it.each(["early", "twice"] as const)(
+    provider + " 停用原值重存 %s 跨 Host 保留拦截并仅提示一次",
+    async (mode) => {
+      const store = new Map<string, string>();
+      const init = host(a, store);
+      const config = await init.service.saveBot({
+        previous: null,
+        bot: { ...polledBot(provider), credentialRef: undefined },
+        credentialValue: "fixture-original",
+      });
+      await init.service.disposeAllAndWait();
+      const { B, config: enabled } = await interruptBatch(provider, [212], {
+        disabled: true,
+        reSave: { config, store, early: mode === "early" },
+      });
+      await B.service.disposeAllAndWait();
+      const state = await b.readState();
+      expect.soft(state.polling?.poll?.interrupted).toHaveLength(1);
+      expect(JSON.stringify(state.polling ?? {})).not.toContain("fixture-original");
+      expect(enabled.inboundGeneration).not.toBe(config.inboundGeneration);
+      const next = host(new BotsRepo(), store);
+      const batch = await pollBatch(next, enabled, [212], { text: "相同的输入" });
+      try {
+        await vi.waitFor(() => expect(batch.requests()).toBe(2));
+      } finally {
+        await batch.runtime.dispose();
+      }
+      expect(next.task.sendPrompt).not.toHaveBeenCalled();
+      expect(next.task.createTask).not.toHaveBeenCalled();
+      expect(writes).toHaveLength(1);
+      expect(writes[0]?.body).toMatch(/停用.*重新发送/u);
+      await next.service.disposeAllAndWait();
+      const restart = host(new BotsRepo(), store);
+      expect((await polledMessage(restart, enabled, 212, "相同的输入")).replies).toEqual([]);
+      expect(restart.task.sendPrompt).not.toHaveBeenCalled();
+      await polledMessage(restart, enabled, 213, "相同的输入");
+      expect(restart.task.sendPrompt).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ content: "相同的输入" }),
+      );
+    },
+  );
+
+  it.each(["consumed", "pending", "unknown", "disabled-consumed", "disabled-pending"] as const)(
+    provider + " 原值重存 %s 不重做工作台输入",
+    async (kind) => {
+      const { h, config } = await preparedPoll(provider);
+      const consumed = kind === "consumed" || kind === "disabled-consumed";
+      const disabled = kind.startsWith("disabled-");
+      const entered = Promise.withResolvers<void>(),
+        release = Promise.withResolvers<void>();
+      h.task.sendPrompt.mockImplementationOnce(async ({ traceId }) => {
+        entered.resolve();
+        if (!consumed) await release.promise;
+        return decision(traceId);
+      });
+      const first = polledMessage(h, config, 215);
+      try {
+        await entered.promise;
+        if (consumed) await first;
+        const input = h.task.sendPrompt.mock.calls[0]![0];
+        const before = (await a.readState()).polling?.poll;
+        expect(consumed ? before?.consumed : Object.keys(before?.pending ?? {})).toHaveLength(1);
+        const store = new Map<string, string>();
+        const editor = host(b, store);
+        const previous = disabled
+          ? await editor.service.saveBot({ previous: config, bot: { ...config, enabled: false } })
+          : config;
+        const changed = await editor.service.saveBot({
+          previous,
+          bot: previous,
+          credentialValue: "fixture",
+        });
+        const saved = disabled
+          ? await editor.service.saveBot({ previous: changed, bot: { ...changed, enabled: true } })
+          : changed;
+        expect.soft((await b.readState()).polling?.poll).toEqual(before);
+        await editor.service.disposeAllAndWait();
+        const receiver = host(new BotsRepo(), store);
+        const query = vi.fn(async () => (kind === "unknown" ? "unknown" : decision(input.traceId)));
+        Object.assign(receiver.task, { queryBotInput: query });
+        const replay = await polledMessage(receiver, saved, 215);
+        expect(receiver.task.sendPrompt).not.toHaveBeenCalled();
+        expect(receiver.task.createTask).not.toHaveBeenCalled();
+        // 启停已经更换原绑定代次，不能借新绑定查询旧目标，更不能把旧请求当作新输入。
+        if (consumed || disabled) expect(query).not.toHaveBeenCalled();
+        else
+          expect(query).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+              taskId: input.taskId,
+              commandId: input.traceId,
+            }),
+          );
+        if (kind === "unknown" || kind === "disabled-pending")
+          expect(replay.replies[0]?.text).toContain("无法确认");
+        else expect(replay.replies).toHaveLength(0);
+      } finally {
+        release.resolve();
+        await first;
+      }
+    },
+  );
+
+  it(provider + " 原值重存仍撤销旧绑定码，实际换人或找不到旧凭据时不保留队列", async () => {
+    const { h, config } = await preparedPoll(provider);
+    await polledMessage(h, config, 216);
+    const grant = await a.prepareBindCode(config.id);
+    const current = await host(b).service.saveBot({
+      previous: config,
+      bot: config,
+      credentialValue: "fixture",
+    });
+    expect((await a.prepareBindCode(config.id)).generation).not.toBe(grant.generation);
+    expect(await a.commitBinding(config.id, grant, (_, bot) => bot)).toBeUndefined();
+    expect.soft((await b.readState()).polling?.poll?.consumed).toHaveLength(1);
+    const other = host(b, new Map(), undefined, undefined, undefined, async () => null);
+    const replaced = await other.service.saveBot({
+      previous: current,
+      bot: current,
+      credentialValue: "fixture",
+    });
+    expect(replaced.credentialRef).not.toBe(current.credentialRef);
+    expect((await a.readState()).polling?.poll).toBeUndefined();
+    await polledMessage(other, replaced, 217);
+    expect((await a.readState()).polling?.poll?.consumed).toHaveLength(1);
+    await other.service.saveBot({
+      previous: replaced,
+      bot: { ...replaced, providerUserId: undefined },
+    });
+    expect((await a.readState()).polling?.poll).toBeUndefined();
+  });
+}
+
+it.each(["decrypt", "read", "recipient"] as const)(
+  "原值重存 %s 区分不可解密、暂时失败与明确换人",
+  async (mode) => {
+    const { h, config } = await preparedPoll("telegram");
+    await polledMessage(h, config, 219);
+    const before = (await b.readState()).polling?.poll;
+    const store = new Map<string, string>();
+    const editor = host(b, store, undefined, undefined, undefined, async (key) => {
+      if (key !== config.credentialRef) return store.get(key) ?? null;
+      if (mode === "read") throw new Error("synthetic read failed");
+      if (mode === "decrypt")
+        throw Object.assign(new Error("synthetic decrypt failed"), {
+          code: "ZCODE_CREDENTIAL_DECRYPT_FAILED",
+        });
+      return "fixture";
+    });
+    const saving = editor.service.saveBot({
+      previous: config,
+      bot: mode === "recipient" ? { ...config, providerUserId: "18" } : config,
+      credentialValue: "fixture",
+    });
+    if (mode === "read") {
+      await expect(saving).rejects.toThrow(/read failed/);
+      expect((await b.readState()).polling?.poll).toEqual(before);
+      expect((await b.readConfig()).bots[0]?.credentialRef).toBe(config.credentialRef);
+      expect(editor.save).not.toHaveBeenCalled();
+    } else {
+      expect((await saving).credentialRef).not.toBe(config.credentialRef);
+      expect((await a.readState()).polling?.poll).toBeUndefined();
+    }
+  },
+);
+
+it.each(["replace", "close"] as const)(
+  "原值重存比较不持有机器人锁，%s 后不能套用旧结果",
+  async (mode) => {
+    const { config } = await preparedPoll("telegram");
+    const store = new Map<string, string>();
+    const entered = Promise.withResolvers<void>(),
+      release = Promise.withResolvers<void>();
+    const first = host(a, store, undefined, undefined, undefined, async (key) => {
+      if (key !== config.credentialRef) return store.get(key) ?? null;
+      entered.resolve();
+      await release.promise;
+      return "fixture";
+    });
+    const lock = vi.spyOn(a, "withBotMutation");
+    const saving = first.service.saveBot({
+      previous: config,
+      bot: config,
+      credentialValue: "fixture",
+    });
+    try {
+      expect(await Promise.race([entered.promise.then(() => true), saving.then(() => false)])).toBe(
+        true,
+      );
+      expect(lock).not.toHaveBeenCalled();
+      if (mode === "close") {
+        await first.service.disposeAllAndWait();
+        release.resolve();
+        await expect(saving).rejects.toThrow();
+        expect(lock).not.toHaveBeenCalled();
+        expect((await b.readConfig()).bots[0]?.credentialRef).toBe(config.credentialRef);
+        expect(first.save).not.toHaveBeenCalled();
+        return;
+      }
+      const second = await host(b, store).service.saveBot({
+        previous: config,
+        bot: config,
+        credentialValue: "other-fixture",
+      });
+      release.resolve();
+      await expect(saving).rejects.toThrow(/changed/i);
+      expect((await a.readConfig()).bots[0]?.credentialRef).toBe(second.credentialRef);
+      expect(store.size).toBe(1);
+    } finally {
+      release.resolve();
+      await saving.catch(() => undefined);
+    }
+  },
+);
 
 // OW-P110：真实轮询已核实整批，停在当前回复的 HTTP 请求内。等待另一个 Host 完成配置保存后再给出渠道结果。
 async function holdPollingReply(

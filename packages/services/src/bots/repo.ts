@@ -153,7 +153,7 @@ export class BotsRepo {
   }
 
   // OW-P076：锁内读改写，返回同一次提交的前后配置供 Host 判断哪些上下文需要失效。
-  async updateConfig(update: (current: BotsConfigFile) => BotsConfigFile, generation?: string) {
+  async updateConfig(update: (current: BotsConfigFile) => BotsConfigFile, generation?: string, revokeBindCodeFor?: string) {
     return withFileLock(this.configPath, async () => {
       if (generation !== undefined && generation !== await this.recoveryGeneration())
         throw new Error("Bot storage changed during recovery. Refresh bot settings and try again.");
@@ -170,7 +170,8 @@ export class BotsRepo {
       const nextById = new Map(parsed.bots.map((bot) => [bot.id, bot]));
       for (const bot of previous.bots) {
         const next = nextById.get(bot.id);
-        if (!next || bindCodeScope(next) !== bindCodeScope(bot)) {
+        // OW-P110：原值重存沿用队列引用，但显式保存凭据仍须在配置锁内撤销已签发的旧码。
+        if (!next || bot.id === revokeBindCodeFor || bindCodeScope(next) !== bindCodeScope(bot)) {
           // OW-P060：先撤销再保存。即使另一窗口稍后恢复原设置，旧授权也不能复活。
           await rm(this.bindGenerationPath(bot.id), { force: true });
         }

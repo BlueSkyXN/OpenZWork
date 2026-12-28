@@ -1391,15 +1391,33 @@ export function createBotsService(
         getWorkspaceKey(expected.workspacePath, expected.workspaceIdentity);
   }
 
+  // OW-P110：只核对配置仓实际指向的键。比较放在取得单 Bot 操作锁之前，
+  // 不把原值或凭据指纹写到轮询记录里。旧键不可读时仍允许按原流程替换。
+  async function matchPollingCredential(params: BotSaveBotParams, guard: BotStorageGuard): Promise<BotConfig | undefined> {
+    const value = params.credentialValue?.trim();
+    if (!value || params.previous === null ||
+        (params.bot.provider !== "telegram" && params.bot.provider !== "weixin")) return;
+    guard.check();
+    const current = findBot(await service.getConfig(), params.bot.id.trim());
+    guard.check();
+    if (!current?.credentialRef || current.provider !== params.bot.provider ||
+        (params.previous && params.previous.credentialRef !== current.credentialRef)) return;
+    const stored = await loadBotRuntimeCredential(deps.credentialService, current.credentialRef);
+    if (stored === value) return current;
+  }
+
   // OW-P076：同一 Bot 的清理和保存必须串行。排队期间可能发生存储恢复，
   // 因此在排队前记录代次，取得操作锁后和最终合入配置时都要复核。
   function serializeBotMutation<P, R>(
     botId: (params: P) => string,
-    operation: (params: P, guard: BotStorageGuard) => Promise<R>,
+    operation: (params: P, guard: BotStorageGuard, matched?: BotConfig) => Promise<R>,
+    matchCredential?: (params: P, guard: BotStorageGuard) => Promise<BotConfig | undefined>,
   ) {
     return async (params: P) => {
       const guard = await settingsStorage(guardBotStorage);
       await settingsStorage(ensureBotStorageMigrated);
+      // OW-P110、OW-P112：配置读取由 getConfig 收尾。锁外的凭据比较可迟到，结束后先检查代次再进入操作锁。
+      const matched = matchCredential && await matchCredential(params, guard);
       guard.check();
       const released = Promise.withResolvers<void>();
       try {
@@ -1408,7 +1426,7 @@ export function createBotsService(
           if (guard.epoch !== await settingsStorage(() => repo.recoveryGeneration()))
             throw new Error("Bot storage changed during recovery. Refresh bot settings and try again.");
           guard.check();
-          return operation(params, guard);
+          return operation(params, guard, matched);
         }, () => {
           // 尚在进程内排队时可能被其他工作阻塞，只有轮到本次创建锁时才登记。
           guard.check();
@@ -9508,13 +9526,19 @@ export function createBotsService(
       await ensureBotStorageMigrated();
       return (await repo.readConfig()).bots;
     },
-    saveBot: serializeBotMutation((params: BotSaveBotParams) => params.bot.id.trim(), async (params, guard) => {
+    saveBot: serializeBotMutation((params: BotSaveBotParams) => params.bot.id.trim(), async (params, guard, matched) => {
       const config = await settingsStorage(() => repo.readConfig());
       guard.check();
       const id = params.bot.id.trim();
       const original = findBot(config, id);
       const draft = mergeBotEdit(params, original);
       let bot = normalizeBotConfig({ ...draft, id, name: draft.name.trim() });
+      // OW-P110：等待锁时旧引用可能已被替换或撤销。原值重存且仍属原绑定时沿用原键，
+      // 否则会抹去已消费、待查和停用拦截记录，也使尚未返回的旧回调无法登记。
+      if (matched && (original?.credentialRef !== matched.credentialRef ||
+          original?.provider !== matched.provider || original.providerUserId !== matched.providerUserId))
+        throw new Error("Bot settings changed. Refresh bot settings and try again.");
+      const reuse = !!matched && bot.providerUserId === matched.providerUserId;
       // OW-P076：替换时先写独立的键。配置原子提交前，运行中的渠道仍读原凭据。
       // 失败只清理本次准备的键；提交后即使后续上下文同步失败，也不得删除已发布的键。
       const prepared: string[] = [];
@@ -9533,11 +9557,11 @@ export function createBotsService(
       botConfigSchema.parse(bot);
       validateBotConfig(config, bot);
       try {
-        await stage("credentialRef", params.credentialValue, buildBotCredentialKey(id));
+        if (!reuse) await stage("credentialRef", params.credentialValue, buildBotCredentialKey(id));
         guard.check();
         await stage("webhookSecretRef", params.webhookSecretValue, buildBotWebhookSecretKey(id));
         guard.check();
-        if (params.credentialValue?.trim() || !bot.name.trim()) {
+        if ((!reuse && params.credentialValue?.trim()) || !bot.name.trim()) {
           const adapter = providers[bot.provider];
           const resolveRetryDelaysMs = isFeishuBotProvider(bot.provider) ? [0, 800, 1_800] : [0];
           let resolvedName: string | null | undefined = null;
@@ -9577,7 +9601,7 @@ export function createBotsService(
               throw new Error("Bot settings changed. Refresh bot settings and try again.");
             validateBotConfig(current, bot);
             return { ...current, bots: [...current.bots.filter((item) => item.id !== id), bot] };
-          }, guard.epoch);
+          }, guard.epoch, reuse ? id : undefined);
           published = change.saved;
           return change;
         });
@@ -9593,7 +9617,7 @@ export function createBotsService(
           });
         }
       }
-    }),
+    }, matchPollingCredential),
     removeBotSecret: serializeBotMutation((id: string) => id, async (botId, guard) => {
       const config = await settingsStorage(() => repo.readConfig());
       guard.check();
