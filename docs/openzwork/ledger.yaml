@@ -1489,6 +1489,9 @@ entries:
     hooks:
       - .agents/skills/feature-boundary-planner/references/zcode-feature-graph-openzwork.yaml
       - packages/shared/src/conversation-telemetry/eventShapes.ts
+    tests:
+      - apps/zcode-cli/packages/core/tests/runtime-compact-telemetry.test.ts
+      - packages/desktop/test/e2e/conversation-session/context/conversation-session-memory.test.ts
     paths:
       - packages/desktop/test/e2e/auth-config/login/manual-review/pending/login-result-telemetry-deep-link.test.ts
       - packages/desktop/test/e2e/auth-config/login/manual-review/pending/login-result-telemetry.test.ts

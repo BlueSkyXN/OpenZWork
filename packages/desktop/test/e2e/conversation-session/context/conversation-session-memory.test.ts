@@ -135,6 +135,7 @@ describe("Desktop Memory continuous 链路 WDIO", () => {
   it("从真实窗口覆盖默认分支、Extraction、custom agent 和 disabled gate", async function () {
     this.timeout(E2E_TIMEOUT_MS);
 
+    // OpenZWork(OZ-D001)：从首个关闭记忆的会话开始拦截，检查完整场景中是否有上游上报。
     const telemetryFetch = await browser.electron.mock("net", "fetch");
     await telemetryFetch.mockResolvedValue({ ok: true, status: 204 });
 
@@ -161,9 +162,13 @@ describe("Desktop Memory continuous 链路 WDIO", () => {
 
     await sendV4Prompt(DISABLED_PROMPT);
     await waitForV4TimelineContaining(DISABLED_DONE, 90_000);
-    const initiallyDisabledSessionId = requireSessionId((await getV4PaneSnapshot()).sessionId);
+    const initiallyDisabledPane = await waitForV4Pane(
+      (snapshot) => Boolean(snapshot.sessionId) && snapshot.sessionId !== "draft" && !snapshot.canStop,
+      "Memory 默认关闭的首轮完成后 pane 没有回到 idle",
+      60_000,
+    );
+    const initiallyDisabledSessionId = requireSessionId(initiallyDisabledPane.sessionId);
 
-    await expectMemoryTelemetry(telemetryFetch, initiallyDisabledSessionId, "0");
     await setMemoryEnabled(true, initiallyDisabledSessionId);
     await verifyMemorySettingsViewer(initiallyDisabledSessionId);
     // 修复原因：Settings 初始化会异步刷新内置 provider，并可能覆盖 case-local replay
@@ -182,7 +187,6 @@ describe("Desktop Memory continuous 链路 WDIO", () => {
       90_000,
     );
     const projectSessionId = requireSessionId(projectPane.sessionId);
-    await expectMemoryTelemetry(telemetryFetch, projectSessionId, "1");
 
     await waitForUpstreamRequest(
       { includes: [DEFAULT_BRANCH_PROMPT, "memory_default_branch_boundary"] },
@@ -298,8 +302,8 @@ describe("Desktop Memory continuous 链路 WDIO", () => {
       expect(extractMainMemoryIndexContext(request.requestJson)).toBe(
         fixture.index === "initial" ? expectedMainMemoryIndex : expectedUpdatedMainMemoryIndex,
       );
-      // 指令段不再带 `# agentsMd` 标题；以共享说明开头，见 meta-user-context.md。
-      expect(countCaptureOccurrences(request.requestJson, "# agentsMd")).toBe(0);
+      // OpenZWork 保留聚合标题。上方 main-memory-index.md 已逐字校验位置，这里防止重复注入。
+      expect(countCaptureOccurrences(request.requestJson, "# agentsMd")).toBe(1);
       expect(countCaptureOccurrences(request.requestJson, "# claudeMd")).toBe(0);
       expect(countCaptureOccurrences(request.requestJson, MAIN_MEMORY_INDEX_POINTER)).toBe(1);
     }
@@ -333,6 +337,7 @@ describe("Desktop Memory continuous 链路 WDIO", () => {
 
     const finalPane = await getV4PaneSnapshot();
     expect(finalPane.timelineText).toContain(DISABLED_DONE);
+    await expectNoUpstreamReports();
   });
 });
 
@@ -860,27 +865,20 @@ function countCaptureOccurrences(value: unknown, marker: string): number {
   );
 }
 
-/** 真实网络上报验证开关维度；后台 Extraction 的结果不影响该值。 */
-async function expectMemoryTelemetry(
-  telemetryFetch: Awaited<ReturnType<typeof browser.electron.mock>>,
-  sessionId: string,
-  expected: "0" | "1",
-): Promise<void> {
-  let reports: Array<{ element_name: string; event_extra_detail: Record<string, unknown> }> = [];
-  const events = ["send_btn", "message_completion", "agent_step"];
-  await browser.waitUntil(
-    async () => {
-      await telemetryFetch.update();
-      reports = telemetryFetch.mock.calls.flatMap(([input, init]) => {
-        if (!String(input).includes("/api/v1/event/report")) return [];
-        const body = (init as { body?: string } | undefined)?.body;
-        if (!body) return [];
-        const report = JSON.parse(body);
-        return report.talk_id === sessionId && events.includes(report.element_name) ? [report] : [];
-      });
-      return events.every((name) => reports.some((report) => report.element_name === name));
-    },
-    { timeout: 15_000, timeoutMsg: "Memory 三类埋点未完整上报" },
-  );
-  for (const report of reports) expect(report.event_extra_detail.memory_enabled).toBe(expected);
+async function expectNoUpstreamReports(): Promise<void> {
+  // 在 Main 内检查原始调用，避免 Request 经 WDIO 序列化后丢失 URL。探针验证记录器仍在工作。
+  const capture = await browser.electron.execute(async (electron) => {
+    const { net } = electron;
+    const fetch = net.fetch as typeof net.fetch & {
+      mock: { calls: Array<Parameters<typeof net.fetch>> };
+    };
+    const probe = "data:,openzwork-memory-fetch-probe";
+    await fetch(probe);
+    const urls = fetch.mock.calls.map(([input]) => typeof input === "string" ? input : input.url);
+    return {
+      recordedProbe: urls.includes(probe),
+      reportCount: urls.filter((url) => url.includes("/api/v1/event/report")).length,
+    };
+  });
+  expect(capture).toEqual({ recordedProbe: true, reportCount: 0 });
 }
