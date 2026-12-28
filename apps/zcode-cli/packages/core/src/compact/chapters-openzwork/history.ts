@@ -68,7 +68,7 @@ export function historyExcerpt(
   live: readonly string[],
 ) {
   // 回读按完整材料的时间顺序核对更正。旧值与旧答复仅留在原始存储，不作为独立事实注入。
-  const filter = createRevisionFilter();
+  const filter = createRevisionFilter("history");
   const current = [...pairs];
   for (let i = current.length - 1; i >= 0; i--) {
     const pair = current[i]!;

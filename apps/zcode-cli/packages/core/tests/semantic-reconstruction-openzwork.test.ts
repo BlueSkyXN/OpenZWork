@@ -578,6 +578,24 @@ describe("SR-08 按作用范围保留更正", () => {
     expect(result).toContain("B 样式为常规。");
     expect(result).not.toMatch(/允许修改 B|斜体/);
   });
+  it("撤销编辑许可后仍能用原项目名回读独立证据，不带回许可和答复中的许可转述", () => {
+    const result = historyExcerpt(
+      new Set(["lakefront", "基线"]),
+      [
+        {
+          userId: "a",
+          user: "允许修改 LakeFront，接口基线是 F-08。",
+          replyId: "b",
+          reply: "已获准修改 LakeFront。\n观测点 E-24。",
+        },
+        { userId: "c", user: "收回 LakeFront 的许可。" },
+      ],
+      [],
+    );
+    expect(result).toContain("F-08");
+    expect(result).toContain("E-24");
+    expect(result).not.toMatch(/允许修改|已获准/);
+  });
   it("其他项目停手时保留原项目的基线和有效要求", () => {
     const old = "允许修改 LakeFront 的代码，基线为 B-51。";
     const result = pack(

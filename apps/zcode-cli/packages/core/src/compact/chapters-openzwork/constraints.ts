@@ -66,7 +66,7 @@ function statements(text: string) {
   });
 }
 
-export function createRevisionFilter() {
+export function createRevisionFilter(mode: "active" | "history" = "active") {
   const stops = new Set<string>();
   let generalStop = false;
   const edits = new Map<string, Set<string>>();
@@ -86,7 +86,8 @@ export function createRevisionFilter() {
           return !targets || !scope.size || distinct(scope, targets);
         })
         .join("");
-      const remaining = stopped ? passiveFacts(original) : original;
+      // 回读需要先用完整问题定位，再把许可从问题和答复中分别剔除。
+      const remaining = mode === "active" && stopped ? passiveFacts(original) : original;
       if (remaining !== raw) changed = true;
       if (remaining) kept.push(remaining);
       // 倒序扫描，先处理当前原句再登记它的影响，不会让较早的撤销覆盖后续重新授权。
