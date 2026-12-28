@@ -144,6 +144,12 @@ export function BotsDialog({
   const pendingBindRequest = useRef<string | null>(null);
   const [bindingWaiting, setBindingWaiting] = useState(false);
   const handledEntryProviderRef = useRef<BotProvider | null>(null);
+  // OW-P112：同一机器人切走再回来也是新表单。旧保存回执只归原编辑，不能替用户切换选择。
+  const activeForm = useRef<{ creating: boolean } | null>(null);
+  useLayoutEffect(() => {
+    activeForm.current = open ? { creating: creatingBot } : null;
+    return () => { activeForm.current = null; };
+  }, [botsService, creatingBot, open, selectedBotId]);
 
   const selectedBot = config.bots.find((bot) => bot.id === selectedBotId) ?? null;
   const selectedBotState = botStates.find((state) => state.botId === selectedBotId) ?? null;
@@ -386,21 +392,37 @@ export function BotsDialog({
   // OW-P076：创建与编辑分开。把编辑前的配置一同交给 Host，避免旧表单覆盖别处的凭据或授权。
   const saveBot = useCallback(
     async (bot: BotConfig, previous: BotConfig | null, secrets?: { credentialValue?: string }) => {
+      const origin = activeForm.current;
+      // 快捷入口会在同一次操作里进入新建页并提交，允许该页选中新建结果。
+      const stillHere = () => activeForm.current !== null &&
+        (activeForm.current === origin || (!previous && activeForm.current.creating));
       const saved = await botsService.saveBot({
         bot,
         previous,
         credentialValue: secrets?.credentialValue,
       }).catch((error: unknown) => {
-        void refresh();
+        if (stillHere()) void refresh();
         throw error;
       });
+      if (!stillHere()) {
+        // 后台完成的保存只合并原条目，不重载其他机器人的表单或覆盖更新的本地编辑。
+        setConfig((current) => ({
+          ...current,
+          bots: previous
+            ? current.bots.map((item) => item === bot || item === previous ? saved : item)
+            : [...current.bots.filter((item) => item.id !== saved.id), saved],
+        }));
+        return saved;
+      }
       setConfig((previous) => ({
         ...previous,
         bots: [...previous.bots.filter((item) => item.id !== saved.id), saved],
       }));
-      setSelectedBotId(saved.id);
-      setCreatingBot(false);
-      setCredentialValue("");
+      if (!previous) {
+        setSelectedBotId(saved.id);
+        setCreatingBot(false);
+      }
+      if (secrets || !previous) setCredentialValue("");
       void refresh();
       return saved;
     },
@@ -735,6 +757,7 @@ export function BotsDialog({
     async (allowedWorkspaces: string[]) => {
       // OW-P076：只有显式选择全部才能写入通配符，拒绝空选择。
       if (!selectedBot || allowedWorkspaces.length === 0) return;
+      const origin = activeForm.current;
       setWorkspaceAccessSaving(true);
       const previousBot = selectedBot;
       const optimisticBot = {
@@ -752,11 +775,11 @@ export function BotsDialog({
         logger.error("[BotsDialog] 保存工作区访问范围失败", message);
         setConfig((previous) => ({
           ...previous,
-          bots: previous.bots.map((bot) => (bot.id === previousBot.id ? previousBot : bot)),
+          bots: previous.bots.map((bot) => (bot === optimisticBot ? previousBot : bot)),
         }));
         toast(intl.formatMessage({ id: "bots.saveFailed" }, { error: message }));
       } finally {
-        setWorkspaceAccessSaving(false);
+        if (activeForm.current === origin) setWorkspaceAccessSaving(false);
       }
     },
     [intl, saveBot, selectedBot],
@@ -839,6 +862,7 @@ export function BotsDialog({
 
   const handleSaveSecret = async () => {
     if (!selectedBot || secretSaving) return;
+    const origin = activeForm.current;
     setSecretSaving(true);
     try {
       await saveBot(selectedBot, selectedBot, { credentialValue });
@@ -847,7 +871,7 @@ export function BotsDialog({
       logger.error("[BotsDialog] 保存 Bot secret 失败", message);
       toast(intl.formatMessage({ id: "bots.saveFailed" }, { error: message }));
     } finally {
-      setSecretSaving(false);
+      if (activeForm.current === origin) setSecretSaving(false);
     }
   };
 

@@ -905,6 +905,18 @@ export function createBotsService(
   let storageRecoveryPromise: Promise<void> | null = null;
   let storageGeneration = 0;
 
+  // OW-P112：启动和定期恢复也会通过读取初始化文件。只登记本机存储段，
+  // 不把等待远端任务快照、订阅和模型响应的整个恢复流程加入关闭屏障。
+  const backgroundStorage = new Set<Promise<unknown>>();
+  async function trackBackgroundStorage<T>(work: Promise<T>): Promise<T> {
+    backgroundStorage.add(work);
+    try {
+      return await work;
+    } finally {
+      backgroundStorage.delete(work);
+    }
+  }
+
   function onDeliveryResult(bot: BotConfig, deliveryError: string | undefined): void {
     // 收消息正常不代表回复已投递，不能把投递错误混成连接错误。
     const current = runtimeByBotId.get(bot.id);
@@ -1712,12 +1724,14 @@ export function createBotsService(
   }
 
   async function reconcilePrivateSynchronization(botId: string, expectedSignature?: string): Promise<void> {
+    if (shutdownPromise || storageRecoveryPromise) return;
     const previous = privateReconciliations.get(botId) ?? Promise.resolve();
     const pending = previous
       .catch(() => undefined)
       .then(() => restorePrivateSynchronization(botId, expectedSignature))
       .catch(async (error: unknown) => {
-        const bot = findBot(await repo.readConfig(), botId);
+        if (shutdownPromise || storageRecoveryPromise) return;
+        const bot = findBot(await trackBackgroundStorage(repo.readConfig()), botId);
         if (bot) onDeliveryResult(bot, error instanceof Error ? error.message : String(error));
         botsLogger.warn(undefined, `Private Bot subscription failed bot=${botId}`);
       });
@@ -1730,10 +1744,13 @@ export function createBotsService(
   }
 
   async function restorePrivateSynchronization(botId: string, expectedSignature?: string): Promise<void> {
+    if (shutdownPromise || storageRecoveryPromise) return;
     const generation = storageGeneration;
-    const guard = stateGuard.getStore() ?? await guardBotStorage();
-    const bot = findBot(await repo.readConfig(), botId);
-    let context = (await repo.readState()).bots[botId];
+    const guard = stateGuard.getStore() ?? await trackBackgroundStorage(guardBotStorage());
+    if (generation !== storageGeneration) return;
+    const bot = findBot(await trackBackgroundStorage(repo.readConfig()), botId);
+    if (generation !== storageGeneration) return;
+    let context = (await trackBackgroundStorage(repo.readState())).bots[botId];
     const recipient =
       bot?.provider === "weixin" ? context?.privateRecipientId : bot?.providerUserId;
     const valid =
@@ -1751,16 +1768,18 @@ export function createBotsService(
         bot.allowedWorkspaces,
       ) &&
       (await isRemoteWorkspaceConnected(context));
+    if (generation !== storageGeneration) return;
     if (expectedSignature === undefined && valid && context && !context.privateBindingId) {
       const expected = context;
       const bindingId = randomUUID();
-      await updateBotState((state) => {
+      await trackBackgroundStorage(updateBotState((state) => {
         const latest = state.bots[botId];
         if (!latest || !sameBinding(latest, expected)) return;
         latest.privateBindingId = bindingId;
         return true;
-      }, guard);
-      context = (await repo.readState()).bots[botId];
+      }, guard));
+      if (generation !== storageGeneration) return;
+      context = (await trackBackgroundStorage(repo.readState())).bots[botId];
       if (!context || context.privateBindingId !== bindingId) return;
     }
     const signature = valid && context
@@ -1833,6 +1852,8 @@ export function createBotsService(
     if (actor.provider !== "weixin" || actor.chatType !== "private") return null;
     const bot = findAuthorizedBot(await repo.readConfig(), actor);
     if (!bot || bot.id !== message.botId) return null;
+    const received = stateGuard.getStore()?.inbound ?? callbackSource.getStore()?.bot;
+    if (received && !sameInboundAuthorization(received, bot)) return [];
     // iLink 扫码返回机器人账号。接收人来自授权私聊，不以机器人账号替代，也不让其他人接管。
     if (!actor.providerUserId.trim()) return [];
     const context = await readContext(actor, bot);
@@ -1851,8 +1872,7 @@ export function createBotsService(
 
     const accepted = await repo.withBotMutation(bot.id, async () => {
       const current = findAuthorizedBot(await repo.readConfig(), actor);
-      if (!current || current.providerUserId !== bot.providerUserId ||
-          current.credentialRef !== bot.credentialRef) return false;
+      if (!sameInboundAuthorization(bot, current)) return false;
       const latest = (await repo.readState()).bots[bot.id];
       if (!latest || shouldIgnore(latest)) return false;
       if (!sameBinding(latest, context)) throw new Error("Bot conversation changed");
@@ -1900,7 +1920,8 @@ export function createBotsService(
 
   async function restoreGroupSynchronization(context: BotContextState): Promise<void> {
     if (!context.group?.enabled || !context.activeTaskId || shutdownPromise) return;
-    const bot = findBot(await repo.readConfig(), context.botId);
+    const generation = storageGeneration;
+    const bot = findBot(await trackBackgroundStorage(repo.readConfig()), context.botId);
     if (
       !bot?.enabled ||
       !isFeishuBotProvider(bot.provider) ||
@@ -1908,7 +1929,7 @@ export function createBotsService(
     )
       return;
     // 恢复仅订阅后续事件；远端断开时不建立新连接，也不重放已接收输入。
-    if (!(await isRemoteWorkspaceConnected(context))) return;
+    if (!(await isRemoteWorkspaceConnected(context)) || generation !== storageGeneration) return;
     await watchTaskStream(
       bot,
       {
@@ -2558,7 +2579,13 @@ export function createBotsService(
     if (!botStorageMigrationPromise) {
       botStorageMigrationPromise = (async () => {
         const epoch = await repo.recoveryGeneration();
-        const [config] = await Promise.all([repo.readConfig(), repo.readState()]);
+        if (shutdownPromise) return;
+        // 任一读取失败时也要收齐另一侧的读锁，避免异常关闭遗漏后台写回。
+        const [configRead, stateRead] = await Promise.allSettled([repo.readConfig(), repo.readState()]);
+        if (configRead.status === "rejected") throw configRead.reason;
+        if (stateRead.status === "rejected") throw stateRead.reason;
+        if (shutdownPromise) return;
+        const config = configRead.value;
         const migrated = await migrateStoredBotCredentialKeys(repo, config, epoch, {
           credentialStore: deps.credentialService,
           resolveCredentialValue: (_key, value) =>
@@ -2577,7 +2604,7 @@ export function createBotsService(
         });
         if (runStartupBackgroundTasks && !shutdownPromise && !configWatcher) watchBotConfig();
         // OpenZWork(OZ-C005)：分项迁移结束后按最新配置刷新，不能继续使用启动快照。
-        if (migrated && runStartupBackgroundTasks) {
+        if (migrated && runStartupBackgroundTasks && !shutdownPromise) {
           const savedConfig = await repo.readConfig();
           telegramRuntime.scheduleRefresh(savedConfig);
           weixinRuntime.scheduleRefresh(savedConfig);
@@ -2613,7 +2640,7 @@ export function createBotsService(
 
   // 文件系统可能合并或漏发通知。沿用恢复周期核对开关，未变化时不重载凭据或同步菜单。
   async function checkBotRuntimeConfig(): Promise<void> {
-    const config = await repo.readConfig();
+    const config = await trackBackgroundStorage(repo.readConfig());
     if (shutdownPromise || storageRecoveryPromise) return;
     const changed = new Set<BotProvider>();
     for (const bot of config.bots) {
@@ -3685,8 +3712,7 @@ export function createBotsService(
     let reply: BotOutboundMessage[] = [];
     await repo.withBotMutation(bot.id, async () => {
       const current = findAuthorizedBot(await repo.readConfig(), actor);
-      if (current?.id !== bot.id || current.providerUserId !== bot.providerUserId ||
-          current.credentialRef !== bot.credentialRef) return;
+      if (!sameInboundAuthorization(bot, current)) return;
       const prior = (await repo.readState()).polling?.[bot.id];
       if (prior?.privateRecipientId && prior.privateRecipientId !== actor.providerUserId) return;
       if (bot.provider === "weixin" && actor.providerContextToken)
@@ -4301,26 +4327,32 @@ export function createBotsService(
   async function processProviderCallback(
     provider: BotProvider,
     payload: unknown,
+    received?: BotConfig,
   ): Promise<BotProviderCallbackResult> {
     const active: string[] = [];
     try {
-      return await dispatchProviderCallback(provider, payload, active);
+      return await dispatchProviderCallback(provider, payload, active, received);
     } finally {
       for (const key of active) activePollingCallbacks.delete(key);
     }
   }
 
   async function dispatchProviderCallback(
-    provider: BotProvider, payload: unknown, active: string[],
+    provider: BotProvider, payload: unknown, active: string[], received?: BotConfig,
   ): Promise<BotProviderCallbackResult> {
     if (storageRecoveryPromise || shutdownPromise) return { ok: false, replies: [], status: 503 };
     const adapter = providers[provider];
     if (!adapter) {
       return { ok: false, replies: [], status: 400 };
     }
+    // OW-P110：收包时的授权来自 Host 的连接校验，不能从外部消息中读取，也不能在等待语言后重新认领。
+    const original = received ?? findCallbackBot(await repo.readConfig(), provider, payload);
     const locale = await readMessageLocale();
     const config = await repo.readConfig();
     const callbackBot = findCallbackBot(config, provider, payload);
+    if ((original?.enabled && (original.provider !== provider || !sameInboundAuthorization(original, callbackBot))) ||
+        (!original?.enabled && callbackBot?.enabled))
+      return { ok: false, replies: [], status: 409 };
     // 在读取引用附件和处理退群事件之前验证回调，避免未验证事件产生读写副作用。
     if (callbackBot && isFeishuBotProvider(provider) && callbackBot.webhookSecretRef) {
       const expectedToken = await deps.credentialService.load(callbackBot.webhookSecretRef);
@@ -4451,6 +4483,7 @@ export function createBotsService(
         : undefined;
     for (const inbound of parsedInboundMessages) {
       const bot = findBot(config, inbound.botId);
+      if (received && !sameInboundAuthorization(received, bot)) return { ok: false, replies: [], status: 409 };
       if (bot?.provider === "webhook" && bot.webhookSecretRef) {
         const expectedSecret = await deps.credentialService.load(bot.webhookSecretRef);
         if (expectedSecret && expectedSecret !== inboundSecret) {
@@ -4527,14 +4560,18 @@ export function createBotsService(
       let outbound: BotOutboundMessage[];
       let reconnectStartingReply: BotOutboundMessage | null = null;
       let inboundBusinessFailure = false;
+      let binding = false;
       try {
         const command = parseBotCommand(inboundMessage.commandText ?? inboundMessage.text);
+        binding = command.type === "bind";
         const recovered = source && await recoverPollingAction(inboundMessage, source);
         if (recovered) {
           outbound = recovered;
         } else if (bot && inboundMessage.senderType !== "app" && command.type === "reconnect") {
           // OW-P094：重连有独立的即时回复入口，也必须先确认微信接收人并保存上下文。
-          const activation = await prepareWeixinInbound(inboundMessage, false);
+          const activation = source
+            ? await callbackSource.run(source, () => prepareWeixinInbound(inboundMessage, false))
+            : await prepareWeixinInbound(inboundMessage, false);
           outbound = activation ?? await handleReconnect(inboundMessage, {
             onReconnectStart: async (auth) => {
               reconnectStartingReply = createOutbound(
@@ -4580,6 +4617,21 @@ export function createBotsService(
               ),
             ),
           ];
+        }
+      }
+      // OW-P110：项目查询等等待也可能跨过停用。未受理的空回复不能作为成功确认游标，
+      // 也不能给新账号发送旧提示。正常首次绑定只改变本人身份，队列和接收代次不变。
+      if (received && (!source?.claimed || outbound.length)) {
+        const latest = await repo.readConfig().catch((error: unknown) => {
+          releaseInboundDelivery(deliveryKey);
+          throw error;
+        });
+        const current = findBot(latest, received.id);
+        const boundHere = binding && !received.providerUserId &&
+          sameInboundAuthorization({ ...received, providerUserId: inboundMessage.actor.providerUserId }, current);
+        if (!boundHere && !sameInboundAuthorization(received, current)) {
+          releaseInboundDelivery(deliveryKey);
+          return { ok: false, replies: [], status: 409 };
         }
       }
       if (reconnectStartingReply) {
@@ -9128,8 +9180,6 @@ export function createBotsService(
     const botId = params.botId;
     if (!botId) throw new Error("Bot id is required.");
     const grant = await repo.prepareBindCode(botId, params.allowedWorkspaces);
-    // 只把复核方法交给当前桌面连接。先前发出的合法码共用授权，不随另一申请被替换。
-    observe?.(async () => (await repo.withCurrentBinding(botId, grant, () => true)) === true);
     const ttlMs = params.ttlMs ?? BOT_BIND_CODE_TTL_MS;
     if (!deps.bindingBridge) {
       const issued = mintBinding(botId, grant, ttlMs);
@@ -9139,6 +9189,11 @@ export function createBotsService(
     const bot = findBot(await repo.readConfig(), botId);
     const lease = bot && await readBindingLease(bot, channelCredentials.load);
     if (!lease || signal.aborted) throw bindingUnavailable();
+    // OW-P112：授权没变也可能已换接收方。新持有方无法兑换旧进程内的码，同代续签仍然有效。
+    observe?.(async () => {
+      if (!(await lease.isCurrent()) || shutdownPromise || storageRecoveryPromise) return false;
+      return (await trackBackgroundStorage(repo.withCurrentBinding(botId, grant, () => true))) === true;
+    });
     const query = { botId, ttlMs, allowedWorkspaces: grant.allowedWorkspaces, nonce: lease.nonce, proof: grantProof(grant) };
     if (receivers.get(botId)?.nonce === lease.nonce) {
       const issued = await issueBinding(query, signal);
@@ -9217,6 +9272,10 @@ export function createBotsService(
       storageRecoveryPromise = recovery.finally(() => {
         storageRecoveryPromise = null;
         if (!shutdownPromise) {
+          // OW-P112：主动恢复复用原有渠道实例，终态关闭则保持暂停。
+          telegramRuntime.resume();
+          weixinRuntime.resume();
+          feishuRuntime.resume();
           telegramRuntime.scheduleRefresh();
           weixinRuntime.scheduleRefresh();
           feishuRuntime.scheduleRefresh();
@@ -10930,6 +10989,8 @@ export function createBotsService(
       // 只执行一次，并在返回前等三类 Provider runtime 的请求、WebSocket 和跨进程锁全部收口。
       shutdownPromise = Promise.allSettled([
         cancelUploads,
+        botStorageMigrationPromise,
+        ...backgroundStorage,
         telegramRuntime.dispose(),
         weixinRuntime.dispose(),
         feishuRuntime.dispose(),
@@ -10944,11 +11005,12 @@ export function createBotsService(
       void checkBotRuntimeConfig().catch(() => botsLogger.warn(undefined, "Bot config unavailable"));
       if (privateRecoveryPending) return;
       privateRecoveryPending = true;
-      void repo
-        .readState()
+      void trackBackgroundStorage(repo.readState())
         .then(async (state) => {
-          for (const context of Object.values(state.bots))
+          for (const context of Object.values(state.bots)) {
+            if (shutdownPromise || storageRecoveryPromise) return;
             if (!context.group) await reconcilePrivateSynchronization(context.botId);
+          }
         })
         .catch(() => botsLogger.warn(undefined, "Private Bot recovery state unavailable"))
         .finally(() => {
@@ -10961,7 +11023,9 @@ export function createBotsService(
     void feishuRuntime.refresh();
     void ensureBotStorageMigrated()
       .then(async () => {
-        for (const context of Object.values((await repo.readState()).bots)) {
+        if (shutdownPromise || storageRecoveryPromise) return;
+        for (const context of Object.values((await trackBackgroundStorage(repo.readState())).bots)) {
+          if (shutdownPromise || storageRecoveryPromise) return;
           await restoreGroupSynchronization(context);
           if (!context.group) await reconcilePrivateSynchronization(context.botId);
         }

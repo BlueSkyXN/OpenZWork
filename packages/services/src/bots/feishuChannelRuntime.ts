@@ -14,6 +14,7 @@ import {
   createBotConnectionFingerprint,
   createLatestRuntimeRefreshQueue,
   isBotConnectionCurrent,
+  readCurrentBotConnection,
   type BotRuntimeLogger,
   type BindingReady,
   type BotRuntimeStatusSink,
@@ -34,6 +35,7 @@ interface FeishuChannelRuntimeDeps {
   processProviderCallback(
     provider: BotProvider,
     payload: unknown,
+    received: BotConfig,
   ): Promise<BotProviderCallbackResult>;
   acquireWebSocketLock?: typeof acquireFeishuWebSocketLock;
   startWebSocket?: typeof startFeishuBotWebSocket;
@@ -146,7 +148,8 @@ export function createFeishuChannelRuntime(deps: FeishuChannelRuntimeDeps) {
             loadCredential: (key) => deps.credentialService.load(key),
           },
           onPayload: async (payload) => {
-            if (!(await isBotConnectionCurrent(bot, deps.readConfig, signal))) {
+            const received = await readCurrentBotConnection(bot, deps.readConfig, signal);
+            if (!received) {
               if (!signal.aborted) scheduleRefresh();
               return;
             }
@@ -154,7 +157,11 @@ export function createFeishuChannelRuntime(deps: FeishuChannelRuntimeDeps) {
               undefined,
               `feishu websocket payload bot=${bot.id} ${deps.summarizeCallbackPayload(payload)}`,
             );
-            const callbackResult = await deps.processProviderCallback(bot.provider, payload);
+            const callbackResult = await deps.processProviderCallback(bot.provider, payload, received);
+            if (!callbackResult.ok && !(await isBotConnectionCurrent(bot, deps.readConfig, signal))) {
+              if (!signal.aborted) scheduleRefresh();
+              return;
+            }
             assertBotCallbackSucceeded(bot.provider === "lark" ? "Lark" : "Feishu", callbackResult);
             return callbackResult.replies[0];
           },
@@ -276,9 +283,10 @@ export function createFeishuChannelRuntime(deps: FeishuChannelRuntimeDeps) {
     config: BotsConfigFile | undefined,
     isLatest: () => boolean,
   ): Promise<void> {
-    await deps.ensureBotStorageMigrated();
+    await refreshQueue.trackStorage(deps.ensureBotStorageMigrated());
+    if (!isLatest()) return;
     // Bot secret prefix migration may commit a fresh config while the initial refresh is queued.
-    const currentConfig = await deps.readConfig();
+    const currentConfig = await refreshQueue.trackStorage(deps.readConfig());
     if (!isLatest()) {
       return;
     }
@@ -353,13 +361,14 @@ export function createFeishuChannelRuntime(deps: FeishuChannelRuntimeDeps) {
   }
 
   async function dispose(): Promise<void> {
-    refreshQueue.invalidate();
+    // OW-P112：先阻止排队的刷新再读配置，再并行收尾已经开始的读取和接收锁。
+    const storage = refreshQueue.pause();
     const activeRuntimes = [...runtimes.values()];
     for (const runtime of activeRuntimes) {
       runtime.controller.abort();
     }
     // Bugfix：abort 只是发出取消信号；销毁终态必须等 WebSocket 关闭和 finally 释放跨进程锁。
-    await Promise.allSettled(activeRuntimes.map((runtime) => runtime.done));
+    await Promise.allSettled([storage, ...activeRuntimes.map((runtime) => runtime.done)]);
     for (const [botId, runtime] of runtimes) {
       if (activeRuntimes.includes(runtime)) {
         runtimes.delete(botId);
@@ -371,6 +380,7 @@ export function createFeishuChannelRuntime(deps: FeishuChannelRuntimeDeps) {
     dispose,
     // OW-P110：恢复检查只比较正在接收或等锁的实例，不读取凭据或重新登记菜单。
     hasCurrentGeneration: (bot: BotConfig) => runtimes.get(bot.id)?.inboundGeneration === bot.inboundGeneration,
+    resume: refreshQueue.resume,
     refresh,
     scheduleRefresh,
     stopWebSocket,

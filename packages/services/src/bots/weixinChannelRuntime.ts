@@ -13,6 +13,7 @@ import {
   createLatestRuntimeRefreshQueue,
   getBotPollingRetryDelayMs,
   isBotConnectionCurrent,
+  readCurrentBotConnection,
   type BotRuntimeLogger,
   type BotRuntimeStatusSink,
   waitFor,
@@ -30,6 +31,7 @@ interface WeixinChannelRuntimeDeps {
   processProviderCallback(
     provider: "weixin",
     payload: unknown,
+    received: BotConfig,
   ): Promise<BotProviderCallbackResult>;
   getUpdates?: typeof getWeixinUpdates;
   acquirePollingLock?: typeof acquireWeixinPollingLock;
@@ -145,7 +147,8 @@ export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
           }
           const occurrences = new Map<string, number>();
           for (const inbound of result.messages) {
-            if (!(await isBotConnectionCurrent(bot, deps.readConfig, signal))) return "refresh";
+            const received = await readCurrentBotConnection(bot, deps.readConfig, signal);
+            if (!received) return "refresh";
             // OW-P111：重拉同一游标时返回的批次可能增长。重复项按本次请求内的出现次数分开，
             // 不能用变化的返回游标识别原操作，也不能把该摘要当成可重试的工作台命令号。
             let anonymousKey: string | undefined;
@@ -176,7 +179,8 @@ export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
               ],
               ...(result.buf ? { buf: result.buf } : {}),
               ...(anonymousKey ? { anonymousKey } : {}),
-            });
+            }, received);
+            if (!callbackResult.ok && !(await isBotConnectionCurrent(bot, deps.readConfig, signal))) return "refresh";
             assertBotCallbackSucceeded("Weixin", callbackResult);
           }
           if (result.buf) {
@@ -290,9 +294,10 @@ export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
     config: BotsConfigFile | undefined,
     isLatest: () => boolean,
   ): Promise<void> {
-    await deps.ensureBotStorageMigrated();
+    await refreshQueue.trackStorage(deps.ensureBotStorageMigrated());
+    if (!isLatest()) return;
     // Bot secret prefix migration may commit a fresh config while the initial refresh is queued.
-    const currentConfig = await deps.readConfig();
+    const currentConfig = await refreshQueue.trackStorage(deps.readConfig());
     if (!isLatest()) {
       return;
     }
@@ -359,13 +364,14 @@ export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
   }
 
   async function dispose(): Promise<void> {
-    refreshQueue.invalidate();
+    // OW-P112：先阻止排队的刷新再读配置，再并行收尾已经开始的读取和接收锁。
+    const storage = refreshQueue.pause();
     const activeRuntimes = [...runtimes.values()];
     for (const runtime of activeRuntimes) {
       runtime.controller.abort();
     }
     // Bugfix：微信 buf 只能由锁 owner 提交；销毁必须等待请求退出和 finally 释放锁后才完成。
-    await Promise.allSettled(activeRuntimes.map((runtime) => runtime.done));
+    await Promise.allSettled([storage, ...activeRuntimes.map((runtime) => runtime.done)]);
     for (const [botId, runtime] of runtimes) {
       if (activeRuntimes.includes(runtime)) {
         runtimes.delete(botId);
@@ -377,6 +383,7 @@ export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
     dispose,
     // OW-P110：恢复检查只比较正在接收或等锁的实例，不读取凭据或重新登记菜单。
     hasCurrentGeneration: (bot: BotConfig) => runtimes.get(bot.id)?.inboundGeneration === bot.inboundGeneration,
+    resume: refreshQueue.resume,
     refresh,
     scheduleRefresh,
     stopPolling,

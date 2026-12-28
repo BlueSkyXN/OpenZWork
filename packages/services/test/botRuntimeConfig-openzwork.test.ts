@@ -1,4 +1,5 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MessageChannel, type MessagePort } from "node:worker_threads";
@@ -16,7 +17,7 @@ import { createFeishuChannelRuntime } from "../src/bots/feishuChannelRuntime.js"
 import { BotsRepo } from "../src/bots/repo.js";
 import { createTelegramChannelRuntime } from "../src/bots/telegramChannelRuntime.js";
 import { createWeixinChannelRuntime } from "../src/bots/weixinChannelRuntime.js";
-import { setDataBaseDir } from "../src/paths.js";
+import { getAppConfigDir, setDataBaseDir } from "../src/paths.js";
 import type { IZCodeTaskService } from "../src/session/zcodeTaskService.js";
 
 // OW-P106：各 Host 共用临时文件和真实账号锁，只替换渠道传输，按实际请求和关闭事件计数。
@@ -83,10 +84,15 @@ function bot(provider: BotProvider): BotConfig {
   };
 }
 
-function host(runStartupBackgroundTasks = true, bindingBridge?: BotBindingBridge) {
+function host(
+  runStartupBackgroundTasks = true,
+  bindingBridge?: BotBindingBridge,
+  storage = new BotsRepo(),
+  getTaskSnapshot = async () => null,
+) {
   const service = createBotsService({
     bindingBridge,
-    repo: new BotsRepo(),
+    repo: storage,
     runStartupBackgroundTasks,
     credentialService: {
       load: async (key) => key,
@@ -102,7 +108,7 @@ function host(runStartupBackgroundTasks = true, bindingBridge?: BotBindingBridge
     },
     modelSelectionService: { getView: vi.fn() },
     zcodeTaskService: {
-      getTaskSnapshot: async () => null,
+      getTaskSnapshot,
       onDynamicTaskEvent: () => () => ({ dispose() {} }),
     } as unknown as IZCodeTaskService,
   });
@@ -258,6 +264,93 @@ it("OW-P112：仅申请连接能核验已显示的码，原范围恢复后旧申
     peer.dispose();
   }
 });
+
+it("OW-P112：Lark 申请窗口接管同一账号后只展示并接受新签发的码", async () => {
+  const target = { ...bot("lark"), providerUserId: undefined };
+  await repo.writeConfig({ version: 3, bots: [target] });
+  const w = windows();
+  const owner = host(true, w.owner.bridge);
+  const ready = async (service: Host) =>
+    expect((await status(service, target.id)).messageId).toBe(
+      "bots.runtime.feishuWebSocketRunning",
+    );
+  await wait(() => ready(owner));
+  const next = host(true, w.requester.bridge);
+  const a = w.requester.bridge.attach(next);
+  const b = w.requester.bridge.attach(next);
+  const request = async () => {
+    const requestId = crypto.randomUUID();
+    const result = await a.service.createBindCode({ botId: target.id, requestId });
+    return { requestId, result };
+  };
+  const current = async (id: string) => (await a.service.getStatus(id)).bindingCurrent;
+  const receive = async (code: string) => {
+    await next.handleInboundMessage({
+      botId: target.id,
+      actor: {
+        botId: target.id,
+        provider: target.provider,
+        providerUserId: "synthetic",
+        chatType: "private",
+      },
+      text: "/bind " + code,
+    });
+    return Boolean((await repo.readConfig()).bots[0]?.providerUserId);
+  };
+  try {
+    await wait(async () => expect((await status(next, target.id)).message).toMatch(/another/));
+    const old = await request();
+    expect(await current(old.requestId)).toBe(true);
+    await owner.disposeAllAndWait();
+    // 等待原有账号锁竞争周期，两个合成 Host 共享进程号，必须按锁代次识别接管。
+    await vi.waitFor(() => ready(next), { interval: 50, timeout: 15000 });
+    expect(old.result.expiresAt > Date.now()).toBe(true);
+    const stale = await current(old.requestId);
+    const first = await request();
+    const second = await request();
+    expect(await current(first.requestId)).toBe(true);
+    expect(await current(second.requestId)).toBe(true);
+    expect((await b.service.getStatus(first.requestId)).bindingCurrent).toBe(false);
+    expect(await receive(old.result.code)).toBe(false);
+    expect(await receive(first.result.code)).toBe(true);
+    expect(await current(second.requestId)).toBe(false);
+    expect(stale).toBe(false);
+  } finally {
+    a.dispose();
+    b.dispose();
+  }
+}, 20000);
+
+it.each(["feishu", "telegram"] as const)(
+  "OW-P112：%s 持有方关闭后未过期的申请也失效",
+  async (provider) => {
+    const target = { ...bot(provider), providerUserId: undefined };
+    await repo.writeConfig({ version: 3, bots: [target] });
+    const w = windows();
+    const owner = host(true, w.owner.bridge);
+    await wait(() => expect(active(provider)).toHaveLength(1));
+    if (provider === "telegram") {
+      await incoming.get("telegram")!({ ok: true, result: [] });
+      await wait(() => expect(methods.filter((m) => m === "getUpdates")).toHaveLength(2));
+    } else
+      await wait(async () =>
+        expect((await status(owner, target.id)).messageId).toBe(
+          "bots.runtime.feishuWebSocketRunning",
+        ),
+      );
+    const source = w.requester.bridge.attach(host(false, w.requester.bridge));
+    try {
+      const requestId = crypto.randomUUID();
+      const issued = await source.service.createBindCode({ botId: target.id, requestId });
+      expect((await source.service.getStatus(requestId)).bindingCurrent).toBe(true);
+      await owner.disposeAllAndWait();
+      expect(issued.expiresAt > Date.now()).toBe(true);
+      expect((await source.service.getStatus(requestId)).bindingCurrent).toBe(false);
+    } finally {
+      source.dispose();
+    }
+  },
+);
 
 it("OW-P112：等待窗口续签不撤销持有方旧码，一次绑定后本批次都不能重用", async () => {
   const target = { ...bot("feishu"), providerUserId: undefined };
@@ -819,6 +912,201 @@ function channel(provider: BotProvider, acquire: () => Promise<{ release(): Prom
           });
   return { runtime, deps, writeCursor };
 }
+
+it.each(["migration", "startup-state", "periodic-state", "periodic-config"])(
+  "OW-P112：Host 关闭等待 %s 的本机读取，关闭完成后不再初始化文件",
+  async (phase) => {
+    await repo.writeConfig({ version: 3, bots: [{ ...bot("telegram"), enabled: false }] });
+    await repo.readState();
+    const readConfig = repo.readConfig.bind(repo);
+    const readState = repo.readState.bind(repo);
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let periodic = false,
+      closing = false,
+      closed = false,
+      late = 0;
+    const hold = async () => {
+      entered.resolve();
+      await release.promise;
+      if (closed) late++;
+    };
+    let states = 0,
+      configs = 0;
+    vi.spyOn(repo, "readConfig").mockImplementation(async () => {
+      configs++;
+      if (
+        !closing &&
+        ((phase === "migration" && configs === 1) || (phase === "periodic-config" && periodic))
+      )
+        await hold();
+      return readConfig();
+    });
+    vi.spyOn(repo, "readState").mockImplementation(async () => {
+      states++;
+      if (
+        !closing &&
+        ((phase === "startup-state" && states === 2) || (phase === "periodic-state" && periodic))
+      )
+        await hold();
+      return readState();
+    });
+    const intervals = vi.spyOn(globalThis, "setInterval");
+    const owner = host(true, undefined, repo);
+    try {
+      if (phase.startsWith("periodic")) {
+        await wait(() => expect(states >= 2 && configs >= 4).toBe(true));
+        const tick = intervals.mock.calls.find(([, ms]) => ms === 10000)?.[0];
+        if (typeof tick !== "function") throw new Error("missing recovery timer");
+        periodic = true;
+        tick();
+      }
+      await entered.promise;
+      closing = true;
+      const shutdown = owner.disposeAllAndWait();
+      expect(owner.disposeAllAndWait()).toBe(shutdown);
+      const done = shutdown.then(() => {
+        closed = true;
+      });
+      // 排在关闭流程的上传清理读取之后，不用猜测真实文件 IO 需要多少毫秒。
+      await readState();
+      await nextTurn();
+      const premature = closed;
+      release.resolve();
+      await done;
+      expect({ premature, late }).toEqual({ premature: false, late: 0 });
+    } finally {
+      release.resolve();
+      await owner.disposeAllAndWait();
+      intervals.mockRestore();
+    }
+  },
+);
+
+// OW-P112：配置读可能正在等待文件锁。用明确的读屏障固定顺序，不依赖删除目录是否撞上后台写入。
+it.each(channels)(
+  "OW-P112：%s 关闭等待已进入存储的刷新，丢弃排队和关闭后的刷新",
+  async (provider) => {
+    const target = bot(provider);
+    await repo.writeConfig({ version: 3, bots: [target] });
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const original = repo.readConfig.bind(repo);
+    const reads = vi.spyOn(repo, "readConfig").mockImplementation(async () => {
+      entered.resolve();
+      await release.promise;
+      return original();
+    });
+    const acquire = vi.fn(async () => ({ release: async () => {} }));
+    const { runtime } = channel(provider, acquire);
+    const running = runtime.refresh();
+    await entered.promise;
+    const pending = runtime.refresh();
+    let closed = false;
+    const closing = runtime.dispose().then(() => {
+      closed = true;
+    });
+    try {
+      await nextTurn();
+      expect(closed).toBe(false);
+    } finally {
+      release.resolve();
+      await Promise.all([running, pending, closing]);
+    }
+    await runtime.refresh();
+    expect(reads).toHaveBeenCalledOnce();
+    expect(acquire).not.toHaveBeenCalled();
+  },
+);
+
+it.each(channels)(
+  "OW-P112：%s 关闭时已在交接的账号锁先释放，未就绪连接不再启动",
+  async (provider) => {
+    const target = bot(provider);
+    await repo.writeConfig({ version: 3, bots: [target] });
+    const entered = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const release = vi.fn(async () => {});
+    const { runtime } = channel(provider, async () => {
+      entered.resolve();
+      await resume.promise;
+      return { release };
+    });
+    await runtime.refresh();
+    await entered.promise;
+    const closing = runtime.dispose();
+    resume.resolve();
+    await closing;
+    expect(release).toHaveBeenCalledOnce();
+    expect(active(provider)).toHaveLength(0);
+  },
+);
+
+it("OW-P112：关闭不等挂起的任务快照，迟到的失败不会重新读取配置", async () => {
+  const target = bot("feishu");
+  await repo.writeConfig({ version: 3, bots: [target] });
+  await repo.updateContext(target.id, () => ({
+    botId: target.id,
+    workspacePath: "/fixture",
+    mode: "task",
+    activeTaskId: "pending",
+    privateBindingId: "initial",
+    updatedAt: 1,
+  }));
+  const snapshot = Promise.withResolvers<null>();
+  const entered = Promise.withResolvers<void>();
+  const reads = vi.spyOn(repo, "readConfig");
+  const owner = host(true, undefined, repo, async () => {
+    entered.resolve();
+    return snapshot.promise;
+  });
+  await entered.promise;
+  try {
+    await owner.disposeAllAndWait();
+    const count = reads.mock.calls.length;
+    snapshot.reject(new Error("synthetic cancellation"));
+    await nextTurn();
+    expect(reads.mock.calls.length).toBe(count);
+  } finally {
+    snapshot.resolve(null);
+  }
+});
+
+it("OW-P112：未完成的菜单请求不阻塞关闭，迟到成功不启动轮询", async () => {
+  const entered = Promise.withResolvers<void>();
+  const response = Promise.withResolvers<Response>();
+  await repo.writeConfig({ version: 3, bots: [bot("telegram")] });
+  const network = vi.fn(async () => {
+    entered.resolve();
+    return response.promise;
+  });
+  vi.stubGlobal("fetch", network);
+  const owner = host(true, undefined, repo);
+  await entered.promise;
+  try {
+    await owner.disposeAllAndWait();
+    response.resolve(Response.json({ ok: true }));
+    await nextTurn();
+    expect(network).toHaveBeenCalledOnce();
+  } finally {
+    response.resolve(Response.json({ ok: true }));
+  }
+});
+
+it("OW-P112：主动恢复后 Telegram 重新接收，Host 关闭后不重新启动", async () => {
+  const target = bot("telegram");
+  await repo.writeConfig({ version: 3, bots: [target] });
+  const owner = host();
+  await wait(() => expect(active("telegram")).toHaveLength(1));
+  await writeFile(join(getAppConfigDir(), "bot-state.v3.json"), "{");
+  const issues = await owner.getStorageIssues();
+  expect(issues.map((issue) => issue.kind)).toEqual(["state"]);
+  await owner.recoverStorage(issues);
+  await wait(() => expect(methods.filter((method) => method === "getUpdates")).toHaveLength(2));
+  expect(active("telegram")).toHaveLength(1);
+  await owner.disposeAllAndWait();
+  expect(active("telegram")).toHaveLength(0);
+});
 
 it.each(channels)("%s 接管先于配置通知时，释放旧锁且不发起渠道请求", async (provider) => {
   const target = bot(provider);

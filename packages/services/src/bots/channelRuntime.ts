@@ -49,9 +49,13 @@ export function getBotPollingRetryDelayMs(consecutiveFailures: number): number {
 export function createLatestRuntimeRefreshQueue() {
   let generation = 0;
   let queue: Promise<void> = Promise.resolve();
+  let paused = false;
+  let storage: Promise<unknown> | undefined;
 
   function append(reconcile: (isLatest: () => boolean) => Promise<void>, currentGeneration: number) {
-    const result = queue.then(() => reconcile(() => currentGeneration === generation));
+    if (paused) return Promise.resolve();
+    const isLatest = () => !paused && currentGeneration === generation;
+    const result = queue.then(() => isLatest() ? reconcile(isLatest) : undefined);
     // 一轮失败后仍允许后续刷新继续。
     queue = result.catch(() => undefined);
     return result;
@@ -65,8 +69,23 @@ export function createLatestRuntimeRefreshQueue() {
     afterPending(reconcile: (isLatest: () => boolean) => Promise<void>): Promise<void> {
       return append(reconcile, generation);
     },
-    invalidate(): void {
+    // OW-P112：刷新串行执行，同一时刻至多一次存储访问。只等已开始的本机读写，
+    // 不把菜单同步、凭据查询等外部工作并入关闭等待。失效后不能进入下一段存储访问。
+    async trackStorage<T>(work: Promise<T>): Promise<T> {
+      storage = work;
+      try {
+        return await work;
+      } finally {
+        storage = undefined;
+      }
+    },
+    pause() {
+      paused = true;
       generation += 1;
+      return storage;
+    },
+    resume() {
+      paused = false;
     },
   };
 }
@@ -90,8 +109,22 @@ export async function readBindingLease(bot: BotConfig, load: (key: string) => Pr
   const key = telegram ? await load(bot.credentialRef) : bot.feishuAppId;
   if (!key?.trim()) return;
   const path = getBotRuntimeLockPath(telegram ? "telegram-polling" : `${bot.provider}-websocket`, key);
+  const botId = bot.id;
+  const lease = await liveBindingLease(path, botId);
+  if (!lease) return;
+  return {
+    ...lease,
+    // OW-P112：只复查当时持有的账号锁，不让页面持有账号标识或从状态刷新重复读取凭据。
+    async isCurrent() {
+      const current = await liveBindingLease(path, botId);
+      return current?.pid === lease.pid && current.nonce === lease.nonce;
+    },
+  };
+}
+
+async function liveBindingLease(path: string, botId: string) {
   const owner = await readBotRuntimeLockOwner(path);
-  if (!owner || owner.botId !== bot.id || !isProcessAlive(owner.pid)) return;
+  if (!owner || owner.botId !== botId || !isProcessAlive(owner.pid)) return;
   const leaseAt = await readBotRuntimeLockLeaseAt(path, owner.nonce);
   if (leaseAt > 0 && Date.now() - leaseAt < BOT_RUNTIME_LOCK_LEASE_MS) {
     return { pid: owner.pid, nonce: owner.nonce };
@@ -106,11 +139,21 @@ export async function isBotConnectionCurrent(
   readConfig: () => Promise<BotsConfigFile>,
   signal: AbortSignal,
 ): Promise<boolean> {
-  if (signal.aborted) return false;
+  return Boolean(await readCurrentBotConnection(bot, readConfig, signal));
+}
+
+// OW-P110：传递逐条接收时已核实的配置。首次绑定会改变本人身份，不能一直用连接启动时的用户。
+export async function readCurrentBotConnection(
+  bot: BotConfig,
+  readConfig: () => Promise<BotsConfigFile>,
+  signal: AbortSignal,
+): Promise<BotConfig | undefined> {
+  if (signal.aborted) return;
   const current = (await readConfig()).bots.find((item) => item.id === bot.id);
-  // OW-P110：停用再启用时连接参数可能完全相同，旧连接仍须让出接收权。
-  return !signal.aborted && !!current?.enabled && current.inboundGeneration === bot.inboundGeneration && current.provider === bot.provider &&
-    current.credentialRef === bot.credentialRef && current.feishuAppId === bot.feishuAppId;
+  if (!signal.aborted && current?.enabled && current.inboundGeneration === bot.inboundGeneration &&
+      current.provider === bot.provider && current.credentialRef === bot.credentialRef &&
+      current.feishuAppId === bot.feishuAppId &&
+      (bot.provider !== "weixin" || current.providerUserId === bot.providerUserId)) return current;
 }
 
 function isNodeError(error: unknown): error is NodeJS.ErrnoException {

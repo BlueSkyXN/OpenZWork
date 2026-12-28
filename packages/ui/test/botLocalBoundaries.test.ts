@@ -359,6 +359,71 @@ it("OW-P112：迟到的配置读取不覆盖正在保存的工作区选择，保
   }
 });
 
+it("OW-P112：Telegram 工作区保存迟到，保留微信选择和草稿且不重新申请", async () => {
+  const telegram = {
+    ...configuredBot("telegram", true),
+    id: "first",
+    name: "First",
+    allowedWorkspaces: ["a"],
+  };
+  const weixin = {
+    ...configuredBot("weixin", true),
+    id: "other",
+    name: "Other",
+    providerUserId: "synthetic",
+  };
+  bots.push(weixin, telegram);
+  const desktop = desktopBindingStatus();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  service.listWorkspaceRefs.mockResolvedValue(
+    ["a", "b"].map((id) => ({ id, label: id, workspacePath: "/" + id })),
+  );
+  const save = Promise.withResolvers<void>();
+  service.saveBot.mockImplementationOnce(async ({ bot }) => {
+    await save.promise;
+    bots[bots.findIndex((item) => item.id === bot.id)] = bot;
+    return bot;
+  });
+  try {
+    const view = openBot("weixin");
+    await view.findByText("bots.weixinActivationHint");
+    fireEvent.click(view.getByText("First"));
+    await view.findByText("bots.bindCommand");
+    fireEvent.click(view.getByTitle("b"));
+    await waitFor(() => expect(service.saveBot).toHaveBeenCalledOnce());
+    fireEvent.click(view.getByText("Other"));
+    await view.findByText("bots.weixinActivationHint");
+    fireEvent.click(view.getByRole("button", { name: "Other" }));
+    const draft = view.getByDisplayValue("Other") as HTMLInputElement;
+    fireEvent.change(draft, { target: { value: "local draft " } });
+    const prior = service.createBindCode.mock.calls.length;
+    await act(async () => save.resolve());
+    expect(bots.find((bot) => bot.id === telegram.id)?.allowedWorkspaces).toEqual(["a", "b"]);
+    expect.soft(Boolean(view.queryByText("bots.weixinActivationHint"))).toBe(true);
+    expect.soft(draft.isConnected && draft.value === "local draft ").toBe(true);
+    expect.soft(Boolean(view.queryByText("bots.bindCommand"))).toBe(false);
+    expect.soft(service.createBindCode.mock.calls.length - prior).toBe(0);
+    fireEvent.keyDown(draft, { key: "Escape" });
+    fireEvent.click(view.getByText("First"));
+    await view.findByText("bots.bindCommand");
+    expect(view.getByTitle("b").getAttribute("aria-pressed")).toBe("true");
+    expect(service.createBindCode).toHaveBeenCalledTimes(prior + 1);
+    expect(service.createBindCode).toHaveBeenLastCalledWith(
+      expect.objectContaining({ allowedWorkspaces: ["a", "b"] }),
+    );
+  } finally {
+    save.resolve();
+    desktop.restore();
+    vi.unstubAllGlobals();
+  }
+});
+
 it("OW-P112：两次刷新间授权撤销又恢复，收起旧码，按当前范围重新申请", async () => {
   bots.push(configuredBot("telegram", true));
   const desktop = desktopBindingStatus();

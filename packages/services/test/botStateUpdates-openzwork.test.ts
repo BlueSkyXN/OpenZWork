@@ -10,6 +10,7 @@ import { BotsRepo } from "../src/bots/repo.js";
 import { projectSelectionId } from "../src/project-catalog/index.js";
 import { createTelegramChannelRuntime } from "../src/bots/telegramChannelRuntime.js";
 import { createWeixinChannelRuntime } from "../src/bots/weixinChannelRuntime.js";
+import { createFeishuChannelRuntime } from "../src/bots/feishuChannelRuntime.js";
 import { getAppConfigDir, setDataBaseDir } from "../src/paths.js";
 import type { IZCodeTaskService } from "../src/session/zcodeTaskService.js";
 import { createZCodeTaskServiceAdapter } from "../src/zcode-agent/zcodeTaskServiceAdapter.js";
@@ -22,6 +23,7 @@ import { ChannelClient, ChannelServer, createQueuePair, ProxyChannel } from "@zc
 // OW-P093：只截取 Host 交给轮询器的读写入口，不启动联网轮询。
 vi.mock("../src/bots/telegramChannelRuntime.js", { spy: true });
 vi.mock("../src/bots/weixinChannelRuntime.js", { spy: true });
+vi.mock("../src/bots/feishuChannelRuntime.js", { spy: true });
 const services: ReturnType<typeof createBotsService>[] = [];
 const selection = { providerId: "demo", modelId: "model" };
 const workspacePath = "/fixture";
@@ -68,6 +70,7 @@ function host(
   credentials = new Map<string, string>(),
   broadcast?: (message: BroadcastMessage) => Promise<void>,
   remote?: IZCodeTaskService,
+  readSetting?: () => Promise<{ locale: string }>,
 ) {
   const save = vi.fn(async (key: string, value: string) => {
     credentials.set(key, value);
@@ -134,6 +137,7 @@ function host(
     repo,
     ...(broadcast ? { broadcastService: { send: broadcast } as never } : {}),
     runStartupBackgroundTasks: false,
+    ...(readSetting ? { settingService: { get: readSetting } as never } : {}),
     credentialService: {
       load: async (key) => credentials.get(key) ?? (key.startsWith("ref-") ? "fixture" : null),
       save,
@@ -171,8 +175,10 @@ function host(
     service.handleInboundMessage({ botId: who.botId, actor: who, text });
   const cursor = vi.mocked(createTelegramChannelRuntime).mock.calls.at(-1)![0];
   const weixin = vi.mocked(createWeixinChannelRuntime).mock.calls.at(-1)![0];
+  const feishu = vi.mocked(createFeishuChannelRuntime).mock.calls.at(-1)![0];
   return {
     service,
+    feishu,
     task,
     subscriptions,
     inbound,
@@ -561,6 +567,251 @@ async function pollBatch(h: ReturnType<typeof host>, config: BotConfig, ids: num
   await runtime.refresh();
   return { runtime, requests: () => requests };
 }
+
+// OW-P110：只暂停真实回调中的异步读取，连接校验、Provider 解析和业务处理仍走各自入口。
+function receivingHost(store = new Map<string, string>()) {
+  const entered = Promise.withResolvers<void>(),
+    release = Promise.withResolvers<void>();
+  const pause = async () => {
+    entered.resolve();
+    await release.promise;
+  };
+  const settings = vi.fn(async () => ({ locale: "zh-CN" }));
+  const h = host(a, store, undefined, undefined, settings);
+  return { h, entered, release, pause, settings };
+}
+
+for (const provider of ["telegram", "weixin", "feishu", "lark"] as const) {
+  it.each(["normal", "disabled", "reenabled", "config"] as const)(
+    provider + " 收包后读取语言或配置时 %s",
+    async (mode) => {
+      const socket = provider === "feishu" || provider === "lark";
+      const config = socket
+        ? { ...bot("poll", provider), feishuAppId: "cli_0123456789abcdef" }
+        : polledBot(provider);
+      const state = existing(config);
+      if (provider === "weixin")
+        Object.assign(state, { privateRecipientId: member, weixinActivatedAt: 1 });
+      await a.writeConfig({ version: 3, bots: [config] });
+      await a.writeState({ version: 3, bots: { poll: state } });
+      const { h, settings, entered, release, pause } = receivingHost();
+      const B = host(b);
+      const channel = socket ? h.feishu : provider === "telegram" ? h.cursor : h.weixin;
+      const dispatch = vi.spyOn(channel, "processProviderCallback");
+      const read = a.readConfig.bind(a);
+      // 回调入口暂停配置读取，覆盖把语言读取改到配置之后仍会留下的窗口。
+      if (mode === "config")
+        vi.spyOn(a, "readConfig").mockImplementation(async () => {
+          if (dispatch.mock.calls.length) await pause();
+          return read();
+        });
+      else
+        settings.mockImplementationOnce(async () => {
+          await pause();
+          return { locale: "zh-CN" };
+        });
+      let runtime: { dispose(): Promise<void> };
+      let pulls: (() => number) | undefined;
+      let delivered: Promise<unknown> | undefined;
+      if (socket) {
+        const ready =
+          Promise.withResolvers<
+            Parameters<NonNullable<typeof h.feishu.startWebSocket>>[0]["onPayload"]
+          >();
+        const transport = createFeishuChannelRuntime({
+          ...h.feishu,
+          runBackgroundTasks: true,
+          startWebSocket: async ({ onPayload }) => {
+            ready.resolve(onPayload);
+            return { close() {} };
+          },
+        });
+        await transport.refresh();
+        runtime = transport;
+        const onPayload = await ready.promise;
+        delivered = onPayload({
+          botId: config.id,
+          zcodeProvider: provider,
+          event: {
+            sender: { sender_type: "user", sender_id: { open_id: config.providerUserId } },
+            message: {
+              message_id: "201",
+              message_type: "text",
+              chat_type: "p2p",
+              content: JSON.stringify({ text: "输入201" }),
+            },
+          },
+        });
+      } else {
+        const poll = await pollBatch(h, config, [201]);
+        runtime = poll.runtime;
+        pulls = poll.requests;
+      }
+      try {
+        await entered.promise;
+        expect(dispatch).toHaveBeenCalledOnce();
+        if (mode !== "normal") {
+          const disabled = await B.service.saveBot({
+            previous: config,
+            bot: { ...config, enabled: false },
+          });
+          if (mode !== "disabled") {
+            const enabled = await B.service.saveBot({
+              previous: disabled,
+              bot: { ...disabled, enabled: true },
+            });
+            expect(enabled.inboundGeneration).not.toBe(config.inboundGeneration);
+          }
+        }
+        expect(h.task.sendPrompt).not.toHaveBeenCalled();
+        release.resolve();
+        await dispatch.mock.results[0]!.value;
+        await delivered;
+        if (pulls && mode !== "disabled") await vi.waitFor(() => expect(pulls!()).toBe(2));
+      } finally {
+        release.resolve();
+        await runtime.dispose();
+      }
+      expect(h.task.createTask).not.toHaveBeenCalled();
+      expect(h.task.stopGeneration).not.toHaveBeenCalled();
+      expect(h.task.sendPrompt.mock.calls.map(([p]) => [p.taskId, p.content])).toEqual(
+        mode === "normal" ? [[state.activeTaskId, "输入201"]] : [],
+      );
+      const stored = (await b.readState()).bots.poll!;
+      if (!socket) {
+        expect(stored.telegramOffset).toBe(
+          mode === "normal" && provider === "telegram" ? 202 : undefined,
+        );
+        expect(stored.weixinGetUpdatesBuf).toBe(
+          mode === "normal" && provider === "weixin" ? "next" : undefined,
+        );
+      }
+      if (mode !== "normal") {
+        expect(writes).toHaveLength(0);
+        expect(h.save).not.toHaveBeenCalled();
+      }
+      if (mode === "reenabled" || mode === "config") {
+        await B.inbound(
+          {
+            ...actor(config),
+            providerUserId: provider === "weixin" ? member : config.providerUserId!,
+            providerMessageId: "202",
+          },
+          "fresh",
+        );
+        expect(B.task.sendPrompt).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ taskId: state.activeTaskId, content: "fresh" }),
+        );
+      }
+    },
+  );
+}
+it.each(["locale", "catalog", "cycle"] as const)(
+  "微信无项目收包后在 %s 换号或重启用，旧接收人不能激活新账号",
+  async (stage) => {
+    const config = polledBot("weixin");
+    await a.writeConfig({ version: 3, bots: [config] });
+    await a.writeState({ version: 3, bots: {} });
+    const store = new Map<string, string>();
+    const { h, settings, entered, release, pause } = receivingHost(store);
+    const B = host(b, store);
+    h.readProjects.mockResolvedValue([]);
+    B.readProjects.mockResolvedValue([]);
+    if (stage === "locale")
+      settings.mockImplementationOnce(async () => {
+        await pause();
+        return { locale: "zh-CN" };
+      });
+    else
+      h.readProjects.mockImplementationOnce(async () => {
+        await pause();
+        return [];
+      });
+    const dispatch = vi.spyOn(h.weixin, "processProviderCallback");
+    const { runtime, requests } = await pollBatch(h, config, [201]);
+    try {
+      await entered.promise;
+      expect(dispatch).toHaveBeenCalledOnce();
+      if (stage === "cycle") {
+        const off = await B.service.saveBot({
+          previous: config,
+          bot: { ...config, enabled: false },
+        });
+        await B.service.saveBot({ previous: off, bot: { ...off, enabled: true } });
+      } else {
+        const next = await B.service.saveBot({
+          previous: config,
+          bot: { ...config, providerUserId: "new-account" },
+          credentialValue: "fixture-next",
+        });
+        expect(next.credentialRef).not.toBe(config.credentialRef);
+      }
+      expect((await B.service.getStatus()).botRuntime[0]?.weixinActivated).toBe(false);
+      release.resolve();
+      await dispatch.mock.results[0]!.value;
+      await vi.waitFor(() => expect(requests()).toBe(2));
+    } finally {
+      release.resolve();
+      await runtime.dispose();
+    }
+    const old = (await b.readState()).polling?.poll;
+    expect.soft(old?.privateRecipientId).toBeUndefined();
+    expect.soft(old?.weixinGetUpdatesBuf).toBeUndefined();
+    expect.soft((await B.service.getStatus()).botRuntime[0]?.weixinActivated).toBe(false);
+    expect.soft(h.save).not.toHaveBeenCalled();
+    expect.soft(writes).toHaveLength(0);
+    const deliver = () =>
+      B.service.handleProviderCallbackResponse("weixin", {
+        botId: config.id,
+        messages: [{ id: "201", from: "new-member", text: "hello", context_token: "fixture" }],
+      });
+    const first = await deliver();
+    expect(first.replies).toHaveLength(1);
+    expect(first.replies[0]?.text).toContain("已激活");
+    expect((await b.readState()).polling?.poll?.privateRecipientId).toBe("new-member");
+    expect((await B.service.getStatus()).botRuntime[0]?.weixinActivated).toBe(true);
+    expect((await deliver()).replies).toEqual([]);
+    expect(await B.service.getBotStates()).toEqual([]);
+    expect(B.task.createTask).not.toHaveBeenCalled();
+  },
+);
+
+it.each(["telegram", "weixin"] as const)(
+  "%s 收包后已交工作台再停用重启，迟到接收确认不重做",
+  async (provider) => {
+    const { h, config } = await preparedPoll(provider);
+    const B = host(b);
+    const waiting = Promise.withResolvers<void>(),
+      resume = Promise.withResolvers<void>();
+    h.task.sendPrompt.mockImplementationOnce(async ({ traceId }) => {
+      waiting.resolve();
+      await resume.promise;
+      return decision(traceId);
+    });
+    const channel = provider === "telegram" ? h.cursor : h.weixin;
+    const dispatch = vi.spyOn(channel, "processProviderCallback");
+    const { runtime } = await pollBatch(h, config, [201]);
+    try {
+      await waiting.promise;
+      const off = await B.service.saveBot({ previous: config, bot: { ...config, enabled: false } });
+      await B.service.saveBot({ previous: off, bot: { ...off, enabled: true } });
+      resume.resolve();
+      expect((await dispatch.mock.results[0]!.value).ok).toBe(true);
+    } finally {
+      resume.resolve();
+      await runtime.dispose();
+    }
+    expect(h.task.sendPrompt).toHaveBeenCalledOnce();
+    expect(h.task.stopGeneration).not.toHaveBeenCalled();
+    expect(B.task.stopGeneration).not.toHaveBeenCalled();
+    const state = (await b.readState()).bots[config.id]!;
+    expect(provider === "telegram" ? state.telegramOffset : state.weixinGetUpdatesBuf).toBe(
+      provider === "telegram" ? 202 : "next",
+    );
+    expect((await polledMessage(B, config, 201, "输入201")).ok).toBe(true);
+    expect(B.task.sendPrompt).not.toHaveBeenCalled();
+  },
+);
 
 // OW-P111：轮询回调必须拿到接收结果，不能把启动后台 Promise 当作接收。
 const decision = (commandId: string, status: CommandAck["status"] = "accepted"): CommandAck => ({
