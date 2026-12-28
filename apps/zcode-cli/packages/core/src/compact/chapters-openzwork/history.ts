@@ -1,4 +1,4 @@
-import { passiveFacts } from "./constraints.js";
+import { createRevisionFilter, passiveFacts } from "./constraints.js";
 import { excerpt, json, overlap, terms } from "./content.js";
 
 export interface HistoricalPair {
@@ -67,7 +67,15 @@ export function historyExcerpt(
   pairs: readonly HistoricalPair[],
   live: readonly string[],
 ) {
-  const ranked = rankPairs(query, pairs);
+  // 回读按完整材料的时间顺序核对更正。旧值与旧答复仅留在原始存储，不作为独立事实注入。
+  const filter = createRevisionFilter();
+  const current = [...pairs];
+  for (let i = current.length - 1; i >= 0; i--) {
+    const pair = current[i]!;
+    const effective = filter(pair.user);
+    if (effective !== pair.user) current[i] = { userId: pair.userId, user: effective };
+  }
+  const ranked = rankPairs(query, current);
   const selected: { index: number; encoded: string }[] = [];
   const seen = new Set<string>();
   let remaining = MAX_CHARS - HEADER.length - 2;

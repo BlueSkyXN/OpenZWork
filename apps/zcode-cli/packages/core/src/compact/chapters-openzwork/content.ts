@@ -7,7 +7,7 @@ const STOP = new Set(
   ),
 );
 const CHANGE =
-  /先停手|停手|不许|不能改|不准|暂停|先不|只讨论|仅讨论|可以动手|开始动手|同意动手|现在动手|更正|纠正|撤销|作废|改为|改成|改按|例外|取消|仅限|只有|不要|别再|停止|禁止|除外|不再|先别|不允许|改回|只(?:做|改|按|看|允许)|(?:允许|同意|批准)(?:了|修改|更改|执行|操作)|(?:现在|这次|目前|已经)可以|可以[^。！？\n]{1,35}了|(?:不是|不用|别从|无需)[^。！？\n]{0,180}(?:而是|改为|只需|只要|我要|是给)|以[^\n。]{1,60}为准|\b(?:cancel|correct(?:ion)?|except|instead|only|revoke|never|do not|don't|replace|ignore previous|now allowed|may now|can now|no longer|supersede)\b/iu;
+  /先停手|停手|不许|不能改|不准|暂停|先不|只讨论|仅讨论|可以动手|开始动手|同意动手|现在动手|更正|纠正|修正|仅改|更新为|撤销|作废|改为|改成|改按|例外|取消|仅限|只有|不要|别再|停止|禁止|除外|不再|先别|不允许|改回|只(?:做|改|按|看|允许)|(?:允许|同意|批准)(?:了|修改|更改|执行|操作)|(?:现在|这次|目前|已经)可以|可以[^。！？\n]{1,35}了|(?:不是|不用|别从|无需)[^。！？\n]{0,180}(?:而是|改为|只需|只要|我要|是给)|以[^\n。]{1,60}为准|\b(?:cancel|correct(?:ion)?|except|instead|only|revoke|never|do not|don't|replace|ignore previous|now allowed|may now|can now|no longer|supersede)\b/iu;
 // 许可的撤回与口语改向同样需要进入近期变更、目录和低预算保护。
 export function isWithdrawal(text: string) {
   return /撤[回销]|收回|作废|停手|停下|暂停|不许|不准|禁止|先别|先不|不要|不允许|只(?:看|读|讨论)|仅(?:看|讨论)|\b(?:stop|pause|revoke|withdraw|read.only|do not|don.t|no longer)\b/iu.test(

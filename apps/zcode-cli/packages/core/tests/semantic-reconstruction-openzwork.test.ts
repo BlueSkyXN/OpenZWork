@@ -494,6 +494,90 @@ describe("SR-08 按作用范围保留更正", () => {
       d = parseChapterSummary(p, directive + "\n交接");
     return packChapterQuotes(p, d.recommended, 3000, d);
   }
+  it.each([false, true])("同条多句按对象和修订内容分开处理，显式替代 %s", (linked) => {
+    const keep = "KEEP: C1+C2\nPIN: C1,C2" + (linked ? "\nREPLACES: C2>C1" : "");
+    const a = "允许修改 LakeFront 配置。",
+      b = "允许修改 SeaPort 主题。",
+      old = "LakeFront 分区 north。",
+      other = "LakeFront 队列容量为 30。";
+    for (const first of [a + old + other + b, b + other + old + a]) {
+      const stop = "收回 SeaPort 编辑许可，暂停修改。";
+      const result = pack([user(first), user(stop), user("继续")], keep);
+      for (const text of [a, old, other, stop]) expect(result).toContain(text);
+      expect(result).not.toContain(b);
+      for (const update of ["更正 LakeFront 分区为 east。", "仅改 LakeFront 分区，分区 east。"]) {
+        const corrected = pack([user(first), user(update), user("继续")], keep);
+        for (const text of [a, b, other, update]) expect(corrected).toContain(text);
+        expect(corrected).not.toContain(old);
+      }
+    }
+  });
+  it("更正与撤销沿原文顺序生效，否定、不同对象和后续重新许可不被误删", () => {
+    const allow = "允许修改 LakeFront 文件。",
+      fact = "LakeFront 分组为 蓝色。",
+      limit = "禁止修改 SeaPort 文件。";
+    const correction = "LakeFront 分组改为绿色。",
+      stop = "收回 LakeFront 的编辑许可。";
+    for (const later of [
+      "不要忘记保存 LakeFront 的检查结果。",
+      "不撤销 LakeFront 的许可。",
+      "更正 LakeFront 日期为明天。",
+    ]) {
+      const out = pack([user(allow + fact + limit), user(later)], "KEEP: C1,C2\nPIN: C1");
+      expect(out).toContain(allow);
+      expect(out).toContain(limit);
+      expect(out).toContain(fact);
+    }
+    const inOrder = pack([user(allow + fact + stop + correction + limit)], "KEEP: C1\nPIN: C1");
+    expect(inOrder).toContain(stop);
+    expect(inOrder).toContain(correction);
+    expect(inOrder).toContain(limit);
+    expect(inOrder).not.toContain(allow);
+    expect(inOrder).not.toContain(fact);
+    const restored = pack([user(stop + allow)], "KEEP: C1\nPIN: C1");
+    expect(restored).toContain(stop + allow);
+  });
+  it("近期尾段只更正事实，即使未选旧章也保留有效许可并排除被覆盖值", () => {
+    const allow = "允许修改 LakeFront 配置。";
+    const plan = prepareChapters(
+      [user(allow + "LakeFront 分组是蓝色。"), reply("已获准修改 LakeFront。")],
+      [user("更正 LakeFront 分组为绿色。"), user("继续")],
+    );
+    const d = parseChapterSummary(plan, "KEEP: none\nbrief");
+    const result = packChapterQuotes(plan, d.recommended, 3000, d);
+    expect(result).toContain(allow);
+    expect(result).not.toMatch(/蓝色|已获准/);
+  });
+  it("显式替代不要求固定的更正词，回读也不单独恢复已被更正的原值", () => {
+    const grant = "允许修改 SeaPort 配置。",
+      old = "SeaPort 配色为靛蓝。",
+      next = "SeaPort 配色为浅绿。";
+    const text = pack([user(grant + old), user(next)], "KEEP: C1+C2\nPIN: C1,C2\nREPLACES: C2>C1");
+    expect(text).toContain(grant);
+    expect(text).toContain(next);
+    expect(text).not.toContain("靛蓝");
+    const history = historyExcerpt(
+      new Set(["seaport"]),
+      [
+        { userId: "first", user: grant + old, reply: "还是靛蓝。" },
+        { userId: "second", user: "更正 " + next },
+      ],
+      [],
+    );
+    expect(history).toContain("浅绿");
+    expect(history).not.toMatch(/靛蓝|允许修改/);
+  });
+  it("同名字段只替代目标对象，短项目名与原句顺序不影响判断", () => {
+    const first = "允许修改 A 主题。A 样式为粗体。允许修改 B 主题。B 样式为斜体。";
+    const result = pack(
+      [user(first), user("B 样式为常规。"), user("收回 B 编辑许可。")],
+      "KEEP: C1,C2,C3\nREPLACES: C2>C1",
+    );
+    expect(result).toContain("允许修改 A 主题。");
+    expect(result).toContain("A 样式为粗体。");
+    expect(result).toContain("B 样式为常规。");
+    expect(result).not.toMatch(/允许修改 B|斜体/);
+  });
   it("其他项目停手时保留原项目的基线和有效要求", () => {
     const old = "允许修改 LakeFront 的代码，基线为 B-51。";
     const result = pack(
