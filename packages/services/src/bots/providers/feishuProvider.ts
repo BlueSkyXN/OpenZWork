@@ -1768,11 +1768,14 @@ async function addFeishuTypingReaction(
     }
     const token = await readTenantAccessToken(bot, deps);
     if (!token || !creation.needed) return;
+    // OW-P117：同一消息的创建互斥。按发出 POST 时的登记认出原编号，
+    // 避免读取响应正文期间旧删除已成功，同号回执又把它登记回来。
+    const existingId = typingReactions.get(key)?.id;
     id = await requestTypingReactionCreation(bot, messageId, token);
+    if (!id || id === existingId) return;
   } finally {
     typingCreations.delete(key);
   }
-  if (!id || typingReactions.get(key)?.id === id) return;
   typingReactions.set(key, { id });
   // 已发出的创建不能撤回。迟到后按实际返回的编号清理，仍有人接管则保留。
   if (!creation.needed) await deleteFeishuTypingReaction(bot, deps, messageId);

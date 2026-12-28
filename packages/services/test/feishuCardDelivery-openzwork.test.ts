@@ -192,6 +192,57 @@ describe.each(["feishu", "lark"] as const)("%s 卡片投递", (provider) => {
     expect(transport.deleted).toEqual(["first", "live"]);
   });
 
+  it.each([
+    { mode: "same-id", posts: 3, terminalId: "3" },
+    { mode: "distinct-id", posts: 2, terminalId: "2" },
+    { mode: "failed-delete", posts: 2, terminalId: "1" },
+  ])(
+    "OW-P117：读完重投正文前旧删除已返回，接管和收尾只使用有效表情（$mode）",
+    async ({ mode, posts, terminalId }) => {
+      const target = { providerUserId: senderId, providerMessageId: "late-body-" + mode };
+      const reading = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      const transport = typingTransport(
+        async (attempt) => {
+          if (attempt === 1) {
+            await reading.promise;
+            if (mode === "failed-delete") return Response.json({}, { status: 503 });
+          }
+          return Response.json({ code: 0 });
+        },
+        false,
+        async (attempt) => {
+          const id = attempt === 2 && mode !== "distinct-id" ? "1" : String(attempt);
+          const response = Response.json({ code: 0, data: { reaction_id: id } });
+          if (attempt === 2) {
+            // 渠道已返回响应头，只暂停正文读取，让旧删除先完成。
+            const read = response.text.bind(response);
+            response.text = async () => {
+              reading.resolve();
+              await resume.promise;
+              return read();
+            };
+          }
+          return response;
+        },
+      );
+      await adapter.sendTyping!(bot, target);
+      const old = adapter.stopTyping!(bot, target);
+      const replay = adapter.sendTyping!(bot, target);
+      try {
+        if (mode === "failed-delete") await expect(old).rejects.toThrow(/503/);
+        else await old;
+      } finally {
+        resume.resolve();
+        await replay;
+      }
+      await adapter.startTyping!(bot, target);
+      expect.soft(transport.created()).toBe(posts);
+      await adapter.stopTyping!(bot, target);
+      expect(transport.deleted).toEqual(["1", terminalId]);
+    },
+  );
+
   it.each([false, true])(
     "OW-P117：创建回执晚于任务收尾时只清理不再需要的表情（再次接管 %s）",
     async (resume) => {
