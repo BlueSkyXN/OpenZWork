@@ -1,3 +1,5 @@
+import type { RuntimeMessageEntry } from "../../agent/message-history.js";
+import type { MessagePart } from "@zcode/contracts";
 import { ZBOT_PLUGIN_ID } from "@zcode/shared";
 import { requestBody } from "./segments.js";
 
@@ -34,4 +36,19 @@ export function storedReconstructionInput(text: string, metadata: unknown) {
   const meta = record(metadata);
   const intent = meta?.conversationInputIntent ?? meta?.inputIntent;
   return ownReconstructionInput(requestBody(text), intent);
+}
+
+// 旧记录保留投影兼容性；带有 intent 的记录只能从真实文本 part 和批注恢复本人输入。
+export function restoreReconstructionInput(
+  entry: RuntimeMessageEntry | undefined,
+  parts: readonly MessagePart[],
+  intent: unknown,
+) {
+  if (!intent || entry?.metadata?.source !== "real_user") return;
+  const body = parts
+    .flatMap((part) =>
+      part.type === "text" && !part.synthetic && !part.ignored ? [part.text] : [],
+    )
+    .join("\n");
+  entry.metadata.reconstructionInput = ownReconstructionInput(requestBody(body), intent);
 }

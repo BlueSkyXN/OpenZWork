@@ -885,6 +885,7 @@ entries:
       - apps/zcode-cli/packages/core/src/agent/message-history.ts
       - apps/zcode-cli/packages/core/src/agent/session-history-hydrator.ts
       - apps/zcode-cli/packages/core/src/runtime/helpers/conversation.ts
+      - apps/zcode-cli/packages/core/src/runtime/helpers/tool-result.ts
       - apps/zcode-cli/packages/core/src/runtime/methods/steering.ts
       - packages/shared/src/app-runtime-preferences.ts
       - apps/zcode-cli/packages/core/src/compact/policy.ts

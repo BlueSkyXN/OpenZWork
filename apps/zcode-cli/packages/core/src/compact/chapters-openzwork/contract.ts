@@ -7,7 +7,13 @@ export interface Chapter {
   readonly pinned?: boolean;
   readonly excerpt?: boolean;
 }
+export interface HistoricalToolExcerpt {
+  name: string;
+  text: string;
+  coverage: "upstream-truncated" | "excerpt" | "as-recorded";
+}
 export interface ToolExcerpt {
+  readonly coverage: HistoricalToolExcerpt["coverage"];
   readonly id: string;
   readonly chapter: string;
   readonly name: string;

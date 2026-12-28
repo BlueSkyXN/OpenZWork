@@ -652,3 +652,45 @@ describe("SR-09 回读重试与预算上限", () => {
     expect(result.truePostCompactTokenCount).toBe(used);
   });
 });
+
+describe("SR-10 工具证据完整度", () => {
+  it.each([true, false])("上游截断 %s，重选不把片段升级成完整证据", (truncated) => {
+    const text = "trace-" + "v".repeat(4600);
+    const tool = {
+      message: { role: "tool" as const, toolCallId: "t", content: text },
+      ...(truncated ? { toolOutputTruncated: true as const } : {}),
+    };
+    const p = prepareChapters(
+      [
+        user("检查记录"),
+        {
+          message: {
+            role: "assistant",
+            content: "",
+            toolCalls: [{ id: "t", name: "Read", input: {} }],
+          },
+        },
+        tool,
+      ],
+      [],
+      undefined,
+      { tools: "full" },
+    );
+    const first = packChapterQuotes(p, [], 5000, parseChapterSummary(p, "KEEP: T1\nbrief"));
+    expect(first.includes(text)).toBe(!truncated);
+    expect(first.includes("upstream-truncated")).toBe(truncated);
+    expect(p.prompt.includes("upstream-truncated")).toBe(truncated);
+    const repeated = prepareChapters(
+      [
+        {
+          message: { role: "user", content: first + "brief" },
+          metadata: { source: "legacy_synthetic", compactBoundary: { boundaryId: "old" } },
+        },
+      ],
+      [],
+      undefined,
+      { tools: "full" },
+    );
+    expect(repeated.tools[0]?.coverage).toBe(truncated ? "upstream-truncated" : "as-recorded");
+  });
+});

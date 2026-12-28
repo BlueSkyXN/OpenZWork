@@ -174,7 +174,7 @@ function samples(plan: ChapterPlan) {
       evidence: plan.tools
         .filter((t) => t.chapter === chapter.id && plan.offered.has(t.id))
         .slice(0, 2)
-        .map((t) => [t.id, t.excerpt.slice(0, 140)] as const),
+        .map((t) => [t.id, t.excerpt.slice(0, 140), t.coverage] as const),
       passages: (plan.fragments ?? [])
         .filter((f) => f.chapter === chapter.id)
         .slice(0, 3)

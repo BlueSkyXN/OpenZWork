@@ -100,6 +100,7 @@ export function toolBatchModelEntries(
       modelContentForToolResult(result),
       isErrorForToolResult(result),
       options.modelCallWrapperOf?.(result.toolCallId),
+      result.serialization?.truncated, // OpenZWork(OZ-F019)：保留结算阶段已经发生的截断。
     ),
   );
   const hookContexts = results.flatMap((result) =>

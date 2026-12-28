@@ -28,7 +28,17 @@ export function collectEvidence() {
     )
       return;
     const excerpt = content;
-    tools.push({ id: "T" + (tools.length + 1), chapter, name: name.slice(0, 48), excerpt });
+    // 旧快照可能只有预算器生成的末尾截断标记；不能仅凭结果长度认定完整。
+    const truncated =
+      entry.toolOutputTruncated ||
+      /\[Tool output truncated by resultBudget: [^\n]*\]$/u.test(content);
+    tools.push({
+      id: "T" + (tools.length + 1),
+      chapter,
+      name: name.slice(0, 48),
+      excerpt,
+      coverage: truncated ? "upstream-truncated" : "as-recorded",
+    });
   }
   return { tools, observe, reset: () => pending.clear() };
 }
@@ -83,7 +93,15 @@ export function directory(
       const tool = byChapter.get(chapter.id)?.at(-pass - 1);
       if (!tool) continue;
       found = true;
-      add(tool.id, tool.id + " " + tool.chapter + " " + json(tool.name));
+      add(
+        tool.id,
+        tool.id +
+          " " +
+          tool.chapter +
+          " " +
+          json(tool.name) +
+          (tool.coverage === "as-recorded" ? "" : " " + tool.coverage),
+      );
       if (++count >= MAX_TOOLS) break;
     }
     if (!found || count >= MAX_TOOLS) break;

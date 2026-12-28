@@ -121,6 +121,8 @@ export interface RuntimeMessageMetadata {
 }
 
 export interface RuntimeMessageMessageEntry {
+  /** OpenZWork(OZ-F019)：内部完整度标记，不进入模型消息或工具调用协议。 */
+  toolOutputTruncated?: true;
   /** 实际交付定义的内部记录，仅随有效 assistant 提交，不进入 provider 消息。 */
   toolSearchDelivery?: ToolSearchDelivery;
   kind?: "message";
@@ -641,13 +643,12 @@ export function createRuntimeToolResultEntry(
   content: ModelMessageContent,
   isError: boolean,
   modelCallWrapper?: ModelCallWrapper,
+  toolOutputTruncated?: boolean,
 ): RuntimeMessageMessageEntry {
   return {
+    ...(toolOutputTruncated ? { toolOutputTruncated: true as const } : {}),
     message: {
-      role: "tool",
-      content,
-      toolCallId,
-      toolName,
+      role: "tool", content, toolCallId, toolName,
       ...(modelCallWrapper ? { modelCallWrapper } : {}),
       isError,
     },
@@ -679,6 +680,7 @@ export function cloneRuntimeMessageEntry(entry: RuntimeMessageEntry): RuntimeMes
   }
   return {
     message: cloneModelInputMessage(entry.message),
+    ...(entry.toolOutputTruncated ? { toolOutputTruncated: true as const } : {}),
     metadata: cloneRuntimeMessageMetadata(entry.metadata),
     ...(entry.tokens ? { tokens: cloneTokenUsageInfo(entry.tokens) } : {}),
     ...(entry.toolSearchDelivery
