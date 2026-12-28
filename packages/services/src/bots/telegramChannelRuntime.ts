@@ -18,6 +18,7 @@ import {
   getBotPollingRetryDelayMs,
   isBotConnectionCurrent,
   type BotRuntimeLogger,
+  type BindingReady,
   type BotRuntimeStatusSink,
   waitFor,
 } from "./channelRuntime.js";
@@ -34,6 +35,7 @@ const TELEGRAM_LONG_POLL_REQUEST_TIMEOUT_MS = 40_000;
 const TELEGRAM_MENU_DELETE_MAX_ATTEMPTS = 3;
 
 interface TelegramChannelRuntimeDeps {
+  onBindingReady?: BindingReady;
   runBackgroundTasks?: boolean;
   credentialService: Pick<ICredentialService, "load">;
   telegramProvider: BotProviderAdapter | null;
@@ -192,6 +194,8 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
         await waitFor(BOT_RUNTIME_LOCK_RETRY_MS, signal);
         continue;
       }
+      // OW-P112：拿锁和设置 polling 都早于真正收包。失败退避时不能继续签发。
+      let retire: (() => void) | undefined;
       try {
         // OW-P106：等待方可能先拿锁、后收到停用通知。先复核配置，失效时由 finally 释放锁。
         if (!(await isBotConnectionCurrent(bot, deps.readConfig, signal))) return "refresh";
@@ -240,6 +244,8 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
           // OW-P106：停用后才返回的批次不进入回调，也不推进 offset。
           if (!(await isBotConnectionCurrent(bot, deps.readConfig, signal))) return "refresh";
           if (!response.ok) {
+            retire?.();
+            retire = undefined;
             deps.statusSink.setRuntimeStatus({
               botId: bot.id,
               provider: "telegram",
@@ -255,6 +261,8 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
           }
           const payload = response.payload;
           if (payload?.ok !== true || !Array.isArray(payload.result)) {
+            retire?.();
+            retire = undefined;
             deps.statusSink.setRuntimeStatus({
               botId: bot.id,
               provider: "telegram",
@@ -270,6 +278,7 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
           if (signal.aborted) {
             return;
           }
+          if (lock.nonce) retire ??= deps.onBindingReady?.(bot, lock.nonce, signal);
           for (const update of payload.result) {
             if (!(await isBotConnectionCurrent(bot, deps.readConfig, signal))) return "refresh";
             const updateId =
@@ -300,6 +309,7 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
           });
         }
       } catch (error) {
+        retire?.();
         if (signal.aborted) {
           return;
         }
@@ -321,6 +331,7 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
         });
         await waitFor(retryDelayMs, signal);
       } finally {
+        retire?.();
         await lock.release().catch((error: unknown) => {
           deps.logger.debug(
             undefined,

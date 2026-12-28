@@ -2397,6 +2397,18 @@ modules:
     layers:
       adapters: .
     owner: plugin
+  # bot-bind-routing：由 architecture:adopt 登记
+  - id: bot-bind-routing
+    roots:
+      - packages/services/src/bot-bind-routing
+    managed: true
+    requires: []
+    publicEntrypoints:
+      - packages/services/src/bot-bind-routing/index.ts
+      - packages/services/src/bot-bind-routing/contract.ts
+    layers:
+      adapters: .
+    owner: conversation
 
 global:
   # 临时时间戳（2026-09-10）：unmanaged-new-file 只约束此日期之后首次入库的文件。

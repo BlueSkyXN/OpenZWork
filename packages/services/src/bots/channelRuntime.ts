@@ -78,9 +78,27 @@ interface BotRuntimeLockOwner {
   createdAt: number;
 }
 
-interface BotRuntimeLock {
+export interface BotRuntimeLock {
+  readonly nonce?: string;
   release(): Promise<void>;
 }
+
+// OW-P112：绑定签发核对实际账号锁和租约，不能从运行状态文案推断接收窗口。
+export async function readBindingLease(bot: BotConfig, load: (key: string) => Promise<string | null>) {
+  const telegram = bot.provider === "telegram";
+  if (!bot.enabled || !bot.credentialRef || (!telegram && bot.provider !== "feishu" && bot.provider !== "lark")) return;
+  const key = telegram ? await load(bot.credentialRef) : bot.feishuAppId;
+  if (!key?.trim()) return;
+  const path = getBotRuntimeLockPath(telegram ? "telegram-polling" : `${bot.provider}-websocket`, key);
+  const owner = await readBotRuntimeLockOwner(path);
+  if (!owner || owner.botId !== bot.id || !isProcessAlive(owner.pid)) return;
+  const leaseAt = await readBotRuntimeLockLeaseAt(path, owner.nonce);
+  if (leaseAt > 0 && Date.now() - leaseAt < BOT_RUNTIME_LOCK_LEASE_MS) {
+    return { pid: owner.pid, nonce: owner.nonce };
+  }
+}
+
+export type BindingReady = (bot: BotConfig, nonce: string, signal: AbortSignal) => () => void;
 
 // OW-P106：新入站也可能先于文件通知到达，按已提交的开关和连接身份决定能否交给业务层。
 export async function isBotConnectionCurrent(
@@ -246,6 +264,7 @@ async function acquireBotRuntimeLock(
       }, BOT_RUNTIME_LOCK_HEARTBEAT_MS);
       heartbeat.unref();
       return {
+        nonce: owner.nonce,
         async release() {
           clearInterval(heartbeat);
           const currentOwner = await readBotRuntimeLockOwner(lockPath);

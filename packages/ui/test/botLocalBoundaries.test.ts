@@ -8,6 +8,7 @@ import { BotsDialog } from "@/BotsDialog.js";
 const { bots, service, intl, platform } = vi.hoisted(() => {
   const bots: BotConfig[] = [];
   const service = {
+    cancelBindCodeRequest: vi.fn(async (_id: string) => {}),
     getConfig: vi.fn(async () => ({ version: 3, bots: [...bots] })),
     getStatus: async () => ({
       botRuntime: bots.map((bot) => ({
@@ -128,13 +129,14 @@ it.each(["feishu", "lark", "telegram", "weixin"] as const)(
   },
 );
 
-// OW-P113：真实设置卡使用既有运行状态刷新，激活不以创建会话为前提。
-it("微信激活投影在没有会话时收起提示，不增加状态请求", async () => {
+// OW-P112、OW-P113：桌面可查询绑定码时，微信仍只需既有状态刷新，不额外轮询绑定配置。
+it.each([false, true])("微信无会话时按运行状态收起激活提示，支持绑定观察：%s", async (watch) => {
   const bot = configuredBot("weixin", true);
   bots.push(bot);
   const current = await service.getStatus();
   let activated = false;
   const status = vi.spyOn(service, "getStatus").mockImplementation(async () => ({
+    ...(watch ? { bindingWatch: true as const } : {}),
     botRuntime: current.botRuntime.map((item) => ({ ...item, weixinActivated: activated })),
   }));
   const states = vi.spyOn(service, "getBotStates");
@@ -144,11 +146,13 @@ it("微信激活投影在没有会话时收起提示，不增加状态请求", a
   const poll = timeouts.mock.calls.find(([, ms]) => ms === 2000)?.[0];
   if (typeof poll !== "function") throw new Error("missing status poll");
   const prior = status.mock.calls.length;
+  const reads = service.getConfig.mock.calls.length;
   activated = true;
   await act(async () => {
     poll();
   });
   expect(status).toHaveBeenCalledTimes(prior + 1);
+  expect(service.getConfig).toHaveBeenCalledTimes(reads);
   expect(view.queryByText("bots.weixinActivationHint")).toBeNull();
   expect(view.getByText("bots.connected")).toBeTruthy();
   expect(states).toHaveBeenCalledOnce();
@@ -225,6 +229,214 @@ it("微信激活投影缺省时兼容旧 Host 的会话激活时间", async () =
   await view.findByText("bots.connected");
   expect(view.queryByText("bots.weixinActivationHint")).toBeNull();
 });
+
+// OW-P112：初次申请和到期续签都走同一服务，离开页面时取消自己的在途申请。
+it("接收窗口尚未就绪时提示并允许手动重试，关闭面板中止申请", async () => {
+  bots.push(configuredBot("telegram", true));
+  const pending = Promise.withResolvers<{ code: string; expiresAt: number }>();
+  service.createBindCode
+    .mockRejectedValueOnce(new Error("bot-binding-unavailable"))
+    .mockReturnValueOnce(pending.promise);
+  const view = openBot("telegram");
+  await view.findByText("bots.runtime.connectionBlocksBinding");
+  fireEvent.click(view.getByText("bots.bind"));
+  await waitFor(() => expect(service.createBindCode).toHaveBeenCalledTimes(2));
+  const args = service.createBindCode.mock.calls.at(-1) as unknown as [{ requestId: string }];
+  view.unmount();
+  expect(service.cancelBindCodeRequest).toHaveBeenCalledExactlyOnceWith(args[0].requestId);
+  await act(async () => {
+    pending.reject(new Error("aborted"));
+    await pending.promise.catch(() => {});
+  });
+});
+
+it("等待接收窗口时，另一窗口停用机器人会停止重试", async () => {
+  bots.push(configuredBot("telegram", true));
+  service.createBindCode.mockRejectedValueOnce(new Error("bot-binding-unavailable"));
+  const view = openBot("telegram");
+  await view.findByText("bots.runtime.connectionBlocksBinding");
+  bots[0] = configuredBot("telegram", false);
+  await waitFor(() => expect(view.queryByText("bots.runtime.connectionBlocksBinding")).toBeNull(), {
+    timeout: 3500,
+  });
+  expect(view.getByText("bots.enableToConnect")).toBeTruthy();
+  expect(service.createBindCode).toHaveBeenCalledOnce();
+});
+
+function desktopBindingStatus(error = false) {
+  const original = service.getStatus;
+  const invalid = new Set<string>();
+  const status = vi.spyOn(service, "getStatus").mockImplementation(async (requestId?: string) => {
+    const result = await original();
+    return {
+      ...result,
+      botRuntime: result.botRuntime.map((item) => (error ? { ...item, status: "error" } : item)),
+      bindingWatch: true,
+      bindingCurrent: requestId ? !invalid.has(requestId) : undefined,
+    };
+  });
+  return { invalid, restore: () => status.mockRestore() };
+}
+
+it.each(["等待", "已显示"])(
+  "OW-P112：%s期间其他窗口停用再启用，继续申请且保留改名草稿",
+  async (phase) => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    bots.push(configuredBot("telegram", true));
+    const desktop = desktopBindingStatus();
+    try {
+      if (phase === "等待")
+        service.createBindCode.mockRejectedValueOnce(new Error("bot-binding-unavailable"));
+      const view = openBot("telegram");
+      await view.findByText(
+        phase === "等待" ? "bots.runtime.connectionBlocksBinding" : "bots.bindCommand",
+      );
+      fireEvent.click(view.getByRole("button", { name: "Test bot" }));
+      const draft = view.getByDisplayValue("Test bot") as HTMLInputElement;
+      fireEvent.change(draft, { target: { value: "local draft " } });
+      bots[0] = configuredBot("telegram", false);
+      await view.findByText("bots.enableToConnect", {}, { timeout: 3500 });
+      bots[0] = { ...configuredBot("telegram", true), name: "updated" };
+      await waitFor(() => expect(service.createBindCode).toHaveBeenCalledTimes(2), {
+        timeout: 3500,
+      });
+      await view.findByText("bots.bindCommand");
+      expect(draft.isConnected && draft.value === "local draft ").toBe(true);
+      expect(service.saveBot).not.toHaveBeenCalled();
+    } finally {
+      desktop.restore();
+      vi.unstubAllGlobals();
+    }
+  },
+  10000,
+);
+
+it("OW-P112：迟到的配置读取不覆盖正在保存的工作区选择，保存后再申请", async () => {
+  const desktop = desktopBindingStatus();
+  const prior = { ...configuredBot("telegram", true), allowedWorkspaces: ["a"] };
+  bots.push(prior);
+  service.listWorkspaceRefs.mockResolvedValue(
+    ["a", "b"].map((id) => ({ id, label: id, workspacePath: "/" + id })),
+  );
+  const save = Promise.withResolvers<void>();
+  const read = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  try {
+    const view = openBot("telegram");
+    await view.findByText("bots.bindCommand");
+    service.getConfig.mockImplementationOnce(async () => {
+      started.resolve();
+      await read.promise;
+      return { version: 3, bots: [prior] };
+    });
+    await started.promise;
+    service.saveBot.mockImplementationOnce(async ({ bot }) => {
+      await save.promise;
+      bots.splice(0, bots.length, bot);
+      return bot;
+    });
+    fireEvent.click(view.getByTitle("b"));
+    await act(async () => read.resolve());
+    expect(view.getByTitle("b").getAttribute("aria-pressed")).toBe("true");
+    expect(service.createBindCode).toHaveBeenCalledOnce();
+    await act(async () => save.resolve());
+    await waitFor(() => expect(service.createBindCode).toHaveBeenCalledTimes(2));
+    expect(service.createBindCode).toHaveBeenLastCalledWith(
+      expect.objectContaining({ allowedWorkspaces: ["a", "b"] }),
+    );
+  } finally {
+    await act(async () => {
+      save.resolve();
+      read.resolve();
+    });
+    desktop.restore();
+  }
+});
+
+it("OW-P112：两次刷新间授权撤销又恢复，收起旧码，按当前范围重新申请", async () => {
+  bots.push(configuredBot("telegram", true));
+  const desktop = desktopBindingStatus();
+  try {
+    const view = openBot("telegram");
+    await view.findByText("bots.bindCommand");
+    const [{ requestId }] = service.createBindCode.mock.calls[0] as unknown as [
+      { requestId: string },
+    ];
+    const next = Promise.withResolvers<{ code: string; expiresAt: number }>();
+    service.createBindCode.mockReturnValueOnce(next.promise);
+    desktop.invalid.add(requestId);
+    await waitFor(() => expect(service.createBindCode).toHaveBeenCalledTimes(2), { timeout: 3500 });
+    expect(view.queryByText("bots.bindCommand")).toBeNull();
+    await act(async () =>
+      next.resolve({ code: crypto.randomUUID(), expiresAt: Date.now() + 30000 }),
+    );
+    await view.findByText("bots.bindCommand");
+  } finally {
+    desktop.restore();
+    service.createBindCode.mockReset();
+  }
+});
+
+it.each(["feishu", "telegram"] as const)(
+  "OW-P112：%s 当前窗口报错时可手动重试，成功后展示接收窗口签发结果",
+  async (provider) => {
+    bots.push(configuredBot(provider, true));
+    const desktop = desktopBindingStatus(true);
+    try {
+      service.createBindCode.mockRejectedValueOnce(new Error("bot-binding-unavailable"));
+      const view = openBot(provider);
+      await view.findByText("bots.runtime.connectionBlocksBinding");
+      fireEvent.click(view.getByText("bots.bind"));
+      await view.findByText("bots.bindCommand");
+      expect(service.createBindCode).toHaveBeenCalledTimes(2);
+    } finally {
+      desktop.restore();
+    }
+  },
+);
+
+it("OW-P112：本机残留连接报错期间自动恢复和到期续码仍可用", async () => {
+  const desktop = desktopBindingStatus(true);
+  bots.push(configuredBot("lark", true));
+  service.createBindCode.mockRejectedValueOnce(new Error("bot-binding-unavailable"));
+  try {
+    const view = openBot("lark");
+    await view.findByText("bots.runtime.connectionBlocksBinding");
+    await view.findByText("bots.bindCommand", {}, { timeout: 7000 });
+    expect(service.createBindCode).toHaveBeenCalledTimes(2);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60000);
+    try {
+      await waitFor(() => expect(service.createBindCode).toHaveBeenCalledTimes(3));
+      expect(view.queryByText("bots.bindCommand")).toBeTruthy();
+    } finally {
+      clock.mockRestore();
+    }
+  } finally {
+    desktop.restore();
+  }
+}, 10000);
+
+it("接收窗口就绪后自动重试并在到期时再次申请", async () => {
+  bots.push(configuredBot("feishu", true));
+  service.createBindCode.mockRejectedValueOnce(new Error("bot-binding-unavailable"));
+  const view = openBot("feishu");
+  await view.findByText("bots.runtime.connectionBlocksBinding");
+  await waitFor(() => expect(service.createBindCode).toHaveBeenCalledTimes(2), { timeout: 6500 });
+  expect(view.queryByText("bots.runtime.connectionBlocksBinding")).toBeNull();
+  const now = Date.now();
+  const date = vi.spyOn(Date, "now").mockReturnValue(now + 60000);
+  try {
+    await waitFor(() => expect(service.createBindCode).toHaveBeenCalledTimes(3));
+  } finally {
+    date.mockRestore();
+  }
+}, 10000);
 
 it("飞书绑定码在停用后返回时，关闭的面板不显示旧码或开始轮询", async () => {
   bots.push(configuredBot("feishu", true));

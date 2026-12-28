@@ -15,12 +15,14 @@ import {
   createLatestRuntimeRefreshQueue,
   isBotConnectionCurrent,
   type BotRuntimeLogger,
+  type BindingReady,
   type BotRuntimeStatusSink,
   waitFor,
   waitForAbort,
 } from "./channelRuntime.js";
 
 interface FeishuChannelRuntimeDeps {
+  onBindingReady?: BindingReady;
   runBackgroundTasks?: boolean;
   onConnectionInvalidated?(botId: string): void;
   credentialService: Pick<ICredentialService, "load">;
@@ -99,6 +101,13 @@ export function createFeishuChannelRuntime(deps: FeishuChannelRuntimeDeps) {
         continue;
       }
       let retryAfterError = false;
+      // OW-P112：只有实际 OPEN 的这一代连接可以签发；迟到的 SDK 回调不能重新登记。
+      let retire: (() => void) | undefined;
+      let stopped = false;
+      const ready = () => {
+        if (!stopped && !signal.aborted && lock.nonce)
+          retire ??= deps.onBindingReady?.(bot, lock.nonce, signal);
+      };
       try {
         // OW-P106：等待方可能先拿锁、后收到停用通知。先复核配置，失效时由 finally 释放锁。
         if (!(await isBotConnectionCurrent(bot, deps.readConfig, signal))) return "refresh";
@@ -114,6 +123,10 @@ export function createFeishuChannelRuntime(deps: FeishuChannelRuntimeDeps) {
           bot,
           signal,
           onConnectionStateChange: (state) => {
+            if (state === "reconnecting") {
+              retire?.();
+              retire = undefined;
+            } else ready();
             if (state === "reconnecting") deps.onConnectionInvalidated?.(bot.id);
             deps.statusSink.setRuntimeStatus({
               botId: bot.id,
@@ -146,6 +159,7 @@ export function createFeishuChannelRuntime(deps: FeishuChannelRuntimeDeps) {
             return callbackResult.replies[0];
           },
         });
+        ready();
         deps.statusSink.setRuntimeStatus({
           botId: bot.id,
           provider: bot.provider,
@@ -172,6 +186,8 @@ export function createFeishuChannelRuntime(deps: FeishuChannelRuntimeDeps) {
         });
         retryAfterError = true;
       } finally {
+        stopped = true;
+        retire?.();
         if (client) {
           try {
             client.close();

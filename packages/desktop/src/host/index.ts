@@ -76,6 +76,7 @@ import {
 } from "@zcode/services";
 import {
   createLocalServices,
+  createBotBindingBridge,
   attachConfigPackage,
   createProjectWorkspaceNavigation,
   createRemoteProjectConnectionAdmission,
@@ -370,6 +371,11 @@ const pluginSandboxRegistrationBridge = createPluginSandboxRegistrationBridge({
   },
 });
 
+// OW-P112：仅本地窗口可请求专用端口，绑定码不进入通用广播。
+const bindingBridge = createBotBindingBridge((message) => {
+  if (!parentPort) throw new Error("parentPort unavailable");
+  parentPort.postMessage(message);
+});
 // browser-use host↔main 桥：把 agent 的 browser 命令经 parentPort 转给 main（WebContentsView+CDP）。
 // parentPort 为空（不应发生于 host 进程）时 postToMain 抛错，bridge 自身返回 backend_unavailable。
 const appControlNavigation = createAppControlNavigationBridge({
@@ -2438,6 +2444,10 @@ function exposeServicesOnMessagePort(
     ? services.getOptional(IConfigPackageService) : undefined;
   const packageAttachment = packageOwner ? attachConfigPackage(packageOwner) : undefined;
   if (packageAttachment) overrides.set(IConfigPackageService.channelName, packageAttachment.service);
+  const localBots = attachmentScope.kind === "local" && clientMode === "desktop-continuous"
+    ? services.getOptional(IBotsService) : undefined;
+  const bindingAttachment = localBots ? bindingBridge.attach(localBots) : undefined;
+  if (bindingAttachment) overrides.set(IBotsService.channelName, bindingAttachment.service);
   const taskService = services.getOptional(IZCodeTaskService);
   if (taskService) {
     overrides.set(
@@ -2520,6 +2530,7 @@ function exposeServicesOnMessagePort(
       disposed = true;
       flowStateDisposable.dispose();
       packageAttachment?.dispose();
+      bindingAttachment?.dispose();
       controllerAttachment.dispose();
       legacyTerminalScope?.dispose();
       // WT04 direct 证据：attachment 生命周期结束时记录仍未退订的 subscription，
@@ -2821,6 +2832,7 @@ process.on(
 );
 
 parentPort.on("message", async (e: Electron.MessageEvent) => {
+  if (bindingBridge.receive(e.data, e.ports?.[0])) return;
   // 私有凭据回复先交给 bridge 校验并结束等待；通用校验丢弃非法回复会遗留文件锁。
   if (e.data?.type === HostMessageTypes.CredentialCipherResult) {
     const { type: _type, ...reply } = e.data;
@@ -3686,6 +3698,7 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
           log: (message, details) => logger.warn(message, details),
           establishOwner: () => {
             const initializedServices = createLocalServices({
+              bindingBridge,
               // 固定目录与发布目标无关；准备完成后，既有会话下一条命令即可找到入口。
               // OpenZWork(OZ-C015)：镜像有值时本平台也可能没有资源，提供经清单解析的实际结果。
               preinstalledToolsDownloadTarget: msg.preinstalledToolsTargetPending

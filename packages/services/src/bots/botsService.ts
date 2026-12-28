@@ -206,6 +206,8 @@ import {
   truncateLiveStatusProgressText,
 } from "./statusFormatting.js";
 import { createTelegramChannelRuntime } from "./telegramChannelRuntime.js";
+import { bindingUnavailable, type BotBindingBridge, type BindingQuery } from "../bot-bind-routing/index.js";
+import { createBotConnectionFingerprint, isBotConnectionCurrent, readBindingLease, type BindingReady } from "./channelRuntime.js";
 import { createBotTaskStreamHub } from "#src/bots/taskStreamHub.js";
 import { createWeixinChannelRuntime } from "./weixinChannelRuntime.js";
 import { createFeishuChannelRuntime } from "./feishuChannelRuntime.js";
@@ -356,6 +358,7 @@ function validateBotConfig(config: BotsConfigFile, candidate: BotConfig): void {
 }
 
 interface BotsServiceDeps {
+  bindingBridge?: BotBindingBridge;
   credentialService: ICredentialService;
   zcodeTaskService: IZCodeTaskService;
   projectService: Pick<IProjectService, "readProjects" | "readTree" | "prepareSession">;
@@ -932,7 +935,17 @@ export function createBotsService(
   const channelCredentials = {
     load: (key: string) => loadBotRuntimeCredential(deps.credentialService, key),
   };
+  // OW-P112：就绪凭据只由接收循环发布。旧连接结束时不能撤销后来接管的连接。
+  const receivers = new Map<string, { bot: BotConfig; nonce: string; signal: AbortSignal }>();
+  const onBindingReady: BindingReady = (bot, nonce, signal) => {
+    const receiver = { bot, nonce, signal };
+    receivers.set(bot.id, receiver);
+    return () => {
+      if (receivers.get(bot.id) === receiver) receivers.delete(bot.id);
+    };
+  };
   const telegramRuntime = createTelegramChannelRuntime({
+    onBindingReady,
     runBackgroundTasks: runStartupBackgroundTasks,
     credentialService: channelCredentials,
     telegramProvider: providers.telegram,
@@ -956,6 +969,7 @@ export function createBotsService(
     processProviderCallback,
   });
   const feishuRuntime = createFeishuChannelRuntime({
+    onBindingReady,
     runBackgroundTasks: runStartupBackgroundTasks,
     credentialService: channelCredentials,
     logger: botsLogger,
@@ -9045,6 +9059,104 @@ export function createBotsService(
     return pendingTopicKeys;
   }
 
+  type Grant = Awaited<ReturnType<BotsRepo["prepareBindCode"]>>;
+  function grantProof(grant: Grant) {
+    return createBotConnectionFingerprint([grant.generation, grant.scope, ...grant.allowedWorkspaces]);
+  }
+
+  function mintBinding(botId: string, grant: Grant, ttlMs: number) {
+    const now = Date.now();
+    for (const [key, entry] of bindCodes) {
+      if (entry.expiresAt <= now) bindCodes.delete(key);
+    }
+    let code = createCode();
+    while (bindCodes.has(code)) code = createCode();
+    const expiresAt = now + ttlMs;
+    const record = { botId, code, ...grant, expiresAt };
+    return {
+      result: { code, expiresAt },
+      accept() {
+        if (Date.now() >= expiresAt || bindCodes.has(code) || shutdownPromise) return false;
+        bindCodes.set(code, record);
+        return true;
+      },
+      revoke() {
+        if (bindCodes.get(code) === record) bindCodes.delete(code);
+      },
+    };
+  }
+
+  // OW-P112：交接、切换凭据和撤销都可能发生在等待配置锁期间，双方在展示前独立核验。
+  async function currentBinding(query: BindingQuery, signal: AbortSignal, ownerPid: number) {
+    const grant = await repo.prepareBindCode(query.botId, query.allowedWorkspaces);
+    const bot = findBot(await repo.readConfig(), query.botId);
+    const lease = bot && await readBindingLease(bot, channelCredentials.load);
+    if (signal.aborted || shutdownPromise || storageRecoveryPromise ||
+      lease?.pid !== ownerPid || lease.nonce !== query.nonce || grantProof(grant) !== query.proof) throw bindingUnavailable();
+    return grant;
+  }
+
+  async function issueBinding(query: BindingQuery, signal: AbortSignal) {
+    const receiver = receivers.get(query.botId);
+    if (!receiver || receiver.nonce !== query.nonce ||
+        !await isBotConnectionCurrent(receiver.bot, () => repo.readConfig(), receiver.signal)) {
+      throw bindingUnavailable();
+    }
+    const grant = await currentBinding(query, signal, process.pid);
+    const ready = () => !receiver.signal.aborted && !signal.aborted &&
+      receivers.get(query.botId) === receiver && !shutdownPromise && !storageRecoveryPromise;
+    if (!ready()) throw bindingUnavailable();
+    const issued = mintBinding(query.botId, grant, query.ttlMs);
+    return {
+      ...issued,
+      async accept() {
+        // 申请方核对期间也可能发生交接或撤销，最后一次核对后才让码在本机生效。
+        if (!ready()) return false;
+        await currentBinding(query, signal, process.pid);
+        // OW-P112：租约核对期间其他窗口可能已经撤销旧授权，核验与内存激活之间不能再让出锁。
+        return (await repo.withCurrentBinding(query.botId, grant, () => ready() && issued.accept())) === true;
+      },
+    };
+  }
+
+  async function createBinding(
+    params: BotCreateBindCodeParams,
+    signal: AbortSignal,
+    observe?: (check: () => Promise<boolean>) => void,
+  ) {
+    await ensureBotStorageMigrated();
+    const botId = params.botId;
+    if (!botId) throw new Error("Bot id is required.");
+    const grant = await repo.prepareBindCode(botId, params.allowedWorkspaces);
+    // 只把复核方法交给当前桌面连接。先前发出的合法码共用授权，不随另一申请被替换。
+    observe?.(async () => (await repo.withCurrentBinding(botId, grant, () => true)) === true);
+    const ttlMs = params.ttlMs ?? BOT_BIND_CODE_TTL_MS;
+    if (!deps.bindingBridge) {
+      const issued = mintBinding(botId, grant, ttlMs);
+      if (!issued.accept()) throw bindingUnavailable();
+      return issued.result;
+    }
+    const bot = findBot(await repo.readConfig(), botId);
+    const lease = bot && await readBindingLease(bot, channelCredentials.load);
+    if (!lease || signal.aborted) throw bindingUnavailable();
+    const query = { botId, ttlMs, allowedWorkspaces: grant.allowedWorkspaces, nonce: lease.nonce, proof: grantProof(grant) };
+    if (receivers.get(botId)?.nonce === lease.nonce) {
+      const issued = await issueBinding(query, signal);
+      if (!await issued.accept()) throw bindingUnavailable();
+      return issued.result;
+    }
+    if (!observe) throw bindingUnavailable();
+    return deps.bindingBridge.request(lease.pid, query, signal, async () => {
+      await currentBinding(query, signal, lease.pid);
+      return true;
+    });
+  }
+
+  const detachBinding = deps.bindingBridge?.mount({
+    create: createBinding,
+    issue: issueBinding,
+  });
+
   service = {
     async syncAppRuntimePreferences(preferences) {
       await deps.remoteWorkspaceService?.syncAppRuntimePreferences?.(preferences);
@@ -9297,26 +9409,7 @@ export function createBotsService(
       return { ...(await adapter.test(bot)), provider: bot.provider };
     },
     async createBindCode(params: BotCreateBindCodeParams): Promise<BotBindCodeResult> {
-      await ensureBotStorageMigrated();
-      const botId = params.botId;
-      if (!botId) {
-        throw new Error("Bot id is required.");
-      }
-      const grant = await repo.prepareBindCode(botId, params.allowedWorkspaces);
-      const now = Date.now();
-      for (const [key, entry] of bindCodes) {
-        if (entry.expiresAt <= now) bindCodes.delete(key);
-      }
-      let code = createCode();
-      while (bindCodes.has(code)) code = createCode();
-      const expiresAt = now + (params.ttlMs ?? BOT_BIND_CODE_TTL_MS);
-      bindCodes.set(code, {
-        botId,
-        code,
-        ...grant,
-        expiresAt,
-      });
-      return { code, expiresAt };
+      return createBinding(params, new AbortController().signal);
     },
     async getGroupMemberNames(params: { botId: string; chatId: string }) {
       const key = getBotConversationKey({ ...params, chatType: "group" });
@@ -10810,6 +10903,8 @@ export function createBotsService(
       if (shutdownPromise) {
         return shutdownPromise;
       }
+      detachBinding?.();
+      bindCodes.clear();
       memoryDiagnostics.dispose();
       // 材料下载可能晚于 Host 关闭返回；先同步失效，再回收上传侧的取消代次。
       const pendingTopicKeys = invalidateBotActivity();

@@ -1404,6 +1404,7 @@ patches:
     regression:
       - packages/services/test/botStateUpdates-openzwork.test.ts
       - packages/services/test/botRuntimeConfig-openzwork.test.ts
+      - packages/services/test/botBindCode.test.ts
     refs:
       - docs/openzwork/patches/bot-state-updates.md
     retire: 上游停用后不再接收旧操作，重新启用、旧批次和已接收任务回归通过。
@@ -1490,6 +1491,36 @@ patches:
     regression:
       - packages/services/test/botBindCode.test.ts
     retire: 上游能够跨窗口撤销绑定授权，且确认绑定与工作区权限变更串行生效。
+
+  - id: OW-P112
+    title: 等待窗口生成的绑定码无法在接收消息的窗口确认
+    kind: product
+    status: fixed
+    upstream:
+      since: 4.2.0
+      checked: 4.2.0
+    trigger: 飞书、Lark 或 Telegram 的接收连接在另一窗口，用户在当前窗口申请绑定。
+    impact: 用户收到绑定码后发送绑定指令，接收窗口找不到这条记录。
+    cause: 账号接收锁为跨进程独占，绑定码只保存在申请窗口的内存中。
+    evidence: 两个独立 Host 共用临时配置与真实账号锁，修复前在等待方申请后，三种渠道在持有方均无法确认。
+    fix: 由 Main 为两个已登记的本机窗口配对私有端口。持有方核对租约和接收就绪，收到确认后在同一把配置锁内核验授权并激活内存记录。设置页按本连接的申请编号核对有效性，停用期间仍观察重新启用。
+    files:
+      - packages/desktop/src/host/index.ts
+      - packages/desktop/src/main/desktopHostProcess.ts
+      - packages/services/src/node.ts
+      - packages/services/src/bot-bind-routing/index.ts
+      - packages/services/src/bots/bots.ts
+      - packages/services/src/bots/botsService.ts
+      - packages/services/src/bots/repo.ts
+      - packages/services/src/bots/channelRuntime.ts
+      - packages/services/src/bots/feishuChannelRuntime.ts
+      - packages/services/src/bots/telegramChannelRuntime.ts
+      - packages/ui/src/BotsDialog.tsx
+      - packages/ui/src/BotsDialog/ProviderSettingsCard.tsx
+    regression:
+      - packages/services/test/botRuntimeConfig-openzwork.test.ts
+      - packages/ui/test/botLocalBoundaries.test.ts
+    retire: 上游能在任一本机窗口申请，由当前就绪的接收方独立核验并签发，且支持失效和定向交付。
 
   - id: OW-P061
     title: 手机侧栏与项目选择器忽略桌面上报的顺序

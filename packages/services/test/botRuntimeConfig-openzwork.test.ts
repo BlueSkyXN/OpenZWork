@@ -1,6 +1,13 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { MessageChannel, type MessagePort } from "node:worker_threads";
+import {
+  createBotBindingBridge,
+  routeBotBinding,
+  type BotBindingBridge,
+} from "../src/bot-bind-routing/index.js";
+import type { BindingPort } from "../src/bot-bind-routing/contract.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { BotConfig, BotProvider } from "@zcode/shared";
 import { createBotsService } from "../src/bots/botsService.js";
@@ -76,8 +83,9 @@ function bot(provider: BotProvider): BotConfig {
   };
 }
 
-function host(runStartupBackgroundTasks = true) {
+function host(runStartupBackgroundTasks = true, bindingBridge?: BotBindingBridge) {
   const service = createBotsService({
+    bindingBridge,
     repo: new BotsRepo(),
     runStartupBackgroundTasks,
     credentialService: {
@@ -102,6 +110,430 @@ function host(runStartupBackgroundTasks = true) {
   return service;
 }
 type Host = ReturnType<typeof host>;
+
+// 使用实际 MessageChannel，适配 Electron 的 MessageEvent 包装。Main 只可见配对元数据。
+function bindingChannel() {
+  const adapt = (port: MessagePort): BindingPort => ({
+    on: (_event, listener) => port.on("message", (data) => listener({ data })),
+    once: (_event, listener) => port.once("close", listener),
+    start: () => port.start(),
+    close: () => port.close(),
+    postMessage: (data) => port.postMessage(data),
+  });
+  const pair = new MessageChannel();
+  return { port1: adapt(pair.port1), port2: adapt(pair.port2) };
+}
+
+function windows() {
+  type Endpoint = { pid: number; postMessage(message: unknown, ports?: BindingPort[]): void };
+  const table = new Map<number, Endpoint>();
+  let bystander = 0;
+  table.set(0, {
+    pid: process.pid + 2,
+    postMessage() {
+      bystander++;
+    },
+  });
+  const pair = (pid: number) => {
+    const endpoint: Endpoint = {
+      pid,
+      postMessage(message, ports) {
+        bridge.receive(message, ports?.[0]);
+      },
+    };
+    const bridge = createBotBindingBridge((message) => {
+      expect(Object.keys(message).sort()).toEqual(["pid", "requestId", "type"]);
+      routeBotBinding(message, endpoint, table, bindingChannel);
+    });
+    table.set(pid, endpoint);
+    return { bridge, endpoint };
+  };
+  const owner = pair(process.pid);
+  const requester = pair(process.pid + 1);
+  return { owner, requester, table, bystander: () => bystander };
+}
+
+// OW-P112：真实账号锁、两个独立服务和真实配置提交，只替换聊天传输。
+it.each(["feishu", "lark", "telegram"] as const)(
+  "%s 在等待窗口申请，接收窗口可以确认",
+  async (provider) => {
+    const target = { ...bot(provider), providerUserId: undefined };
+    await repo.writeConfig({ version: 3, bots: [target] });
+    const w = windows();
+    const owner = host(true, w.owner.bridge);
+    await wait(() => expect(active(provider)).toHaveLength(1));
+    if (provider === "telegram") {
+      // 提前写入的 polling 状态不算就绪。
+      await expect(owner.createBindCode({ botId: provider })).rejects.toThrow(
+        "bot-binding-unavailable",
+      );
+      await incoming.get("telegram")!({ ok: true, result: [] });
+      await wait(() => expect(methods.filter((m) => m === "getUpdates")).toHaveLength(2));
+    } else {
+      await wait(async () =>
+        expect((await status(owner, provider)).messageId).toBe(
+          "bots.runtime.feishuWebSocketRunning",
+        ),
+      );
+    }
+    const requester = host(true, w.requester.bridge);
+    await wait(async () => expect((await status(requester, provider)).message).toMatch(/another/));
+    const source = w.requester.bridge.attach(requester);
+    const ownerCode = await owner.createBindCode({ botId: provider });
+    const result = await source.service.createBindCode({ botId: provider });
+    expect(result.code !== ownerCode.code).toBe(true);
+    expect(w.bystander()).toBe(0);
+    await expect(requester.createBindCode({ botId: provider })).rejects.toThrow(
+      "bot-binding-unavailable",
+    );
+    await requester.handleInboundMessage({
+      botId: provider,
+      actor: { botId: provider, provider, providerUserId: "synthetic", chatType: "private" },
+      text: "/bind " + result.code,
+    });
+    expect(Boolean((await repo.readConfig()).bots[0]?.providerUserId)).toBe(false);
+    await owner.handleInboundMessage({
+      botId: provider,
+      actor: { botId: provider, provider, providerUserId: "synthetic", chatType: "private" },
+      text: "/bind " + result.code,
+    });
+    expect(Boolean((await repo.readConfig()).bots[0]?.providerUserId)).toBe(true);
+    source.dispose();
+  },
+);
+
+it("OW-P112：仅申请连接能核验已显示的码，原范围恢复后旧申请仍然作废", async () => {
+  const target = { ...bot("feishu"), providerUserId: undefined, allowedWorkspaces: ["one", "two"] };
+  const save = async (next: BotConfig) => repo.writeConfig({ version: 3, bots: [next] });
+  await save(target);
+  const w = windows();
+  const owner = host(true, w.owner.bridge);
+  await wait(async () =>
+    expect((await status(owner, target.id)).messageId).toBe("bots.runtime.feishuWebSocketRunning"),
+  );
+  const requester = host(true, w.requester.bridge);
+  const source = w.requester.bridge.attach(requester);
+  const peer = w.requester.bridge.attach(requester);
+  const requestId = crypto.randomUUID();
+  const check = async () => (await source.service.getStatus(requestId)).bindingCurrent;
+  try {
+    const original = await source.service.createBindCode({ botId: target.id, requestId });
+    expect(Object.keys(original).sort()).toEqual(["code", "expiresAt"]);
+    const base = await requester.getStatus();
+    const scoped = await source.service.getStatus(requestId);
+    expect(
+      Object.keys(scoped)
+        .filter((k) => !(k in base))
+        .sort(),
+    ).toEqual(["bindingCurrent", "bindingWatch"]);
+    expect(scoped.bindingCurrent).toBe(true);
+    expect((await peer.service.getStatus(requestId)).bindingCurrent).toBe(false);
+    await save({ ...target, name: "renamed", allowedWorkspaces: ["two", "one"] });
+    await source.service.createBindCode({ botId: target.id, requestId: crypto.randomUUID() });
+    expect(await check()).toBe(true);
+    await save({ ...target, allowedWorkspaces: ["two"] });
+    await save(target);
+    expect(await check()).toBe(false);
+    const receive = (code: string) =>
+      owner.handleInboundMessage({
+        botId: target.id,
+        actor: {
+          botId: target.id,
+          provider: target.provider,
+          providerUserId: "synthetic",
+          chatType: "private",
+        },
+        text: "/bind " + code,
+      });
+    await receive(original.code);
+    expect(Boolean((await repo.readConfig()).bots[0]?.providerUserId)).toBe(false);
+    const replacement = crypto.randomUUID();
+    const fresh = await source.service.createBindCode({ botId: target.id, requestId: replacement });
+    expect((await source.service.getStatus(replacement)).bindingCurrent).toBe(true);
+    await receive(fresh.code);
+    expect(Boolean((await repo.readConfig()).bots[0]?.providerUserId)).toBe(true);
+    expect((await source.service.getStatus(replacement)).bindingCurrent).toBe(false);
+  } finally {
+    source.dispose();
+    peer.dispose();
+  }
+});
+
+it("OW-P112：等待窗口续签不撤销持有方旧码，一次绑定后本批次都不能重用", async () => {
+  const target = { ...bot("feishu"), providerUserId: undefined };
+  await repo.writeConfig({ version: 3, bots: [target] });
+  const w = windows();
+  const owner = host(true, w.owner.bridge);
+  await wait(async () =>
+    expect((await status(owner, target.id)).messageId).toBe("bots.runtime.feishuWebSocketRunning"),
+  );
+  const requester = host(true, w.requester.bridge);
+  const source = w.requester.bridge.attach(requester);
+  const old = await owner.createBindCode({ botId: target.id });
+  const fresh = await source.service.createBindCode({ botId: target.id });
+  const receive = (code: string, user: string) =>
+    owner.handleInboundMessage({
+      botId: target.id,
+      actor: { botId: target.id, provider: "feishu", providerUserId: user, chatType: "private" },
+      text: "/bind " + code,
+    });
+  await receive(old.code, "first");
+  await receive(fresh.code, "second");
+  expect((await repo.readConfig()).bots[0]?.providerUserId === "first").toBe(true);
+  source.dispose();
+});
+
+it("OW-P112：飞书重连期间拒绝签发，接管后只有新持有方能签发和确认", async () => {
+  const target = { ...bot("lark"), providerUserId: undefined };
+  await repo.writeConfig({ version: 3, bots: [target] });
+  const w = windows();
+  const owner = host(true, w.owner.bridge);
+  await wait(async () =>
+    expect((await status(owner, target.id)).messageId).toBe("bots.runtime.feishuWebSocketRunning"),
+  );
+  const requester = host(true, w.requester.bridge);
+  const source = w.requester.bridge.attach(requester);
+  await wait(async () => expect((await status(requester, target.id)).message).toMatch(/another/));
+  const ask = () => source.service.createBindCode({ botId: target.id });
+  const old = await ask();
+  const socket = active("lark")[0]!;
+  socket.closed = true;
+  await wait(async () =>
+    expect((await status(owner, target.id)).messageId).toBe(
+      "bots.runtime.feishuWebSocketConnecting",
+    ),
+  );
+  await expect(ask()).rejects.toThrow("bot-binding-unavailable");
+  socket.closed = false;
+  await wait(async () =>
+    expect((await status(owner, target.id)).messageId).toBe("bots.runtime.feishuWebSocketRunning"),
+  );
+  await owner.disposeAllAndWait();
+  await expect(ask()).rejects.toThrow("bot-binding-unavailable");
+  const replacement = windows().owner;
+  w.table.set(process.pid, replacement.endpoint);
+  const next = host(true, replacement.bridge);
+  await wait(async () =>
+    expect((await status(next, target.id)).messageId).toBe("bots.runtime.feishuWebSocketRunning"),
+  );
+  const fresh = await ask();
+  const receive = (code: string) =>
+    next.handleInboundMessage({
+      botId: target.id,
+      actor: {
+        botId: target.id,
+        provider: "lark",
+        providerUserId: "synthetic",
+        chatType: "private",
+      },
+      text: "/bind " + code,
+    });
+  await receive(old.code);
+  expect(Boolean((await repo.readConfig()).bots[0]?.providerUserId)).toBe(false);
+  await receive(fresh.code);
+  expect(Boolean((await repo.readConfig()).bots[0]?.providerUserId)).toBe(true);
+  source.dispose();
+});
+
+it.each([2, 3, 4])(
+  "OW-P112：第 %i 次授权读取后撤销再恢复仍拒绝迟到回包，重新申请保留范围限制",
+  async (stage) => {
+    const target = {
+      ...bot("feishu"),
+      providerUserId: undefined,
+      allowedWorkspaces: ["one", "two"],
+    };
+    await repo.writeConfig({ version: 3, bots: [target] });
+    const w = windows();
+    const owner = host(true, w.owner.bridge);
+    await wait(async () =>
+      expect((await status(owner, target.id)).messageId).toBe(
+        "bots.runtime.feishuWebSocketRunning",
+      ),
+    );
+    const source = w.requester.bridge.attach(host(true, w.requester.bridge));
+    const gate = Promise.withResolvers<void>();
+    const entered = Promise.withResolvers<void>();
+    const original = BotsRepo.prototype.prepareBindCode;
+    let calls = 0;
+    const spy = vi.spyOn(BotsRepo.prototype, "prepareBindCode").mockImplementation(async function (
+      this: BotsRepo,
+      ...args
+    ) {
+      const grant = await original.apply(this, args);
+      if (++calls === stage) {
+        entered.resolve();
+        await gate.promise;
+      }
+      return grant;
+    });
+    try {
+      const ask = () =>
+        source.service.createBindCode({ botId: target.id, allowedWorkspaces: ["one"] });
+      const attempt = ask();
+      await entered.promise;
+      await repo.writeConfig({ version: 3, bots: [{ ...target, allowedWorkspaces: ["two"] }] });
+      await repo.writeConfig({ version: 3, bots: [target] });
+      gate.resolve();
+      const delivered = await attempt.then(
+        () => true,
+        (error: Error) => error.message,
+      );
+      expect(delivered).toBe("bot-binding-unavailable");
+      await expect(
+        source.service.createBindCode({ botId: target.id, allowedWorkspaces: ["*"] }),
+      ).rejects.toThrow(/Workspace access/);
+      const current = await ask();
+      await owner.handleInboundMessage({
+        botId: target.id,
+        actor: {
+          botId: target.id,
+          provider: "feishu",
+          providerUserId: "synthetic",
+          chatType: "private",
+        },
+        text: "/bind " + current.code,
+      });
+      expect((await repo.readConfig()).bots[0]?.allowedWorkspaces).toEqual(["one"]);
+    } finally {
+      gate.resolve();
+      spy.mockRestore();
+      source.dispose();
+    }
+  },
+);
+
+it("OW-P112：即使状态仍显示运行，租约过期也不能在本机或其他窗口签发", async () => {
+  const target = { ...bot("feishu"), providerUserId: undefined };
+  await repo.writeConfig({ version: 3, bots: [target] });
+  const w = windows();
+  const owner = host(true, w.owner.bridge);
+  await wait(async () =>
+    expect((await status(owner, target.id)).messageId).toBe("bots.runtime.feishuWebSocketRunning"),
+  );
+  const source = w.requester.bridge.attach(host(true, w.requester.bridge));
+  const date = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 40000);
+  try {
+    await expect(owner.createBindCode({ botId: target.id })).rejects.toThrow(
+      "bot-binding-unavailable",
+    );
+    await expect(source.service.createBindCode({ botId: target.id })).rejects.toThrow(
+      "bot-binding-unavailable",
+    );
+  } finally {
+    date.mockRestore();
+    source.dispose();
+  }
+});
+
+it("OW-P112：收到候选结果后取消，迟到的核对不能让签发生效", async () => {
+  const w = windows();
+  const entered = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<boolean>();
+  const revoked = Promise.withResolvers<void>();
+  const accept = vi.fn(async () => true);
+  const unused = async (): Promise<never> => {
+    throw new Error("unexpected");
+  };
+  w.owner.bridge.mount({
+    create: unused,
+    issue: async () => ({
+      result: { code: crypto.randomUUID(), expiresAt: Date.now() + 30000 },
+      accept,
+      revoke: () => revoked.resolve(),
+    }),
+  });
+  const link = w.requester.bridge;
+  link.mount({
+    issue: unused,
+    create: (_input, signal) =>
+      link.request(
+        process.pid,
+        { botId: "mock", ttlMs: 30000, nonce: "lease", proof: "proof", allowedWorkspaces: ["one"] },
+        signal,
+        async () => {
+          entered.resolve();
+          return gate.promise;
+        },
+      ),
+  });
+  const source = link.attach({});
+  const attempt = source.service.createBindCode({ requestId: "own" }).then(
+    () => true,
+    () => false,
+  );
+  await entered.promise;
+  await source.service.cancelBindCodeRequest("own");
+  gate.resolve(true);
+  expect(await attempt).toBe(false);
+  await revoked.promise;
+  expect(accept).not.toHaveBeenCalled();
+  source.dispose();
+});
+
+it("OW-P112：Main 只为当前表内的申请和持有窗口配对", () => {
+  const w = windows();
+  const open = vi.fn(bindingChannel);
+  const request = { type: "bot-bind-open", pid: process.pid, requestId: "route" };
+  const reply = vi.spyOn(w.requester.endpoint, "postMessage");
+  w.table.delete(w.owner.endpoint.pid);
+  routeBotBinding(request, w.requester.endpoint, w.table, open);
+  expect(reply).toHaveBeenCalledExactlyOnceWith({ type: "bot-bind-port", requestId: "route" });
+  w.table.set(w.owner.endpoint.pid, w.owner.endpoint);
+  w.table.delete(w.requester.endpoint.pid);
+  routeBotBinding(request, w.requester.endpoint, w.table, open);
+  expect(reply).toHaveBeenCalledTimes(1);
+  expect(open).not.toHaveBeenCalled();
+  expect(w.bystander()).toBe(0);
+});
+
+it.each(["timeout", "cancel", "dispose"] as const)(
+  "OW-P112：%s 后迟到的定向端口立即关闭",
+  async (reason) => {
+    vi.useFakeTimers();
+    try {
+      const delayed = Promise.withResolvers<Parameters<typeof routeBotBinding>[0]>();
+      const link = createBotBindingBridge((request) => delayed.resolve(request));
+      const issue = vi.fn();
+      link.mount({
+        issue,
+        create: (_input, signal) =>
+          link.request(
+            1,
+            {
+              botId: "mock",
+              ttlMs: 30000,
+              nonce: "lease",
+              proof: "proof",
+              allowedWorkspaces: ["one"],
+            },
+            signal,
+            async () => true,
+          ),
+      });
+      const a = link.attach({}),
+        b = link.attach({});
+      const promise = a.service.createBindCode({ requestId: "own" });
+      const failed = expect(promise).rejects.toThrow("bot-binding-unavailable");
+      const open = (await delayed.promise) as { requestId: string };
+      await b.service.cancelBindCodeRequest("own");
+      if (reason === "timeout") await vi.advanceTimersByTimeAsync(8001);
+      else if (reason === "cancel") await a.service.cancelBindCodeRequest("own");
+      else a.dispose();
+      await failed;
+      const late = bindingChannel();
+      const closed = vi.spyOn(late.port1, "close");
+      link.receive({ type: "bot-bind-port", requestId: open.requestId }, late.port1);
+      expect(closed).toHaveBeenCalledOnce();
+      expect(issue).not.toHaveBeenCalled();
+      late.port2.close();
+      a.dispose();
+      b.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
 async function status(service: Host, id: string) {
   return (await service.getStatus()).botRuntime.find((item) => item.botId === id)!;
 }

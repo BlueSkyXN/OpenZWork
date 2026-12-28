@@ -197,10 +197,11 @@ export class BotsRepo {
     });
   }
 
-  async commitBinding(
+  // OW-P112：签发激活和聊天确认都在配置锁内核验，避免异步检查租约时授权被撤销再恢复。
+  async withCurrentBinding<T>(
     botId: string,
     authority: { generation: string; scope: string },
-    bind: (current: BotsConfigFile, bot: BotConfig) => BotConfig | undefined,
+    use: (current: BotsConfigFile, bot: BotConfig) => T | Promise<T>,
   ) {
     return withFileLock(this.configPath, async () => {
       const previous = await this.readConfigLocked();
@@ -208,6 +209,16 @@ export class BotsRepo {
       if (!bot?.enabled || bindCodeScope(bot) !== authority.scope) return;
       const path = this.bindGenerationPath(botId);
       if ((await readOptionalJson(path, (value) => value)) !== authority.generation) return;
+      return use(previous, bot);
+    });
+  }
+
+  async commitBinding(
+    botId: string,
+    authority: { generation: string; scope: string },
+    bind: (current: BotsConfigFile, bot: BotConfig) => BotConfig | undefined,
+  ) {
+    return this.withCurrentBinding(botId, authority, async (previous, bot) => {
       const bound = bind(previous, bot);
       if (!bound) return;
       const saved = botsConfigFileSchema.parse({
@@ -215,7 +226,7 @@ export class BotsRepo {
         bots: previous.bots.map((item) => item.id === botId ? bound : item),
       });
       // OW-P060：复核、消耗授权和写入必须共用配置锁，避免其他 Host 的新权限被旧快照覆盖。
-      await rm(path);
+      await rm(this.bindGenerationPath(botId));
       await writeJson(this.configPath, saved);
       return { previous, saved, bound };
     });

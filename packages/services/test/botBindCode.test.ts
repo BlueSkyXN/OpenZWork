@@ -89,13 +89,19 @@ it.each([
     const grant = await repo.prepareBindCode(bot.id);
     const other = new BotsRepo();
     await other.writeConfig({ ...config, bots });
-    await other.writeConfig(config);
+    // OW-P110：重新启用时配置仓分配接收代次。拒绝旧授权后，连同这一次分配的值都应原样保留。
+    const restored = await other.writeConfig(config);
+    expect(restored).toEqual(
+      bots[0]?.enabled === false
+        ? { ...config, bots: [{ ...bot, inboundGeneration: expect.stringMatching(/\S/u) }] }
+        : config,
+    );
     const fresh = await other.prepareBindCode(bot.id);
     expect(fresh.generation).not.toBe(grant.generation);
     const bind = vi.fn();
     expect(await repo.commitBinding(bot.id, grant, bind)).toBeUndefined();
     expect(bind).not.toHaveBeenCalled();
-    expect(await repo.readConfig()).toEqual(config);
+    expect(await repo.readConfig()).toEqual(restored);
   },
 );
 

@@ -4,7 +4,7 @@ import {
   executeCredentialCipherRequest,
 } from "@zcode/shared/credential-security";
 import { OPENZWORK_DATA_DIR_NAME } from "@zcode/shared";
-import { getCredentialsFilePath } from "@zcode/services/node";
+import { getCredentialsFilePath, routeBotBinding } from "@zcode/services/node";
 import { bindAppControlNavigationHost } from "#src/app-control-navigation/main.js";
 /* eslint-disable max-lines -- host process 统一处理 main↔host 生命周期、日志、ZCode Agent，拆分前先保持跨进程消息收口。 */
 import {
@@ -328,6 +328,8 @@ export function spawnHostProcess(
   );
   child.once("exit", unbindAppNavigation);
   child.on("message", (message: unknown) => {
+    // OW-P112：只把当前窗口表内的两个本机 Host 配对，Main 不收发绑定码。
+    if (routeBotBinding(message, child, dependencies.windowHostProcessMap, () => new MessageChannelMain())) return;
     const result = hostResponseMessageSchema.safeParse(message);
     if (!result.success) {
       return;
