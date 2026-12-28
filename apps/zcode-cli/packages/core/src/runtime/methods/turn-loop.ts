@@ -206,8 +206,11 @@ export async function runRegularTurnLoop(
     );
     const requestEntries = [...state.turnRequestState.entries];
     // OpenZWork(OZ-F019)：不把临时回读写回 canonical history、快照、超窗重试或工具续步。
-    const recalled = state.modelStepCount === 0 && state.reconstructionInput
-      ? await maybeRecallChapters(this, state.reconstructionInput, state.turnAbortSignal) : undefined;
+    // 超窗重试仍可能是第 0 步。在第一次读取前消费机会，恢复时优先让出这部分空间。
+    const recallInput = state.reconstructionInput;
+    state.reconstructionInput = undefined;
+    const recalled = state.modelStepCount === 0 && recallInput
+      ? await maybeRecallChapters(this, recallInput, state.turnAbortSignal) : undefined;
     throwIfTurnAborted(state.turnAbortSignal);
     const prepared = prepareRuntimeProviderRequest(this, {
       model: state.model,

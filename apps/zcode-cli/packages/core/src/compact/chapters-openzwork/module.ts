@@ -8,24 +8,7 @@ import { MAX_QUOTED_CHAPTERS, QUOTE_HEADER } from "./selection.js";
 
 const MAX_RECOMMENDATIONS = 24;
 
-export function chapterTarget(
-  before: number,
-  threshold: number,
-  options?: ReconstructionOptions,
-): number {
-  if (!Number.isFinite(before) || !Number.isFinite(threshold)) return 0;
-  const { retention, maxTokens } = settingsFor(options);
-  const [historyRatio, windowRatio] = {
-    compact: [0.13, 0.18],
-    balanced: [0.24, 0.3],
-    adaptive: [0.3, 0.35],
-    high: [0.52, 0.55],
-  }[retention];
-  return Math.max(
-    0,
-    Math.floor(Math.min(before * historyRatio, threshold * windowRatio, maxTokens || Infinity)),
-  );
-}
+export { chapterTarget } from "./budget.js";
 
 function visibleText(entry: RuntimeMessageEntry): string | undefined {
   if (entry.kind === "attachment") return;

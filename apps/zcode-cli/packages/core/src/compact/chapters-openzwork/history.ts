@@ -77,15 +77,26 @@ export function historyExcerpt(
     if (!user || seen.has(pair.userId)) continue;
     const answer = pair.reply && passiveFacts(pair.reply);
     const reply = answer && answer.length > 1930 ? excerpt(answer, query, 1930) : answer;
-    const key = reply || user;
-    if (seen.has(key) || live.some((body) => body.includes(key) || body.includes(json(key))))
-      continue;
+    // 同一句确认可以对应完全不同的问题；只有同一组可见原文才算重复。
+    const key = json([user, reply]);
+    if (seen.has(key)) continue;
     const encoded = json({
       userId: pair.userId,
       user,
       ...(reply ? { replyId: pair.replyId, reply } : {}),
     });
     if (encoded.length + 1 > remaining) continue;
+    const quotedUser = '"user":' + json(user);
+    const quotedReply = reply ? '"reply":' + json(reply) : "";
+    if (
+      live.some(
+        (body, i) =>
+          body.includes(encoded) ||
+          (body === user && (!reply || live[i + 1] === reply)) ||
+          (body.includes(quotedUser) && (!reply || body.includes(quotedUser + "," + quotedReply))),
+      )
+    )
+      continue;
     selected.push({ index, encoded });
     seen.add(pair.userId);
     seen.add(key);

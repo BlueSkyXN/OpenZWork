@@ -463,6 +463,14 @@ export function reconstructionWindow(
     before,
     threshold,
     budget,
+    onRequiredOverflow(used: number, limit: number) {
+      runtime.logger?.warn("Required compact context exceeds reconstruction budget", {
+        event: "compact.reconstruction.required_overflow",
+        module: "core.runtime",
+        used,
+        limit,
+      });
+    },
     validate,
     async plan(
       entries: readonly RuntimeMessageEntry[],

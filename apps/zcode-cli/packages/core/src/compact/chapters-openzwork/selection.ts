@@ -1,3 +1,4 @@
+import { windowLimit } from "./budget.js";
 import { effectiveChapters, passiveFacts } from "./constraints.js";
 import { ESTIMATED_TOKEN_CHAR_DIVISOR } from "@zcode/shared";
 import type { RuntimeMessageEntry } from "../../agent/message-history.js";
@@ -181,7 +182,11 @@ export function packChapterQuotes(
 export function assembleChapterContext(input: {
   content: string;
   budget: number | undefined;
-  window?: { before: number; threshold: number };
+  window?: {
+    before: number;
+    threshold: number;
+    onRequiredOverflow?: (used: number, limit: number) => void;
+  };
   plan: ChapterPlan | undefined;
   decision: ChapterDecision | undefined;
   build: (content: string) => RuntimeMessageEntry[];
@@ -199,15 +204,18 @@ export function assembleChapterContext(input: {
   const { budget, plan, decision, window } = input;
   if (!budget || !plan || !decision) return base;
   const used = base.truePostCompactTokenCount;
-  const capRatio = plan.settings?.retention === "high" ? 0.55 : 0.35;
-  const limit = Math.min(
-    plan.settings?.maxTokens || Infinity,
-    window ? Math.floor(window.threshold * capRatio) : budget,
-  );
+  const limit = window
+    ? windowLimit(window.threshold, plan.settings)
+    : Math.min(budget, plan.settings?.maxTokens || Infinity);
+  if (used >= limit) {
+    // 固定投影已经超过预算时，任何删减都可能破坏原生工具分组或清除最新输入。
+    if (used > limit) window?.onRequiredOverflow?.(used, limit);
+    return base;
+  }
   const target =
     decision.groups?.length && window && (!plan.settings || plan.settings.retention === "adaptive")
       ? Math.min(limit, Math.floor(window.before * 0.375))
-      : budget;
+      : Math.min(budget, limit);
   const attempt = (cap: number, onlyChanges: boolean) => {
     const regular = onlyChanges ? cap : Math.min(cap, budget);
     const quotes = packChapterQuotes(

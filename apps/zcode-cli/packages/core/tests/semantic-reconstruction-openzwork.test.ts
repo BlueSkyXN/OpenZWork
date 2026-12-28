@@ -1,7 +1,12 @@
 // OZ-F019：使用独立的合成材料，检查下一次模型请求，不把保留长度当成正确率。
 import { ZBOT_PLUGIN_ID } from "@zcode/shared";
 import { describe, it, expect, vi } from "vitest";
-import { CompactTrigger, createRootTraceContext, createSessionId } from "@zcode/contracts";
+import {
+  ModelErrorCode,
+  CompactTrigger,
+  createRootTraceContext,
+  createSessionId,
+} from "@zcode/contracts";
 import { createTestAgentRuntime } from "./test-agent-runtime.js";
 import { createTestSessionEventStore } from "./test-event-store.js";
 import { createTestRuntimeModel } from "./test-runtime-model.js";
@@ -11,6 +16,7 @@ import {
   stopResult,
 } from "./runtime-output-token-continuation-test-helpers.js";
 import {
+  assembleChapterContext,
   chapterTarget,
   prepareChapters,
   parseChapterSummary,
@@ -572,4 +578,77 @@ describe("SR-08 按作用范围保留更正", () => {
       expect(calls.at(-1)).not.toContain("讨论其他差旅");
     },
   );
+});
+
+describe("SR-09 回读重试与预算上限", () => {
+  it("相同短答对应不同问题，不能互相去重", () => {
+    const pairs = [
+      { userId: "a", user: "NorthBay 编号 117", reply: "收到。" },
+      { userId: "b", user: "NorthBay 端口 903", reply: "收到。" },
+    ];
+    const q = new Set(["northbay"]);
+    const text = historyExcerpt(q, pairs, ["别的项目", "收到。"])!;
+    expect(text).toContain("117");
+    expect(text).toContain("903");
+    expect(historyExcerpt(q, pairs, [text])).toBeUndefined();
+  });
+  it("回读触发超窗后，恢复请求不重复附加同一段", async () => {
+    const seen: boolean[] = [];
+    let limit = false;
+    const { rt } = runtime({}, async (body) => {
+      if (body.includes("KEEP: C")) return "<summary>KEEP: none\n简述</summary>";
+      if (limit) {
+        const recalled = body.includes("[OpenZWork history]");
+        seen.push(recalled);
+        if (recalled)
+          throw Object.assign(new Error("provider context window exceeded"), {
+            code: ModelErrorCode.ModelContextExceeded,
+          });
+        return "完成";
+      }
+      return "材料".repeat(1800);
+    });
+    for (const input of ["NorthBay 编号 517", "其他内容", "/compact", "日程", "交通", "新闻"])
+      await rt.executeTurn(input);
+    limit = true;
+    await rt.executeTurn("回到之前的 NorthBay 编号");
+    expect(seen).toEqual([true, false]);
+  });
+  it.each([
+    ["compact", 5144, 0],
+    ["balanced", 8710, 0],
+    ["adaptive", 8710, 9000],
+    ["high", 10001, 10000],
+  ] as const)("必要内容 %s %i 不因修订补偿超限或拆开工具组", (retention, used, maxTokens) => {
+    const p = prepareChapters([user("更正：" + "L".repeat(1460))], [], undefined, {
+      retention,
+      maxTokens,
+    });
+    const decision = parseChapterSummary(p, "KEEP: none\nbrief");
+    const group = [
+      {
+        message: {
+          role: "assistant" as const,
+          content: "",
+          toolCalls: [{ id: "t", input: {}, name: "Read" }],
+        },
+      },
+      { message: { role: "tool" as const, content: "required", toolCallId: "t" } },
+    ];
+    const result = assembleChapterContext({
+      content: "brief",
+      budget: chapterTarget(16274, 30000, p.settings),
+      window: { before: 16274, threshold: 30000 },
+      plan: p,
+      decision,
+      build: (s) => [user(s), ...group],
+      measure: (entries) =>
+        used +
+        Math.floor(
+          (String(entries[0]?.kind !== "attachment" && entries[0]?.message.content).length - 5) / 3,
+        ),
+    });
+    expect(result.postCompactEntries).toEqual([user("brief"), ...group]);
+    expect(result.truePostCompactTokenCount).toBe(used);
+  });
 });
