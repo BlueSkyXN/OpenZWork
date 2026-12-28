@@ -62,7 +62,8 @@ function assignment(part: string, scope: Set<string>) {
     .replace(correction, "")
     .replace(/[\s：:]/gu, "")
     .replace(/^的/u, "");
-  if (field) return { field, value: match[2]! };
+  // “还是…”等省略了字段名，不能仅凭系词或空格把指代语当成独立字段。
+  if (field && !/^(?:还|仍|依旧|(?:原|旧)值)$/u.test(field)) return { field, value: match[2]! };
 }
 
 function statements(text: string) {
@@ -106,11 +107,12 @@ export function independentReply(text: string, revision?: Revision) {
   return statements(passive)
     .filter(
       ({ raw, scope, field, value }) =>
-        !revision.retired.some(
-          (old) =>
-            !distinct(scope, old.scope) &&
-            ((old.field === field && old.value === value) || echoes(raw, old.value)),
-        ),
+        !revision.retired.some((old) => {
+          if (distinct(scope, old.scope)) return false;
+          // 独立的字段赋值比孤立词项更可靠：不同字段可以恰好取同一值。
+          if (field) return old.field === field && old.value === value;
+          return echoes(raw, old.value);
+        }),
     )
     .map((part) => part.raw)
     .join("")

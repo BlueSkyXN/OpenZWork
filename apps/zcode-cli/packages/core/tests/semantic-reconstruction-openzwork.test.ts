@@ -664,6 +664,32 @@ describe("SR-08 按作用范围保留更正", () => {
     expect(whole).toContain("SeaPort 配色为靛蓝");
     expect(fragment).not.toContain("SeaPort 配色为靛蓝");
   });
+  it.each(["原样", "B-451"])("更正一个字段不删除同对象其他同值字段，旧值 %s", (value) => {
+    const old = "NorthLake 分组为 " + value + "。",
+      correction = "更正 NorthLake 分组为更新。";
+    const other = "NorthLake 审核批次为 " + value + "。",
+      external = "WestGate 分组为 " + value + "。";
+    const first = "NorthLake 观察记录。" + old;
+    const answer = old + other + external + "还是" + value + "。";
+    const packed = pack(
+      [user(first), reply(answer), user(correction)],
+      "KEEP: C1+C2\nREPLACES: C2>C1",
+    );
+    const recalled = historyExcerpt(
+      new Set(["northlake"]),
+      [
+        { userId: "u", user: first, reply: answer },
+        { userId: "v", user: correction },
+      ],
+      [],
+    )!;
+    for (const text of [packed, recalled]) {
+      expect(text).toContain(other);
+      expect(text).toContain(external);
+      expect(text).not.toContain(old);
+      expect(text).not.toContain("还是" + value);
+    }
+  });
   it("撤销后只剩独立答复时仍可按原问题找到，许可正文不回流", () => {
     const text = historyExcerpt(
       new Set(["lakefront"]),
