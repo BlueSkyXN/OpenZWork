@@ -158,6 +158,38 @@ export function createRevisionFilter() {
   return apply;
 }
 
+// 查询词可能只命中最初的答复。索引只给出后续修订的候选位置，实际判定仍须读取并核对原文。
+export function* revisionCandidates(
+  rows: readonly { user: string }[],
+  hits: readonly number[],
+  quotes: readonly { user: string; pinned?: boolean; excerpt?: boolean }[],
+) {
+  const first = new Map<string, number>();
+  for (const i of hits) {
+    for (const { scope, field } of statements(rows[i]!.user)) {
+      if (!field) continue;
+      for (const id of scope) {
+        const key = id + "\n" + field;
+        first.set(key, Math.min(i, first.get(key) ?? i));
+      }
+    }
+  }
+  if (!first.size) return;
+  const pins = new Set(quotes.filter((q) => q.pinned && !q.excerpt).map((q) => q.user));
+  for (let i = rows.length - 1; i > 0; i--) {
+    const text = rows[i]!.user;
+    const pinned = pins.has(text);
+    if (!pinned && !correction.test(text)) continue;
+    const matches = statements(text).some(
+      ({ scope, field, corrects }) =>
+        field &&
+        (corrects || pinned) &&
+        [...scope].some((id) => (first.get(id + "\n" + field) ?? i) < i),
+    );
+    if (matches) yield i;
+  }
+}
+
 // REPLACES 的临时编号不会持久化。缺少明确改向词时，只有当较晚原句和较早原句
 // 删去对应字段后的剩余文字都能在当前边界逐字核对，才可排除矛盾旧值。
 export function confirmedUpdates(

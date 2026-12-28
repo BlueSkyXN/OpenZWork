@@ -730,6 +730,68 @@ describe("SR-08 按作用范围保留更正", () => {
       expect(actual.includes("靛蓝")).toBe(!linked);
     },
   );
+  it.each(["explicit", "linked", "unverified", "missing"] as const)(
+    "按唯一标识回读时独立核验未命中查询的更正 %s",
+    async (mode) => {
+      const first = "允许修改 NorthLake。NorthLake 分组为 451。原始基线 LX-7。";
+      const next =
+        (mode === "explicit" || mode === "missing" ? "更正 " : "") + "NorthLake 分组为 953。";
+      const { rt, make, calls, details, store } = runtime({}, async (body) => {
+        if (body.includes("KEEP: C"))
+          return (
+            "<summary>KEEP: C2\nPIN: C2\n" +
+            (mode === "linked" ? "REPLACES: C2>C1\n" : "") +
+            "交接</summary>"
+          );
+        if (body.includes(first) && !body.includes(next))
+          return "NorthLake 分组为 451。独立记录 REF-662。NorthLake 关联标识为 451。";
+        return "响应 NOT-HISTORY-909。".repeat(500);
+      });
+      for (const s of [first, next, "切换到其他工作", "/compact"]) await rt.executeTurn(s);
+      const cold = make();
+      await cold.resumeFromStore();
+      details.mockClear();
+      if (mode === "missing")
+        details.mockImplementation(async ({ messageID }) => {
+          const m = (await store.messages()).find((m) => m.info.id === messageID);
+          return m?.parts.some((part) => part.type === "text" && part.text === next)
+            ? null
+            : (m ?? null);
+        });
+      await cold.executeTurn("回到之前的 REF-662，查找独立记录");
+      const history = calls
+        .at(-1)!
+        .split("[OpenZWork history]")[1]!
+        .split("</system-reminder>")[0]!;
+      expect(history).toContain("REF-662");
+      expect(history).toContain("关联标识为 451");
+      expect(history.includes("分组为 451")).toBe(mode === "unverified" || mode === "missing");
+      expect(history).not.toMatch(/允许修改|953|NOT-HISTORY-909/);
+      expect(details.mock.calls.length).toBeLessThanOrEqual(3);
+      if (mode !== "unverified") expect(details).toHaveBeenCalledTimes(3);
+    },
+  );
+  it("候选已满时仍给更正依据留出空间，完整读取不超过原上限", async () => {
+    const { rt, make, calls, details } = runtime({}, async (body) => {
+      if (body.includes("KEEP: C")) return "<summary>KEEP: none\n交接</summary>";
+      if (body.includes("更正 NorthLake")) return "已收到更新";
+      return "NorthLake 分组为 451。独立记录 REF-662。";
+    });
+    for (let i = 0; i < 16; i++) await rt.executeTurn("NorthLake 分组为 451。检查记录 " + i + "。");
+    await rt.executeTurn("更正 NorthLake 分组为 953。");
+    await rt.executeTurn("/compact");
+    const cold = make();
+    await cold.resumeFromStore();
+    details.mockClear();
+    await cold.executeTurn("回到之前的 REF-662，查找独立记录");
+    const history = calls.at(-1)!.split("[OpenZWork history]")[1]!.split("</system-reminder>")[0]!;
+    expect(history).toContain("REF-662");
+    expect(history).not.toMatch(/分组为 451|分组为 953/);
+    expect(details.mock.calls.length).toBeLessThanOrEqual(24);
+    expect(new Set(details.mock.calls.map(([req]) => req.messageID)).size).toBe(
+      details.mock.calls.length,
+    );
+  });
   it("其他项目停手时保留原项目的基线和有效要求", () => {
     const old = "允许修改 LakeFront 的代码，基线为 B-51。";
     const result = pack(

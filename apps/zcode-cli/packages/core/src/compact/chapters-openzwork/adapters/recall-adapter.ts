@@ -5,7 +5,7 @@ import {
   isActiveCompactionBoundaryPart,
 } from "../../../agent/compact-session.js";
 import { systemReminderAttachmentEntry } from "../../../agent/message-history.js";
-import { historyExcerpt, rankPairs, recallTerms, type HistoricalPair } from "../history.js";
+import { historyExcerpt, recallPlan, recallTerms, type HistoricalPair } from "../history.js";
 import {
   selectActiveConversationBranch,
   type MessageWithParts,
@@ -102,20 +102,21 @@ export async function maybeRecallChapters(
           : [],
     );
     // index 只用于定位，不能作为恢复上下文的来源。对完整记录再次检查身份、父子配对和可见性。
-    const candidates = rankPairs(query, visiblePairs(active.slice(0, end))).sort(
-      (a, b) => a.index - b.index,
-    );
+    // 只采信经存储边界核对的合成引文，普通输入即便粘贴相同帧头也不提供替代依据。
+    const quotes =
+      summary && summary.kind !== "attachment" && typeof summary.message.content === "string"
+        ? priorQuotes(summary.message.content)
+        : [];
+    const { ids, eligible } = recallPlan(query, visiblePairs(active.slice(0, end)), quotes);
     const full: MessageWithParts[] = [];
-    for (const { pair } of candidates) {
-      for (const id of [pair.userId, pair.replyId]) {
-        if (!id) continue;
-        const m = await store.messageWithParts({
-          sessionID: runtime.sessionId,
-          messageID: id as MessageId,
-        });
-        if (stale()) return;
-        if (m?.info.id === id && m.info.sessionID === runtime.sessionId) full.push(m);
-      }
+    for (const id of ids) {
+      if (stale()) return;
+      const m = await store.messageWithParts({
+        sessionID: runtime.sessionId,
+        messageID: id as MessageId,
+      });
+      if (stale()) return;
+      if (m?.info.id === id && m.info.sessionID === runtime.sessionId) full.push(m);
     }
     if (
       runtime.messageHistory
@@ -124,12 +125,7 @@ export async function maybeRecallChapters(
       boundary.boundaryId
     )
       return;
-    // 只采信经存储边界核对的合成引文，普通输入即便粘贴相同帧头也不提供替代依据。
-    const quotes =
-      summary && summary.kind !== "attachment" && typeof summary.message.content === "string"
-        ? priorQuotes(summary.message.content)
-        : [];
-    const body = historyExcerpt(query, visiblePairs(full), bodies, quotes);
+    const body = historyExcerpt(query, visiblePairs(full), bodies, quotes, eligible);
     if (!body || stale()) return;
     // 只投影到这一条请求。写成隐藏消息再检查取消，会让已取消的内容在冷恢复后重新出现。
     return systemReminderAttachmentEntry("resume_referenced_session_context", body);
