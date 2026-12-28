@@ -15,6 +15,20 @@ import type { IZCodeTaskService } from "../src/session/zcodeTaskService.js";
 // OW-P106：各 Host 共用临时文件和真实账号锁，只替换渠道传输，按实际请求和关闭事件计数。
 const connections = vi.hoisted(() => [] as { provider: string; closed: boolean }[]);
 const incoming = vi.hoisted(() => new Map<string, (data: unknown) => void | Promise<void>>());
+// OW-P110：只在恢复周期测试里模拟丢失目录通知，其他用例继续走真实文件监听。
+const watcher = vi.hoisted(() => ({ missed: false, count: 0 }));
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  const { EventEmitter } = await import("node:events");
+  return {
+    ...fs,
+    watch: (...args: unknown[]) => {
+      if (!watcher.missed) return Reflect.apply(fs.watch, fs, args);
+      watcher.count++;
+      return Object.assign(new EventEmitter(), { close() {} });
+    },
+  };
+});
 vi.mock("@larksuiteoapi/node-sdk", () => ({
   Domain: { Feishu: "feishu", Lark: "lark" },
   LoggerLevel: { info: 1 },
@@ -73,7 +87,11 @@ function host(runStartupBackgroundTasks = true) {
       inspectStore: vi.fn(),
       recoverStore: vi.fn(),
     },
-    projectService: { readProjects: vi.fn(), readTree: vi.fn(), prepareSession: vi.fn() },
+    projectService: {
+      readProjects: vi.fn(async () => []),
+      readTree: vi.fn(),
+      prepareSession: vi.fn(),
+    },
     modelSelectionService: { getView: vi.fn() },
     zcodeTaskService: {
       getTaskSnapshot: async () => null,
@@ -122,6 +140,8 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await Promise.all(hosts.splice(0).map((service) => service.disposeAllAndWait()));
+  watcher.missed = false;
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   setDataBaseDir(null);
   await rm(root, { recursive: true, force: true });
@@ -201,6 +221,114 @@ it.each(channels)(
     expect(connections.filter((item) => item.provider === provider)).toHaveLength(3);
   },
 );
+
+it.each(channels)("%s 漏掉配置通知时恢复周期替换旧代次，首条新消息仍可处理", async (provider) => {
+  watcher.missed = true;
+  watcher.count = 0;
+  const target = bot(provider);
+  if (provider === "telegram") target.providerUserId = "17";
+  const other = provider === "telegram" ? "weixin" : "telegram";
+  await repo.writeConfig({ version: 3, bots: [target, bot(other)] });
+  await repo.updateContext(provider, () => ({
+    botId: provider,
+    hostId: "local",
+    workspacePath: "/fixture",
+    mode: "task",
+    activeTaskId: "existing",
+    updatedAt: 1,
+    ...(provider === "weixin" ? { weixinActivatedAt: 1, privateRecipientId: "member" } : {}),
+  }));
+  const intervals = vi.spyOn(globalThis, "setInterval");
+  const owner = host(),
+    writer = host(false);
+  const tick = intervals.mock.calls.find(([, ms]) => ms === 10_000)?.[0];
+  if (typeof tick !== "function") throw new Error("missing recovery timer");
+  await wait(() => {
+    expect(active(provider)).toHaveLength(1);
+    expect(active(other)).toHaveLength(1);
+  });
+  expect(watcher.count).toBeGreaterThan(0);
+  const old = active(provider)[0]!,
+    unchanged = active(other)[0]!;
+  const socket = provider === "feishu" || provider === "lark";
+  const original = incoming.get(socket ? "socket" : provider)!;
+  await enable(writer, provider, false);
+  await enable(writer, provider, true);
+  expect(
+    (await repo.readConfig()).bots.find((item) => item.id === provider)?.inboundGeneration,
+  ).toBeTruthy();
+  expect(old.closed).toBe(false);
+  tick();
+  await wait(() => {
+    expect(old.closed).toBe(true);
+    expect(active(provider)).toHaveLength(1);
+  });
+  const next = incoming.get(socket ? "socket" : provider)!;
+  expect(next).not.toBe(original);
+  const handle = owner.handleInboundMessage.bind(owner);
+  const replies: string[] = [];
+  const inbound = vi.spyOn(owner, "handleInboundMessage").mockImplementation(async (input) => {
+    for (const reply of await handle(input)) replies.push(reply.text ?? "");
+    return [];
+  });
+  const data =
+    provider === "telegram"
+      ? {
+          ok: true,
+          result: [
+            {
+              update_id: 1,
+              message: {
+                message_id: 7,
+                text: "/help",
+                from: { id: 17 },
+                chat: { id: 17, type: "private" },
+              },
+            },
+          ],
+        }
+      : provider === "weixin"
+        ? {
+            ret: 0,
+            get_updates_buf: "after",
+            msgs: [
+              {
+                message_id: 7,
+                from_user_id: "member",
+                context_token: "fixture",
+                message_type: 1,
+                item_list: [{ type: 1, text_item: { text: "/help" } }],
+              },
+            ],
+          }
+        : {
+            event: {
+              sender: { sender_type: "user", sender_id: { open_id: target.providerUserId } },
+              message: {
+                message_id: "fresh",
+                message_type: "text",
+                chat_type: "p2p",
+                content: JSON.stringify({ text: "/help" }),
+              },
+            },
+          };
+  if (socket) await original(data);
+  expect(inbound).not.toHaveBeenCalled();
+  await next(data);
+  await wait(() => expect(replies).toEqual([expect.stringContaining("机器人命令")]));
+  expect(inbound).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ botId: provider, text: "/help" }),
+  );
+  if (!socket) await wait(() => expect(incoming.get(provider)).not.toBe(next));
+  const latest = incoming.get(socket ? "socket" : provider);
+  const menus = methods.filter((m) => m === "setMyCommands").length;
+  tick();
+  await owner.getStatus();
+  expect(incoming.get(socket ? "socket" : provider)).toBe(latest);
+  expect(active(other)).toEqual([unchanged]);
+  expect(connections.filter((c) => c.provider === other)).toHaveLength(1);
+  expect(methods.filter((m) => m === "setMyCommands")).toHaveLength(menus);
+});
 
 it("同渠道其他账号保持原轮询和菜单，已停用的账号不启动", async () => {
   const target = bot("telegram");

@@ -2605,7 +2605,11 @@ export function createBotsService(
       const runtime = runtimeByBotId.get(bot.id);
       if (bot.enabled) {
         if (!bot.credentialRef || (isFeishuBotProvider(bot.provider) && !bot.feishuAppId)) continue;
-        if (!runtime || runtime.status === "disabled") changed.add(bot.provider);
+        // OW-P110：文件通知丢失时可能已停用又启用，connected 仍是旧实例的状态。
+        const channel = bot.provider === "telegram" ? telegramRuntime :
+          bot.provider === "weixin" ? weixinRuntime : isFeishuBotProvider(bot.provider) ? feishuRuntime : undefined;
+        if (!runtime || runtime.status === "disabled" || (channel && !channel.hasCurrentGeneration(bot)))
+          changed.add(bot.provider);
       } else if (runtime && runtime.status !== "disabled") {
         changed.add(bot.provider);
       }

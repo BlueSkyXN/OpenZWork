@@ -40,6 +40,7 @@ interface FeishuChannelRuntimeDeps {
 export function createFeishuChannelRuntime(deps: FeishuChannelRuntimeDeps) {
   interface RuntimeEntry {
     controller: AbortController;
+    inboundGeneration?: string;
     fingerprint: string;
     done: Promise<void>;
   }
@@ -230,6 +231,7 @@ export function createFeishuChannelRuntime(deps: FeishuChannelRuntimeDeps) {
     });
     const runtime: RuntimeEntry = {
       controller,
+      inboundGeneration: bot.inboundGeneration,
       fingerprint,
       done: Promise.resolve(),
     };
@@ -351,6 +353,8 @@ export function createFeishuChannelRuntime(deps: FeishuChannelRuntimeDeps) {
 
   return {
     dispose,
+    // OW-P110：恢复检查只比较正在接收或等锁的实例，不读取凭据或重新登记菜单。
+    hasCurrentGeneration: (bot: BotConfig) => runtimes.get(bot.id)?.inboundGeneration === bot.inboundGeneration,
     refresh,
     scheduleRefresh,
     stopWebSocket,
