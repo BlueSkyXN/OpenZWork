@@ -71,6 +71,7 @@ function host(repo: BotsRepo, credentials = new Map<string, string>()) {
   const task = {
     createTask,
     sendPrompt,
+    stopGeneration: vi.fn(),
     respondPermission: vi.fn(async (_input: { requestId: string }) => true),
     respondElicitation: vi.fn(async (_input: { requestId: string }) => true),
     deleteTask: vi.fn(async () => {}),
@@ -105,6 +106,11 @@ function host(repo: BotsRepo, credentials = new Map<string, string>()) {
     position: 0,
   };
   const readProjects = vi.fn(async () => [project]);
+  const getView = vi.fn(async () => ({
+    preferredSelection: selection,
+    effectiveSelection: selection,
+    providers: [],
+  }));
   const service = createBotsService({
     repo,
     runStartupBackgroundTasks: false,
@@ -126,13 +132,7 @@ function host(repo: BotsRepo, credentials = new Map<string, string>()) {
         additionalDirectories: [],
       })),
     } as never,
-    modelSelectionService: {
-      getView: vi.fn(async () => ({
-        preferredSelection: selection,
-        effectiveSelection: selection,
-        providers: [],
-      })) as never,
-    },
+    modelSelectionService: { getView: getView as never },
     zcodeTaskService: task as unknown as IZCodeTaskService,
   });
   services.push(service);
@@ -140,7 +140,18 @@ function host(repo: BotsRepo, credentials = new Map<string, string>()) {
     service.handleInboundMessage({ botId: who.botId, actor: who, text });
   const cursor = vi.mocked(createTelegramChannelRuntime).mock.calls.at(-1)![0];
   const weixin = vi.mocked(createWeixinChannelRuntime).mock.calls.at(-1)![0];
-  return { service, task, subscriptions, inbound, cursor, weixin, save, readProjects, project };
+  return {
+    service,
+    task,
+    subscriptions,
+    inbound,
+    cursor,
+    weixin,
+    save,
+    readProjects,
+    project,
+    getView,
+  };
 }
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "bot-state-"));
@@ -1237,6 +1248,106 @@ it("跨窗口重新启用后恢复旧任务期间换绑，旧输入不能借用�
   expect(writes.some((w) => w.body.includes("previous response"))).toBe(false);
 });
 
+// OW-P110：停用时仍在等模型的输入没有交给工作台。新授权只接收后续输入。
+for (const provider of ["feishu", "lark", "telegram", "weixin"] as const) {
+  it.each(["disabled", "reenabled", "unchanged"] as const)(
+    provider + " 等模型期间的接收授权 %s",
+    async (change) => {
+      const config = bot("waiting", provider);
+      if (provider === "feishu" || provider === "lark") config.feishuAppId = "cli_fixture";
+      const draft: BotContextState = {
+        ...existing(config),
+        activeTaskId: null,
+        mode: "draft",
+        draftOptions: { provider: "glm" },
+        ...(provider === "weixin"
+          ? { privateRecipientId: config.providerUserId, weixinActivatedAt: 1 }
+          : {}),
+      };
+      await a.writeConfig({ version: 3, bots: [config] });
+      await a.writeState({ version: 3, bots: { waiting: draft } });
+      const A = host(a),
+        B = host(b);
+      const set = (enabled: boolean) =>
+        B.service.saveConfig({ version: 3, bots: [{ ...config, enabled }] });
+      const entered = Promise.withResolvers<void>(),
+        resume = Promise.withResolvers<void>();
+      A.getView.mockImplementationOnce(async () => {
+        entered.resolve();
+        await resume.promise;
+        return { preferredSelection: selection, effectiveSelection: selection, providers: [] };
+      });
+      const submit = (id: string) => A.inbound({ ...actor(config), providerMessageId: id }, id);
+      const pending = submit("waiting");
+      await entered.promise;
+      if (change !== "unchanged") await set(false);
+      if (change === "reenabled") await set(true);
+      resume.resolve();
+      await pending;
+      if (change !== "unchanged") {
+        expect(A.task.createTask).not.toHaveBeenCalled();
+        expect(A.task.sendPrompt).not.toHaveBeenCalled();
+        if (change === "disabled") await set(true);
+        await submit("new-input");
+      }
+      await vi.waitFor(() => expect(A.task.sendPrompt).toHaveBeenCalledOnce());
+      expect(A.task.sendPrompt.mock.calls[0]![0].content).toBe(
+        change === "unchanged" ? "waiting" : "new-input",
+      );
+    },
+  );
+  it(provider + " 已接收等回执时停用，任务继续且不重复调用", async () => {
+    const config = bot("accepted", provider);
+    const state = existing(config);
+    if (provider === "weixin")
+      Object.assign(state, { privateRecipientId: config.providerUserId, weixinActivatedAt: 1 });
+    await a.writeConfig({ version: 3, bots: [config] });
+    await a.writeState({ version: 3, bots: { accepted: state } });
+    const A = host(a),
+      B = host(b);
+    const admitted = Promise.withResolvers<void>(),
+      ack = Promise.withResolvers<void>();
+    A.task.sendPrompt.mockImplementationOnce(async () => {
+      admitted.resolve();
+      await ack.promise;
+    });
+    const result = A.inbound(actor(config), "已接收");
+    await admitted.promise;
+    try {
+      await B.service.saveBot({ previous: config, bot: { ...config, enabled: false } });
+      expect((await a.readConfig()).bots[0]?.enabled).toBe(false);
+    } finally {
+      ack.resolve();
+    }
+    await result;
+    expect(A.task.sendPrompt).toHaveBeenCalledOnce();
+    expect(A.task.stopGeneration).not.toHaveBeenCalled();
+    expect(B.task.stopGeneration).not.toHaveBeenCalled();
+    expect(A.task.deleteTask).not.toHaveBeenCalled();
+    expect((await a.readState()).bots.accepted?.activeTaskId).toBe(state.activeTaskId);
+  });
+  it(provider + " 恢复旧任务期间停用再启用，不提交旧输入", async () => {
+    const config = bot("resuming", provider);
+    const state = existing(config);
+    if (provider === "weixin")
+      Object.assign(state, { privateRecipientId: config.providerUserId, weixinActivatedAt: 1 });
+    await a.writeConfig({ version: 3, bots: [config] });
+    await a.writeState({ version: 3, bots: { resuming: state } });
+    const A = host(a),
+      B = host(b);
+    A.task.resumeTask.mockImplementationOnce(async () => {
+      await B.service.saveConfig({ version: 3, bots: [{ ...config, enabled: false }] });
+      await B.service.saveConfig({ version: 3, bots: [config] });
+    });
+    await A.inbound(actor(config), "旧输入");
+    expect(A.task.sendPrompt).not.toHaveBeenCalled();
+    await A.inbound(actor(config), "新输入");
+    await vi.waitFor(() => expect(A.task.sendPrompt).toHaveBeenCalledOnce());
+    expect(A.task.sendPrompt.mock.calls[0]![0].content).toBe("新输入");
+    expect(A.task.deleteTask).not.toHaveBeenCalled();
+  });
+}
+
 // OW-P108：用同一份配置触发与周期检查相同的订阅恢复，精确控制恢复和旧操作返回的顺序。
 async function privateResumeRace(
   provider: "telegram" | "weixin" | "feishu" | "lark",
@@ -1271,13 +1382,16 @@ async function privateResumeRace(
     getTaskSnapshot: async () => ({ meta: { status: completed ? "completed" : "running" } }),
     listTasks: async () => [{ taskId, status: completed ? "completed" : "running" }],
   });
-  A.task.resumeTask.mockImplementationOnce(async () => {
+  // OW-P110：这组迟到回传的前提是输入已经交给工作台；在发起提交后再停用或换人。
+  const changed = Promise.withResolvers<void>();
+  A.task.sendPrompt.mockImplementationOnce(async () => {
     if (change === "replace") await set({ providerUserId: "replacement" });
     else if (change === "unbind") {
       await set({ providerUserId: undefined, displayName: undefined });
       await B.service.resetBotState(config.id);
     } else await set({ enabled: false });
     if (change !== "short") await refresh();
+    changed.resolve();
   });
   const submit = async (sender: BotActor, content: string) => {
     const count = A.task.sendPrompt.mock.calls.length;
@@ -1290,6 +1404,7 @@ async function privateResumeRace(
     return prompt.traceId;
   };
   const oldId = await submit(original, "previous");
+  await changed.promise;
   const emit = (traceId: string, event: Record<string, unknown>) =>
     current().listener({ taskId, traceId, inputId: traceId, ...event } as ZCodeStreamEvent);
   const start = (traceId: string) =>

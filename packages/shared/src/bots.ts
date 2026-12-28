@@ -116,6 +116,8 @@ export interface BotConfig {
   name: string;
   provider: BotProvider;
   enabled: boolean;
+  /** OW-P110：只由配置仓在重新启用时更新，旧连接不能沿用新授权。 */
+  inboundGeneration?: string;
   credentialRef?: string;
   webhookSecretRef?: string;
   webhookUrl?: string;
@@ -815,6 +817,7 @@ export const botConfigSchema = z
     name: z.string(),
     provider: z.enum(botProviders),
     enabled: z.boolean(),
+    inboundGeneration: z.string().min(1).optional(),
     credentialRef: z.string().min(1).optional(),
     webhookSecretRef: z.string().min(1).optional(),
     webhookUrl: z.string().url().optional(),

@@ -53,6 +53,8 @@ export function createFeishuChannelRuntime(deps: FeishuChannelRuntimeDeps) {
       : null;
     return createBotConnectionFingerprint([
       bot.provider,
+      // OW-P110：即使复用同一机器人，也要让重启用前的回调失效。
+      bot.inboundGeneration ?? "",
       bot.feishuAppId ?? "",
       bot.credentialRef ?? "",
       credential ?? "",

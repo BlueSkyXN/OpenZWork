@@ -83,6 +83,8 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
       : null;
     const fingerprint = createBotConnectionFingerprint([
       bot.provider,
+      // OW-P110：重新启用必须重建旧轮询。
+      bot.inboundGeneration ?? "",
       bot.credentialRef ?? "",
       credential ?? "",
     ]);
@@ -268,9 +270,7 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
             return;
           }
           for (const update of payload.result) {
-            if (signal.aborted) {
-              return;
-            }
+            if (!(await isBotConnectionCurrent(bot, deps.readConfig, signal))) return "refresh";
             const updateId =
               isRecord(update) && typeof update.update_id === "number"
                 ? update.update_id

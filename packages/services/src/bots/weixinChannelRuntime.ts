@@ -51,6 +51,8 @@ export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
       : null;
     return createBotConnectionFingerprint([
       bot.provider,
+      // OW-P110：同批后续入站仍属于取得这批数据的连接。
+      bot.inboundGeneration ?? "",
       bot.credentialRef ?? "",
       credential ?? "",
     ]);
@@ -141,9 +143,7 @@ export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
             }
           }
           for (const inbound of result.messages) {
-            if (signal.aborted) {
-              return;
-            }
+            if (!(await isBotConnectionCurrent(bot, deps.readConfig, signal))) return "refresh";
             const callbackResult = await deps.processProviderCallback("weixin", {
               botId: bot.id,
               messages: [

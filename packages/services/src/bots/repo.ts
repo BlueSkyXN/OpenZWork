@@ -158,6 +158,14 @@ export class BotsRepo {
         throw new Error("Bot storage changed during recovery. Refresh bot settings and try again.");
       const previous = await this.readConfigLocked();
       const parsed = botsConfigFileSchema.parse(update(previous));
+      // OW-P110：即使两个窗口之间漏看了停用通知，也能识别重新启用前的旧批次。
+      // 表单和整份保存都不能覆盖仓内代次；保留停用时的连接身份以便清理菜单。
+      for (const next of parsed.bots) {
+        const prior = previous.bots.find((item) => item.id === next.id);
+        if (prior && !prior.enabled && next.enabled) next.inboundGeneration = randomUUID();
+        else if (prior?.inboundGeneration) next.inboundGeneration = prior.inboundGeneration;
+        else delete next.inboundGeneration;
+      }
       const nextById = new Map(parsed.bots.map((bot) => [bot.id, bot]));
       for (const bot of previous.bots) {
         const next = nextById.get(bot.id);

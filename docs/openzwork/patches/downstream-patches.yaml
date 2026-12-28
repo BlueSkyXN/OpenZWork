@@ -1378,6 +1378,31 @@ patches:
       - docs/openzwork/patches/bot-state-updates.md
     retire: 上游无项目时正确消费并提示重发，重启、重投和项目恢复不再执行旧输入。
 
+  - id: OW-P110
+    title: 停用或重新启用后，旧入站仍可创建任务或提交新输入
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 等待模型、恢复任务或处理上一条消息时，另一窗口停用机器人，或紧接着重新启用。
+    impact: 旧操作拿着之前的授权继续提交，同一批后面的消息也会被处理。
+    cause: 原实现只在入站和整批开始时检查开关，异步等待后没有复核，重新启用也无法区分新旧接收权。
+    evidence: 四渠道模型等待和任务恢复期间的旧操作均越过停用边界，两种轮询都处理了第二条旧消息。
+    fix: 配置仓在重新启用时更新接收代次。逐条检查连接，在创建和提交前检查原授权、会话和项目。已发起的调用在锁外等回执，不停止已接收的任务。
+    files:
+      - packages/shared/src/bots.ts
+      - packages/services/src/bots/repo.ts
+      - packages/services/src/bots/channelRuntime.ts
+      - packages/services/src/bots/feishuChannelRuntime.ts
+      - packages/services/src/bots/telegramChannelRuntime.ts
+      - packages/services/src/bots/weixinChannelRuntime.ts
+      - packages/services/src/bots/botsService.ts
+    regression:
+      - packages/services/test/botStateUpdates-openzwork.test.ts
+      - packages/services/test/botRuntimeConfig-openzwork.test.ts
+    refs:
+      - docs/openzwork/patches/bot-state-updates.md
+    retire: 上游停用后不再接收旧操作，重新启用、旧批次和已接收任务回归通过。
+
   - id: OW-P059
     title: 同机混合来源凭据库阻断 Bot 列表
     kind: product

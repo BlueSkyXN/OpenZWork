@@ -90,7 +90,8 @@ export async function isBotConnectionCurrent(
 ): Promise<boolean> {
   if (signal.aborted) return false;
   const current = (await readConfig()).bots.find((item) => item.id === bot.id);
-  return !signal.aborted && !!current?.enabled && current.provider === bot.provider &&
+  // OW-P110：停用再启用时连接参数可能完全相同，旧连接仍须让出接收权。
+  return !signal.aborted && !!current?.enabled && current.inboundGeneration === bot.inboundGeneration && current.provider === bot.provider &&
     current.credentialRef === bot.credentialRef && current.feishuAppId === bot.feishuAppId;
 }
 

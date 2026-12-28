@@ -293,6 +293,50 @@ it.each(channels)("%s 接管先于配置通知时，释放旧锁且不发起渠�
   }
 });
 
+// OW-P110：同一批等待期间即使恢复 enabled，也不能交给旧接收连接继续处理。
+it.each(["telegram", "weixin"] as const)(
+  "%s 同批第一条接收后停用再启用，旧连接不提交第二条",
+  async (provider) => {
+    const target = bot(provider);
+    await repo.writeConfig({ version: 3, bots: [target] });
+    const release = vi.fn(async () => {});
+    const { runtime, deps, writeCursor } = channel(provider, async () => ({ release }));
+    deps.processProviderCallback.mockImplementationOnce(async () => {
+      await repo.writeConfig({ version: 3, bots: [{ ...target, enabled: false }] });
+      await repo.writeConfig({ version: 3, bots: [target] });
+      return { ok: true, replies: [] };
+    });
+    try {
+      await runtime.refresh();
+      await wait(() => expect(incoming.has(provider)).toBe(true));
+      await incoming.get(provider)!(
+        provider === "telegram"
+          ? { ok: true, result: [{ update_id: 1 }, { update_id: 2 }] }
+          : {
+              ret: 0,
+              get_updates_buf: "after",
+              msgs: [1, 2].map((id) => ({
+                message_id: id,
+                from_user_id: "member",
+                message_type: 1,
+                item_list: [{ type: 1, text_item: { text: "输入" } }],
+              })),
+            },
+      );
+      await wait(() =>
+        expect(
+          release.mock.calls.length + deps.processProviderCallback.mock.calls.length,
+        ).toBeGreaterThan(1),
+      );
+      expect(deps.processProviderCallback).toHaveBeenCalledOnce();
+      expect(writeCursor).toHaveBeenCalledTimes(provider === "telegram" ? 1 : 0);
+      expect(release).toHaveBeenCalledOnce();
+    } finally {
+      await runtime.dispose();
+    }
+  },
+);
+
 it.each(channels)("%s 停用已保存、通知未到，旧连接不处理新消息或推进游标", async (provider) => {
   const target = bot(provider);
   await repo.writeConfig({ version: 3, bots: [target] });
