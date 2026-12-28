@@ -81,6 +81,7 @@ import {
   createCompactPromptTooLongError,
   formatCompactSummaryOrThrow,
   persistCompactTimelineEvent,
+  publishCommittedCompact,
   warnCompactSummaryOutputLimit,
 } from "./compact-active-helpers.js";
 // OpenZWork(OZ-F019)：在同一条压缩路径上组装短摘要和原文。
@@ -723,9 +724,6 @@ async function compactActiveConversationImpl(
         compactBoundary,
         turnTraceContext,
       );
-      await this.appendEvent(compactBoundaryEvent, turnTraceContext);
-      events.push(compactBoundaryEvent);
-
       const compactCompletedPayload = this.buildCompactTimelinePayload(compactTimeline, {
         ...(maxAttempts > 1 ? { attempt, maxAttempts } : {}),
         boundaryId: compactBoundary.boundaryId,
@@ -737,12 +735,9 @@ async function compactActiveConversationImpl(
         tailStartMessageId: lastSummarizedMessageId,
         truePostCompactTokenCount,
       });
-      await persistCompactTimelineEvent(
-        this,
-        SessionEventType.CompactCompleted,
-        compactCompletedPayload,
-        turnTraceContext,
-        events,
+      // OW-P092：持久化已成功，通知异常也要交付这个窗口，避免冷热状态分叉。
+      const published = await publishCommittedCompact(
+        this, compactBoundaryEvent, compactCompletedPayload, turnTraceContext, events,
       );
 
       // compaction 已提交：compact 有结果时替换还没提交的 startup / resume 结果；没有结果时保留，下一轮照常提交。
@@ -779,7 +774,7 @@ async function compactActiveConversationImpl(
       supersedeContextComposition(this, "compact");
 
       return {
-        displayText: "Compacted",
+        displayText: published ? "Compacted" : "Compacted (timeline update could not be confirmed)",
         entries,
         outcome: "compacted",
         tokenCount: providerPostCompactTokenCount,

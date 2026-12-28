@@ -1849,6 +1849,25 @@ patches:
       - apps/zcode-cli/docs/design/v2/memory/extraction-openzwork.md
     retire: 上游支持无空格中文和中英混排的有效正文判定，且仍能过滤短回复、忽略的内容和隐藏输入。
 
+  - id: OW-P092
+    title: 压缩结果落库后事件写入失败导致活动窗口与冷恢复不一致
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 会话存储已提交摘要和压缩边界，随后发布边界事件或完成时间线失败。
+    impact: 活动窗口仍使用旧历史，重启后却读到新窗口，自动压缩还有可能重复提交。
+    cause: 正式压缩先写摘要，再等待事件，最后替换内存历史。事件失败中断了已提交窗口的应用。
+    evidence: 上游 4.2.0 的 compact-active.ts 先 persistCompactSummary 再 appendEvent，最后 replaceMessages。SQLite 注入边界事件故障时标准与语义重构均只在冷恢复后看见新摘要。
+    fix: 仅在持久化已成功的路径分别处理两项事件发布故障。返回真实的新窗口，告警并提示时间线可能不完整；不重试整个压缩，不补造事件。
+    files:
+      - apps/zcode-cli/packages/core/src/runtime/methods/compact-active.ts
+      - apps/zcode-cli/packages/core/src/runtime/methods/compact-active-helpers.ts
+    regression:
+      - apps/zcode-cli/packages/core/tests/semantic-reconstruction-openzwork.test.ts
+    refs:
+      - apps/zcode-cli/docs/design/v2/compact/chapters-openzwork.md
+    retire: 上游在摘要已提交后即使事件发布失败也能应用同一窗口、报告故障且不重复请求摘要。
+
   - id: OW-P088
     title: 会话关闭时的记忆提取回归将超时当作成功
     kind: test

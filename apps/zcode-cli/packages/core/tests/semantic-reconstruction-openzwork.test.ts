@@ -694,3 +694,59 @@ describe("SR-10 工具证据完整度", () => {
     expect(repeated.tools[0]?.coverage).toBe(truncated ? "upstream-truncated" : "as-recorded");
   });
 });
+
+// OW-P092：真实故障顺序为先保存消息组，再写边界和完成事件。
+describe("SR-11 已提交摘要不能因通知失败而回退", () => {
+  it.each(["standard", "semantic-reconstruction"] as const)(
+    "%s 采用已落库窗口并报告失败",
+    async (strategy) => {
+      for (const failure of ["compact_boundary", "compact_completed"]) {
+        const store = createRecordingMessageStore(),
+          log = createTestSessionEventStore();
+        const append = log.append.bind(log);
+        const attempted: string[] = [];
+        log.append = async (event) => {
+          attempted.push(event.type);
+          if (event.type === failure) throw new Error("offline event store unavailable");
+          return append(event);
+        };
+        let calls = 0;
+        const make = () =>
+          createTestAgentRuntime(
+            id,
+            { compact: { strategy }, titleGeneration: { enabled: false } },
+            {
+              sessionStore: store as never,
+              eventStore: log,
+              modelAdapter: {
+                async generateText() {
+                  calls++;
+                  return stopResult(
+                    calls === 3 ? "<summary>BRIEF-089</summary>" : "材料".repeat(3000),
+                    300,
+                  );
+                },
+              } as never,
+            },
+          );
+        const rt = make();
+        await rt.executeTurn("议题一");
+        await rt.executeTurn("议题二");
+        const result = await rt.executeTurn("/compact");
+        expect(result.response).toContain("timeline");
+        expect(result.events.some((e) => e.type === failure)).toBe(false);
+        expect(attempted.filter((type) => type === failure)).toHaveLength(1);
+        expect(calls).toBe(3);
+        const cold = make();
+        await cold.resumeFromStore();
+        for (const instance of [rt, cold]) {
+          const active = (
+            instance as unknown as AgentRuntimeInternal
+          ).messageHistory.borrowReadOnlyRuntimeEntries();
+          expect(active.filter((e) => e.metadata?.compactBoundary)).toHaveLength(1);
+          expect(JSON.stringify(active)).toContain("BRIEF-089");
+        }
+      }
+    },
+  );
+});
