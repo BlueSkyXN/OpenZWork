@@ -1403,6 +1403,29 @@ patches:
       - docs/openzwork/patches/bot-state-updates.md
     retire: 上游停用后不再接收旧操作，重新启用、旧批次和已接收任务回归通过。
 
+  - id: OW-P111
+    title: 私聊轮询在工作台确认输入前推进，结果未知时可能丢失或重复提交
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: Telegram 或微信等待任务提交、响应丢失、批次重投或提交后重启。
+    impact: 用户看不到可靠的接收结果，重投可能重复建任务或重做操作。
+    cause: 轮询将后台调用已启动当成处理完成，只有短期内存去重，任务服务未把 V4 命令回查提供给私聊。
+    evidence: 合成丢回执时没有查询原命令，创建任务响应丢失后回调要求重做。CLI 命令账本按会话和命令编号收口，旧附件入口不提供相同幂等能力。
+    fix: 轮询等待接收裁决，保留未决操作摘要。仅在原 V4 文本命令确认查无记录且原授权仍有效时同号重试一次。明确拒绝或无法确认时通知本人，重启重投不重建任务。
+    files:
+      - packages/services/src/bots/botsService.ts
+      - packages/services/src/bots/messages.ts
+      - packages/services/src/bots/weixinChannelRuntime.ts
+      - packages/services/src/session/zcodeTaskService.ts
+      - packages/services/src/zcode-agent/zcodeTaskServiceAdapter.ts
+      - packages/shared/src/bots.ts
+    regression:
+      - packages/services/test/botStateUpdates-openzwork.test.ts
+    refs:
+      - docs/openzwork/patches/bot-state-updates.md
+    retire: 私聊接收确认、原命令回查、附件和控制命令、重启与重复投递在上游等效处理并通过回归。
+
   - id: OW-P059
     title: 同机混合来源凭据库阻断 Bot 列表
     kind: product

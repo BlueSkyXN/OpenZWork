@@ -476,6 +476,8 @@ export interface BotsStateFile {
     privateRecipientId?: string;
     weixinActivatedAt?: number;
     consumed?: string[];
+    /** OW-P111：原消息摘要对应的待确认操作，文本另存目标摘要，不保存输入内容。 */
+    pending?: Record<string, string>;
   }>;
 }
 
@@ -853,6 +855,7 @@ export const botsStateFileSchema = z
       privateRecipientId: z.string().min(1).optional(),
       weixinActivatedAt: z.number().optional(),
       consumed: z.array(z.string().length(64)).optional(),
+      pending: z.record(z.string().length(64), z.union([z.literal("action"), z.string().length(64)])).optional(),
     })).optional(),
     bots: z.record(
       z.string(),

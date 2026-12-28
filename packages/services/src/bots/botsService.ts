@@ -103,6 +103,7 @@ import {
   toZhOrEnLocale,
 } from "@zcode/shared";
 import type { IZCodeTaskService } from "../session/zcodeTaskService.js";
+import { COMMAND_QUERY_UNAVAILABLE_REASON, type CommandAck } from "@zcode/shared/zcode-protocol-v4";
 import { resolveProviderModeIdFromConfigOptions } from "#src/session/sessionModeOptions.js";
 import { deriveSessionTitle as deriveTaskTitle } from "#src/session/sessionTitle.js";
 import type { IBroadcastService } from "../broadcast/broadcast.js";
@@ -868,6 +869,7 @@ export function createBotsService(
   const recentRemoteReconnectAtByKey = new Map<string, number>();
   const recentRemoteReconnectDeliveryAtByKey = new Map<string, number>();
   const recentInboundDeliveryAtByKey = new Map<string, number>();
+  const activePollingCallbacks = new Set<string>();
   const inboundProcessingQueuesByContext = new Map<string, Promise<void>>();
   let botStorageMigrationPromise: Promise<void> | null = null;
   let cachedLocale: Locale | undefined;
@@ -1139,7 +1141,7 @@ export function createBotsService(
           delete context.weixinActivationPending;
           context.privateBindingId = randomUUID();
         }
-        latest.polling![bot.id] = { consumed: poll.consumed };
+        latest.polling![bot.id] = { consumed: poll.consumed, pending: poll.pending };
       }
       latest.bots[bot.id] = context;
       return true;
@@ -1244,11 +1246,12 @@ export function createBotsService(
   // OW-P093：窗口内队列只保证本窗口顺序。入站准备和订阅事件沿用开始时的恢复代次，
   // 真正提交时由 Repo 在文件锁内复核代次并读取最新状态，锁内只做同步字段更新。
   const stateGuard = new AsyncLocalStorage<BotStorageGuard>();
-  const callbackSource = new AsyncLocalStorage<BotConfig>();
+  type CallbackSource = { bot: BotConfig; key?: string; claimed?: boolean; guard?: BotStorageGuard };
+  const callbackSource = new AsyncLocalStorage<CallbackSource>();
   function guardedInbound(handle: (message: BotInboundMessage) => Promise<BotOutboundMessage[]>) {
     return async (message: BotInboundMessage) => {
       const guard = await guardBotStorage();
-      const inbound = callbackSource.getStore() ?? findBot(await repo.readConfig(), message.botId);
+      const inbound = callbackSource.getStore()?.bot ?? findBot(await repo.readConfig(), message.botId);
       return stateGuard.run({ ...guard, inbound }, handle, message);
     };
   }
@@ -1261,11 +1264,12 @@ export function createBotsService(
       current.providerUserId === bot.providerUserId;
   }
 
-  async function beginInboundOperation<T>(bot: BotConfig, context: BotContextState, start: () => Promise<T>) {
+  async function beginInboundOperation<T>(bot: BotConfig, context: BotContextState, start: () => Promise<T>, target = "action") {
     return repo.withBotMutation(bot.id, async () => {
       const guard = stateGuard.getStore();
       guard?.check();
       if (guard && guard.epoch !== await repo.recoveryGeneration()) return;
+      await reservePollingAction(target);
       const latest = (await repo.readState()).bots[getBotStateKey(context)];
       const current = findBot(await repo.readConfig(), bot.id);
       if (!current || !sameInboundAuthorization(bot, current) || !sameBinding(latest, context) ||
@@ -1273,7 +1277,8 @@ export function createBotsService(
           !isWorkspaceAllowed(context.workspaceId ?? getWorkspaceKey(context.workspacePath, context.workspaceIdentity),
             current.allowedWorkspaces)) return;
       // 锁内只发起调用，锁外等待，避免回执阻塞停用。
-      return { result: start().then((value) => ({ value }), (error: unknown) => ({ error })) };
+      const invoke = async () => start();
+      return { result: invoke().then((value) => ({ value }), (error: unknown) => ({ error })) };
     });
   }
 
@@ -3487,17 +3492,114 @@ export function createBotsService(
     return createHash("sha256").update(JSON.stringify([key, bot.providerUserId, bot.credentialRef])).digest("hex");
   }
 
-  function pollingKey(message: BotInboundMessage) {
+  function pollingKey(message: BotInboundMessage, payload?: unknown) {
     if (message.actor.chatType !== "private" ||
         (message.actor.provider !== "telegram" && message.actor.provider !== "weixin")) return;
     const key = buildInboundDeliveryKey(message);
-    return key ? createHash("sha256").update(key).digest("hex") : undefined;
+    if (key) return createHash("sha256").update(key).digest("hex");
+    if (!isRecord(payload)) return;
+    // 批次位置只用于区分同批重投，不能把它当作工作台的幂等命令编号。
+    const position = message.actor.provider === "telegram" && isRecord(payload.update)
+      ? payload.update.update_id : payload.position;
+    if (!Number.isSafeInteger(position) || (message.actor.provider === "weixin" && !payload.buf)) return;
+    return createHash("sha256").update(JSON.stringify([
+      message.botId, message.actor.provider, message.actor.providerUserId, payload.buf, position,
+    ])).digest("hex");
+  }
+
+  // OW-P111：只保存已进入副作用边界的消息摘要。进程中断后由原任务回查，不重建任务或重放操作。
+  function pollTarget(context: BotContextState) {
+    return createHash("sha256").update(JSON.stringify([
+      context.botId, context.privateBindingId, context.activeTaskId,
+      getWorkspaceKey(context.workspacePath, context.workspaceIdentity),
+    ])).digest("hex");
+  }
+
+  async function reservePollingAction(target = "action") {
+    const source = callbackSource.getStore();
+    if (!source || (source.bot.provider !== "weixin" && source.bot.provider !== "telegram")) return;
+    const { key, bot } = source;
+    if (key) {
+      source.guard ??= stateGuard.getStore() ?? await guardBotStorage();
+      await updateBotState((state) => {
+        const poll = (state.polling ??= {})[bot.id] ??= {};
+        const pending = poll.pending ??= {};
+        if (!source.claimed && (pending[key] || poll.consumed?.includes(key)))
+          throw new Error("Bot input is already being handled");
+        pending[key] = target;
+        return true;
+      }, source.guard);
+    }
+    source.claimed = true;
+  }
+
+  async function finishPollingAction(source: CallbackSource) {
+    const { key, bot } = source;
+    if (!key || !source.claimed) return;
+    await updateBotState((state) => {
+      const poll = state.polling?.[bot.id];
+      if (!poll?.pending?.[key]) return;
+      delete poll.pending[key];
+      poll.consumed = [...(poll.consumed ?? []), key].slice(-256);
+      return true;
+    }, source.guard);
+  }
+
+  function classifyAdmission(ack: CommandAck, traceId: string) {
+    if (ack.commandId !== traceId || ack.reasonCode === COMMAND_QUERY_UNAVAILABLE_REASON)
+      return "uncertain";
+    if (ack.status === "accepted" || ack.status === "duplicate") return ack.status;
+    if (ack.status === "rejected" || ack.status === "stale" || ack.status === "failed") return "rejected";
+    return "uncertain";
+  }
+
+  async function queryPrivateInput(
+    taskService: IZCodeTaskService, context: BotContextState, commandId: string,
+  ) {
+    if (!context.activeTaskId || !taskService.queryBotInput) return "uncertain";
+    try {
+      const result = await taskService.queryBotInput({
+        taskId: context.activeTaskId, workspacePath: context.workspacePath,
+        workspaceIdentity: context.workspaceIdentity, commandId,
+      });
+      return result === "unknown" ? "unknown" : classifyAdmission(result, commandId);
+    } catch {
+      return "uncertain";
+    }
+  }
+
+  async function recoverPollingAction(message: BotInboundMessage, source: CallbackSource) {
+    const { key, bot } = source;
+    if (!key) return;
+    const state = await repo.readState();
+    const poll = state.polling?.[bot.id];
+    if (poll?.consumed?.includes(key)) return [];
+    const target = poll?.pending?.[key];
+    if (!target) return;
+    const current = findAuthorizedBot(await repo.readConfig(), message.actor);
+    const context = state.bots[bot.id];
+    if (!sameInboundAuthorization(bot, current) ||
+        (context?.privateRecipientId && context.privateRecipientId !== message.actor.providerUserId)) return [];
+    source.claimed = true;
+    source.guard = stateGuard.getStore() ?? await guardBotStorage();
+    let rejected = false;
+    if (context?.activeTaskId && target === pollTarget(context) && current &&
+        isWorkspaceAllowed(context.workspaceId ?? getWorkspaceKey(context.workspacePath, context.workspaceIdentity),
+          current.allowedWorkspaces)) {
+      const service = await resolveZCodeTaskServiceForContext(context).catch(() => null);
+      if (service && buildInboundDeliveryKey(message)) {
+        const status = await queryPrivateInput(service, context, createInputTraceId(message, context.activeTaskId, false));
+        if (status === "accepted" || status === "duplicate") return [];
+        rejected = status === "rejected";
+      }
+    }
+    return [createOutbound(message.actor, msg(await readMessageLocale(), rejected ? "admissionRejected" : "admissionUnknown"))];
   }
 
   // OW-P109：项目为空时也要确认接收人和本条消费。原消息只提示一次，用户重发使用新消息编号。
   async function projectRequired(message: BotInboundMessage, bot: BotConfig, locale: Locale | undefined, ordinary: boolean) {
     const { actor } = message;
-    const key = pollingKey(message);
+    const key = callbackSource.getStore()?.key ?? pollingKey(message);
     let reply: BotOutboundMessage[] = [];
     await repo.withBotMutation(bot.id, async () => {
       const current = findAuthorizedBot(await repo.readConfig(), actor);
@@ -4116,6 +4218,17 @@ export function createBotsService(
     provider: BotProvider,
     payload: unknown,
   ): Promise<BotProviderCallbackResult> {
+    const active: string[] = [];
+    try {
+      return await dispatchProviderCallback(provider, payload, active);
+    } finally {
+      for (const key of active) activePollingCallbacks.delete(key);
+    }
+  }
+
+  async function dispatchProviderCallback(
+    provider: BotProvider, payload: unknown, active: string[],
+  ): Promise<BotProviderCallbackResult> {
     if (storageRecoveryPromise || shutdownPromise) return { ok: false, replies: [], status: 503 };
     const adapter = providers[provider];
     if (!adapter) {
@@ -4300,6 +4413,12 @@ export function createBotsService(
         }
       }
       const deliveryKey = callbackDeliveryKey(inboundMessage, bot);
+      const pollKey = pollingKey(inboundMessage, payload);
+      if (pollKey && activePollingCallbacks.has(pollKey) && !active.includes(pollKey)) {
+        // 另一回调尚在等待工作台确认，不能由并发重投提前确认游标。
+        hadBusinessFailure = true;
+        continue;
+      }
       if (!markInboundDelivery(deliveryKey)) {
         botsLogger.debug(
           undefined,
@@ -4316,12 +4435,20 @@ export function createBotsService(
         ...inboundMessage,
         actor: { ...inboundMessage.actor, mentionedBot: inboundMessage.mentionedBot === true },
       };
+      if (pollKey) {
+        activePollingCallbacks.add(pollKey);
+        active.push(pollKey);
+      }
+      const source: CallbackSource | undefined = bot ? { bot, key: pollKey } : undefined;
       let outbound: BotOutboundMessage[];
       let reconnectStartingReply: BotOutboundMessage | null = null;
       let inboundBusinessFailure = false;
       try {
         const command = parseBotCommand(inboundMessage.commandText ?? inboundMessage.text);
-        if (bot && inboundMessage.senderType !== "app" && command.type === "reconnect") {
+        const recovered = source && await recoverPollingAction(inboundMessage, source);
+        if (recovered) {
+          outbound = recovered;
+        } else if (bot && inboundMessage.senderType !== "app" && command.type === "reconnect") {
           // OW-P094：重连有独立的即时回复入口，也必须先确认微信接收人并保存上下文。
           const activation = await prepareWeixinInbound(inboundMessage, false);
           outbound = activation ?? await handleReconnect(inboundMessage, {
@@ -4334,35 +4461,42 @@ export function createBotsService(
               );
               await sendOutbound(bot, reconnectStartingReply);
             },
+            beforeReconnect: source ? () => callbackSource.run(source, reservePollingAction) : undefined,
           });
         } else {
-          outbound = bot
-            ? await callbackSource.run(bot, () => service.handleInboundMessage(inboundMessage))
+          outbound = source
+            ? await callbackSource.run(source, () => service.handleInboundMessage(inboundMessage))
             : await service.handleInboundMessage(inboundMessage);
         }
       } catch (error) {
-        releaseInboundDelivery(deliveryKey);
-        hadBusinessFailure = true;
-        inboundBusinessFailure = true;
-        // OW-P076：回调异常可能包含第三方用户 ID、私聊正文或绑定码，只记录渠道和机器人。
-        const userFacingMessage = formatUserFacingBotError(error, locale);
-        botsLogger.warn(
-          undefined,
-          `provider callback failed provider=${provider} bot=${inboundMessage.botId}`,
-        );
-        outbound = [
-          administratorErrorReply(
-            inboundMessage.actor,
-            bot,
-            error,
-            createOutbound(
+        if (source?.claimed) {
+          // 已开始的创建、控制或交互没有可复用的文本命令，不能让轮询器重做副作用。
+          outbound = sameInboundAuthorization(source.bot, findBot(await repo.readConfig(), source.bot.id))
+            ? [createOutbound(inboundMessage.actor, msg(locale, "admissionUnknown"))] : [];
+        } else {
+          releaseInboundDelivery(deliveryKey);
+          hadBusinessFailure = true;
+          inboundBusinessFailure = true;
+          // OW-P076：回调异常可能包含第三方用户 ID、私聊正文或绑定码，只记录渠道和机器人。
+          const userFacingMessage = formatUserFacingBotError(error, locale);
+          botsLogger.warn(
+            undefined,
+            `provider callback failed provider=${provider} bot=${inboundMessage.botId}`,
+          );
+          outbound = [
+            administratorErrorReply(
               inboundMessage.actor,
-              isSessionExpiredError(error)
-                ? userFacingMessage
-                : msg(locale, "callbackFailed", { message: userFacingMessage }),
+              bot,
+              error,
+              createOutbound(
+                inboundMessage.actor,
+                isSessionExpiredError(error)
+                  ? userFacingMessage
+                  : msg(locale, "callbackFailed", { message: userFacingMessage }),
+              ),
             ),
-          ),
-        ];
+          ];
+        }
       }
       if (reconnectStartingReply) {
         replies.push(reconnectStartingReply);
@@ -4508,6 +4642,7 @@ export function createBotsService(
             await sendOutbound(bot, outboundMessage);
           }
           await stopInboundTyping(bot, inboundMessage.actor);
+          if (source) await finishPollingAction(source);
         } catch (error) {
           releaseInboundDelivery(deliveryKey);
           throw error;
@@ -5086,6 +5221,7 @@ export function createBotsService(
       return [createOutbound(actor, msg(auth.locale, "elicitationHandled"))];
     }
     const zcodeTaskService = await resolveZCodeTaskServiceForContext(auth.context);
+    await reservePollingAction();
     const submitted = await zcodeTaskService.respondElicitation({
       taskId: pending.taskId,
       workspacePath: auth.context.workspacePath,
@@ -6682,6 +6818,7 @@ export function createBotsService(
   async function handleReconnect(
     message: BotInboundMessage,
     options: {
+      beforeReconnect?: () => Promise<void>;
       onReconnectStart?: (
         auth: Extract<Awaited<ReturnType<typeof withAuthorizedContext>>, { ok: true }>,
       ) => Promise<void>;
@@ -6736,6 +6873,7 @@ export function createBotsService(
     // Bugfix: Feishu/Lark/Webhook 这类 provider 可能把同一条 /reconnect 在短时间内重复投递。
     // /reconnect 本身有副作用，必须按 bot+用户+workspace 做幂等，否则会同时出现“已连接”和“正在重连”等互相打架的状态。
     const reconnectPromise = (async () => {
+      await options.beforeReconnect?.();
       if (options.onReconnectStart) {
         try {
           await options.onReconnectStart(auth);
@@ -7702,7 +7840,7 @@ export function createBotsService(
     ];
   }
 
-  async function sendPromptInBackground(
+  async function submitPrivatePrompt(
     bot: BotConfig,
     actor: BotActor,
     context: BotContextState,
@@ -7713,8 +7851,27 @@ export function createBotsService(
     botDeliveryTarget?: ZCodeAutomationBotDeliveryTarget,
     modelSelection?: ModelSelection,
     modelSelectionBasis?: ModelSelection,
-  ): Promise<void> {
+  ): Promise<BotOutboundMessage[]> {
     const zcodeTaskService = await resolveZCodeTaskServiceForContext(context);
+    const send = () => zcodeTaskService.sendPrompt({
+      taskId,
+      traceId,
+      content,
+      attachments: attachments.length > 0 ? attachments : undefined,
+      botDeliveryTarget,
+      // 与群聊入口（zcodeTaskServiceAdapter 的 bot 群输入）同一契约：formatBotInputClientId。
+      // 所有渠道（含 Telegram / Discord / 企业微信这类没有回推目标的）都带，CLI 据此识别 Bot 输入，
+      // 不对 IM 用户声明桌面才有的设计模式（Host 的 inputOrigin 对 Bot 也是 desktop）。
+      clientId: formatBotInputClientId({
+        botId: actor.botId,
+        chatId: actor.chatId?.trim() || actor.providerUserId,
+        senderId: actor.providerUserId,
+      }),
+      modelSelection,
+      modelSelectionBasis,
+    });
+    const stableText = !attachments.length && !!actor.providerMessageId?.trim();
+    const target = stableText ? pollTarget(context) : "action";
     const started = await beginInboundOperation(bot, context, () => {
       runningTasks.set(taskId, traceId);
       const key = taskStreamKey(context, actor);
@@ -7730,28 +7887,50 @@ export function createBotsService(
         // 否则回调收尾会将它当作短命令表情立即删除。终态/交互等待沿用原清理路径。
         if (!context.group) startTyping(bot, actor, taskId);
       }
-      // Bugfix: Telegram polling 是单循环顺序处理 update。如果这里 await session/prompt，
-      // 权限按钮 callback 会一直排队到整轮任务结束，导致用户点 inline keyboard 没反应。
-      // 因此 prompt 必须后台跑，polling loop 才能继续接收 /permission 回调。
-      return zcodeTaskService.sendPrompt({
-        taskId,
-        traceId,
-        content,
-        attachments: attachments.length > 0 ? attachments : undefined,
-        botDeliveryTarget,
-        // 与群聊入口（zcodeTaskServiceAdapter 的 bot 群输入）同一契约：formatBotInputClientId。
-        // 所有渠道（含 Telegram / Discord / 企业微信这类没有回推目标的）都带，CLI 据此识别 Bot 输入，
-        // 不对 IM 用户声明桌面才有的设计模式（Host 的 inputOrigin 对 Bot 也是 desktop）。
-        clientId: formatBotInputClientId({
-          botId: actor.botId,
-          chatId: actor.chatId?.trim() || actor.providerUserId,
-          senderId: actor.providerUserId,
-        }),
-        modelSelection,
-        modelSelectionBasis,
-      });
-    });
-    if (!started) return;
+      return send();
+    }, target);
+    if (!started) return [];
+    if (bot.provider === "telegram" || bot.provider === "weixin") {
+      // OW-P111：等待 CLI 接收回执，不等任务完成。仅原命令明确查无记录时允许同号重试一次。
+      let result = await started.result;
+      for (let attempt = 0; ; attempt++) {
+        const error = "error" in result ? result.error : undefined;
+        const ack = "value" in result ? result.value :
+          isRecord(error) && error.code === "ZCODE_V4_COMMAND_REJECTED" && isRecord(error.ack)
+            ? error.ack as CommandAck : undefined;
+        // 旧服务和 session/send 成功返回 void；它们没有承诺 V4 幂等能力。
+        if ("value" in result && !ack) return [];
+        let status: ReturnType<typeof classifyAdmission> | "unknown" =
+          ack ? classifyAdmission(ack, traceId) :
+          isZCodeAgentModelSelectionBasisUnsupportedError(error) ||
+          (isRecord(error) && error.code === "ZCODE_V4_COMMAND_REJECTED") ? "rejected" : "uncertain";
+        if (status === "uncertain" && !attachments.length)
+          status = await queryPrivateInput(zcodeTaskService, context, traceId);
+        if (status === "accepted") return [];
+        if (status === "duplicate") {
+          await settleDuplicatePrivateInput(context, actor, taskId, traceId).catch(() => {
+            botsLogger.warn(undefined, "Failed to settle duplicate bot input");
+          });
+          return [];
+        }
+        if (status === "unknown" && stableText && attempt === 0) {
+          const retry = await beginInboundOperation(bot, context, send, target);
+          if (retry) {
+            result = await retry.result;
+            continue;
+          }
+        }
+        if (runningTasks.get(taskId) === traceId) {
+          runningTasks.delete(taskId);
+          stopTyping(taskId);
+          await broadcastTaskListChange(context, taskId, "error");
+        }
+        if (!sameInboundAuthorization(bot, findBot(await repo.readConfig(), bot.id)) ||
+            !sameBinding((await repo.readState()).bots[bot.id], context)) return [];
+        const locale = await readMessageLocale();
+        return [createOutbound(actor, msg(locale, status === "rejected" ? "admissionRejected" : "admissionUnknown"))];
+      }
+    }
     void started.result
       .then((result) => {
         if ("error" in result) throw result.error;
@@ -7789,6 +7968,7 @@ export function createBotsService(
           ),
         ).catch(() => undefined);
       });
+    return [];
   }
 
   async function settleDuplicatePrivateInput(
@@ -8458,7 +8638,7 @@ export function createBotsService(
           sentAt: Date.now(),
         },
       });
-      await sendPromptInBackground(
+      return submitPrivatePrompt(
         auth.bot,
         message.actor,
         context,
@@ -8469,7 +8649,6 @@ export function createBotsService(
         resolveAutomationBotDeliveryTarget(message.actor),
         submissionDraftOptions.modelSelection,
       );
-      return [];
     }
     if (auth.context.group)
       return submitGroupMessage(
@@ -8526,7 +8705,7 @@ export function createBotsService(
         sentAt: Date.now(),
       },
     });
-    await sendPromptInBackground(
+    return submitPrivatePrompt(
       auth.bot,
       message.actor,
       auth.context,
@@ -8538,7 +8717,6 @@ export function createBotsService(
       effectiveSelection,
       originalSelection ?? undefined,
     );
-    return [];
   }
 
   async function handleTaskList(message: BotInboundMessage): Promise<BotOutboundMessage[]> {
@@ -9568,6 +9746,7 @@ export function createBotsService(
             if (blockReason) {
               return [createOutbound(message.actor, msg(auth.locale, blockReason))];
             }
+            await reservePollingAction();
             const context = await writeDraftContext(
               auth.context,
               await buildActiveTaskDraftOptions(auth.context),
@@ -9648,6 +9827,7 @@ export function createBotsService(
             if (!isWorkspaceAllowed(workspace.id, synced.user.allowedWorkspaces))
               return [createOutbound(message.actor, msg(auth.locale, "workspaceOutOfScope"))];
             const context = { ...auth.context, ...(await bindProject(workspace)) };
+            await reservePollingAction();
             const draftContext = await writeDraftContext(
               context,
               await buildInitializedDraftOptions(context),
@@ -9870,6 +10050,7 @@ export function createBotsService(
               // Bot 的主动选模也须取目标最高档；旧菜单失效/读取失败不能清掉已保存选择。
               if (!selection)
                 return [createOutbound(message.actor, msg(auth.locale, "modelMissing"))];
+              await reservePollingAction();
               const nextContext = await writeDraftOptions(auth.context, {
                 ...draftOptions,
                 // 模型身份切换必须构造全新的 Selection，不能把旧模型的显式 options 带过去。
@@ -9914,6 +10095,7 @@ export function createBotsService(
               return [createOutbound(message.actor, msg(auth.locale, "modelMissing"))];
             const traceId = generateTraceId(active.taskId);
             const zcodeTaskService = await resolveZCodeTaskServiceForContext(active.task);
+            await reservePollingAction();
             const configOptions = await zcodeTaskService.setModel({
               taskId: active.taskId,
               traceId,
@@ -10102,6 +10284,7 @@ export function createBotsService(
                   ),
                 ];
               }
+              await reservePollingAction();
               const nextContext = await writeDraftOptions(auth.context, {
                 ...draftOptions,
                 ...(commandName === "mode"
@@ -10155,6 +10338,7 @@ export function createBotsService(
             }
             const traceId = generateTraceId(active.taskId);
             const zcodeTaskService = await resolveZCodeTaskServiceForContext(auth.context);
+            await reservePollingAction();
             const configOptions = await zcodeTaskService.setConfigOption({
               taskId: active.taskId,
               traceId,
@@ -10200,6 +10384,7 @@ export function createBotsService(
               mode: "task",
               activeTaskId: task.taskId,
             } satisfies BotContextState;
+            await reservePollingAction();
             await writeContext(nextContext, auth.context);
             if (auth.context.activeTaskId !== nextContext.activeTaskId)
               stopGroupSynchronization(auth.context);
@@ -10238,6 +10423,7 @@ export function createBotsService(
             );
             if (!replyGranularity)
               return [createOutbound(message.actor, msg(auth.locale, "replyMissing"))];
+            await reservePollingAction();
             await service.saveBot({
               previous: auth.bot,
               bot: {
@@ -10305,8 +10491,12 @@ export function createBotsService(
                   workspaceIdentity: auth.context.workspaceIdentity,
                 });
                 if (executionId) await stopTopicRun(auth.context, executionId.executionId);
-              } else await zcodeTaskService.stopGeneration({ taskId: auth.context.activeTaskId });
+              } else {
+                await reservePollingAction();
+                await zcodeTaskService.stopGeneration({ taskId: auth.context.activeTaskId });
+              }
             } catch (error) {
+              if (callbackSource.getStore()?.claimed) throw error;
               const messageText = error instanceof Error ? error.message : String(error);
               return [
                 createOutbound(
@@ -10355,6 +10545,7 @@ export function createBotsService(
             if (option.handledAt !== undefined)
               return [createOutbound(message.actor, msg(auth.locale, "permissionHandled"))];
             const zcodeTaskService = await resolveZCodeTaskServiceForContext(auth.context);
+            await reservePollingAction();
             const submitted = await zcodeTaskService.respondPermission({
               taskId: auth.context.activeTaskId,
               requestId: option.requestId,
@@ -10436,6 +10627,7 @@ export function createBotsService(
               return [createOutbound(message.actor, msg(auth.locale, "permissionHandled"))];
             }
             const zcodeTaskService = await resolveZCodeTaskServiceForContext(auth.context);
+            await reservePollingAction();
             const submitted = await zcodeTaskService.respondPermission({
               taskId: auth.context.activeTaskId,
               requestId: command.requestId,
@@ -10468,6 +10660,7 @@ export function createBotsService(
             if (auth.bot.provider === "telegram" && pendingOption?.handledAt !== undefined)
               return [createOutbound(message.actor, msg(auth.locale, "permissionHandled"))];
             const zcodeTaskService = await resolveZCodeTaskServiceForContext(auth.context);
+            await reservePollingAction();
             const submitted = await zcodeTaskService.respondPermission({
               taskId: auth.context.activeTaskId,
               requestId: command.requestId,

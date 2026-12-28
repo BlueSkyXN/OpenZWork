@@ -142,7 +142,7 @@ export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
               );
             }
           }
-          for (const inbound of result.messages) {
+          for (const [position, inbound] of result.messages.entries()) {
             if (!(await isBotConnectionCurrent(bot, deps.readConfig, signal))) return "refresh";
             const callbackResult = await deps.processProviderCallback("weixin", {
               botId: bot.id,
@@ -160,6 +160,8 @@ export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
                 },
               ],
               ...(result.buf ? { buf: result.buf } : {}),
+              // OW-P111：缺消息编号时只在同一轮询批次识别重投，不能据此构造可重试的命令。
+              ...(result.buf && result.buf !== buf ? { position } : {}),
             });
             assertBotCallbackSucceeded("Weixin", callbackResult);
           }

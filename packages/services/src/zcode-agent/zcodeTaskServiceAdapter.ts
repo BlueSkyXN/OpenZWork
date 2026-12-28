@@ -2065,6 +2065,27 @@ export function createZCodeTaskServiceAdapter(
       return params.source.threadId ? topicAdmission.run(admissionKey, version, send) : send();
     },
 
+    // OW-P111：沿用 Bot 的可信连接和 CLI 命令账本。不能把查询失败或错配结果当成查无记录。
+    async queryBotInput(params) {
+      const target = taskTargets.get(params.taskId);
+      if (target && (taskKey(target) !== taskKey(params) ||
+          (params.remoteSessionId && params.remoteSessionId !== target.remoteSessionId)))
+        throw new Error("Bot task workspace changed");
+      const workspace = {
+        workspacePath: params.workspacePath,
+        workspaceIdentity: params.workspaceIdentity,
+        remoteSessionId: target?.remoteSessionId ?? params.remoteSessionId,
+      };
+      const key = { sessionId: params.taskId, commandId: params.commandId };
+      const query = await botAgent(workspace).queryConversationCommandsV4({ ...workspace, commands: [key] });
+      const entry = query.results[0];
+      if (query.results.length !== 1 || entry?.key.sessionId !== key.sessionId ||
+          entry.key.commandId !== key.commandId ||
+          (entry.result !== "unknown" && entry.result.commandId !== key.commandId))
+        throw new Error("Bot command query result mismatch");
+      return entry.result;
+    },
+
     async sendPrompt(params): Promise<CommandAck | undefined> {
       const storedTarget = getTaskTarget(params.taskId);
       const target = {

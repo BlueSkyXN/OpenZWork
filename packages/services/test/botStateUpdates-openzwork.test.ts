@@ -11,6 +11,8 @@ import { createTelegramChannelRuntime } from "../src/bots/telegramChannelRuntime
 import { createWeixinChannelRuntime } from "../src/bots/weixinChannelRuntime.js";
 import { getAppConfigDir, setDataBaseDir } from "../src/paths.js";
 import type { IZCodeTaskService } from "../src/session/zcodeTaskService.js";
+import { createZCodeTaskServiceAdapter } from "../src/zcode-agent/zcodeTaskServiceAdapter.js";
+import type { CommandAck } from "@zcode/shared/zcode-protocol-v4";
 
 // OW-P093：只截取 Host 交给轮询器的读写入口，不启动联网轮询。
 vi.mock("../src/bots/telegramChannelRuntime.js", { spy: true });
@@ -66,7 +68,11 @@ function host(repo: BotsRepo, credentials = new Map<string, string>()) {
   }[] = [];
   const createTask = vi.fn(async () => ({ taskId: "fresh", workspacePath, provider: "glm" }));
   const sendPrompt = vi.fn(
-    async (_input: { taskId: string; content: string; traceId: string }) => {},
+    async (_input: {
+      taskId: string;
+      content: string;
+      traceId: string;
+    }): Promise<CommandAck | void> => {},
   );
   const task = {
     createTask,
@@ -528,6 +534,369 @@ async function pollBatch(h: ReturnType<typeof host>, config: BotConfig, ids: num
     : createWeixinChannelRuntime({ ...h.weixin, runBackgroundTasks: true });
   await runtime.refresh();
   return { runtime, requests: () => requests };
+}
+
+// OW-P111：轮询回调必须拿到接收结果，不能把启动后台 Promise 当作接收。
+const decision = (commandId: string, status: CommandAck["status"] = "accepted"): CommandAck => ({
+  commandId,
+  status,
+  revisionAtDecision: 1,
+});
+async function preparedPoll(provider: "telegram" | "weixin") {
+  const config = polledBot(provider);
+  const state = existing(config);
+  if (provider === "weixin")
+    Object.assign(state, { privateRecipientId: member, weixinActivatedAt: 1 });
+  await a.writeConfig({ version: 3, bots: [config] });
+  await a.writeState({ version: 3, bots: { poll: state } });
+  const h = host(a);
+  const query = vi.fn(
+    async (_params: { taskId: string; commandId: string }): Promise<CommandAck | "unknown"> =>
+      "unknown",
+  );
+  Object.assign(h.task, { queryBotInput: query });
+  return { h, config, query, state };
+}
+
+for (const provider of ["telegram", "weixin"] as const) {
+  it(provider + " 接收回执返回前不推进轮询游标，接收后不等整轮结束", async () => {
+    const { h, config } = await preparedPoll(provider);
+    const entered = Promise.withResolvers<void>(),
+      release = Promise.withResolvers<void>();
+    h.task.sendPrompt.mockImplementationOnce(async (p) => {
+      entered.resolve();
+      await release.promise;
+      return decision(p.traceId);
+    });
+    const poll = await pollBatch(h, config, [61]);
+    try {
+      await entered.promise;
+      const read = () =>
+        provider === "telegram"
+          ? h.cursor.readTelegramOffset(config.id)
+          : h.weixin.readWeixinGetUpdatesBuf(config.id);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(await read()).toBeUndefined();
+      expect(poll.requests()).toBe(1);
+      release.resolve();
+      await vi.waitFor(() => expect(poll.requests()).toBe(2));
+      expect(await read()).toBe(provider === "telegram" ? 62 : "next");
+      expect(h.task.sendPrompt).toHaveBeenCalledOnce();
+    } finally {
+      release.resolve();
+      await poll.runtime.dispose();
+    }
+  });
+
+  it.each([
+    "accepted",
+    "duplicate",
+    "rejected",
+    "discarded",
+    "unknown",
+    "unavailable",
+    "mismatch",
+    "twice",
+    "disabled",
+  ] as const)(provider + " 结果未知回查 %s，重启重投不重复提交", async (kind) => {
+    const { h, config, query, state } = await preparedPoll(provider);
+    h.task.sendPrompt.mockRejectedValueOnce(new Error("lost ack"));
+    if (kind === "twice") h.task.sendPrompt.mockRejectedValueOnce(new Error("lost again"));
+    else h.task.sendPrompt.mockImplementationOnce(async (p) => decision(p.traceId));
+    query.mockImplementation(async ({ commandId }) => {
+      if (kind === "disabled") {
+        await host(b).service.saveConfig({ version: 3, bots: [{ ...config, enabled: false }] });
+        return "unknown";
+      }
+      if (kind === "twice" || kind === "unknown") return "unknown";
+      if (kind === "unavailable")
+        return { ...decision(commandId, "failed"), reasonCode: "fault.command.queryUnavailable" };
+      if (kind === "mismatch") return decision("not-this-command");
+      if (kind === "discarded")
+        return {
+          ...decision(commandId, "failed"),
+          reasonCode: "fault.command.inputDiscardedOnRestart",
+        };
+      return decision(commandId, kind);
+    });
+    const received = await polledMessage(h, config, 71);
+    const calls = h.task.sendPrompt.mock.calls;
+    expect(query).toHaveBeenCalledTimes(kind === "twice" ? 2 : 1);
+    expect(query.mock.calls[0]![0]).toMatchObject({
+      taskId: state.activeTaskId,
+      commandId: calls[0]![0].traceId,
+      workspacePath,
+    });
+    expect(h.task.sendPrompt).toHaveBeenCalledTimes(kind === "unknown" || kind === "twice" ? 2 : 1);
+    if (calls.length === 2) expect(calls[1]![0]).toEqual(calls[0]![0]);
+    expect(h.task.createTask).not.toHaveBeenCalled();
+    expect(received.ok).toBe(true);
+    if (["twice", "unavailable", "mismatch"].includes(kind))
+      expect(received.replies[0]?.text).toContain("无法确认");
+    else if (["rejected", "discarded"].includes(kind))
+      expect(received.replies[0]?.text).toContain("未接收");
+    else expect(received.replies).toHaveLength(0);
+    if (kind === "disabled") return;
+    await h.service.disposeAllAndWait();
+    const B = host(b);
+    expect((await polledMessage(B, config, 71)).replies).toHaveLength(0);
+    expect(B.task.sendPrompt).not.toHaveBeenCalled();
+    expect(B.task.createTask).not.toHaveBeenCalled();
+  });
+
+  it(provider + " 回查期间同条重投不提前确认，新消息使用新编号", async () => {
+    const { h, config, query } = await preparedPoll(provider);
+    const entered = Promise.withResolvers<void>(),
+      release = Promise.withResolvers<void>();
+    h.task.sendPrompt.mockRejectedValueOnce(new Error("lost"));
+    query.mockImplementationOnce(async ({ commandId }) => {
+      entered.resolve();
+      await release.promise;
+      return decision(commandId, "rejected");
+    });
+    const original = polledMessage(h, config, 81);
+    await entered.promise;
+    try {
+      expect((await polledMessage(h, config, 81)).ok).toBe(false);
+      expect(h.task.sendPrompt).toHaveBeenCalledOnce();
+    } finally {
+      release.resolve();
+      await original;
+    }
+    await polledMessage(h, config, 82);
+    const calls = h.task.sendPrompt.mock.calls;
+    expect(calls).toHaveLength(2);
+    expect(calls[1]![0].traceId).not.toBe(calls[0]![0].traceId);
+  });
+  it(provider + " 接收确认后重启、切任务与旧编号重投不重建任务", async () => {
+    const { h, config, state, query } = await preparedPoll(provider);
+    await a.updateContext(config.id, () => ({
+      ...state,
+      mode: "draft",
+      activeTaskId: null,
+      draftOptions: { provider: "glm" },
+    }));
+    h.task.sendPrompt
+      .mockRejectedValueOnce(new Error("lost"))
+      .mockImplementationOnce(async (p) => decision(p.traceId));
+    const received = await polledMessage(h, config, 83);
+    expect(received.ok).toBe(true);
+    expect(h.task.createTask).toHaveBeenCalledOnce();
+    expect(h.task.sendPrompt).toHaveBeenCalledTimes(2);
+    expect(h.task.sendPrompt.mock.calls[1]).toEqual(h.task.sendPrompt.mock.calls[0]);
+    expect(query).toHaveBeenCalledOnce();
+    await h.service.disposeAllAndWait();
+    const B = host(b);
+    await B.inbound(
+      { ...actor(config), providerUserId: provider === "weixin" ? member : config.providerUserId },
+      "/new",
+    );
+    expect((await b.readState()).bots[config.id]!.activeTaskId).toBeNull();
+    expect((await polledMessage(B, config, 83)).replies).toHaveLength(0);
+    expect(B.task.createTask).not.toHaveBeenCalled();
+    expect(B.task.sendPrompt).not.toHaveBeenCalled();
+  });
+  it(provider + " 明确拒绝不重试也不当成未决", async () => {
+    const { h, config, query } = await preparedPoll(provider);
+    h.task.sendPrompt.mockImplementationOnce(async (p) => {
+      throw Object.assign(new Error("rejected"), {
+        code: "ZCODE_V4_COMMAND_REJECTED",
+        ack: decision(p.traceId, "rejected"),
+      });
+    });
+    const result = await polledMessage(h, config, 72);
+    expect(result.replies[0]?.text).toContain("未接收");
+    expect(h.task.sendPrompt).toHaveBeenCalledOnce();
+    expect(query).not.toHaveBeenCalled();
+  });
+  it(provider + " 未确认创建任务时不再创建第二个任务", async () => {
+    const { h, config, state } = await preparedPoll(provider);
+    await a.updateContext(config.id, () => ({
+      ...state,
+      mode: "draft",
+      activeTaskId: null,
+      draftOptions: { provider: "glm" },
+    }));
+    h.task.createTask.mockRejectedValueOnce(new Error("create response lost"));
+    const result = await polledMessage(h, config, 73);
+    expect(result.ok).toBe(true);
+    expect(result.replies[0]?.text).toContain("无法确认");
+    await h.service.disposeAllAndWait();
+    const B = host(b);
+    await polledMessage(B, config, 73);
+    expect(B.task.createTask).not.toHaveBeenCalled();
+    expect(B.task.sendPrompt).not.toHaveBeenCalled();
+  });
+  it(provider + " 无稳定消息编号时只查询本次命令，不自动补交", async () => {
+    const { h, config, query } = await preparedPoll(provider);
+    h.task.sendPrompt.mockRejectedValueOnce(new Error("missing ack"));
+    const result = await h.inbound(
+      { ...actor(config), providerUserId: provider === "weixin" ? member : config.providerUserId },
+      "输入",
+    );
+    expect(result[0]?.text).toContain("无法确认");
+    expect(query).toHaveBeenCalledOnce();
+    expect(h.task.sendPrompt).toHaveBeenCalledOnce();
+  });
+  it(provider + " 旧附件入口失败时不套用文本重试", async () => {
+    const { h, config, query } = await preparedPoll(provider);
+    h.task.sendPrompt.mockRejectedValueOnce(new Error("missing ack"));
+    const result = await h.service.handleInboundMessage({
+      botId: config.id,
+      actor: {
+        ...actor(config),
+        providerUserId: provider === "weixin" ? member : config.providerUserId,
+        providerMessageId: "file",
+      },
+      text: "图片",
+      attachments: [
+        {
+          id: "one",
+          kind: "image",
+          filename: "one.png",
+          mimeType: "image/png",
+          dataBase64:
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a9xkAAAAASUVORK5CYII=",
+        },
+      ],
+    });
+    expect(result[0]?.text).toContain("无法确认");
+    expect(query).not.toHaveBeenCalled();
+    expect(h.task.sendPrompt).toHaveBeenCalledOnce();
+  });
+}
+
+it("回查接口使用 V4 文本原命令和任务工作区，拒绝错配，不把附件当文本", async () => {
+  const target = { taskId: "task", workspacePath, workspaceIdentity: "fixture-key" };
+  const commandId = "bot-input-synthetic";
+  const key = { sessionId: target.taskId, commandId };
+  const send = vi.fn(async () => decision(commandId));
+  const legacy = vi.fn(async () => ({}));
+  const query = vi.fn(async () => ({ results: [{ key, result: decision(commandId) }] }));
+  const event = () => ({ dispose() {} });
+  const adapter = createZCodeTaskServiceAdapter({
+    zcodeAgentService: {
+      sendConversationCommandV4: send,
+      queryConversationCommandsV4: query,
+      sendPrompt: legacy,
+      disposeAll: vi.fn(),
+    },
+    taskIndexRepo: { close: vi.fn() },
+    taskIndexSyncer: {
+      onSessionReadyEvent: event,
+      onSessionTerminalEvent: event,
+      ensureSessionSubscription: vi.fn(),
+      disposeAll: vi.fn(),
+    },
+  } as never);
+  try {
+    adapter.onDynamicTaskEvent({ ...target, deliveryKind: "bot-channel-continuous" });
+    const sendParams = { taskId: target.taskId, traceId: commandId, content: "测试" };
+    await adapter.sendPrompt(sendParams);
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workspaceIdentity: target.workspaceIdentity,
+        envelope: expect.objectContaining({ ...key, type: "sendText" }),
+      }),
+    );
+    expect(await adapter.queryBotInput!({ ...target, commandId })).toEqual(decision(commandId));
+    expect(query).toHaveBeenCalledWith(
+      expect.objectContaining({ workspaceIdentity: target.workspaceIdentity, commands: [key] }),
+    );
+    await expect(
+      adapter.queryBotInput!({ ...target, commandId, workspaceIdentity: "different" }),
+    ).rejects.toThrow();
+    expect(query).toHaveBeenCalledOnce();
+    query.mockResolvedValueOnce({
+      results: [{ key: { ...key, sessionId: "other" }, result: decision(commandId) }],
+    });
+    await expect(adapter.queryBotInput!({ ...target, commandId })).rejects.toThrow();
+    await adapter.sendPrompt({
+      ...sendParams,
+      traceId: "attachment",
+      attachments: [{ kind: "image", mimeType: "image/png", dataBase64: "AA==" } as never],
+    });
+    expect(legacy).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledOnce();
+  } finally {
+    (adapter as unknown as { disposeAll(): void }).disposeAll();
+  }
+});
+
+for (const provider of ["telegram", "weixin"] as const) {
+  it(provider + " 无查询能力只提醒本人，提示失败后重投不能重新提交", async () => {
+    const { h, config } = await preparedPoll(provider);
+    Object.assign(h.task, { queryBotInput: undefined });
+    h.task.sendPrompt.mockRejectedValueOnce(new Error("lost"));
+    const original = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (/\/sendmessage$/iu.test(url)) throw new Error("synthetic unavailable");
+      return original(url, init);
+    });
+    await expect(polledMessage(h, config, 75)).rejects.toThrow();
+    expect(h.task.sendPrompt).toHaveBeenCalledOnce();
+    await h.service.disposeAllAndWait();
+    vi.stubGlobal("fetch", original);
+    const B = host(b);
+    const recovered = await polledMessage(B, config, 75);
+    expect(recovered.ok).toBe(true);
+    expect(recovered.replies[0]?.text).toContain("无法确认");
+    expect(B.task.sendPrompt).not.toHaveBeenCalled();
+    expect(B.task.createTask).not.toHaveBeenCalled();
+  });
+
+  it.each(["accepted", "unknown", "switched"] as const)(
+    provider + " 跨重启回查 %s 不重新建任务或提交",
+    async (kind) => {
+      const { h, config, state } = await preparedPoll(provider);
+      const entered = Promise.withResolvers<void>(),
+        release = Promise.withResolvers<void>();
+      h.task.sendPrompt.mockImplementationOnce(async (params) => {
+        entered.resolve();
+        await release.promise;
+        return decision(params.traceId);
+      });
+      const pending = polledMessage(h, config, 76);
+      await entered.promise;
+      const first = h.task.sendPrompt.mock.calls[0]![0];
+      try {
+        const image = await a.readState();
+        expect(JSON.stringify(image.polling)).not.toMatch(/输入|fixture|account/);
+        const B = host(b);
+        if (kind === "switched")
+          await b.updateContext(config.id, () => ({ ...state, activeTaskId: "another" }));
+        const query = vi.fn(async () =>
+          kind === "accepted" ? decision(first.traceId) : "unknown",
+        );
+        Object.assign(B.task, { queryBotInput: query });
+        const result = await polledMessage(B, config, 76);
+        if (kind === "switched") expect(query).not.toHaveBeenCalled();
+        else
+          expect(query).toHaveBeenCalledWith(
+            expect.objectContaining({ commandId: first.traceId, taskId: first.taskId }),
+          );
+        if (kind === "accepted") expect(result.replies).toHaveLength(0);
+        else expect(result.replies[0]?.text).toContain("无法确认");
+        expect(B.task.createTask).not.toHaveBeenCalled();
+        expect(B.task.sendPrompt).not.toHaveBeenCalled();
+      } finally {
+        release.resolve();
+        await pending;
+      }
+    },
+  );
+  it(provider + " 控制命令回执丢失不重做副作用", async () => {
+    const { h, config, query } = await preparedPoll(provider);
+    h.task.stopGeneration.mockRejectedValueOnce(new Error("lost"));
+    const result = await polledMessage(h, config, 77, "/stop");
+    expect(result.replies[0]?.text).toContain("无法确认");
+    expect(h.task.stopGeneration).toHaveBeenCalledOnce();
+    expect(query).not.toHaveBeenCalled();
+    await h.service.disposeAllAndWait();
+    const B = host(b);
+    await polledMessage(B, config, 77, "/stop");
+    expect(B.task.stopGeneration).not.toHaveBeenCalled();
+  });
 }
 
 // OW-P109：没有会话时也必须确认这次消费，项目恢复不能让旧输入变成新任务。

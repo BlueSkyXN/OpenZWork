@@ -292,6 +292,15 @@ export interface IZCodeTaskService {
     source: import("@zcode/shared").BotGroupInputSource;
   }): Promise<import("@zcode/shared/zcode-protocol-v4").CommandAck>;
 
+  /** OW-P111：只查询原工作区的 V4 文本命令。旧端缺少此能力时不得自动补交。 */
+  queryBotInput?(params: {
+    workspacePath: string;
+    workspaceIdentity?: string;
+    remoteSessionId?: string;
+    taskId: string;
+    commandId: string;
+  }): Promise<CommandAck | "unknown">;
+
   /**
    * 发送 prompt 到指定 task。
    * v4 文本路径返回 sendText ACK（含 duplicate）；附件旧路径与旧版远端不返回 ACK。
