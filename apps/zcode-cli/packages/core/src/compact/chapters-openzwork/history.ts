@@ -1,3 +1,4 @@
+import { passiveFacts } from "./constraints.js";
 import { excerpt, json, overlap, terms } from "./content.js";
 
 export interface HistoricalPair {
@@ -71,10 +72,11 @@ export function historyExcerpt(
   const seen = new Set<string>();
   let remaining = MAX_CHARS - HEADER.length - 2;
   for (const { pair, index } of ranked) {
-    const user = pair.user.length <= 960 ? pair.user : excerpt(pair.user, query, 960);
+    const facts = passiveFacts(pair.user);
+    const user = facts.length <= 960 ? facts : excerpt(facts, query, 960);
     if (!user || seen.has(pair.userId)) continue;
-    const reply =
-      pair.reply && pair.reply.length > 1930 ? excerpt(pair.reply, query, 1930) : pair.reply;
+    const answer = pair.reply && passiveFacts(pair.reply);
+    const reply = answer && answer.length > 1930 ? excerpt(answer, query, 1930) : answer;
     const key = reply || user;
     if (seen.has(key) || live.some((body) => body.includes(key) || body.includes(json(key))))
       continue;

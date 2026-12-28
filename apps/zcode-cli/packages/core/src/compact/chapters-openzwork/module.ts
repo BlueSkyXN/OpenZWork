@@ -212,9 +212,9 @@ export function parseChapterSummary(plan: ChapterPlan, formatted: string): Chapt
   const pinned = valid(pin?.[1] ?? "", "C", 8);
   const evidence = valid(match[2]!, "T", 4);
   const fragments = valid(match[2]!, "F", 16);
-  const replaced: string[] = [];
+  const replacements: { next: string; old: string }[] = [];
   for (const pair of (replaces?.[1] ?? "").toUpperCase().split(/[,，]/u)) {
-    const [next, old] = pair.trim().split(/\s*>\s*/u);
+    const [, next, old] = /^(C\d+)\s*>\s*(C\d+)$/u.exec(pair.trim()) ?? [];
     if (
       !next?.startsWith("C") ||
       !old?.startsWith("C") ||
@@ -225,7 +225,7 @@ export function parseChapterSummary(plan: ChapterPlan, formatted: string): Chapt
       continue;
     // 明确替代的前提是新要求能进入候选列表。
     if (!pinned.includes(next) && pinned.length < 8) pinned.push(next);
-    if (pinned.includes(next)) replaced.push(old);
+    if (pinned.includes(next)) replacements.push({ next, old });
   }
   const groups = match[2]!
     .toUpperCase()
@@ -243,6 +243,8 @@ export function parseChapterSummary(plan: ChapterPlan, formatted: string): Chapt
     ...(evidence.length ? { evidence } : {}),
     ...(groups.length ? { groups } : {}),
     ...(fragments.length ? { fragments } : {}),
-    ...(replaced.length ? { replaced } : {}),
+    ...(replacements.length
+      ? { replacements, replaced: replacements.map((pair) => pair.old) }
+      : {}),
   };
 }

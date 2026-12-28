@@ -1,4 +1,4 @@
-import { obsoletePermissions } from "./segments.js";
+import { effectiveChapters, passiveFacts } from "./constraints.js";
 import { ESTIMATED_TOKEN_CHAR_DIVISOR } from "@zcode/shared";
 import type { RuntimeMessageEntry } from "../../agent/message-history.js";
 import type { Chapter, ChapterDecision, ChapterPlan } from "./contract.js";
@@ -23,19 +23,22 @@ export function packChapterQuotes(
   if (!Number.isFinite(availableTokens) || availableTokens <= 0) return "";
   const tools = plan.tools.filter((tool) => decision?.evidence?.includes(tool.id));
   const fragments = plan.fragments?.filter((f) => decision?.fragments?.includes(f.id)) ?? [];
-  const excluded = obsoletePermissions(plan.chapters, [plan.focus, ...(plan.recentChanges ?? [])]);
-  for (const id of decision?.replaced ?? []) excluded.add(id);
-  const ranked = rank(plan.chapters, plan.focus, recommended, decision?.pinned).filter(
-    (item) =>
-      !excluded.has(item.chapter.id) &&
-      (item.revision ||
-        item.pinned ||
-        (!onlyChanges &&
-          (item.recommended ||
-            (!decision?.reviewed && item.overlap) ||
-            fragments.some((f) => f.chapter === item.chapter.id) ||
-            tools.some((t) => t.chapter === item.chapter.id)))),
-  );
+  const { chapters, retainedFacts, excluded, blockedDerived } = effectiveChapters(plan, decision);
+  const ranked = rank(chapters, plan.focus, recommended, decision?.pinned)
+    .map((item) =>
+      retainedFacts.has(item.chapter.id) ? { ...item, revision: true, pinned: false } : item,
+    )
+    .filter(
+      (item) =>
+        !excluded.has(item.chapter.id) &&
+        (item.revision ||
+          item.pinned ||
+          (!onlyChanges &&
+            (item.recommended ||
+              (!decision?.reviewed && item.overlap) ||
+              fragments.some((f) => f.chapter === item.chapter.id) ||
+              tools.some((t) => t.chapter === item.chapter.id)))),
+    );
   const focus = terms(plan.focus);
   let remaining =
     Math.floor(availableTokens * ESTIMATED_TOKEN_CHAR_DIVISOR) -
@@ -78,7 +81,7 @@ export function packChapterQuotes(
     for (const f of fragments) {
       const index = plan.chapters.findIndex((c) => c.id === f.chapter);
       const old = records.get(index)?.quote;
-      if (old)
+      if (old && !blockedDerived.has(f.chapter) && passiveFacts(f.text) === f.text)
         put(index, {
           ...old,
           reply: old.reply ? old.reply + "\n[…]\n" + f.text : f.text,
@@ -88,7 +91,12 @@ export function packChapterQuotes(
     for (const t of tools) {
       const index = plan.chapters.findIndex((c) => c.id === t.chapter);
       const record = records.get(index)?.quote;
-      if (record && t.excerpt.length <= remaining)
+      if (
+        record &&
+        !blockedDerived.has(t.chapter) &&
+        t.excerpt.length <= remaining &&
+        passiveFacts(t.excerpt) === t.excerpt
+      )
         put(index, {
           ...record,
           historicalToolExcerpts: [
@@ -102,10 +110,12 @@ export function packChapterQuotes(
       if (
         !record ||
         conflict ||
+        blockedDerived.has(chapter.id) ||
         !chapter.reply ||
         record.reply ||
         record.excerpt ||
-        chapter.reply.length > remaining
+        chapter.reply.length > remaining ||
+        passiveFacts(chapter.reply) !== chapter.reply
       )
         return;
       if (!recommended && (decision?.reviewed || !overlap)) return;
@@ -124,7 +134,7 @@ export function packChapterQuotes(
     );
     if (!decision?.reviewed && anchor && remaining > 0) {
       let left = 2048;
-      for (const { index, user } of supportingRequests(plan.chapters, plan.focus, anchor.index)) {
+      for (const { index, user } of supportingRequests(chapters, plan.focus, anchor.index)) {
         if (
           excluded.has(plan.chapters[index]!.id) ||
           records.size >= MAX_QUOTED_CHAPTERS ||

@@ -95,22 +95,6 @@ export function replyFragments(
   return fragments.sort((a, b) => a.order - b.order);
 }
 
-// 对已撤回的编辑许可，不能只留下识别成功的旧许可。模糊冲突保留最新原话交给主会话判定。
-const EDIT_PERMISSION =
-  /(?:同意|可以|允许|批准|动手|开始|执行).{0,24}(?:改|写|编辑|提交|发布|部署|动手|实现)|\b(?:allowed to|may now|can now|go ahead and) (?:edit|write|deploy|commit)/iu;
-const STOP_EDIT =
-  /停手|停下|暂停|先别|不许|不准|不能|别动|先不|禁止|不要|不允许|只(?:看|读|讨论|做分析)|仅(?:看|讨论)|\b(?:stop|pause|read.only|do not|don.t|no longer)\b/iu;
-export function obsoletePermissions(chapters: readonly Chapter[], cues: readonly string[]) {
-  const result = new Set<string>();
-  let stopped = cues.some((text) => STOP_EDIT.test(text));
-  for (let i = chapters.length - 1; i >= 0; i--) {
-    const chapter = chapters[i]!;
-    if (STOP_EDIT.test(chapter.user)) stopped = true;
-    else if (stopped && EDIT_PERMISSION.test(chapter.user)) result.add(chapter.id);
-  }
-  return result;
-}
-
 export function toolPassage(text: string, focus: string, mode: ReconstructionOptions["tools"]) {
   if (mode === "minimal") return "";
   if (mode === "full") return text;

@@ -36,6 +36,7 @@ export interface ChapterDecision {
   readonly evidence?: readonly string[];
   readonly fragments?: readonly string[];
   readonly replaced?: readonly string[];
+  readonly replacements?: readonly { next: string; old: string }[];
   readonly reviewed?: boolean;
   readonly groups?: readonly (readonly string[])[];
 }

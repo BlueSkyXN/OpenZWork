@@ -474,3 +474,102 @@ describe("SR-07 本人输入、引用和代发", () => {
     }
   });
 });
+
+describe("SR-08 按作用范围保留更正", () => {
+  function pack(messages: ReturnType<typeof user | typeof reply>[], directive: string) {
+    const p = prepareChapters(messages, []),
+      d = parseChapterSummary(p, directive + "\n交接");
+    return packChapterQuotes(p, d.recommended, 3000, d);
+  }
+  it("其他项目停手时保留原项目的基线和有效要求", () => {
+    const old = "允许修改 LakeFront 的代码，基线为 B-51。";
+    const result = pack(
+      [user(old), user("SeaPort 只讨论，不要修改。"), user("继续 LakeFront")],
+      "KEEP: C1\nPIN: C1",
+    );
+    expect(result).toContain(old);
+    expect(result).toContain('"pinned":true');
+  });
+  it("部分替代不连带删除另一个对象的独立事实", () => {
+    const result = pack(
+      [
+        user("允许修改 LakeFront 和 SeaPort，LakeFront 端口 9971。"),
+        user("SeaPort 暂停修改。"),
+        user("继续 LakeFront"),
+      ],
+      "KEEP: C1+C2\nPIN: C1,C2\nREPLACES: C2>C1",
+    );
+    expect(result).toContain("LakeFront 端口 9971");
+    expect(result).not.toContain("允许修改");
+  });
+  it.each(["KEEP: C2", "KEEP: F1", "KEEP: none"])(
+    "模型遗漏撤销时，不从旧答复或局部摘录恢复许可 %s",
+    (directive) => {
+      const revoked = "收回 LakeFront 编辑许可，改做评审。";
+      const result = pack(
+        [
+          user("这次可以修改 LakeFront 代码了。"),
+          reply("好"),
+          user("整理周报"),
+          reply("已获准改动 LakeFront。\n\n费用 39 元。"),
+          user(revoked),
+          user("继续"),
+        ],
+        directive,
+      );
+      expect(result).toContain(revoked);
+      expect(result).not.toMatch(/可以修改|已获准/);
+    },
+  );
+  it("替代区间内无独立依据的答复不能凭章节或片段依赖恢复旧指令", () => {
+    const rows = [
+      user("允许修改 LakeFront。"),
+      reply("确认"),
+      user("记录执行安排"),
+      reply("沿用第一轮的决定。\n\n清单 223。"),
+      user("LakeFront 收回原安排。"),
+    ];
+    for (const keep of ["F1", "C2+C3"])
+      expect(pack(rows, "KEEP: " + keep + "\nREPLACES: C3>C1")).not.toContain("第一轮的决定");
+  });
+  it("指代不清时留事实和更新，回读也不能单独带回旧许可", () => {
+    const old = "允许修改 LakeFront 的代码，接口基线为 FG-912。";
+    const later = "撤销刚才的许可。";
+    const result = pack([user(old), user(later), user("继续")], "KEEP: C1\nPIN: C1");
+    expect(result).toContain("FG-912");
+    expect(result).toContain(later);
+    expect(result).not.toContain("允许修改");
+    expect(result).not.toContain('"pinned":true');
+    const recalled = historyExcerpt(
+      new Set(["lakefront"]),
+      [{ userId: "a", user: old, reply: "已获准修改 LakeFront。" }],
+      [],
+    );
+    expect(recalled).toContain("FG-912");
+    expect(recalled).not.toMatch(/允许修改|获准/);
+  });
+  it.each(["KEEP: C1", "KEEP: C1\nPIN: C1\nREPLACES: none"])(
+    "复核取代整套错误选择 %s",
+    async (correction) => {
+      const { rt, calls } = runtime({ review: "always", extraRequests: 1 }, async (body) => {
+        if (body.startsWith("[Reconstruction review]")) return correction;
+        return body.includes("KEEP: C")
+          ? "<summary>KEEP: C2\nPIN: C2\nREPLACES: C2>C1\n交接</summary>"
+          : "资料".repeat(5400);
+      });
+      for (const s of [
+        "禁止修改 SeaPort，基准 719。",
+        "讨论其他差旅",
+        "继续 SeaPort",
+        "/compact",
+        "继续",
+      ])
+        await rt.executeTurn(s);
+      const review = calls.find((b) => b.startsWith("[Reconstruction review]"));
+      expect(review).toContain("PIN: C2");
+      expect(review).toContain("REPLACES: C2>C1");
+      expect(calls.at(-1)).toContain("基准 719");
+      expect(calls.at(-1)).not.toContain("讨论其他差旅");
+    },
+  );
+});
