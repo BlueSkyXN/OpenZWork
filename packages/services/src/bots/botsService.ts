@@ -997,8 +997,9 @@ export function createBotsService(
     // OW-P109：游标跟随轮询账号，不依赖项目。换号与游标落盘串行，旧消息不能替新账号确认。
     await repo.withBotMutation(botId, async () => {
       const bot = findBot(await repo.readConfig(), botId);
+      // OW-P109：Telegram /bind 改的是本人身份，同一个凭据仍在消费原队列。微信扫码账号则属于队列身份。
       if (!bot || (source && (bot.provider !== source.provider || bot.credentialRef !== source.credentialRef ||
-          bot.providerUserId !== source.providerUserId))) return;
+          (bot.provider === "weixin" && bot.providerUserId !== source.providerUserId)))) return;
       await updateBotState((state) => {
         const current = state.bots[botId] ?? ((state.polling ??= {})[botId] ??= {});
         // OW-P093：任务切换不撤销轮询进度。微信游标不透明，只比较提交前后的值是否一致。

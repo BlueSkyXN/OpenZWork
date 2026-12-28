@@ -1162,6 +1162,55 @@ for (const provider of ["telegram", "weixin"] as const) {
   );
 }
 
+// OW-P109：同一轮询连接完成 /bind 后继续使用原 Telegram 队列，不要求重启或换连接。
+it.each([false, true])("Telegram 原连接绑定后连续确认，存在项目 %s", async (available) => {
+  const config = { ...polledBot("telegram"), providerUserId: undefined };
+  await a.writeConfig({ version: 3, bots: [config] });
+  await a.writeState({ version: 3, bots: {} });
+  const A = host(a);
+  if (!available) A.readProjects.mockResolvedValue([]);
+  const grant = await A.service.createBindCode({ botId: config.id, allowedWorkspaces: ["*"] });
+  const original = globalThis.fetch;
+  const offsets: (number | undefined)[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (!url.endsWith("/getUpdates")) return original(url, init);
+    offsets.push(JSON.parse(String(init.body)).offset);
+    const binding = offsets.length === 1;
+    const id = binding ? 61 : 62;
+    if (offsets.length <= 2)
+      return Response.json({
+        ok: true,
+        result: [
+          {
+            update_id: id,
+            message: {
+              message_id: id,
+              from: { id: 17 },
+              chat: { id: 17, type: "private" },
+              text: binding ? "/bind " + grant.code : "follow",
+            },
+          },
+        ],
+      });
+    return new Promise<Response>((_, reject) =>
+      init.signal!.addEventListener("abort", () => reject(new Error("stopped"))),
+    );
+  });
+  const runtime = createTelegramChannelRuntime({ ...A.cursor, runBackgroundTasks: true });
+  try {
+    await runtime.refresh();
+    await vi.waitFor(() => expect(offsets).toHaveLength(3));
+    expect((await a.readConfig()).bots[0]?.providerUserId).toBe("17");
+    expect(offsets).toEqual([undefined, 62, 63]);
+    expect(await A.cursor.readTelegramOffset(config.id)).toBe(63);
+    expect(A.task.sendPrompt).toHaveBeenCalledTimes(available ? 1 : 0);
+    expect(A.task.createTask).toHaveBeenCalledTimes(available ? 1 : 0);
+    expect(await host(b).cursor.readTelegramOffset(config.id)).toBe(63);
+  } finally {
+    await runtime.dispose();
+  }
+});
+
 // OW-P109：没有会话时也必须确认这次消费，项目恢复不能让旧输入变成新任务。
 for (const provider of ["telegram", "weixin"] as const) {
   it.each(["unavailable", "offline", "deleted", "other"] as const)(
