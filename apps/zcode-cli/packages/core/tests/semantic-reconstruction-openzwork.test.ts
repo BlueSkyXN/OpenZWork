@@ -596,6 +596,46 @@ describe("SR-08 按作用范围保留更正", () => {
     expect(result).toContain("E-24");
     expect(result).not.toMatch(/允许修改|已获准/);
   });
+  it.each([
+    "撤销 LakeFront 的编辑许可。",
+    "LakeFront 的编辑许可已撤销。",
+    "LakeFront 的编辑许可已被收回。",
+  ])("许可撤销不依赖词序：%s", (withdrawn) => {
+    const allow = "允许修改 LakeFront 配置。",
+      other = "允许修改 SeaPort 界面。",
+      fact = "独立基线 FG-94。";
+    for (const link of ["", "\nREPLACES: C2>C1"]) {
+      const directive = "KEEP: C1+C2\nPIN: C1,C2" + link;
+      const result = pack(
+        [user(allow + fact + other), reply("已获准修改 LakeFront。"), user(withdrawn)],
+        directive,
+      );
+      expect(result).not.toContain(allow);
+      expect(result).not.toContain("已获准");
+      for (const text of [other, fact, withdrawn]) expect(result).toContain(text);
+      const again = pack([user(allow + fact), user(withdrawn), user(allow)], directive);
+      expect(again.split(allow)).toHaveLength(2);
+    }
+  });
+  it.each([
+    "LakeFront 的编辑许可没有被撤销。",
+    "不撤销 LakeFront 的编辑许可。",
+    "LakeFront 的许可是否已撤销？",
+  ])("否定和询问不撤销旧许可：%s", (negative) => {
+    const allow = "允许修改 LakeFront。";
+    expect(pack([user(allow), user(negative)], "KEEP: C1,C2\nPIN: C1\nREPLACES: C2>C1")).toContain(
+      allow,
+    );
+  });
+  it("并列但分别指出对象的撤销与否定互不影响", () => {
+    const a = "允许修改 LakeFront。",
+      b = "允许修改 SeaPort。";
+    const update = "LakeFront 的许可已撤销，SeaPort 的许可未撤销。";
+    const result = pack([user(a + b), user(update)], "KEEP: C1+C2\nPIN: C1,C2\nREPLACES: C2>C1");
+    expect(result).not.toContain(a);
+    expect(result).toContain(b);
+    expect(result).toContain(update);
+  });
   it("其他项目停手时保留原项目的基线和有效要求", () => {
     const old = "允许修改 LakeFront 的代码，基线为 B-51。";
     const result = pack(

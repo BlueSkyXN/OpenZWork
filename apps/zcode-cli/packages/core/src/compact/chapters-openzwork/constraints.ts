@@ -30,9 +30,18 @@ export function passiveFacts(text: string) {
 // 更正事实和撤回操作是两种关系。只在明确要求停止操作或撤回许可时淘汰旧许可，
 // “不要忘记记录”“没有撤销”之类的句子仍以原貌参与排序。
 function stopsAction(text: string) {
-  if (/(?:没有|并未|不|未)(?:撤回|撤销|收回)|\b(?:do not|never) revoke\b/iu.test(text))
-    return false;
-  return /(?:撤回|撤销|收回|作废|取消)[^，,。；;\n]{0,48}(?:授权|许可|权限|要求|安排|编辑|修改)|停手|停下|只(?:看|读|讨论)|仅(?:看|讨论)|(?:暂停|停止|不许|不准|禁止|不能|不要|先别|先不|不允许|不再允许)\s*(?:再|继续|进行|对.{1,20}进行)?(?:改|修|编辑|动手|写|执行|提交|发布|部署|操作|开发|动|[。；！\n]|$)|\b(?:revoke|withdraw|read.only|stop|pause|(?:do not|don.t|no longer) (?:edit|write|deploy|commit))\b/iu.test(
+  if (/[?？]|是否/u.test(text)) return false;
+  const withdrawal = /(?:撤回|撤销|收回|作废|取消)/u.exec(text);
+  if (withdrawal) {
+    // 主动句和状态句共用谓词与对象。否定只限定撤销动作，不能把“尚未被撤销”当成撤销。
+    const before = text.slice(0, withdrawal.index);
+    if (/(?:没有|并非|不|未|勿|别|禁止)(?:要|应|得|需要|会|曾|经|被|予以|已|\s)*$/u.test(before))
+      return false;
+    const after = text.slice(withdrawal.index + withdrawal[0].length);
+    return /授权|许可|权限|要求|安排|编辑|修改/u.test(before + after);
+  }
+  if (/\b(?:do not|never) revoke\b/iu.test(text)) return false;
+  return /停手|停下|只(?:看|读|讨论)|仅(?:看|讨论)|(?:暂停|停止|不许|不准|禁止|不能|不要|先别|先不|不允许|不再允许)\s*(?:再|继续|进行|对.{1,20}进行)?(?:改|修|编辑|动手|写|执行|提交|发布|部署|操作|开发|动|[。；！\n]|$)|\b(?:revoke|withdraw|read.only|stop|pause|(?:do not|don.t|no longer) (?:edit|write|deploy|commit))\b/iu.test(
     text,
   );
 }
@@ -57,12 +66,21 @@ function fieldName(part: string, scope: Set<string>) {
 }
 
 function statements(text: string) {
-  // 先按原句确定主体，逗号后的省略主语沿用本句对象。绝不将不同句的主体合并后统一判断。
-  return (text.match(/[^。！？；;\n]+[。！？；;]?|[。！？；;\n]/gu) ?? []).map((raw) => {
-    const scope = subjects(raw);
-    const parts = raw.match(/[^，,]+[，,]?|[，,]/gu) ?? [];
-    const fields = parts.map((part) => fieldName(part.replace(/[，,]$/u, ""), scope));
-    return { raw, scope, parts, fields, stop: stopsAction(raw), corrects: correction.test(raw) };
+  // 并列分句有自己明确的对象就按各自对象判断，省略主语时仍保留本句范围。
+  const sentences = text.match(/[^。！？；;\n]+[。！？；;]?|[。！？；;\n]/gu) ?? [];
+  return sentences.flatMap((raw) => {
+    const sentenceScope = subjects(raw);
+    return (raw.match(/[^，,]+[，,]?|[，,]/gu) ?? []).map((part) => {
+      const local = subjects(part);
+      const scope = local.size ? local : sentenceScope;
+      return {
+        raw: part,
+        scope,
+        field: fieldName(part.replace(/[，,]$/u, ""), scope),
+        stop: stopsAction(part),
+        corrects: correction.test(raw),
+      };
+    });
   });
 }
 
@@ -75,19 +93,15 @@ export function createRevisionFilter(mode: "active" | "history" = "active") {
     let changed = false;
     const kept: string[] = [];
     for (const sentence of sentences.reverse()) {
-      const { scope, parts, fields, stop, corrects, raw } = sentence;
+      const { scope, field, stop, corrects, raw } = sentence;
       const stopped = generalStop || (stops.size > 0 && !distinct(scope, stops));
-      const original = parts
-        .filter((_, i) => {
-          const key = fields[i];
-          const replacement = key && explicit?.get(key);
-          if (replacement && !distinct(scope, replacement)) return false;
-          const targets = key && edits.get(key);
-          return !targets || !scope.size || distinct(scope, targets);
-        })
-        .join("");
+      const replacement = field && explicit?.get(field);
+      const targets = field && edits.get(field);
+      const stale =
+        (replacement && !distinct(scope, replacement)) ||
+        (targets && scope.size > 0 && !distinct(scope, targets));
       // 回读需要先用完整问题定位，再把许可从问题和答复中分别剔除。
-      const remaining = mode === "active" && stopped ? passiveFacts(original) : original;
+      const remaining = stale ? "" : mode === "active" && stopped ? passiveFacts(raw) : raw;
       if (remaining !== raw) changed = true;
       if (remaining) kept.push(remaining);
       // 倒序扫描，先处理当前原句再登记它的影响，不会让较早的撤销覆盖后续重新授权。
@@ -95,13 +109,10 @@ export function createRevisionFilter(mode: "active" | "history" = "active") {
         if (!scope.size) generalStop = true;
         for (const id of scope) stops.add(id);
       }
-      if (corrects && scope.size) {
-        for (const key of fields) {
-          if (!key) continue;
-          const targets = edits.get(key) ?? new Set<string>();
-          for (const id of scope) targets.add(id);
-          edits.set(key, targets);
-        }
+      if (corrects && scope.size && field) {
+        const targets = edits.get(field) ?? new Set<string>();
+        for (const id of scope) targets.add(id);
+        edits.set(field, targets);
       }
     }
     if (wholeReplacement && !changed) return "";
@@ -130,16 +141,14 @@ export function effectiveChapters(plan: ChapterPlan, decision?: ChapterDecision)
     if (!target.some((s) => s.stop || s.corrects || isWithdrawal(s.raw))) {
       // 无改向词的显式替代，只有两端字段确实相交才缩小替代范围。
       const keys = targetedFields.get(pair.old) ?? new Map<string, Set<string>>();
-      for (const { scope, fields } of target) {
-        for (const key of fields) {
-          if (!key) continue;
-          const targets = keys.get(key) ?? new Set<string>();
-          for (const name of scope) targets.add(name);
-          keys.set(key, targets);
-        }
+      for (const { scope, field } of target) {
+        if (!field) continue;
+        const targets = keys.get(field) ?? new Set<string>();
+        for (const name of scope) targets.add(name);
+        keys.set(field, targets);
       }
-      const matches = statements(chapters[start]!.user).some((s) =>
-        s.fields.some((k) => k && keys.has(k) && !distinct(s.scope, keys.get(k)!)),
+      const matches = statements(chapters[start]!.user).some(
+        ({ scope, field }) => field && keys.has(field) && !distinct(scope, keys.get(field)!),
       );
       if (matches) targetedFields.set(pair.old, keys);
       else replacedIds.add(pair.old);
