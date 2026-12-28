@@ -92,12 +92,8 @@ export function packChapterQuotes(
     for (const t of tools) {
       const index = plan.chapters.findIndex((c) => c.id === t.chapter);
       const record = records.get(index)?.quote;
-      if (
-        record &&
-        !blockedDerived.has(t.chapter) &&
-        t.excerpt.length <= remaining &&
-        passiveFacts(t.excerpt) === t.excerpt
-      )
+      // 工具回执始终在历史观察字段内。状态词不参与本人许可判断，不能因此删掉已选回执。
+      if (record && !blockedDerived.has(t.chapter) && t.excerpt.length <= remaining)
         put(index, {
           ...record,
           historicalToolExcerpts: [

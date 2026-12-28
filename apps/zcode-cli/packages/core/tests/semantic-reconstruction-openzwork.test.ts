@@ -841,3 +841,61 @@ describe("SR-11 已提交摘要不能因通知失败而回退", () => {
     },
   );
 });
+
+describe("SR-10 已选工具回执按观察保留", () => {
+  it.each(["accepted", "approved", "authorized", "pending"])(
+    "结构化状态 %s 不授予权限，不丢失回执",
+    (status) => {
+      const receipt = JSON.stringify({
+        state: status,
+        reference: "observation-319",
+        detail: { step: "review" },
+      });
+      const plan = prepareChapters(
+        [
+          user("查询记录"),
+          {
+            message: {
+              role: "assistant",
+              content: "",
+              toolCalls: [{ id: "r1", name: "ReadRecord", input: {} }],
+            },
+          },
+          { message: { role: "tool", toolCallId: "r1", content: receipt } },
+          reply("已获准修改 LakeFront。"),
+        ],
+        [],
+        undefined,
+        { tools: "full" },
+      );
+      const choice = parseChapterSummary(plan, "KEEP: T1,C1\nPIN: T1\nbrief");
+      const first = packChapterQuotes(plan, choice.recommended, 1400, choice);
+      const rows = JSON.parse(first.split("\n")[1]!);
+      expect(rows).toEqual([
+        {
+          user: "查询记录",
+          historicalToolExcerpts: [{ name: "ReadRecord", text: receipt, coverage: "as-recorded" }],
+        },
+      ]);
+      expect(first).not.toContain("已获准修改");
+      expect(packChapterQuotes(plan, ["C1"], 1400)).not.toContain("observation-319");
+      expect(packChapterQuotes(plan, choice.recommended, 100, choice)).not.toContain(
+        "observation-319",
+      );
+      const again = prepareChapters(
+        [
+          {
+            message: { role: "user", content: first + "brief" },
+            metadata: { source: "legacy_synthetic", compactBoundary: { boundaryId: "b" } },
+          },
+        ],
+        [],
+        undefined,
+        { tools: "full" },
+      );
+      const selected = parseChapterSummary(again, "KEEP: T1\nnew");
+      expect(packChapterQuotes(again, [], 1400, selected)).toContain("observation-319");
+      expect(packChapterQuotes(again, ["C1"], 1400)).not.toContain("observation-319");
+    },
+  );
+});
