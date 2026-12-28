@@ -524,7 +524,12 @@ function polledMessage(h: ReturnType<typeof host>, config: BotConfig, id: number
 }
 
 // 使用真实轮询状态机和服务回调，只替换获取批次的 HTTP，下一轮请求由 dispose 中止。
-async function pollBatch(h: ReturnType<typeof host>, config: BotConfig, ids: number[]) {
+async function pollBatch(
+  h: ReturnType<typeof host>,
+  config: BotConfig,
+  ids: number[],
+  batch?: { text?: string; buf?: string },
+) {
   const telegram = config.provider === "telegram";
   const original = globalThis.fetch;
   let requests = 0;
@@ -537,19 +542,19 @@ async function pollBatch(h: ReturnType<typeof host>, config: BotConfig, ids: num
             message_id: id,
             from: { id: 17 },
             chat: { type: "private", id: 17 },
-            text: "输入" + id,
+            text: batch?.text ?? "输入" + id,
           },
         })),
       }
     : {
         ret: 0,
-        get_updates_buf: "next",
+        get_updates_buf: batch?.buf ?? "next",
         msgs: ids.map((id) => ({
           message_id: id,
           from_user_id: member,
           message_type: 1,
           context_token: "fixture",
-          item_list: [{ type: 1, text_item: { text: "输入" + id } }],
+          item_list: [{ type: 1, text_item: { text: batch?.text ?? "输入" + id } }],
         })),
       };
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
@@ -810,6 +815,149 @@ it.each(["telegram", "weixin"] as const)(
     );
     expect((await polledMessage(B, config, 201, "输入201")).ok).toBe(true);
     expect(B.task.sendPrompt).not.toHaveBeenCalled();
+  },
+);
+
+// OW-P110：用真实 /new 或首条激活进入草稿。暂停模型读取和占位落盘，分别核对调用、消费和游标。
+for (const provider of ["telegram", "weixin"] as const) {
+  const stages = ["steady", "model", "reserved", ...(provider === "telegram" ? ["available"] : [])];
+  it.each(stages)(provider + " 首发占位与消费 %s", async (stage) => {
+    const config = polledBot(provider);
+    await a.writeConfig({ version: 3, bots: [config] });
+    await a.writeState({ version: 3, bots: {} });
+    const A = host(a),
+      B = host(b);
+    const telegram = provider === "telegram";
+    const cursor = (h: ReturnType<typeof host>) =>
+      telegram
+        ? h.cursor.readTelegramOffset(config.id)
+        : h.weixin.readWeixinGetUpdatesBuf(config.id);
+    const progress = async () => {
+      const poll = (await b.readState()).polling?.[config.id];
+      return {
+        pending: Object.keys(poll?.pending ?? {}).length,
+        consumed: poll?.consumed?.length ?? 0,
+      };
+    };
+    if (stage === "available") A.readProjects.mockResolvedValue([]);
+    const first = await pollBatch(A, config, [31], {
+      text: telegram && stage !== "available" ? "/new" : "hello",
+      buf: "c31",
+    });
+    try {
+      await vi.waitFor(() => expect(first.requests()).toBe(2));
+    } finally {
+      await first.runtime.dispose();
+    }
+    const before = await progress();
+    const initial = telegram ? 32 : "c31";
+    expect(await cursor(A)).toBe(initial);
+    expect(A.task.createTask).not.toHaveBeenCalled();
+    expect(A.task.sendPrompt).not.toHaveBeenCalled();
+    if (stage === "available") {
+      expect((await a.readState()).bots[config.id]).toBeUndefined();
+      A.readProjects.mockResolvedValue([A.project]);
+    } else {
+      const context = (await a.readState()).bots[config.id]!;
+      expect(context.mode).toBe("draft");
+      if (!telegram) expect(context.weixinActivatedAt).toBeTruthy();
+    }
+    const entered = Promise.withResolvers<void>(),
+      release = Promise.withResolvers<void>();
+    const notices = writes.length;
+    if (stage === "reserved") {
+      const update = a.updateState.bind(a);
+      vi.spyOn(a, "updateState").mockImplementation(async (...args) => {
+        const next = await update(...args);
+        if (Object.keys(next?.polling?.[config.id]?.pending ?? {}).length) {
+          entered.resolve();
+          await release.promise;
+        }
+        return next;
+      });
+    } else
+      A.getView.mockImplementationOnce(async () => {
+        entered.resolve();
+        await release.promise;
+        return { preferredSelection: selection, effectiveSelection: selection, providers: [] };
+      });
+    const poll = await pollBatch(A, config, [32], { buf: "c32" });
+    try {
+      await entered.promise;
+      expect(await progress()).toEqual({ ...before, pending: stage === "reserved" ? 1 : 0 });
+      expect(A.task.createTask).not.toHaveBeenCalled();
+      if (stage === "reserved") {
+        // 整份配置导入不持有单机器人的保存锁，可能恰在写入占位后使接收代次失效。
+        await B.service.saveConfig({ version: 3, bots: [{ ...config, enabled: false }] });
+        await B.service.saveConfig({ version: 3, bots: [config] });
+      } else if (stage !== "steady") {
+        const off = await B.service.saveBot({
+          previous: config,
+          bot: { ...config, enabled: false },
+        });
+        await B.service.saveBot({ previous: off, bot: { ...off, enabled: true } });
+      }
+      release.resolve();
+      await vi.waitFor(() => expect(poll.requests()).toBe(2));
+    } finally {
+      release.resolve();
+      await poll.runtime.dispose();
+    }
+    const count = stage === "steady" ? 1 : 0;
+    expect(A.task.createTask).toHaveBeenCalledTimes(count);
+    expect(A.task.sendPrompt).toHaveBeenCalledTimes(count);
+    expect(writes).toHaveLength(notices);
+    const expected = count ? (telegram ? 33 : "c32") : initial;
+    expect.soft(await cursor(A)).toBe(expected);
+    expect.soft(await progress()).toEqual({ pending: 0, consumed: before.consumed + count });
+    await A.service.disposeAllAndWait();
+    const restarted = host(new BotsRepo());
+    expect.soft(await cursor(restarted)).toBe(expected);
+    expect(restarted.task.sendPrompt).not.toHaveBeenCalled();
+    await polledMessage(restarted, config, 33, "new-input");
+    expect(restarted.task.sendPrompt).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ content: "new-input" }),
+    );
+  });
+}
+
+it.each(["telegram", "weixin"] as const)(
+  "%s 首发占位已进入任务服务，回查期间换代不释放原操作",
+  async (provider) => {
+    const { h, config, query } = await preparedPoll(provider);
+    const B = host(b);
+    const entered = Promise.withResolvers<void>(),
+      release = Promise.withResolvers<void>();
+    h.task.sendPrompt.mockRejectedValueOnce(new Error("lost ack"));
+    query.mockImplementationOnce(async () => {
+      entered.resolve();
+      await release.promise;
+      return "unknown";
+    });
+    const poll = await pollBatch(h, config, [32]);
+    try {
+      await entered.promise;
+      expect(h.task.sendPrompt).toHaveBeenCalledOnce();
+      expect(Object.keys((await b.readState()).polling?.[config.id]?.pending ?? {})).toHaveLength(
+        1,
+      );
+      const off = await B.service.saveBot({ previous: config, bot: { ...config, enabled: false } });
+      await B.service.saveBot({ previous: off, bot: { ...off, enabled: true } });
+      release.resolve();
+      await vi.waitFor(() => expect(poll.requests()).toBe(2));
+    } finally {
+      release.resolve();
+      await poll.runtime.dispose();
+    }
+    expect(h.task.sendPrompt).toHaveBeenCalledOnce();
+    expect(query).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ commandId: h.task.sendPrompt.mock.calls[0]![0].traceId }),
+    );
+    await h.service.disposeAllAndWait();
+    const restart = host(new BotsRepo());
+    await polledMessage(restart, config, 32, "输入32");
+    expect(restart.task.createTask).not.toHaveBeenCalled();
+    expect(restart.task.sendPrompt).not.toHaveBeenCalled();
   },
 );
 

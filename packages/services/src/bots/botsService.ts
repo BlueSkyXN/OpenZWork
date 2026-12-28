@@ -1297,16 +1297,27 @@ export function createBotsService(
       const guard = stateGuard.getStore();
       guard?.check();
       if (guard && guard.epoch !== await repo.recoveryGeneration()) return;
+      // OW-P110：模型准备期间可能已经换代，不能把旧消息占位写进新账号的轮询记录。
+      const source = callbackSource.getStore();
+      if (source?.key && !sameInboundAuthorization(source.bot, findBot(await repo.readConfig(), bot.id))) return;
+      const previouslyClaimed = source?.claimed;
       await reservePollingAction(target);
-      const latest = (await repo.readState()).bots[getBotStateKey(context)];
-      const current = findBot(await repo.readConfig(), bot.id);
-      if (!current || !sameInboundAuthorization(bot, current) || !sameBinding(latest, context) ||
-          (guard?.inbound && !sameInboundAuthorization(guard.inbound, current)) ||
-          !isWorkspaceAllowed(context.workspaceId ?? getWorkspaceKey(context.workspacePath, context.workspaceIdentity),
-            current.allowedWorkspaces)) return;
-      // 锁内只发起调用，锁外等待，避免回执阻塞停用。
-      const invoke = async () => start();
-      return { result: invoke().then((value) => ({ value }), (error: unknown) => ({ error })) };
+      let started = false;
+      try {
+        const latest = (await repo.readState()).bots[getBotStateKey(context)];
+        const current = findBot(await repo.readConfig(), bot.id);
+        if (!current || !sameInboundAuthorization(bot, current) || !sameBinding(latest, context) ||
+            (guard?.inbound && !sameInboundAuthorization(guard.inbound, current)) ||
+            !isWorkspaceAllowed(context.workspaceId ?? getWorkspaceKey(context.workspacePath, context.workspaceIdentity),
+              current.allowedWorkspaces)) return;
+        // 锁内只发起调用，锁外等待，避免回执阻塞停用。
+        const invoke = async () => start();
+        started = true;
+        return { result: invoke().then((value) => ({ value }), (error: unknown) => ({ error })) };
+      } finally {
+        // 占位落盘后仍须复核。只撤回从未调用的首次占位，不清掉已经创建任务或发出原命令的依据。
+        if (!started && !previouslyClaimed && source?.claimed) await releasePollingAction(source, target);
+      }
     });
   }
 
@@ -3585,6 +3596,17 @@ export function createBotsService(
     source.claimed = true;
   }
 
+  async function releasePollingAction(source: CallbackSource, target: string) {
+    const { key, bot } = source;
+    source.claimed = false;
+    if (key) await updateBotState((state) => {
+      const pending = state.polling?.[bot.id]?.pending;
+      if (pending?.[key] !== target) return;
+      delete pending[key];
+      return true;
+    }, source.guard);
+  }
+
   async function finishPollingAction(source: CallbackSource) {
     const { key, bot } = source;
     if (!key || !source.claimed) return;
@@ -3655,14 +3677,7 @@ export function createBotsService(
         // OW-P111：RPC 不携带本进程的命令观察回调。远端无可靠拒绝时不能释放占位让轮询换号再答。
         throw error;
       }
-      const { key, bot } = source;
-      if (key) await updateBotState((state) => {
-        const pending = state.polling?.[bot.id]?.pending;
-        if (pending?.[key] !== "action") return;
-        delete pending[key];
-        return true;
-      }, source.guard);
-      source.claimed = false;
+      await releasePollingAction(source, "action");
       throw error;
     }
   }
