@@ -87,6 +87,162 @@ describe.each(["feishu", "lark"] as const)("%s 卡片投递", (provider) => {
     replyMode: "streaming_card",
   };
   const adapter = createFeishuBotProvider({ loadCredential: async () => "fixture" });
+  // OW-P117：记录渠道实际收到的删除目标。两个入口的先后顺序由回执控制。
+  function typingTransport(remove?: (attempt: number) => Promise<Response>, sameId = false) {
+    const deleted: string[] = [];
+    let created = 0;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (url.endsWith("/tenant_access_token/internal"))
+        return Response.json({ code: 0, tenant_access_token: "fixture" });
+      if (!url.includes("/reactions")) throw new Error("unexpected request");
+      if (init.method === "POST") {
+        created++;
+        return Response.json({
+          code: 0,
+          data: { reaction_id: sameId ? "shared" : String(created) },
+        });
+      }
+      if (init.method !== "DELETE") throw new Error("unexpected method");
+      deleted.push(new URL(url).pathname.split("/").at(-1)!);
+      return remove ? remove(deleted.length) : Response.json({ code: 0 });
+    });
+    return { deleted, created: () => created };
+  }
+
+  it.each(["success", "http", "business", "network"])(
+    "OW-P117：两个清理入口共用 Typing 删除结果，失败后仍可重试（%s）",
+    async (outcome) => {
+      const target = { providerUserId: senderId, providerMessageId: "cleanup-" + outcome };
+      const entered = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const transport = typingTransport(async (attempt) => {
+        if (attempt === 1) {
+          entered.resolve();
+          await release.promise;
+          if (outcome === "network") throw new Error("offline");
+          if (outcome === "http") return Response.json({}, { status: 503 });
+          if (outcome === "business") return Response.json({ code: 1 });
+        }
+        return Response.json({ code: 0 });
+      });
+      await adapter.sendTyping!(bot, target);
+      const first = adapter.stopTyping!(bot, target);
+      await entered.promise;
+      const second = adapter.stopTyping!({ ...bot }, { ...target });
+      const settled = Promise.allSettled([first, second]);
+      release.resolve();
+      const expected = outcome === "success" ? "fulfilled" : "rejected";
+      expect.soft((await settled).map((r) => r.status)).toEqual([expected, expected]);
+      expect.soft(transport.deleted).toEqual(["1"]);
+      await adapter.stopTyping!(bot, target);
+      await adapter.stopTyping!(bot, target);
+      expect(transport.deleted).toEqual(outcome === "success" ? ["1"] : ["1", "1"]);
+    },
+  );
+
+  it("OW-P117：读取凭据时就合并清理，暂时拿不到凭据不丢失表情", async () => {
+    const target = { providerUserId: senderId, providerMessageId: "credential-delay" };
+    const transport = typingTransport();
+    const pending = Promise.withResolvers<string | null>();
+    const read = vi.fn(async () => "fixture" as string | null);
+    const provider = createFeishuBotProvider({ loadCredential: read });
+    await provider.sendTyping!(bot, target);
+    read.mockClear().mockImplementationOnce(() => pending.promise);
+    const cleanup = Promise.all([
+      provider.stopTyping!(bot, target),
+      provider.stopTyping!(bot, target),
+    ]);
+    pending.resolve(null);
+    await cleanup;
+    expect.soft(read).toHaveBeenCalledTimes(1);
+    expect.soft(transport.deleted).toEqual([]);
+    await provider.stopTyping!(bot, target);
+    expect(transport.deleted).toEqual(["1"]);
+  });
+
+  it.each(["success", "failure"])(
+    "OW-P117：旧删除迟到不影响同一消息上新建表情（%s）",
+    async (outcome) => {
+      const target = { providerUserId: senderId, providerMessageId: "redelivery-" + outcome };
+      const entered = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const transport = typingTransport(async (attempt) => {
+        if (attempt === 1) {
+          entered.resolve();
+          await release.promise;
+          if (outcome === "failure") throw new Error("old request failed");
+        }
+        return Response.json({ code: 0 });
+      });
+      await adapter.sendTyping!(bot, target);
+      const previous = adapter.stopTyping!(bot, target);
+      try {
+        await entered.promise;
+        await adapter.sendTyping!(bot, target);
+        expect.soft(transport.created()).toBe(2);
+      } finally {
+        release.resolve();
+        if (outcome === "failure") await expect(previous).rejects.toThrow("old request failed");
+        else await previous;
+      }
+      await adapter.stopTyping!(bot, target);
+      expect(transport.deleted).toEqual(["1", "2"]);
+      await adapter.sendTyping!(bot, target);
+      await adapter.stopTyping!(bot, target);
+      expect(transport.deleted).toEqual(["1", "2", "3"]);
+    },
+  );
+
+  it("OW-P117：即使表情编号相同，不同账号、接收代次、机器人和原消息也独立清理", async () => {
+    const transport = typingTransport(undefined, true);
+    const target = { providerUserId: senderId, providerMessageId: "scope" };
+    const variants: BotConfig[] = [
+      bot,
+      { ...bot, id: "other" },
+      { ...bot, provider: provider === "feishu" ? "lark" : "feishu" },
+      { ...bot, feishuAppId: "other-app" },
+      { ...bot, credentialRef: "other-ref" },
+      { ...bot, providerUserId: "other-user" },
+      { ...bot, inboundGeneration: "next" },
+    ];
+    const pairs = variants.map((item) => ({ item, target }));
+    pairs.push({ item: bot, target: { ...target, providerMessageId: "other-message" } });
+    for (const pair of pairs) await adapter.sendTyping!(pair.item, pair.target);
+    expect.soft(transport.created()).toBe(pairs.length);
+    await Promise.all(pairs.map((pair) => adapter.stopTyping!(pair.item, pair.target)));
+    expect(transport.deleted).toHaveLength(pairs.length);
+  });
+
+  it.each([true, false])(
+    "OW-P117：删除在途时按平台返回的表情编号判断是否复用（同号 %s）",
+    async (sameId) => {
+      const target = { providerUserId: senderId, providerMessageId: "overlap-" + sameId };
+      const entered = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const transport = typingTransport(async (attempt) => {
+        if (attempt === 1) {
+          entered.resolve();
+          await release.promise;
+        }
+        return Response.json({ code: 0 });
+      }, sameId);
+      await adapter.sendTyping!(bot, target);
+      const first = adapter.stopTyping!(bot, target);
+      let next: Promise<void> | undefined;
+      try {
+        await entered.promise;
+        await adapter.sendTyping!(bot, target);
+        next = adapter.stopTyping!(bot, target);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(transport.created()).toBe(2);
+        expect(transport.deleted).toEqual(sameId ? ["shared"] : ["1", "2"]);
+      } finally {
+        release.resolve();
+        await Promise.all([first, next]);
+      }
+    },
+  );
+
   const key = getBotConversationKey({ botId: bot.id, chatType: "group", chatId });
   const state = (text: string): BotStreamingReplyCardState => ({
     providerUserId: "ou_owner",

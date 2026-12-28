@@ -1491,6 +1491,24 @@ patches:
       - docs/openzwork/patches/bot-state-updates.md
     retire: 上游能在绑定回执丢失后正确引导用户，且不会将无效码误报为成功。
 
+  - id: OW-P117
+    title: 飞书和 Lark 私聊任务收尾与入站回调重复删除同一条 Typing 表情
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 同一私聊消息在去重窗口外重投，任务服务确认已接收且当前空闲，两个清理入口同时运行。
+    impact: 渠道对同一表情收到两次删除请求，旧请求的迟到回执还可能清除新表情登记。
+    cause: 本地任务移除了输入提示登记，但渠道删除仍在等待。Provider 只记录机器人和消息对应的表情编号，没有区分账号或在途删除。
+    evidence: 合成私聊从完整回调入口跨过去重窗口后，首次表情删除一次，重投表情删除两次。分别暂停读取凭据和渠道回执可复现并发清理。
+    fix: 按当前账号、接收代次和原消息登记表情。只对同一表情共用删除结果，失败允许重试，成功时核对原登记仍有效。
+    files:
+      - packages/services/src/bots/providers/feishuProvider.ts
+    regression:
+      - packages/services/test/feishuCardDelivery-openzwork.test.ts
+    refs:
+      - docs/openzwork/patches/bot-state-updates.md
+    retire: 上游合并同一表情的在途清理，失败重试、跨账号隔离和迟到回执回归通过。
+
   - id: OW-P059
     title: 同机混合来源凭据库阻断 Bot 列表
     kind: product

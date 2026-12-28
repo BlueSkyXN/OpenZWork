@@ -110,7 +110,8 @@ interface FeishuUserInfoResponse {
 }
 
 const accessTokenCache = new Map<string, { token: string; expiresAt: number }>();
-const typingReactionIds = new Map<string, string>();
+// OW-P117：同一表情的清理请求由登记项持有，重投创建的新表情独立收尾。
+const typingReactions = new Map<string, { id: string; deleting?: Promise<void> }>();
 const userDisplayNameCache = new Map<string, { name: string | null; expiresAt: number }>();
 const FEISHU_ELICITATION_FORM_FIELD_NAME = "answer";
 const FEISHU_ELICITATION_FORM_VALUE_PREFIX = "__form__:";
@@ -1728,7 +1729,15 @@ async function readFeishuUserDisplayName(
 }
 
 function getFeishuTypingReactionKey(bot: BotConfig, messageId: string): string {
-  return `${bot.id}:${messageId}`;
+  return JSON.stringify([
+    bot.provider,
+    bot.id,
+    bot.feishuAppId,
+    bot.credentialRef,
+    bot.providerUserId,
+    bot.inboundGeneration,
+    messageId,
+  ]);
 }
 
 async function addFeishuTypingReaction(
@@ -1736,14 +1745,16 @@ async function addFeishuTypingReaction(
   deps: FeishuProviderDeps,
   messageId: string,
 ): Promise<void> {
+  const key = getFeishuTypingReactionKey(bot, messageId);
+  // 长任务接管已有提示时先检查登记，避免等到旧提示已删除后才补发一次 POST。
+  const previous = typingReactions.get(key);
+  if (previous && !previous.deleting) return;
   const token = await readTenantAccessToken(bot, deps);
   if (!token) {
     return;
   }
-  const key = getFeishuTypingReactionKey(bot, messageId);
-  if (typingReactionIds.has(key)) {
-    return;
-  }
+  const current = typingReactions.get(key);
+  if (current && (current !== previous || !current.deleting)) return;
   const response = await fetchBotProviderJson<FeishuReactionResponse>(
     `${getFeishuBaseUrl(bot)}/open-apis/im/v1/messages/${messageId}/reactions`,
     {
@@ -1766,8 +1777,9 @@ async function addFeishuTypingReaction(
   if (payload.code !== 0) {
     throw new Error(payload.msg || "Feishu add typing reaction failed.");
   }
-  if (payload.data?.reaction_id) {
-    typingReactionIds.set(key, payload.data.reaction_id);
+  const id = payload.data?.reaction_id;
+  if (id && typingReactions.get(key)?.id !== id) {
+    typingReactions.set(key, { id });
   }
 }
 
@@ -1777,13 +1789,32 @@ async function deleteFeishuTypingReaction(
   messageId: string,
 ): Promise<void> {
   const key = getFeishuTypingReactionKey(bot, messageId);
-  const reactionId = typingReactionIds.get(key);
-  if (!reactionId) {
-    return;
+  const reaction = typingReactions.get(key);
+  if (!reaction) return;
+  // OW-P117：任务终态和入站回调可能同时删除。失败保留原登记供重试，
+  // 成功也只清除本次持有的表情，不能覆盖随后重投建立的新登记。
+  if (reaction.deleting) return reaction.deleting;
+  reaction.deleting = requestTypingReactionDeletion(bot, deps, messageId, reaction.id).then(
+    (removed) => {
+      if (removed && typingReactions.get(key) === reaction) typingReactions.delete(key);
+    },
+  );
+  try {
+    await reaction.deleting;
+  } finally {
+    reaction.deleting = undefined;
   }
+}
+
+async function requestTypingReactionDeletion(
+  bot: BotConfig,
+  deps: FeishuProviderDeps,
+  messageId: string,
+  reactionId: string,
+): Promise<boolean> {
   const token = await readTenantAccessToken(bot, deps);
   if (!token) {
-    return;
+    return false;
   }
   const response = await fetchBotProviderJson<FeishuReactionResponse>(
     `${getFeishuBaseUrl(bot)}/open-apis/im/v1/messages/${messageId}/reactions/${reactionId}`,
@@ -1801,7 +1832,7 @@ async function deleteFeishuTypingReaction(
   if (payload.code !== 0) {
     throw new Error(payload.msg || "Feishu delete typing reaction failed.");
   }
-  typingReactionIds.delete(key);
+  return true;
 }
 
 async function readFeishuAppSecret(
