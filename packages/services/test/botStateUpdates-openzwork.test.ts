@@ -1185,6 +1185,43 @@ for (const provider of ["telegram", "weixin"] as const) {
   });
 }
 
+// OW-P110：用旧键启动实际迁移，保留原始值。只有微信在构造请求时也去掉首尾空白。
+it.each([
+  ["weixin", "early"],
+  ["weixin", "twice"],
+  ["weixin", "internal"],
+  ["telegram", "twice"],
+] as const)("%s 旧键迁移空白 %s 按渠道有效值判断队列", async (provider, mode) => {
+  const legacy = { ...polledBot(provider), credentialRef: "bot:poll:credential" };
+  const raw = mode === "internal" ? "fixture- original" : "  fixture-original  ";
+  const store = new Map([[legacy.credentialRef, raw]]);
+  await a.writeConfig({ version: 3, bots: [legacy] });
+  const init = host(a, store);
+  const config = (await init.service.getConfig()).bots[0]!;
+  expect(config.credentialRef).not.toBe(legacy.credentialRef);
+  expect(store.get(config.credentialRef!) === raw).toBe(true);
+  await init.service.disposeAllAndWait();
+  const { B, config: enabled } = await interruptBatch(provider, [220], {
+    disabled: true,
+    reSave: { config, store, early: mode === "early" },
+  });
+  await B.service.disposeAllAndWait();
+  const same = provider === "weixin" && mode !== "internal";
+  expect.soft(enabled.credentialRef === config.credentialRef).toBe(same);
+  expect.soft(store.get(enabled.credentialRef!) === (same ? raw : "fixture-original")).toBe(true);
+  const next = host(new BotsRepo(), store);
+  const replay = await polledMessage(next, enabled, 220, "相同的输入");
+  expect(next.task.sendPrompt).toHaveBeenCalledTimes(same ? 0 : 1);
+  if (same) expect(replay.replies[0]?.text).toMatch(/停用.*重新发送/u);
+  else expect(replay.replies).toEqual([]);
+  expect((await polledMessage(next, enabled, 220, "相同的输入")).replies).toEqual([]);
+  // 真正换值的对照已执行第一条，等任务结束后再用新编号发送，避免命中运行中的输入限制。
+  if (!same)
+    Object.assign(next.task, { getTaskSnapshot: async () => ({ meta: { status: "completed" } }) });
+  await polledMessage(next, enabled, 221, "相同的输入");
+  expect(next.task.sendPrompt).toHaveBeenCalledTimes(same ? 1 : 2);
+});
+
 // OW-P110：原值重存不能换掉旧回调持有的队列身份，也不能抹去已提交的消费和待查证据。
 for (const provider of ["telegram", "weixin"] as const) {
   it.each(["early", "twice"] as const)(

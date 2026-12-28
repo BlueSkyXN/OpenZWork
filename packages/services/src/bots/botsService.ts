@@ -1403,7 +1403,9 @@ export function createBotsService(
     if (!current?.credentialRef || current.provider !== params.bot.provider ||
         (params.previous && params.previous.credentialRef !== current.credentialRef)) return;
     const stored = await loadBotRuntimeCredential(deps.credentialService, current.credentialRef);
-    if (stored === value) return current;
+    // OW-P110：迁移保留旧值原文。微信请求头与轮询锁都去掉首尾空白，Telegram 请求地址则使用原文。
+    const effective = current.provider === "weixin" ? stored?.trim() : stored;
+    if (effective === value) return current;
   }
 
   // OW-P076：同一 Bot 的清理和保存必须串行。排队期间可能发生存储恢复，
