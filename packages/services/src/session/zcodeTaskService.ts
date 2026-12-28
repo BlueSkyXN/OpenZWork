@@ -56,6 +56,9 @@ import type {
   ZCodeWorkspaceEventSubscriptionParams,
 } from "#src/session/zcodeTaskListTypes.js";
 
+// OW-P111：仅供 Host 内的轮询调用观察实际签发的 V4 编号，不接受外部指定编号，也不进入 RPC。
+export const botInteractionCommand = Symbol("botInteractionCommand");
+
 export interface ZCodeTaskSnapshotWithEtagResult {
   snapshot: ZCodeTaskSnapshot | null;
   etag?: string;
@@ -404,6 +407,7 @@ export interface IZCodeTaskService {
 
   /** 响应权限请求 */
   respondPermission(params: {
+    [botInteractionCommand]?: (commandId: string) => void;
     taskId: string;
     workspacePath?: string;
     workspaceIdentity?: string;
@@ -415,6 +419,7 @@ export interface IZCodeTaskService {
 
   /** 响应用户问答请求（Elicitation） */
   respondElicitation(params: {
+    [botInteractionCommand]?: (commandId: string) => void;
     taskId: string;
     workspacePath?: string;
     workspaceIdentity?: string;

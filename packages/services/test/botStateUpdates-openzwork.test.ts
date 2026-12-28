@@ -905,6 +905,95 @@ for (const provider of ["telegram", "weixin"] as const) {
   });
 }
 
+// OW-P111：真实适配器生成交互命令号，不能用渠道消息号查询或假定可以重发。
+for (const provider of ["telegram", "weixin"] as const) {
+  it.each(["rejected", "accepted", "unknown", "mismatch", "queryRejected"] as const)(
+    provider + " 交互命令 %s 按原命令回查或保留原请求",
+    async (kind) => {
+      const { h, config, state } = await preparedPoll(provider);
+      await a.updateContext(config.id, () => ({
+        ...state,
+        pendingPermissionOptions: [permission],
+      }));
+      const target = { taskId: state.activeTaskId!, workspacePath };
+      let sent = "";
+      const send = vi.fn(async ({ envelope }) => {
+        sent = envelope.commandId;
+        expect(envelope.type).toBe("resolveInteraction");
+        expect(envelope.payload.interactionId).toBe(permission.requestId);
+        if (kind === "rejected") return decision(sent, "rejected");
+        throw new Error("synthetic lost ack");
+      });
+      const query = vi.fn(async ({ commands: [key] }) => ({
+        results: [
+          {
+            key,
+            result:
+              kind === "unknown"
+                ? "unknown"
+                : decision(
+                    kind === "mismatch" ? "another" : sent,
+                    kind === "queryRejected" ? "rejected" : "accepted",
+                  ),
+          },
+        ],
+      }));
+      const event = () => ({ dispose() {} });
+      const adapter = createZCodeTaskServiceAdapter({
+        zcodeAgentService: {
+          sendConversationCommandV4: send,
+          queryConversationCommandsV4: query,
+          disposeAll: vi.fn(),
+        },
+        taskIndexRepo: { close: vi.fn() },
+        taskIndexSyncer: {
+          onSessionReadyEvent: event,
+          onSessionTerminalEvent: event,
+          ensureSessionSubscription: vi.fn(),
+          disposeAll: vi.fn(),
+        },
+      } as never);
+      try {
+        adapter.onDynamicTaskEvent({ ...target, deliveryKind: "bot-channel-continuous" });
+        Object.assign(h.task, {
+          respondPermission: adapter.respondPermission,
+          queryBotInput: adapter.queryBotInput,
+        });
+        const click = () => polledMessage(h, config, 87, "/permission 1");
+        const result = await click();
+        const option = async () =>
+          (await a.readState()).bots[config.id]!.pendingPermissionOptions![0]!;
+        expect(sent).toBeTruthy();
+        expect(sent).not.toBe("87");
+        expect(send).toHaveBeenCalledOnce();
+        if (kind === "rejected") expect(query).not.toHaveBeenCalled();
+        else
+          expect(query).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+              commands: [{ sessionId: target.taskId, commandId: sent }],
+            }),
+          );
+        const retryable = kind === "rejected" || kind === "queryRejected";
+        expect(result.ok).toBe(!retryable);
+        expect(Boolean((await option()).handledAt)).toBe(kind === "accepted");
+        if (retryable) {
+          send.mockImplementationOnce(async ({ envelope }) => decision(envelope.commandId));
+          expect((await click()).ok).toBe(true);
+          expect((await option()).handledAt).toBeTruthy();
+        } else if (kind !== "accepted") expect(result.replies[0]?.text).toContain("无法确认");
+        await click();
+        expect(send).toHaveBeenCalledTimes(retryable ? 2 : 1);
+        await h.service.disposeAllAndWait();
+        const B = host(b);
+        await polledMessage(B, config, 87, "/permission 1");
+        expect(B.task.respondPermission).not.toHaveBeenCalled();
+      } finally {
+        (adapter as unknown as { disposeAll(): void }).disposeAll();
+      }
+    },
+  );
+}
+
 // OW-P109：没有会话时也必须确认这次消费，项目恢复不能让旧输入变成新任务。
 for (const provider of ["telegram", "weixin"] as const) {
   it.each(["unavailable", "offline", "deleted", "other"] as const)(

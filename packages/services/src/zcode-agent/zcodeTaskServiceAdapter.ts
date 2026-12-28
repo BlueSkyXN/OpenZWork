@@ -127,6 +127,7 @@ import type {
   ZCodeTaskReadyOutcome,
   ZCodeTaskTerminalOutcome,
 } from "../session/zcodeTaskService.js";
+import { botInteractionCommand } from "../session/zcodeTaskService.js";
 import { createServiceLogger } from "#src/logger/serviceLogger.js";
 import { AUTOMATION_MUTATION_TOOL_NAMES } from "#src/zcode-agent/automationToolPolicy.js";
 import type { ISettingService } from "#src/setting/setting.js";
@@ -2389,17 +2390,17 @@ export function createZCodeTaskServiceAdapter(
       // interactionId ≡ 业务 requestId（CLI interaction-broker 同源注册）；optionId 由
       // CLI 侧 buildProtocolPermissionOptions 精确回映 response（allow_project 的
       // permissionUpdates 持久化规则不丢，见 interaction-broker v4AnswerToPermissionResponse）。
+      const envelope = createHostCommandEnvelope({
+        type: "resolveInteraction",
+        payload: { interactionId: params.requestId, answer: { optionId: params.optionId } },
+        sessionId: params.taskId,
+      });
+      // OW-P111：回调编号只用于渠道去重，丢回执时必须按这个信封查询。
+      params[botInteractionCommand]?.(envelope.commandId);
       const ack = await options.zcodeAgentService.sendConversationCommandV4({
         workspacePath: target.workspacePath,
         workspaceIdentity: target.workspaceIdentity,
-        envelope: createHostCommandEnvelope({
-          type: "resolveInteraction",
-          payload: {
-            interactionId: params.requestId,
-            answer: { optionId: params.optionId },
-          },
-          sessionId: params.taskId,
-        }),
+        envelope,
       });
       assertV4CommandAckOk("resolveInteraction", ack, `permission ${params.requestId}`);
       return true;
@@ -2416,20 +2417,22 @@ export function createZCodeTaskServiceAdapter(
       // AskUserQuestion/plan-approval 回执收敛 v4 resolveInteraction。
       // answer.action/content 是 additive 扩展（多题答案/注解无损承载，CLI 侧
       // interaction-broker 优先按 action 精确映射，缺省回落 optionId/freeText 兼容路径）。
+      const envelope = createHostCommandEnvelope({
+        type: "resolveInteraction",
+        payload: {
+          interactionId: params.requestId,
+          answer: {
+            action: params.action,
+            ...(params.content ? { content: params.content } : {}),
+          },
+        },
+        sessionId: params.taskId,
+      });
+      params[botInteractionCommand]?.(envelope.commandId);
       const ack = await options.zcodeAgentService.sendConversationCommandV4({
         workspacePath: target.workspacePath,
         workspaceIdentity: target.workspaceIdentity,
-        envelope: createHostCommandEnvelope({
-          type: "resolveInteraction",
-          payload: {
-            interactionId: params.requestId,
-            answer: {
-              action: params.action,
-              ...(params.content ? { content: params.content } : {}),
-            },
-          },
-          sessionId: params.taskId,
-        }),
+        envelope,
       });
       assertV4CommandAckOk("resolveInteraction", ack, `elicitation ${params.requestId}`);
       if (params.clientMode === "web-remote-replayable") {
