@@ -919,10 +919,26 @@ export function createBotsService(
 
   // OW-P112：RPC 断开只结束客户端等待，排在文件锁后的读取仍会初始化文件。
   // 分段接纳本机读写，关闭后不再开始下一段，避免把任务快照或渠道请求也纳入等待。
+  function assertSettingsOpen() {
+    if (shutdownPromise) throw new Error("Bot service is shutting down.");
+  }
+
   async function settingsStorage<T>(run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
     if (signal && (signal.aborted || shutdownPromise || storageRecoveryPromise)) throw bindingUnavailable();
-    if (shutdownPromise) throw new Error("Bot service is shutting down.");
+    assertSettingsOpen();
     return trackBackgroundStorage(run());
+  }
+
+  // OW-P112：单 Bot 操作锁可能跨越名称查询和提交后的订阅恢复。关闭时只结束这些
+  // 外部等待，让持锁者执行 finally 并释放锁；本机配置和状态替换不走此分支。
+  const stopSettingsWaits = new Set<() => void>();
+  function untilSettingsClose<T>(work: Promise<T>): Promise<T | undefined> {
+    return new Promise((resolve, reject) => {
+      const stop = () => resolve(undefined);
+      stopSettingsWaits.add(stop);
+      void work.then(resolve, reject).finally(() => stopSettingsWaits.delete(stop));
+      if (shutdownPromise) stop();
+    });
   }
 
   function onDeliveryResult(bot: BotConfig, deliveryError: string | undefined): void {
@@ -975,6 +991,7 @@ export function createBotsService(
     readConfig: () => repo.readConfig(),
     readTelegramOffset,
     writeTelegramOffset,
+    rememberInterrupted,
     processProviderCallback,
   });
   const weixinRuntime = createWeixinChannelRuntime({
@@ -986,6 +1003,7 @@ export function createBotsService(
     readConfig: () => repo.readConfig(),
     readWeixinGetUpdatesBuf,
     writeWeixinGetUpdatesBuf,
+    rememberInterrupted,
     processProviderCallback,
   });
   const feishuRuntime = createFeishuChannelRuntime({
@@ -1177,7 +1195,7 @@ export function createBotsService(
           delete context.weixinActivationPending;
           context.privateBindingId = randomUUID();
         }
-        latest.polling![bot.id] = { consumed: poll.consumed, pending: poll.pending };
+        latest.polling![bot.id] = { consumed: poll.consumed, pending: poll.pending, interrupted: poll.interrupted };
       }
       latest.bots[bot.id] = context;
       return true;
@@ -1282,7 +1300,14 @@ export function createBotsService(
   // OW-P093：窗口内队列只保证本窗口顺序。入站准备和订阅事件沿用开始时的恢复代次，
   // 真正提交时由 Repo 在文件锁内复核代次并读取最新状态，锁内只做同步字段更新。
   const stateGuard = new AsyncLocalStorage<BotStorageGuard>();
-  type CallbackSource = { bot: BotConfig; key?: string; claimed?: boolean; projectNotice?: boolean; guard?: BotStorageGuard };
+  type CallbackSource = {
+    bot: BotConfig;
+    key?: string;
+    claimed?: boolean;
+    noticeOnly?: boolean;
+    interrupted?: string;
+    guard?: BotStorageGuard;
+  };
   const callbackSource = new AsyncLocalStorage<CallbackSource>();
   function guardedInbound(handle: (message: BotInboundMessage) => Promise<BotOutboundMessage[]>) {
     return async (message: BotInboundMessage) => {
@@ -1364,14 +1389,26 @@ export function createBotsService(
     operation: (params: P, guard: BotStorageGuard) => Promise<R>,
   ) {
     return async (params: P) => {
-      const guard = await guardBotStorage();
-      await ensureBotStorageMigrated();
-      return repo.withBotMutation(botId(params), async () => {
-        guard.check();
-        if (guard.epoch !== await repo.recoveryGeneration())
-          throw new Error("Bot storage changed during recovery. Refresh bot settings and try again.");
-        return operation(params, guard);
-      });
+      const guard = await settingsStorage(guardBotStorage);
+      await settingsStorage(ensureBotStorageMigrated);
+      guard.check();
+      const released = Promise.withResolvers<void>();
+      try {
+        return await repo.withBotMutation(botId(params), async () => {
+          guard.check();
+          if (guard.epoch !== await settingsStorage(() => repo.recoveryGeneration()))
+            throw new Error("Bot storage changed during recovery. Refresh bot settings and try again.");
+          guard.check();
+          return operation(params, guard);
+        }, () => {
+          // 尚在进程内排队时可能被其他工作阻塞，只有轮到本次创建锁时才登记。
+          guard.check();
+          backgroundStorage.add(released.promise);
+        });
+      } finally {
+        released.resolve();
+        backgroundStorage.delete(released.promise);
+      }
     };
   }
 
@@ -1386,28 +1423,35 @@ export function createBotsService(
     guard: BotStorageGuard,
     update: (current: BotsConfigFile) => BotsConfigFile,
     target?: BotConfig,
+    clearContext = false,
   ): Promise<BotsConfigFile> {
     const change = await commitBotConfig(() => repo.updateConfig((current) => {
       guard.check();
       if (target && !isDeepStrictEqual(findBot(current, target.id), target))
         throw new Error("Bot settings changed. Refresh bot settings and try again.");
       return update(current);
-    }, guard.epoch));
+    }, guard.epoch), clearContext ? target?.id : undefined);
     return change.saved;
   }
 
   // OW-P060：普通保存和带代次的绑定提交都先验证状态文件，再在同一队列内提交配置与上下文失效。
   async function commitBotConfig<T extends { previous: BotsConfigFile; saved: BotsConfigFile } | undefined>(
     commit: () => Promise<T>,
+    clearContextId?: string,
   ): Promise<T> {
     const invalidatedTopics: BotActor[] = [];
+    const obsoleteKeys: string[] = [];
+    // OW-P112：仅在队列轮到本次保存后登记本机提交。配置一旦通过锁内检查，
+    // 文件替换和相应的授权失效必须一起收尾，不能把渠道查询或订阅恢复纳入关闭等待。
     const operation = stateWriteTail
       .catch(() => undefined)
-      .then(async () => {
+      .then(() => settingsStorage(async () => {
         // 原因：旧流程先写配置再读状态，状态损坏时提示保存失败却已新增 Bot。
         // 沿用状态队列先完成读取校验，避免校验与已有状态写入交错。
         const epoch = await repo.recoveryGeneration();
+        assertSettingsOpen();
         const checked = await repo.readState();
+        assertSettingsOpen();
         const change = await commit();
         if (!change) return { change, changedBindings: new Set<string>() };
         const { previous, saved } = change;
@@ -1427,7 +1471,6 @@ export function createBotsService(
         );
         // OW-P076：预检和配置提交之间，另一 Host 可能已经推进了消息游标或重建状态。
         // 在状态锁内合并本次变更，凭据 IO 放在锁外。
-        const obsoleteKeys: string[] = [];
         await repo.updateState((state) => {
           let changed = false;
           for (const id of changedBindings) {
@@ -1508,24 +1551,31 @@ export function createBotsService(
           }
           return changed;
         }, epoch);
-        for (const key of obsoleteKeys) await deps.credentialService.delete(key);
+        if (clearContextId) await repo.updateContext(clearContextId, () => undefined, epoch);
         return { change, changedBindings };
+      }))
+      .then(async (result) => {
+        for (const key of obsoleteKeys) await deps.credentialService.delete(key);
+        return result;
       });
     stateWriteTail = operation.then(
       () => undefined,
       () => undefined,
     );
     const { change, changedBindings } = await operation;
-    if (!change) return change;
+    if (!change || shutdownPromise) return change;
     const { previous, saved } = change;
     // 授权变更还必须失效尚未提交的材料，不能等旧准备返回后再生成回复。
-    await Promise.all(invalidatedTopics.map(cancelTopicInputs));
-    if (changedBindings.size)
-      await deps.broadcastService
-        ?.send({ channel: "bots:group-state", payload: {} })
-        .catch(() => undefined);
-    for (const botId of new Set([...previous.bots, ...saved.bots].map((item) => item.id)))
-      await reconcilePrivateSynchronization(botId);
+    await untilSettingsClose((async () => {
+      await Promise.all(invalidatedTopics.map(cancelTopicInputs));
+      if (shutdownPromise) return;
+      if (changedBindings.size)
+        await deps.broadcastService
+          ?.send({ channel: "bots:group-state", payload: {} })
+          .catch(() => undefined);
+      for (const botId of new Set([...previous.bots, ...saved.bots].map((item) => item.id)))
+        await reconcilePrivateSynchronization(botId);
+    })());
     return change;
   }
 
@@ -3578,6 +3628,52 @@ export function createBotsService(
     ])).digest("hex");
   }
 
+  // OW-P110：不能用匿名消息的位置、正文或会随启用变化的代次匹配重投。微信扫码账号和私聊本人分别核对。
+  function interruptedKey(bot: BotConfig, message: BotInboundMessage) {
+    const { actor } = message;
+    const id = actor.providerMessageId?.trim();
+    if (!id || !bot.credentialRef || bot.id !== actor.botId || bot.provider !== actor.provider ||
+        actor.chatType !== "private" || !actor.providerUserId.trim() ||
+        (bot.provider !== "telegram" && bot.provider !== "weixin") ||
+        (bot.provider === "telegram" && bot.providerUserId !== actor.providerUserId)) return;
+    return createHash("sha256").update(JSON.stringify([
+      bot.id, bot.provider, bot.credentialRef, bot.providerUserId, actor.providerUserId, actor.chatId, id,
+    ])).digest("hex");
+  }
+
+  function matchesPrivateRecipient(state: BotsStateFile, actor: BotActor) {
+    const context = state.bots[actor.botId];
+    const recipient = context?.privateRecipientId ?? state.polling?.[actor.botId]?.privateRecipientId;
+    if (recipient) return recipient === actor.providerUserId;
+    return !context?.pendingElicitation || isPendingElicitationOwnedByActor(context.pendingElicitation, actor);
+  }
+
+  // OW-P110：旧连接仍持有轮询锁。只记录已核实批次中因停用而未派发的条目，不替后继连接消费。
+  async function rememberInterrupted(bot: BotConfig, messages: BotInboundMessage[]) {
+    if (!bot.enabled || !messages.length) return;
+    const guard = await guardBotStorage();
+    await repo.withBotMutation(bot.id, async () => {
+      const current = findBot(await repo.readConfig(), bot.id);
+      if (!current || current.provider !== bot.provider || current.credentialRef !== bot.credentialRef ||
+          current.providerUserId !== bot.providerUserId ||
+          (current.enabled && current.inboundGeneration === bot.inboundGeneration)) return;
+      await updateBotState((state) => {
+        const poll = state.polling?.[bot.id];
+        const interrupted = new Set(poll?.interrupted);
+        for (const message of messages) {
+          const id = interruptedKey(bot, message);
+          if (!id || !matchesPrivateRecipient(state, message.actor)) continue;
+          const key = pollingKey(message);
+          if (key && state.bots[bot.id]?.weixinActivationMessageKey !== callbackDeliveryKey(message, bot) &&
+              !poll?.pending?.[key] && !poll?.consumed?.includes(key)) interrupted.add(id);
+        }
+        if (interrupted.size === (poll?.interrupted?.length ?? 0)) return;
+        ((state.polling ??= {})[bot.id] ??= {}).interrupted = [...interrupted].slice(-256);
+        return true;
+      }, guard);
+    });
+  }
+
   // OW-P111：只保存已进入副作用边界的消息摘要。进程中断后由原任务回查，不重建任务或重放操作。
   function pollTarget(context: BotContextState) {
     return createHash("sha256").update(JSON.stringify([
@@ -3620,8 +3716,15 @@ export function createBotsService(
     if (!key || !source.claimed) return;
     await updateBotState((state) => {
       const poll = state.polling?.[bot.id];
-      if (!poll?.pending?.[key]) return;
-      delete poll.pending[key];
+      if (!poll) return;
+      if (source.interrupted) {
+        // 换号已清除此账号的记录时，迟到的提示回执不能确认新账号的同号消息。
+        if (!poll.interrupted?.includes(source.interrupted) || poll.pending?.[key]) return;
+        poll.interrupted = poll.interrupted.filter((id) => id !== source.interrupted);
+      } else {
+        if (!poll.pending?.[key]) return;
+        delete poll.pending[key];
+      }
       poll.consumed = [...(poll.consumed ?? []), key].slice(-256);
       return true;
     }, source.guard);
@@ -3690,22 +3793,29 @@ export function createBotsService(
     }
   }
 
-  async function recoverPollingAction(message: BotInboundMessage, source: CallbackSource) {
+  async function recoverPollingAction(message: BotInboundMessage, source: CallbackSource, locale: Locale | undefined) {
     const { key, bot } = source;
     if (!key) return;
     const state = await repo.readState();
     const poll = state.polling?.[bot.id];
     if (poll?.consumed?.includes(key)) return [];
     const target = poll?.pending?.[key];
-    if (!target) return;
+    const interrupted = !target && poll?.interrupted?.length ? interruptedKey(bot, message) : undefined;
+    if (!target && (!interrupted || !poll?.interrupted?.includes(interrupted))) return;
     const current = findAuthorizedBot(await repo.readConfig(), message.actor);
     const context = state.bots[bot.id];
     if (!sameInboundAuthorization(bot, current) ||
-        (context?.privateRecipientId && context.privateRecipientId !== message.actor.providerUserId)) return [];
+        (context?.privateRecipientId && context.privateRecipientId !== message.actor.providerUserId) ||
+        (interrupted && !matchesPrivateRecipient(state, message.actor))) return [];
     source.claimed = true;
     source.guard = stateGuard.getStore() ?? await guardBotStorage();
+    if (interrupted) {
+      source.interrupted = interrupted;
+      source.noticeOnly = true;
+      return [createOutbound(message.actor, msg(locale, "interruptedBeforeSubmit"))];
+    }
     if (target === "project" || target === "welcome") {
-      source.projectNotice = true;
+      source.noticeOnly = true;
       return projectNotice(message.actor, bot, await readMessageLocale(), target === "welcome");
     }
     let rejected = false;
@@ -3751,7 +3861,7 @@ export function createBotsService(
         }
         if (key && source) {
           (poll.pending ??= {})[key] = welcome ? "welcome" : "project";
-          source.projectNotice = source.claimed = true;
+          source.noticeOnly = source.claimed = true;
           source.guard = stateGuard.getStore();
         } else if (key) poll.consumed = [...(poll.consumed ?? []), key].slice(-256);
         reply = projectNotice(actor, bot, locale, welcome);
@@ -4374,8 +4484,11 @@ export function createBotsService(
     const config = await repo.readConfig();
     const callbackBot = findCallbackBot(config, provider, payload);
     if ((original?.enabled && (original.provider !== provider || !sameInboundAuthorization(original, callbackBot))) ||
-        (!original?.enabled && callbackBot?.enabled))
+        (!original?.enabled && callbackBot?.enabled)) {
+      if (received && (provider === "telegram" || provider === "weixin"))
+        await rememberInterrupted(received, adapter.parseCallback(payload));
       return { ok: false, replies: [], status: 409 };
+    }
     // 在读取引用附件和处理退群事件之前验证回调，避免未验证事件产生读写副作用。
     if (callbackBot && isFeishuBotProvider(provider) && callbackBot.webhookSecretRef) {
       const expectedToken = await deps.credentialService.load(callbackBot.webhookSecretRef);
@@ -4587,7 +4700,7 @@ export function createBotsService(
       try {
         const command = parseBotCommand(inboundMessage.commandText ?? inboundMessage.text);
         binding = command.type === "bind";
-        const recovered = source && await recoverPollingAction(inboundMessage, source);
+        const recovered = source && await recoverPollingAction(inboundMessage, source, locale);
         if (recovered) {
           outbound = recovered;
         } else if (bot && inboundMessage.senderType !== "app" && command.type === "reconnect") {
@@ -4654,6 +4767,8 @@ export function createBotsService(
           sameInboundAuthorization({ ...received, providerUserId: inboundMessage.actor.providerUserId }, current);
         if (!boundHere && !sameInboundAuthorization(received, current)) {
           releaseInboundDelivery(deliveryKey);
+          if (!source?.claimed && !inboundBusinessFailure && pollKey)
+            await rememberInterrupted(received, [inboundMessage]);
           return { ok: false, replies: [], status: 409 };
         }
       }
@@ -4804,7 +4919,7 @@ export function createBotsService(
           if (source) await finishPollingAction(source);
         } catch (error) {
           releaseInboundDelivery(deliveryKey);
-          if (source?.projectNotice && !(isRecord(error) && error.deliveryRejected === true))
+          if (source?.noticeOnly && !(isRecord(error) && error.deliveryRejected === true))
             await finishPollingAction(source);
           throw error;
         }
@@ -7297,7 +7412,8 @@ export function createBotsService(
     }
     // OW-P060：用锁内现行配置完成绑定。等待配置锁期间，码也可能过期。
     const change = await commitBotConfig(() => repo.commitBinding(record.botId, record, (config, bot) => {
-      if (record.expiresAt <= Date.now() || message.actor.provider !== bot.provider) return;
+      if (shutdownPromise || bindCodes.get(record.code) !== record ||
+        record.expiresAt <= Date.now() || message.actor.provider !== bot.provider) return;
       const nextBot: BotConfig = {
         ...bot,
         providerUserId: message.actor.providerUserId,
@@ -8249,8 +8365,10 @@ export function createBotsService(
     const cancelledIds = [...(topicReplies.get(key)?.keys() ?? [])];
     for (const resolve of topicReplies.get(key)?.values() ?? []) resolve([]);
     topicReplies.get(key)?.clear();
-    const context = (await repo.readState()).bots[key];
-    const bot = findBot(await repo.readConfig(), actor.botId);
+    const context = (await settingsStorage(() => repo.readState())).bots[key];
+    if (shutdownPromise) return;
+    const bot = findBot(await settingsStorage(() => repo.readConfig()), actor.botId);
+    if (shutdownPromise) return;
     if (context && bot) {
       await Promise.all(
         cancelledIds.map((id) => updateGroupInputReaction(bot, context, id, "cancelled")),
@@ -9328,8 +9446,9 @@ export function createBotsService(
       return pollWeixinQrRegistration(params);
     },
     async saveConfig(config) {
-      const guard = await guardBotStorage();
-      await ensureBotStorageMigrated();
+      const guard = await settingsStorage(guardBotStorage);
+      await settingsStorage(ensureBotStorageMigrated);
+      guard.check();
       const savedConfig = await writeBotConfig(guard, () => normalizeConfigBots(config));
       telegramRuntime.scheduleRefresh(savedConfig);
       weixinRuntime.scheduleRefresh(savedConfig);
@@ -9341,7 +9460,8 @@ export function createBotsService(
       return (await repo.readConfig()).bots;
     },
     saveBot: serializeBotMutation((params: BotSaveBotParams) => params.bot.id.trim(), async (params, guard) => {
-      const config = await repo.readConfig();
+      const config = await settingsStorage(() => repo.readConfig());
+      guard.check();
       const id = params.bot.id.trim();
       const original = findBot(config, id);
       const draft = mergeBotEdit(params, original);
@@ -9365,7 +9485,9 @@ export function createBotsService(
       validateBotConfig(config, bot);
       try {
         await stage("credentialRef", params.credentialValue, buildBotCredentialKey(id));
+        guard.check();
         await stage("webhookSecretRef", params.webhookSecretValue, buildBotWebhookSecretKey(id));
+        guard.check();
         if (params.credentialValue?.trim() || !bot.name.trim()) {
           const adapter = providers[bot.provider];
           const resolveRetryDelaysMs = isFeishuBotProvider(bot.provider) ? [0, 800, 1_800] : [0];
@@ -9374,16 +9496,18 @@ export function createBotsService(
           for (const retryDelayMs of resolveRetryDelaysMs) {
             if (retryDelayMs > 0) {
               // Bugfix: 飞书 / Lark 扫码创建应用后，应用信息接口可能短暂不可读；重试后再回填 Bot 名称。
-              await delay(retryDelayMs);
+              await untilSettingsClose(delay(retryDelayMs));
+              guard.check();
             }
             try {
-              resolvedName = await adapter?.resolveName?.(bot);
+              resolvedName = await untilSettingsClose(Promise.resolve(adapter?.resolveName?.(bot)));
               if (resolvedName?.trim()) {
                 break;
               }
             } catch (error) {
               lastResolveNameError = error;
             }
+            guard.check();
           }
           if (resolvedName?.trim()) {
             bot = { ...bot, name: resolvedName.trim() };
@@ -9394,6 +9518,8 @@ export function createBotsService(
             );
           }
         }
+        // 名称查询可能迟于关闭或存储恢复返回，撤销的准备不能再进入提交队列。
+        guard.check();
         bot = normalizeBotConfig(bot);
         const { saved } = await commitBotConfig(async () => {
           const change = await repo.updateConfig((current) => {
@@ -9420,7 +9546,8 @@ export function createBotsService(
       }
     }),
     removeBotSecret: serializeBotMutation((id: string) => id, async (botId, guard) => {
-      const config = await repo.readConfig();
+      const config = await settingsStorage(() => repo.readConfig());
+      guard.check();
       const bot = findBot(config, botId);
       if (!bot) {
         throw new Error(`Bot not found: ${botId}`);
@@ -9438,7 +9565,8 @@ export function createBotsService(
       const savedConfig = await writeBotConfig(guard, (current) => ({
         ...current,
         bots: current.bots.map((item) => (item.id === bot.id ? nextBot : item)),
-      }), bot);
+      }), bot, true);
+      guard.check();
       if (bot.provider === "telegram") {
         void telegramRuntime.syncCommands({ ...bot, enabled: false });
       }
@@ -9448,8 +9576,6 @@ export function createBotsService(
       if (bot.provider === "weixin") {
         weixinRuntime.stopPolling(bot.id);
       }
-      await repo.updateContext(bot.id, () => undefined, guard.epoch);
-      guard.check();
       telegramRuntime.scheduleRefresh(savedConfig);
       weixinRuntime.scheduleRefresh(savedConfig);
       feishuRuntime.scheduleRefresh(savedConfig);
@@ -9457,13 +9583,15 @@ export function createBotsService(
       return nextBot;
     }),
     deleteBot: serializeBotMutation((id: string) => id, async (botId, guard) => {
-      const config = await repo.readConfig();
+      const config = await settingsStorage(() => repo.readConfig());
+      guard.check();
       const bot = findBot(config, botId);
       if (!bot) return;
       const saved = await writeBotConfig(guard, (current) => ({
         ...current,
         bots: current.bots.filter((item) => item.id !== botId),
-      }), bot);
+      }), bot, true);
+      guard.check();
       if (bot?.provider === "telegram") {
         void telegramRuntime.syncCommands({ ...bot, enabled: false });
       }
@@ -9476,8 +9604,6 @@ export function createBotsService(
       telegramRuntime.scheduleRefresh(saved);
       weixinRuntime.scheduleRefresh(saved);
       feishuRuntime.scheduleRefresh(saved);
-      await repo.updateContext(botId, () => undefined, guard.epoch);
-      guard.check();
       await removeUnusedBotSecrets(bot, saved);
     }),
     async testBot(botId: string): Promise<BotTestResult> {
@@ -9801,7 +9927,9 @@ export function createBotsService(
       }
     },
     async resetBotState(contextKey: string) {
-      await repo.updateContext(contextKey, () => undefined, (await guardBotStorage()).epoch);
+      const guard = await settingsStorage(guardBotStorage);
+      guard.check();
+      await settingsStorage(() => repo.updateContext(contextKey, () => undefined, guard.epoch));
       await reconcilePrivateSynchronization(contextKey);
     },
     watchAutomationRun,
@@ -10994,6 +11122,8 @@ export function createBotsService(
       }
       detachBinding?.();
       bindCodes.clear();
+      for (const stop of stopSettingsWaits) stop();
+      stopSettingsWaits.clear();
       memoryDiagnostics.dispose();
       // 材料下载可能晚于 Host 关闭返回；先同步失效，再回收上传侧的取消代次。
       const pendingTopicKeys = invalidateBotActivity();

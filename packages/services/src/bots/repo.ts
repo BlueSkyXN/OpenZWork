@@ -112,9 +112,10 @@ export class BotsRepo {
 
   // OW-P076：同一 Bot 的单次保存或清理跨越多个文件，
   // 用独立的跨 Host 锁保护该 Bot，不占用其他 Bot 读写配置的锁。
-  withBotMutation<T>(botId: string, operation: () => Promise<T>): Promise<T> {
+  withBotMutation<T>(botId: string, operation: () => Promise<T>, beforeAcquire?: () => void): Promise<T> {
     const id = createHash("sha256").update(botId).digest("hex");
-    return withFileLock(`${this.configPath}.${id}`, operation);
+    // OW-P112：同账号可能排在渠道名称查询后面，创建目录前也要复核保存代次。
+    return withFileLock(`${this.configPath}.${id}`, operation, { beforeAcquire });
   }
 
   async readConfig(): Promise<BotsConfigFile> {

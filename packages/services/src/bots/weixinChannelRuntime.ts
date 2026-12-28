@@ -1,5 +1,6 @@
 import type {
   BotConfig,
+  BotInboundMessage,
   BotProviderCallbackResult,
   BotsConfigFile,
 } from "@zcode/shared";
@@ -28,6 +29,7 @@ interface WeixinChannelRuntimeDeps {
   readConfig(): Promise<BotsConfigFile>;
   readWeixinGetUpdatesBuf(botId: string): Promise<string | undefined>;
   writeWeixinGetUpdatesBuf(botId: string, buf: string, source?: BotConfig): Promise<void>;
+  rememberInterrupted?(bot: BotConfig, messages: BotInboundMessage[]): Promise<void>;
   processProviderCallback(
     provider: "weixin",
     payload: unknown,
@@ -126,7 +128,8 @@ export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
             signal,
           });
           // OW-P106：停用后才返回的批次不进入回调，也不推进 buf。
-          if (!(await isBotConnectionCurrent(bot, deps.readConfig, signal))) return "refresh";
+          const batch = await readCurrentBotConnection(bot, deps.readConfig, signal);
+          if (!batch) return "refresh";
           if ((result.rawMessageCount ?? 0) > 0 || result.messages.length > 0) {
             const attachmentCount = result.messages.reduce(
               (count, message) => count + (message.attachments?.length ?? 0),
@@ -146,9 +149,14 @@ export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
             }
           }
           const occurrences = new Map<string, number>();
-          for (const inbound of result.messages) {
+          // OW-P110：保留已核实批次中尚未进入回调的稳定标识，旧连接不能提前确认整批。
+          const interrupt = async (from: number) => {
+            if (from < result.messages.length) await deps.rememberInterrupted?.(batch, result.messages.slice(from));
+            return "refresh" as const;
+          };
+          for (const [index, inbound] of result.messages.entries()) {
             const received = await readCurrentBotConnection(bot, deps.readConfig, signal);
-            if (!received) return "refresh";
+            if (!received) return await interrupt(index);
             // OW-P111：重拉同一游标时返回的批次可能增长。重复项按本次请求内的出现次数分开，
             // 不能用变化的返回游标识别原操作，也不能把该摘要当成可重试的工作台命令号。
             let anonymousKey: string | undefined;
@@ -180,7 +188,7 @@ export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
               ...(result.buf ? { buf: result.buf } : {}),
               ...(anonymousKey ? { anonymousKey } : {}),
             }, received);
-            if (!callbackResult.ok && !(await isBotConnectionCurrent(bot, deps.readConfig, signal))) return "refresh";
+            if (!callbackResult.ok && !(await isBotConnectionCurrent(bot, deps.readConfig, signal))) return await interrupt(index + 1);
             assertBotCallbackSucceeded("Weixin", callbackResult);
           }
           if (result.buf) {

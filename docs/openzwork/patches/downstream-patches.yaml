@@ -1391,8 +1391,8 @@ patches:
     trigger: 等待模型、恢复任务或处理上一条消息时，另一窗口停用机器人，或紧接着重新启用。
     impact: 旧操作拿着之前的授权继续提交，同一批后面的消息也会被处理。
     cause: 原实现只在入站和整批开始时检查开关。逐条校验后又丢弃收包时的配置，语言读取结束时可能把新账号或新代次当成本条消息的接收方。
-    evidence: 四渠道模型等待和任务恢复期间的旧操作均越过停用边界，两种轮询都处理了第二条旧消息。配置通知缺失且快速重启用时，旧连接未让出，首条消息无法消费。两渠道草稿等待模型期间停用再启用时，任务调用为零但占位被计为消费并推进游标。
-    fix: 配置仓在重新启用时更新接收代次。逐条检查连接，在创建和提交前检查原授权、会话和项目。已发起的调用在锁外等回执，不停止已接收的任务。私聊发起提交后再发运行通知，提交前停用只同步已建立的空任务。
+    evidence: 四渠道模型等待和任务恢复期间的旧操作均越过停用边界，两种轮询都处理了第二条旧消息。配置通知缺失且快速重启用时，旧连接未让出，首条消息无法消费。两渠道草稿等待模型期间停用再启用时，任务调用为零但占位被计为消费并推进游标。保留游标后，同编号重投又会自动提交一次。
+    fix: 配置仓在重新启用时更新接收代次。逐条检查连接，在创建和提交前检查原授权、会话和项目。已发起的调用在锁外等回执，不停止已接收的任务。私聊发起提交后再发运行通知，提交前停用只同步已建立的空任务。轮询记录停用前已收且尚未派发的稳定消息摘要，原账号本人重投同编号只提示重发。
     files:
       - packages/shared/src/bots.ts
       - packages/services/src/bots/repo.ts
@@ -1401,6 +1401,7 @@ patches:
       - packages/services/src/bots/telegramChannelRuntime.ts
       - packages/services/src/bots/weixinChannelRuntime.ts
       - packages/services/src/bots/botsService.ts
+      - packages/services/src/bots/messages.ts
     regression:
       - packages/services/test/botStateUpdates-openzwork.test.ts
       - packages/services/test/botRuntimeConfig-openzwork.test.ts
@@ -1502,9 +1503,10 @@ patches:
     trigger: 飞书、Lark 或 Telegram 的接收连接在另一窗口，用户在当前窗口申请绑定。
     impact: 用户收到绑定码后发送绑定指令，接收窗口找不到这条记录。
     cause: 账号接收锁为跨进程独占，绑定码只保存在申请窗口的内存中。
-    evidence: 两个独立 Host 共用临时配置与真实账号锁，修复前在等待方申请后，三种渠道在持有方均无法确认。绑定后关闭窗口时，仍在等待配置锁的刷新可能在存储位置迁移后重建旧目录。
-    fix: 由 Main 为两个已登记的本机窗口配对私有端口。持有方核对租约和接收就绪，收到确认后在同一把配置锁内核验授权并激活内存记录。设置页按本连接的申请编号核对签发方、接收锁代次和授权，停用期间仍观察重新启用。各机器人分别保存工作区草稿，切回后仍等保存结果，离开后不切换选择或触发续签。关闭时停止接受刷新和新的设置页存储访问，等候已进入文件锁队列的操作和已开始的恢复提交。
+    evidence: 两个独立 Host 共用临时配置与真实账号锁，修复前在等待方申请后，三种渠道在持有方均无法确认。关闭后仍有配置读取重建旧目录，暂停文件替换时也可观察到关闭完成后授权才扩大。
+    fix: 由 Main 为两个已登记的本机窗口配对私有端口。持有方核对租约和接收就绪，收到确认后在同一把配置锁内核验授权并激活内存记录。设置页按本连接的申请编号核对签发方、接收锁代次和授权，停用期间仍观察重新启用。各机器人分别保存工作区草稿，切回后仍等保存结果，离开后不切换选择或触发续签。关闭时撤销尚未取得锁的设置请求，收齐配置替换、关联状态写入和已开始的恢复提交，不等待渠道名称或订阅恢复。
     files:
+      - packages/shared/src/node/privateFilePersistence.ts
       - packages/desktop/src/host/index.ts
       - packages/desktop/src/main/desktopHostProcess.ts
       - packages/services/src/node.ts

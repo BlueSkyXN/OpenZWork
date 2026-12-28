@@ -476,6 +476,8 @@ export interface BotsStateFile {
     privateRecipientId?: string;
     weixinActivatedAt?: number;
     consumed?: string[];
+    /** OW-P110：停用前已收到但未派发的私聊标识摘要，和待确认的工作台命令分开。 */
+    interrupted?: string[];
     /** OW-P111：原消息摘要对应的待确认操作，文本另存目标摘要，不保存输入内容。 */
     pending?: Record<string, string>;
   }>;
@@ -857,6 +859,7 @@ export const botsStateFileSchema = z
       privateRecipientId: z.string().min(1).optional(),
       weixinActivatedAt: z.number().optional(),
       consumed: z.array(z.string().length(64)).optional(),
+      interrupted: z.array(z.string().regex(/^[a-f0-9]{64}$/u)).max(256).optional(),
       pending: z.record(z.string().length(64), z.union([z.enum(["action", "project", "welcome"]), z.string().length(64)])).optional(),
     })).optional(),
     bots: z.record(

@@ -528,7 +528,7 @@ async function pollBatch(
   h: ReturnType<typeof host>,
   config: BotConfig,
   ids: number[],
-  batch?: { text?: string; buf?: string },
+  batch?: { text?: string; buf?: string; missingId?: boolean },
 ) {
   const telegram = config.provider === "telegram";
   const original = globalThis.fetch;
@@ -539,7 +539,7 @@ async function pollBatch(
         result: ids.map((id) => ({
           update_id: id,
           message: {
-            message_id: id,
+            message_id: batch?.missingId ? undefined : id,
             from: { id: 17 },
             chat: { type: "private", id: 17 },
             text: batch?.text ?? "输入" + id,
@@ -550,7 +550,7 @@ async function pollBatch(
         ret: 0,
         get_updates_buf: batch?.buf ?? "next",
         msgs: ids.map((id) => ({
-          message_id: id,
+          message_id: batch?.missingId ? undefined : id,
           from_user_id: member,
           message_type: 1,
           context_token: "fixture",
@@ -914,6 +914,13 @@ for (const provider of ["telegram", "weixin"] as const) {
     const restarted = host(new BotsRepo());
     expect.soft(await cursor(restarted)).toBe(expected);
     expect(restarted.task.sendPrompt).not.toHaveBeenCalled();
+    // OW-P110：强制重拉同一条。已提交的不补提示，未派发的只提示重发，不把占位当成待查命令。
+    const replay = await polledMessage(restarted, config, 32, "输入32");
+    expect(replay.ok).toBe(true);
+    expect(replay.replies).toHaveLength(count ? 0 : 1);
+    if (!count) expect(replay.replies[0]?.text).toMatch(/停用.*重新发送/u);
+    expect(restarted.task.createTask).not.toHaveBeenCalled();
+    expect(restarted.task.sendPrompt).not.toHaveBeenCalled();
     await polledMessage(restarted, config, 33, "new-input");
     expect(restarted.task.sendPrompt).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ content: "new-input" }),
@@ -982,6 +989,203 @@ async function preparedPoll(provider: "telegram" | "weixin") {
   Object.assign(h.task, { queryBotInput: query });
   return { h, config, query, state };
 }
+
+// OW-P110：两个服务共用文件仓。旧连接已收到整批，停用时仅第一条进入回调，新连接才能确认游标。
+async function interruptBatch(
+  provider: "telegram" | "weixin",
+  ids: number[],
+  options?: {
+    missingId?: boolean;
+    catalog?: boolean;
+    disabled?: boolean;
+  },
+) {
+  const config = polledBot(provider);
+  const state = existing(config);
+  if (provider === "weixin")
+    Object.assign(state, { privateRecipientId: member, weixinActivatedAt: 1 });
+  await a.writeConfig({ version: 3, bots: [config] });
+  await a.writeState({ version: 3, bots: options?.catalog ? {} : { poll: state } });
+  const { h, settings, entered, release, pause } = receivingHost();
+  const B = host(b);
+  if (options?.catalog)
+    h.readProjects.mockImplementationOnce(async () => {
+      await pause();
+      return [];
+    });
+  else
+    settings.mockImplementationOnce(async () => {
+      await pause();
+      return { locale: "zh-CN" };
+    });
+  const dispatch = vi.spyOn(
+    provider === "telegram" ? h.cursor : h.weixin,
+    "processProviderCallback",
+  );
+  const run = await pollBatch(h, config, ids, {
+    text: "相同的输入",
+    missingId: options?.missingId,
+  });
+  let enabled: BotConfig;
+  try {
+    await entered.promise;
+    const off = await B.service.saveBot({ previous: config, bot: { ...config, enabled: false } });
+    if (!options?.disabled)
+      enabled = await B.service.saveBot({ previous: off, bot: { ...off, enabled: true } });
+    release.resolve();
+    expect((await dispatch.mock.results[0]!.value).ok).toBe(false);
+    if (options?.disabled) {
+      await run.runtime.dispose();
+      enabled = await B.service.saveBot({ previous: off, bot: { ...off, enabled: true } });
+    } else await vi.waitFor(() => expect(run.requests()).toBe(2));
+  } finally {
+    release.resolve();
+    await run.runtime.dispose();
+  }
+  expect(dispatch).toHaveBeenCalledOnce();
+  expect(h.task.createTask).not.toHaveBeenCalled();
+  expect(h.task.sendPrompt).not.toHaveBeenCalled();
+  expect(writes).toHaveLength(0);
+  expect(await B.cursor.readTelegramOffset(config.id)).toBeUndefined();
+  expect(await B.weixin.readWeixinGetUpdatesBuf(config.id)).toBeUndefined();
+  await h.service.disposeAllAndWait();
+  return { B, config: enabled! };
+}
+
+for (const provider of ["telegram", "weixin"] as const) {
+  it(provider + " 停用拦截后整批重投只提示一次，重建后新编号同文仍可提交", async () => {
+    const { B, config } = await interruptBatch(provider, [201, 202]);
+    const record = (await b.readState()).polling?.poll;
+    expect(JSON.stringify(record ?? {})).not.toMatch(/相同的输入|fixture|account|ref-poll/u);
+    expect
+      .soft(record?.interrupted)
+      .toEqual([
+        expect.stringMatching(/^[a-f0-9]{64}$/u),
+        expect.stringMatching(/^[a-f0-9]{64}$/u),
+      ]);
+    const repeat = async (h: ReturnType<typeof host>, ids: number[]) => {
+      const poll = await pollBatch(h, config, ids, { text: "相同的输入", buf: "after" });
+      try {
+        await vi.waitFor(() => expect(poll.requests()).toBe(2));
+      } finally {
+        await poll.runtime.dispose();
+      }
+    };
+    await repeat(B, [201, 202]);
+    expect(B.task.createTask).not.toHaveBeenCalled();
+    expect(B.task.sendPrompt).not.toHaveBeenCalled();
+    expect(writes).toHaveLength(2);
+    for (const write of writes) expect(write.body).toMatch(/停用.*重新发送/u);
+    expect(
+      provider === "telegram"
+        ? await B.cursor.readTelegramOffset(config.id)
+        : await B.weixin.readWeixinGetUpdatesBuf(config.id),
+    ).toBe(provider === "telegram" ? 203 : "after");
+    await B.service.disposeAllAndWait();
+    const restart = host(new BotsRepo());
+    await repeat(restart, [201, 202, 203]);
+    expect(writes).toHaveLength(2);
+    expect(restart.task.sendPrompt).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ content: "相同的输入", taskId: "old-poll" }),
+    );
+  });
+  it(provider + " 停用拦截只针对同批未派发的后续消息，已接收的首条不提示", async () => {
+    const { h, config } = await preparedPoll(provider);
+    const B = host(b);
+    h.task.sendPrompt.mockImplementationOnce(async ({ traceId }) => {
+      const off = await B.service.saveBot({ previous: config, bot: { ...config, enabled: false } });
+      await B.service.saveBot({ previous: off, bot: { ...off, enabled: true } });
+      return decision(traceId);
+    });
+    const poll = await pollBatch(h, config, [211, 212]);
+    try {
+      await vi.waitFor(() => expect(poll.requests()).toBe(2));
+    } finally {
+      await poll.runtime.dispose();
+    }
+    expect(h.task.sendPrompt).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ content: "输入211" }),
+    );
+    expect(writes).toHaveLength(0);
+    expect(await B.cursor.readTelegramOffset(config.id)).toBe(
+      provider === "telegram" ? 212 : undefined,
+    );
+    expect(await B.weixin.readWeixinGetUpdatesBuf(config.id)).toBeUndefined();
+    expect((await polledMessage(B, config, 211, "输入211")).replies).toEqual([]);
+    const tail = await polledMessage(B, config, 212, "输入212");
+    expect(tail.replies[0]?.text).toMatch(/停用.*重新发送/u);
+    expect(B.task.sendPrompt).not.toHaveBeenCalled();
+    expect(writes).toHaveLength(1);
+  });
+  it.each(["rejected", "unknown"] as const)(
+    provider + " 停用拦截提示失败 %s 只按送达结果处理",
+    async (failure) => {
+      const { B, config } = await interruptBatch(provider, [205], { disabled: true });
+      const original = globalThis.fetch;
+      let attempts = 0;
+      vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+        if (/\/sendmessage$/iu.test(url) && ++attempts === 1) {
+          if (failure === "unknown") throw new Error("reply lost");
+          return provider === "telegram"
+            ? Response.json({ ok: false, error_code: 429 }, { status: 429 })
+            : Response.json({ ret: -1 });
+        }
+        return original(url, init);
+      });
+      await expect(polledMessage(B, config, 205, "相同的输入")).rejects.toThrow();
+      await B.service.disposeAllAndWait();
+      const next = host(new BotsRepo());
+      const reply = await polledMessage(next, config, 205, "相同的输入");
+      expect(reply.replies).toHaveLength(failure === "rejected" ? 1 : 0);
+      if (failure === "rejected") expect(reply.replies[0]?.text).toMatch(/停用.*重新发送/u);
+      expect((await polledMessage(host(a), config, 205)).replies).toEqual([]);
+      expect(attempts).toBe(failure === "rejected" ? 2 : 1);
+      expect(B.task.sendPrompt).not.toHaveBeenCalled();
+      expect(next.task.sendPrompt).not.toHaveBeenCalled();
+    },
+  );
+  it(provider + " 停用拦截不以正文或游标认领无编号重投", async () => {
+    const { B, config } = await interruptBatch(provider, [206], { missingId: true });
+    const poll = await pollBatch(B, config, [206], { text: "相同的输入", missingId: true });
+    try {
+      await vi.waitFor(() => expect(poll.requests()).toBe(2));
+    } finally {
+      await poll.runtime.dispose();
+    }
+    expect(B.task.sendPrompt).toHaveBeenCalledOnce();
+    expect(writes).toHaveLength(0);
+  });
+  it(provider + " 停用拦截发生在项目读取，重投不建会话、不激活", async () => {
+    const { B, config } = await interruptBatch(provider, [207], { catalog: true });
+    const reply = await polledMessage(B, config, 207, "相同的输入");
+    expect(reply.replies[0]?.text).toMatch(/停用.*重新发送/u);
+    expect((await b.readState()).bots.poll).toBeUndefined();
+    expect((await b.readState()).polling?.poll?.privateRecipientId).toBeUndefined();
+    expect(B.task.createTask).not.toHaveBeenCalled();
+    expect(B.task.sendPrompt).not.toHaveBeenCalled();
+  });
+}
+
+it("微信停用拦截记录不能提示另一接收人，换账号后原编号可正常激活", async () => {
+  const { B, config } = await interruptBatch("weixin", [208]);
+  const other = await B.service.handleProviderCallbackResponse("weixin", {
+    botId: config.id,
+    messages: [{ id: "208", from: "other", text: "相同的输入", context_token: "fixture" }],
+  });
+  expect(other.replies).toEqual([]);
+  expect(writes).toHaveLength(0);
+  await B.service.saveBot({
+    previous: config,
+    bot: { ...config, providerUserId: "replacement" },
+    credentialValue: "fixture-next",
+  });
+  // 按设置页解绑流程重置原任务，否则已有任务沿用旧会话的激活约定。
+  await B.service.resetBotState(config.id);
+  expect((await b.readState()).polling?.poll).toBeUndefined();
+  const fresh = await polledMessage(B, config, 208, "相同的输入");
+  expect(fresh.replies[0]?.text).toContain("已激活");
+  expect(B.task.sendPrompt).not.toHaveBeenCalled();
+});
 
 for (const provider of ["telegram", "weixin"] as const) {
   it(provider + " 接收回执返回前不推进轮询游标，接收后不等整轮结束", async () => {

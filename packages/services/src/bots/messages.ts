@@ -21,6 +21,8 @@ const messages = {
     noWorkspaceAllowed: "没有可用 workspace，请先在 Bots 设置里允许 workspace。",
     // OW-P109：本条已经结束，选项目后需要用户重新发送。
     selectProjectAndResend: "请先在 OpenZWork 中为机器人选择可用项目，再重新发送这条消息。",
+    // OW-P110：只在原消息确实被停用拦下、渠道再次投递给本人时提示。
+    interruptedBeforeSubmit: "机器人在提交这条消息前已停用。请重新发送这条消息。",
     projectsUnavailable: "暂时无法读取项目，请稍后再试。",
     // OW-P111：未确认与明确拒绝需要不同的用户操作，不能诱导重复执行。
     admissionUnknown: "无法确认工作台是否已处理这条消息。请先在 OpenZWork 中核实结果，避免重复执行。",
@@ -153,6 +155,7 @@ const messages = {
     commandNotAllowed: "This command is disabled for the current bot.",
     noWorkspaceAllowed: "No workspace is available. Allow a workspace in Bots settings first.",
     selectProjectAndResend: "Select an available project for this bot in OpenZWork, then send this message again.",
+    interruptedBeforeSubmit: "The bot was disabled before it could submit this message. Please send it again.",
     projectsUnavailable: "Projects are temporarily unavailable. Please try again later.",
     admissionUnknown: "We couldn't confirm whether the workspace processed this message. Check the result in OpenZWork before sending it again.",
     admissionRejected: "The workspace did not accept this input. Check the task in OpenZWork before sending it again.",

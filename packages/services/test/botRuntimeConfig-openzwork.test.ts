@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,13 +15,28 @@ import { withFileLock } from "@zcode/shared/node";
 import { ChannelClient, ChannelServer, createQueuePair, ProxyChannel } from "@zcode/rpc";
 import { IBotsService } from "../src/bots/bots.js";
 import { createBotsService } from "../src/bots/botsService.js";
-import { createDefaultBotCommands } from "../src/bots/config.js";
+import { BOTS_CONFIG_FILE, BOTS_STATE_FILE, createDefaultBotCommands } from "../src/bots/config.js";
 import { createFeishuChannelRuntime } from "../src/bots/feishuChannelRuntime.js";
 import { BotsRepo } from "../src/bots/repo.js";
 import { createTelegramChannelRuntime } from "../src/bots/telegramChannelRuntime.js";
 import { createWeixinChannelRuntime } from "../src/bots/weixinChannelRuntime.js";
 import { getAppConfigDir, setDataBaseDir } from "../src/paths.js";
 import type { IZCodeTaskService } from "../src/session/zcodeTaskService.js";
+
+// OW-P112：只在指定目标文件的真实原子替换前暂停一次，临时文件及锁操作仍走正式实现。
+const replacement = vi.hoisted(() => ({
+  before: undefined as ((to: string) => Promise<void>) | undefined,
+}));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    async rename(from: string, to: string) {
+      if (replacement.before && String(from).endsWith(".tmp")) await replacement.before(String(to));
+      return actual.rename(from, to);
+    },
+  };
+});
 
 // OW-P106：各 Host 共用临时文件和真实账号锁，只替换渠道传输，按实际请求和关闭事件计数。
 const connections = vi.hoisted(() => [] as { provider: string; closed: boolean }[]);
@@ -1044,6 +1059,355 @@ it.each(channels)(
     expect(active(provider)).toHaveLength(0);
   },
 );
+
+it.each([
+  "normal",
+  "saveBot",
+  "saveConfig",
+  "bind",
+  "disable-state",
+  "removeBotSecret",
+  "deleteBot",
+  "resetBotState",
+] as const)("OW-P112：%s 本机替换与关闭按提交顺序完成", async (mode) => {
+  const target = { ...bot("telegram"), providerUserId: undefined, allowedWorkspaces: ["one"] };
+  const expanded = { ...target, allowedWorkspaces: ["one", "two"] };
+  await repo.writeConfig({ version: 3, bots: [target] });
+  await repo.updateContext(target.id, () => ({
+    botId: target.id,
+    workspacePath: "/fixture",
+    mode: "draft",
+    updatedAt: 1,
+    privateBindingId: "original",
+    activeTaskId: null,
+  }));
+  const owner = host(false, undefined, repo);
+  await owner.getConfig();
+  const [left, right] = createQueuePair();
+  const client = new ChannelClient(left);
+  const server = new ChannelServer(right, "fixture");
+  const save = vi.spyOn(owner, "saveBot");
+  server.registerChannel(IBotsService.channelName, ProxyChannel.fromService(owner));
+  const rpc = ProxyChannel.toService<IBotsService>(client.getChannel(IBotsService.channelName));
+  const result = await rpc.createBindCode({ botId: target.id });
+  const file = ["normal", "saveBot", "saveConfig", "bind"].includes(mode)
+    ? BOTS_CONFIG_FILE
+    : BOTS_STATE_FILE;
+  const path = join(getAppConfigDir(), file);
+  const disk = async () => JSON.parse(await readFile(path, "utf8"));
+  const entered = Promise.withResolvers<void>(),
+    release = Promise.withResolvers<void>();
+  let replaced = false;
+  replacement.before = async (to) => {
+    if (to !== path) return;
+    replacement.before = undefined;
+    entered.resolve();
+    await release.promise;
+    replaced = true;
+  };
+  const run = async () => {
+    if (mode === "saveConfig") return owner.saveConfig({ version: 3, bots: [expanded] });
+    if (mode === "bind")
+      return owner.handleInboundMessage({
+        botId: target.id,
+        actor: {
+          botId: target.id,
+          provider: target.provider,
+          providerUserId: "synthetic",
+          chatType: "private",
+        },
+        text: "/bind " + result.code,
+      });
+    if (mode === "disable-state")
+      return owner.saveBot({ previous: target, bot: { ...target, enabled: false } });
+    if (mode === "removeBotSecret" || mode === "deleteBot" || mode === "resetBotState")
+      return owner[mode](target.id);
+    return rpc.saveBot({ previous: target, bot: expanded });
+  };
+  const task = run().then(
+    () => true,
+    () => false,
+  );
+  try {
+    await Promise.race([
+      entered.promise,
+      task.then(() => {
+        throw new Error("replacement was not reached");
+      }),
+    ]);
+    const before = await disk();
+    if (file === BOTS_CONFIG_FILE) expect(before.bots[0].allowedWorkspaces).toEqual(["one"]);
+    else expect(Boolean(before.bots[target.id])).toBe(true);
+    if (mode === "normal") {
+      release.resolve();
+      expect(await task).toBe(true);
+      expect((await disk()).bots[0].allowedWorkspaces).toEqual(["one", "two"]);
+      return;
+    }
+    client.dispose();
+    server.dispose();
+    let closed = false;
+    const done = owner.disposeAllAndWait().then(() => {
+      closed = true;
+    });
+    await nextTurn();
+    const premature = closed;
+    release.resolve();
+    await done;
+    expect.soft({ premature, replaced }).toEqual({ premature: false, replaced: true });
+    // RPC 断开后仍由服务端执行最终替换。旧版会先报告关闭，随后才改变磁盘授权。
+    if (premature) {
+      await task;
+      await Promise.allSettled(save.mock.results.map((entry) => entry.value));
+    }
+    const after = await disk();
+    if (mode === "bind") {
+      expect(Boolean(after.bots[0].providerUserId)).toBe(true);
+      const state = JSON.parse(await readFile(join(getAppConfigDir(), BOTS_STATE_FILE), "utf8"));
+      expect(state.bots[target.id].privateBindingId === "original").toBe(false);
+    } else if (file === BOTS_CONFIG_FILE)
+      expect(after.bots[0].allowedWorkspaces).toEqual(["one", "two"]);
+    else if (mode === "disable-state")
+      expect(after.bots[target.id].privateBindingId === "original").toBe(false);
+    else expect(Boolean(after.bots[target.id])).toBe(false);
+  } finally {
+    replacement.before = undefined;
+    release.resolve();
+    await task;
+    await Promise.allSettled(save.mock.results.map((entry) => entry.value));
+    client.dispose();
+    server.dispose();
+    await owner.disposeAllAndWait();
+  }
+});
+
+it.each([false, true])(
+  "OW-P112：名称查询期间关闭不等待网络，迟到保存和同账号排队=%s 不重建目录",
+  async (queued) => {
+    const target = { ...bot("telegram"), providerUserId: undefined, allowedWorkspaces: ["one"] };
+    await repo.writeConfig({ version: 3, bots: [target] });
+    const owner = host(false, undefined, repo);
+    await owner.getConfig();
+    const entered = Promise.withResolvers<void>(),
+      response = Promise.withResolvers<Response>();
+    vi.stubGlobal("fetch", async () => {
+      entered.resolve();
+      return response.promise;
+    });
+    const mutation = vi.spyOn(repo, "withBotMutation");
+    const commit = vi.spyOn(repo, "updateConfig");
+    const save = (name: string) =>
+      owner
+        .saveBot({ previous: target, bot: { ...target, name, allowedWorkspaces: ["one", "two"] } })
+        .then(
+          () => true,
+          () => false,
+        );
+    const pending = [save("")];
+    try {
+      await entered.promise;
+      if (queued) {
+        pending.push(save("queue"));
+        await wait(() => expect(mutation.mock.calls.length).toBe(2));
+      }
+      await owner.disposeAllAndWait();
+      const folder = getAppConfigDir();
+      await rename(folder, join(root, "retired"));
+      response.resolve(Response.json({ ok: true, result: { first_name: "mock" } }));
+      expect((await Promise.all(pending)).some(Boolean)).toBe(false);
+      expect.soft(commit.mock.calls.length).toBe(0);
+      await expect(readdir(folder)).rejects.toMatchObject({ code: "ENOENT" });
+      // 被撤销的锁请求必须让出队首，新 Host 仍能保存同一个机器人。
+      await rename(join(root, "retired"), folder);
+      const next = host(false);
+      await next.saveBot({ previous: target, bot: { ...target, name: "current" } });
+      expect((await repo.readConfig()).bots[0]?.name).toBe("current");
+    } finally {
+      response.resolve(Response.json({ ok: true }));
+      await Promise.all(pending);
+    }
+  },
+);
+
+it("OW-P112：配置预检中关闭会阻止本次提交和后续排队的保存", async () => {
+  const target = bot("telegram");
+  const config = { version: 3 as const, bots: [target] };
+  await repo.writeConfig(config);
+  const owner = host(false, undefined, repo);
+  await owner.getConfig();
+  const entered = Promise.withResolvers<void>(),
+    resume = Promise.withResolvers<void>();
+  const read = repo.readState.bind(repo);
+  const reads = vi.spyOn(repo, "readState").mockImplementationOnce(async () => {
+    entered.resolve();
+    await resume.promise;
+    return read();
+  });
+  const commit = vi.spyOn(repo, "updateConfig");
+  const start = () =>
+    owner.saveConfig(config).then(
+      () => true,
+      () => false,
+    );
+  const first = start();
+  await entered.promise;
+  const second = start();
+  const done = owner.disposeAllAndWait();
+  resume.resolve();
+  await done;
+  expect(await Promise.all([first, second])).toEqual([false, false]);
+  expect.soft(reads.mock.calls.length).toBe(1);
+  expect(commit.mock.calls.length).toBe(0);
+});
+
+it("OW-P112：同账号操作锁由其他工作占用时，关闭不等待尚未取得的锁", async () => {
+  const target = bot("telegram");
+  await repo.writeConfig({ version: 3, bots: [target] });
+  const owner = host(false, undefined, repo);
+  await owner.getConfig();
+  const acquire = vi.spyOn(repo, "withBotMutation");
+  const peer = new BotsRepo();
+  let pending: Promise<boolean> | undefined;
+  await peer.withBotMutation(target.id, async () => {
+    pending = owner.saveBot({ previous: target, bot: { ...target, name: "stale" } }).then(
+      () => true,
+      () => false,
+    );
+    await wait(() => expect(acquire.mock.calls.length).toBe(1));
+    await owner.disposeAllAndWait();
+  });
+  expect(await pending).toBe(false);
+  expect((await repo.readConfig()).bots[0]?.name).toBe(target.name);
+});
+
+it("OW-P112：绑定确认尚未取得配置锁时关闭，不能用旧申请写入身份", async () => {
+  const target = { ...bot("telegram"), providerUserId: undefined };
+  await repo.writeConfig({ version: 3, bots: [target] });
+  const owner = host(false, undefined, repo);
+  const issued = await owner.createBindCode({ botId: target.id });
+  const entered = Promise.withResolvers<void>(),
+    release = Promise.withResolvers<void>();
+  const commit = repo.commitBinding.bind(repo);
+  vi.spyOn(repo, "commitBinding").mockImplementationOnce(async (...args) => {
+    entered.resolve();
+    await release.promise;
+    return commit(...args);
+  });
+  const pending = owner.handleInboundMessage({
+    botId: target.id,
+    actor: {
+      botId: target.id,
+      provider: target.provider,
+      providerUserId: "synthetic",
+      chatType: "private",
+    },
+    text: "/bind " + issued.code,
+  });
+  try {
+    await entered.promise;
+    const closing = owner.disposeAllAndWait();
+    release.resolve();
+    await Promise.allSettled([pending, closing]);
+    expect(Boolean((await repo.readConfig()).bots[0]?.providerUserId)).toBe(false);
+  } finally {
+    release.resolve();
+    await pending.catch(() => undefined);
+  }
+});
+
+it("OW-P112：保存提交后恢复任务快照尚未返回，关闭只等待本机提交", async () => {
+  const target = bot("telegram");
+  await repo.writeConfig({ version: 3, bots: [target] });
+  await repo.updateContext(target.id, () => ({
+    botId: target.id,
+    workspacePath: "/fixture",
+    mode: "task",
+    activeTaskId: "pending",
+    privateBindingId: "original",
+    updatedAt: 1,
+  }));
+  const entered = Promise.withResolvers<void>(),
+    resume = Promise.withResolvers<null>();
+  const owner = host(false, undefined, repo, async () => {
+    entered.resolve();
+    return resume.promise;
+  });
+  const saving = owner.saveBot({ previous: target, bot: { ...target, name: "saved" } });
+  try {
+    await entered.promise;
+    await owner.disposeAllAndWait();
+    expect((await repo.readConfig()).bots[0]?.name).toBe("saved");
+  } finally {
+    resume.resolve(null);
+    await saving;
+  }
+});
+
+it("OW-P112：保存撤销话题时关闭，已启动的本机读取先结束且不再开始下一次读取", async () => {
+  const target = bot("feishu");
+  await repo.writeConfig({ version: 3, bots: [target] });
+  await repo.updateContext("topic", () => ({
+    botId: target.id,
+    workspacePath: "/fixture",
+    mode: "draft",
+    activeTaskId: null,
+    updatedAt: 1,
+    group: {
+      chatId: "chat",
+      threadId: "thread",
+      enabled: true,
+      name: "group",
+      ownerId: target.providerUserId!,
+      authorizationId: "original",
+      taskIds: [],
+      currentOptions: {},
+    },
+  }));
+  const owner = host(false, undefined, repo);
+  await owner.getConfig();
+  const entered = Promise.withResolvers<void>(),
+    release = Promise.withResolvers<void>();
+  const read = repo.readState.bind(repo);
+  vi.spyOn(repo, "readState")
+    .mockImplementationOnce(read)
+    .mockImplementationOnce(async () => {
+      entered.resolve();
+      await release.promise;
+      return read();
+    });
+  const reads = vi.spyOn(repo, "readConfig");
+  const saving = owner
+    .saveBot({ previous: target, bot: { ...target, providerUserId: undefined } })
+    .then(
+      () => true,
+      () => false,
+    );
+  try {
+    await Promise.race([
+      entered.promise,
+      saving.then(() => {
+        throw new Error("topic cleanup not reached");
+      }),
+    ]);
+    const count = reads.mock.calls.length;
+    let closed = false;
+    const done = owner.disposeAllAndWait().then(() => {
+      closed = true;
+    });
+    await nextTurn();
+    const early = closed;
+    release.resolve();
+    await Promise.all([done, saving]);
+    expect({ early, moreReads: reads.mock.calls.length - count }).toEqual({
+      early: false,
+      moreReads: 0,
+    });
+    expect((await read()).bots.topic?.group?.enabled).toBe(false);
+  } finally {
+    release.resolve();
+    await saving;
+  }
+});
 
 // OW-P112：真实 RPC 断开时客户端已结束等待，但服务内已经申请的文件锁仍会继续执行。
 it.each([

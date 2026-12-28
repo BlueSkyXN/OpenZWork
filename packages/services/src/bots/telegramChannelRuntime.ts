@@ -1,5 +1,6 @@
 import type {
   BotConfig,
+  BotInboundMessage,
   BotProviderCallbackResult,
   BotsConfigFile,
 } from "@zcode/shared";
@@ -46,6 +47,7 @@ interface TelegramChannelRuntimeDeps {
   readConfig(): Promise<BotsConfigFile>;
   readTelegramOffset(botId: string): Promise<number | undefined>;
   writeTelegramOffset(botId: string, offset: number, source?: BotConfig): Promise<void>;
+  rememberInterrupted?(bot: BotConfig, messages: BotInboundMessage[]): Promise<void>;
   processProviderCallback(
     provider: "telegram",
     payload: unknown,
@@ -244,7 +246,8 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
               TELEGRAM_LONG_POLL_REQUEST_TIMEOUT_MS,
             );
           // OW-P106：停用后才返回的批次不进入回调，也不推进 offset。
-          if (!(await isBotConnectionCurrent(bot, deps.readConfig, signal))) return "refresh";
+          const batch = await readCurrentBotConnection(bot, deps.readConfig, signal);
+          if (!batch) return "refresh";
           if (!response.ok) {
             retire?.();
             retire = undefined;
@@ -277,13 +280,20 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
             await waitFor(5_000, signal);
             continue;
           }
-          if (signal.aborted) {
-            return;
-          }
+          // OW-P110：只有在启用时已核实的批次才有收包依据。当前条目由回调负责，尚未进入回调的尾项在交接前登记。
+          const updates = payload.result;
+          const interrupt = async (from: number) => {
+            if (from < updates.length) await deps.rememberInterrupted?.(batch, updates.slice(from).flatMap(
+              (update) => deps.telegramProvider?.parseCallback({ botId: bot.id, update }) ?? [],
+            ));
+            return "refresh" as const;
+          };
+          // OW-P110、OW-P112：已核实的批次在停用时交接，只有仍在接收的连接可以签发绑定码。
+          if (signal.aborted) return await interrupt(0);
           if (lock.nonce) retire ??= deps.onBindingReady?.(bot, lock.nonce, signal);
-          for (const update of payload.result) {
+          for (const [index, update] of updates.entries()) {
             const received = await readCurrentBotConnection(bot, deps.readConfig, signal);
-            if (!received) return "refresh";
+            if (!received) return await interrupt(index);
             const updateId =
               isRecord(update) && typeof update.update_id === "number"
                 ? update.update_id
@@ -292,7 +302,7 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
               botId: bot.id,
               update,
             }, received);
-            if (!callbackResult.ok && !(await isBotConnectionCurrent(bot, deps.readConfig, signal))) return "refresh";
+            if (!callbackResult.ok && !(await isBotConnectionCurrent(bot, deps.readConfig, signal))) return await interrupt(index + 1);
             assertBotCallbackSucceeded("Telegram", callbackResult);
             if (updateId !== null) {
               // Bugfix: offset 是 Telegram 外部队列的消费确认点。业务回调失败前推进会让
