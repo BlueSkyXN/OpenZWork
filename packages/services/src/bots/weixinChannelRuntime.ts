@@ -142,8 +142,22 @@ export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
               );
             }
           }
-          for (const [position, inbound] of result.messages.entries()) {
+          const occurrences = new Map<string, number>();
+          for (const inbound of result.messages) {
             if (!(await isBotConnectionCurrent(bot, deps.readConfig, signal))) return "refresh";
+            // OW-P111：重拉同一游标时返回的批次可能增长。重复项按本次请求内的出现次数分开，
+            // 不能用变化的返回游标识别原操作，也不能把该摘要当成可重试的工作台命令号。
+            let anonymousKey: string | undefined;
+            if (!inbound.actor.providerMessageId?.trim()) {
+              const fingerprint = createBotConnectionFingerprint([
+                bot.id, buf ?? "", inbound.actor.providerUserId, inbound.actor.chatId ?? "",
+                inbound.text, JSON.stringify(inbound.attachments?.map((item) =>
+                  [item.kind, item.providerFileId ?? item.id, item.dataBase64]) ?? []),
+              ]);
+              const occurrence = occurrences.get(fingerprint) ?? 0;
+              occurrences.set(fingerprint, occurrence + 1);
+              anonymousKey = createBotConnectionFingerprint([fingerprint, String(occurrence)]);
+            }
             const callbackResult = await deps.processProviderCallback("weixin", {
               botId: bot.id,
               messages: [
@@ -160,8 +174,7 @@ export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
                 },
               ],
               ...(result.buf ? { buf: result.buf } : {}),
-              // OW-P111：缺消息编号时只在同一轮询批次识别重投，不能据此构造可重试的命令。
-              ...(result.buf && result.buf !== buf ? { position } : {}),
+              ...(anonymousKey ? { anonymousKey } : {}),
             });
             assertBotCallbackSucceeded("Weixin", callbackResult);
           }

@@ -102,7 +102,7 @@ import {
   remoteHostIdFromWorkspaceIdentity,
   toZhOrEnLocale,
 } from "@zcode/shared";
-import { botInteractionCommand, type IZCodeTaskService } from "../session/zcodeTaskService.js";
+import { botInteractionCommand, checkBotInputTarget, type IZCodeTaskService } from "../session/zcodeTaskService.js";
 import { COMMAND_QUERY_UNAVAILABLE_REASON, type CommandAck } from "@zcode/shared/zcode-protocol-v4";
 import { resolveProviderModeIdFromConfigOptions } from "#src/session/sessionModeOptions.js";
 import { deriveSessionTitle as deriveTaskTitle } from "#src/session/sessionTitle.js";
@@ -3503,10 +3503,11 @@ export function createBotsService(
     const key = buildInboundDeliveryKey(message);
     if (key) return createHash("sha256").update(key).digest("hex");
     if (!isRecord(payload)) return;
-    // 批次位置只用于区分同批重投，不能把它当作工作台的幂等命令编号。
-    const position = message.actor.provider === "telegram" && isRecord(payload.update)
-      ? payload.update.update_id : payload.position;
-    if (!Number.isSafeInteger(position) || (message.actor.provider === "weixin" && !payload.buf)) return;
+    if (message.actor.provider === "weixin")
+      return typeof payload.anonymousKey === "string" && /^[a-f0-9]{64}$/u.test(payload.anonymousKey)
+        ? payload.anonymousKey : undefined;
+    const position = isRecord(payload.update) ? payload.update.update_id : undefined;
+    if (!Number.isSafeInteger(position)) return;
     return createHash("sha256").update(JSON.stringify([
       message.botId, message.actor.provider, message.actor.providerUserId, payload.buf, position,
     ])).digest("hex");
@@ -3560,12 +3561,14 @@ export function createBotsService(
 
   async function queryPrivateInput(
     taskService: IZCodeTaskService, context: BotContextState, commandId: string, interaction = false,
+    checkTarget?: (workspaceKey: string, remoteSessionId?: string) => void,
   ) {
     if (!context.activeTaskId || !taskService.queryBotInput) return "uncertain";
     try {
       const result = await taskService.queryBotInput({
         taskId: context.activeTaskId, workspacePath: context.workspacePath,
         workspaceIdentity: context.workspaceIdentity, commandId,
+        ...(checkTarget ? { [checkBotInputTarget]: checkTarget } : {}),
       });
       if (interaction && result !== "unknown" && result.commandId === commandId &&
           result.status === "noop" && result.reasonCode !== COMMAND_QUERY_UNAVAILABLE_REASON) return "accepted";
@@ -7907,7 +7910,16 @@ export function createBotsService(
     modelSelectionBasis?: ModelSelection,
   ): Promise<BotOutboundMessage[]> {
     const zcodeTaskService = await resolveZCodeTaskServiceForContext(context);
+    // OW-P111：仅核对实际路由，不允许用私聊参数指定目标。原接收范围必须贯穿回查与补交。
+    const workspace = getWorkspaceKey(context.workspacePath, context.workspaceIdentity);
+    let session: string | null | undefined;
+    const checkTarget = (key: string, remoteSessionId?: string) => {
+      if (key !== workspace || (session !== undefined && session !== (remoteSessionId ?? null)))
+        throw new Error("Bot task workspace changed");
+      session = remoteSessionId ?? null;
+    };
     const send = () => zcodeTaskService.sendPrompt({
+      [checkBotInputTarget]: checkTarget,
       taskId,
       traceId,
       content,
@@ -7959,7 +7971,7 @@ export function createBotsService(
           isZCodeAgentModelSelectionBasisUnsupportedError(error) ||
           (isRecord(error) && error.code === "ZCODE_V4_COMMAND_REJECTED") ? "rejected" : "uncertain";
         if (status === "uncertain" && !attachments.length)
-          status = await queryPrivateInput(zcodeTaskService, context, traceId);
+          status = await queryPrivateInput(zcodeTaskService, context, traceId, false, checkTarget);
         if (status === "accepted") return [];
         if (status === "duplicate") {
           await settleDuplicatePrivateInput(context, actor, taskId, traceId).catch(() => {

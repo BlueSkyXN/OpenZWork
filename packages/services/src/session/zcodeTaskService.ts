@@ -58,6 +58,9 @@ import type {
 
 // OW-P111：仅供 Host 内的轮询调用观察实际签发的 V4 编号，不接受外部指定编号，也不进入 RPC。
 export const botInteractionCommand = Symbol("botInteractionCommand");
+// 同一次私聊输入的发送和回查，在实际使用目标前核对所在工作区和远端会话。
+export const checkBotInputTarget = Symbol("checkBotInputTarget");
+type CheckBotInputTarget = (workspaceKey: string, remoteSessionId?: string) => void;
 
 export interface ZCodeTaskSnapshotWithEtagResult {
   snapshot: ZCodeTaskSnapshot | null;
@@ -295,8 +298,9 @@ export interface IZCodeTaskService {
     source: import("@zcode/shared").BotGroupInputSource;
   }): Promise<import("@zcode/shared/zcode-protocol-v4").CommandAck>;
 
-  /** OW-P111：只查询原工作区的 V4 文本命令。旧端缺少此能力时不得自动补交。 */
+  /** OW-P111：只查询原工作区的 V4 命令。旧端缺少此能力时不得自动补交。 */
   queryBotInput?(params: {
+    [checkBotInputTarget]?: CheckBotInputTarget;
     workspacePath: string;
     workspaceIdentity?: string;
     remoteSessionId?: string;
@@ -310,6 +314,7 @@ export interface IZCodeTaskService {
    */
   sendPrompt(
     params: {
+      [checkBotInputTarget]?: CheckBotInputTarget;
       taskId: string;
       remoteSessionId?: string;
       traceId: TraceId;

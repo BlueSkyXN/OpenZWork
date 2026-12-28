@@ -127,7 +127,7 @@ import type {
   ZCodeTaskReadyOutcome,
   ZCodeTaskTerminalOutcome,
 } from "../session/zcodeTaskService.js";
-import { botInteractionCommand } from "../session/zcodeTaskService.js";
+import { botInteractionCommand, checkBotInputTarget } from "../session/zcodeTaskService.js";
 import { createServiceLogger } from "#src/logger/serviceLogger.js";
 import { AUTOMATION_MUTATION_TOOL_NAMES } from "#src/zcode-agent/automationToolPolicy.js";
 import type { ISettingService } from "#src/setting/setting.js";
@@ -2078,6 +2078,7 @@ export function createZCodeTaskServiceAdapter(
         remoteSessionId: target?.remoteSessionId ?? params.remoteSessionId,
       };
       const key = { sessionId: params.taskId, commandId: params.commandId };
+      params[checkBotInputTarget]?.(workspaceKey(workspace), workspace.remoteSessionId);
       const query = await botAgent(workspace).queryConversationCommandsV4({ ...workspace, commands: [key] });
       const entry = query.results[0];
       if (query.results.length !== 1 || entry?.key.sessionId !== key.sessionId ||
@@ -2093,6 +2094,8 @@ export function createZCodeTaskServiceAdapter(
         ...storedTarget,
         ...(params.remoteSessionId ? { remoteSessionId: params.remoteSessionId } : {}),
       };
+      // OW-P111：历史数据允许不同工作区出现同号任务，回查后按 taskId 重新查到的目标可能已经改变。
+      params[checkBotInputTarget]?.(workspaceKey(target), target.remoteSessionId);
       return sendPromptToAgent(target, {
         traceId: params.traceId,
         queryId: params.queryId,

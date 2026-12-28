@@ -905,6 +905,167 @@ for (const provider of ["telegram", "weixin"] as const) {
   });
 }
 
+// OW-P111：让真实任务适配器在原命令回查中途加载另一工作区的历史同号任务。
+for (const provider of ["telegram", "weixin"] as const) {
+  it.each(["other", "same", "identity"] as const)(
+    provider + " 同号任务回查期间切换 %s",
+    async (kind) => {
+      const { h, config, state } = await preparedPoll(provider);
+      const first = {
+        taskId: state.activeTaskId!,
+        workspacePath,
+        deliveryKind: "bot-channel-continuous" as const,
+      };
+      const send = vi.fn(async ({ envelope }) => decision(envelope.commandId));
+      send.mockRejectedValueOnce(new Error("lost"));
+      const event = () => ({ dispose() {} });
+      const query = vi.fn(async ({ commands: [key] }) => {
+        adapter.onDynamicTaskEvent({
+          ...first,
+          taskId: kind === "other" ? "another" : first.taskId,
+          workspacePath: kind === "identity" ? workspacePath : "/second",
+          workspaceIdentity: kind === "identity" ? "different" : undefined,
+        });
+        return { results: [{ key, result: "unknown" }] };
+      });
+      const adapter = createZCodeTaskServiceAdapter({
+        zcodeAgentService: {
+          sendConversationCommandV4: send,
+          queryConversationCommandsV4: query,
+          disposeAll: vi.fn(),
+        },
+        taskIndexRepo: { close: vi.fn() },
+        taskIndexSyncer: {
+          onSessionReadyEvent: event,
+          onSessionTerminalEvent: event,
+          ensureSessionSubscription: vi.fn(),
+          disposeAll: vi.fn(),
+        },
+      } as never);
+      try {
+        adapter.onDynamicTaskEvent(first);
+        Object.assign(h.task, {
+          sendPrompt: adapter.sendPrompt,
+          queryBotInput: adapter.queryBotInput,
+        });
+        const result = await polledMessage(h, config, 88);
+        expect(query).toHaveBeenCalledOnce();
+        expect(send).toHaveBeenCalledTimes(kind === "other" ? 2 : 1);
+        const original = send.mock.calls[0]![0].envelope;
+        for (const [request] of send.mock.calls) {
+          expect(request).toMatchObject({
+            workspacePath,
+            envelope: { sessionId: first.taskId, commandId: original.commandId },
+          });
+          expect(request.workspaceIdentity).toBeUndefined();
+        }
+        if (kind !== "other") expect(result.replies[0]?.text).toContain("无法确认");
+        else expect(result.replies).toEqual([]);
+        await polledMessage(h, config, 88);
+        expect(send).toHaveBeenCalledTimes(kind === "other" ? 2 : 1);
+      } finally {
+        (adapter as unknown as { disposeAll(): void }).disposeAll();
+      }
+    },
+  );
+}
+
+// OW-P111：轮询中断后重开，第二次从同一游标返回更大的批次。失败提示可以补发，任务不能重做。
+it.each(["text", "flat", "image", "same", "insert"] as const)(
+  "微信匿名输入重拉 %s",
+  async (kind) => {
+    const { h, config, query } = await preparedPoll("weixin");
+    const original = globalThis.fetch;
+    const input = {
+      botId: config.id,
+      actor: { ...actor(config), providerUserId: member, providerContextToken: "fixture" },
+      text: "A",
+      ...(kind === "image"
+        ? {
+            attachments: [
+              {
+                id: "one",
+                kind: "image" as const,
+                filename: "one.png",
+                mimeType: "image/png",
+                dataBase64:
+                  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a9xkAAAAASUVORK5CYII=",
+              },
+            ],
+          }
+        : {}),
+    };
+    const next = { ...input, text: kind === "same" ? "A" : "B", attachments: undefined };
+    h.task.sendPrompt.mockRejectedValueOnce(new Error("lost"));
+    query.mockRejectedValueOnce(new Error("query lost"));
+    let failed = false;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (!failed && url.endsWith("/sendmessage")) {
+        failed = true;
+        throw new Error("notice failed");
+      }
+      return original(url, init);
+    });
+    const run = async (
+      owner: ReturnType<typeof host>,
+      messages: (typeof input)[],
+      buf?: string,
+    ) => {
+      const done = Promise.withResolvers<void>();
+      const runtime = createWeixinChannelRuntime({
+        ...owner.weixin,
+        runBackgroundTasks: true,
+        getUpdates: vi
+          .fn()
+          .mockResolvedValueOnce({ messages, buf })
+          .mockImplementation(({ signal }) => {
+            done.resolve();
+            return new Promise((_, reject) =>
+              signal.addEventListener("abort", () => reject(new Error("aborted"))),
+            );
+          }),
+        statusSink: {
+          ...owner.weixin.statusSink,
+          setRuntimeStatus(info) {
+            if (info.status === "error") done.resolve();
+          },
+        },
+      });
+      try {
+        await runtime.refresh();
+        await done.promise;
+      } finally {
+        await runtime.dispose();
+      }
+    };
+    await run(h, [input], kind === "flat" ? undefined : "one");
+    expect(failed).toBe(true);
+    expect(h.task.sendPrompt).toHaveBeenCalledOnce();
+    expect(await h.weixin.readWeixinGetUpdatesBuf(config.id)).toBeUndefined();
+    await h.service.disposeAllAndWait();
+    const B = host(b);
+    await run(B, kind === "insert" ? [next, input] : [input, next], "two");
+    expect(B.task.sendPrompt.mock.calls.map(([p]) => p.content)).toEqual([next.text]);
+    expect(outgoing().filter((msg) => JSON.stringify(msg).includes("无法确认"))).toHaveLength(1);
+    expect(await B.weixin.readWeixinGetUpdatesBuf(config.id)).toBe("two");
+    expect((await b.readState()).polling?.[config.id]?.pending).toEqual({});
+    const { taskId, traceId } = B.task.sendPrompt.mock.calls[0]![0];
+    const emit = (type: string) =>
+      B.subscriptions[0]!.listener({
+        type,
+        taskId,
+        traceId,
+        inputId: traceId,
+        stopReason: "end_turn",
+        startedAt: 1,
+      } as ZCodeStreamEvent);
+    await emit("task_run_started");
+    await emit("task_complete");
+    await run(B, [input], "three");
+    expect(B.task.sendPrompt).toHaveBeenCalledTimes(2);
+  },
+);
+
 // OW-P111：真实适配器生成交互命令号，不能用渠道消息号查询或假定可以重发。
 for (const provider of ["telegram", "weixin"] as const) {
   it.each(["rejected", "accepted", "unknown", "mismatch", "queryRejected"] as const)(
