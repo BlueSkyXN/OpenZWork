@@ -205,7 +205,11 @@ import {
   taskStatus,
   truncateLiveStatusProgressText,
 } from "./statusFormatting.js";
-import { createTelegramChannelRuntime } from "./telegramChannelRuntime.js";
+import {
+  createTelegramChannelRuntime,
+  telegramQueueFingerprint,
+  type TelegramPollingSource,
+} from "./telegramChannelRuntime.js";
 import { bindingUnavailable, type BotBindingBridge, type BindingQuery } from "../bot-bind-routing/index.js";
 import { createBotConnectionFingerprint, isBotConnectionCurrent, readBindingLease, type BindingReady } from "./channelRuntime.js";
 import { createBotTaskStreamHub } from "#src/bots/taskStreamHub.js";
@@ -3611,8 +3615,12 @@ export function createBotsService(
   }
 
   // OW-P094：微信重绑后同编号属于另一账号。仅隔离回调去重，不改变任务的稳定 commandId。
-  function callbackDeliveryKey(message: BotInboundMessage, bot: BotConfig | null): string | null {
+  function callbackDeliveryKey(message: BotInboundMessage, bot: BotConfig | null, telegramQueue?: string): string | null {
     const key = buildInboundDeliveryKey(message);
+    // OW-P115：同一配置改接另一条 Telegram 队列时，新消息可能复用原聊天和消息编号。
+    // 仅隔离近期回调，不改工作台命令编号、待回查操作或落盘的消费摘要。
+    if (key && bot?.provider === "telegram" && telegramQueue)
+      return createHash("sha256").update(JSON.stringify([key, telegramQueue])).digest("hex");
     if (!key || bot?.provider !== "weixin") return key;
     return createHash("sha256").update(JSON.stringify([key, bot.providerUserId, bot.credentialRef])).digest("hex");
   }
@@ -4466,11 +4474,11 @@ export function createBotsService(
     provider: BotProvider,
     payload: unknown,
     received?: BotConfig,
-    onFirstBinding?: (providerUserId: string) => void,
+    telegram?: TelegramPollingSource,
   ): Promise<BotProviderCallbackResult> {
     const active: string[] = [];
     try {
-      return await dispatchProviderCallback(provider, payload, active, received, onFirstBinding);
+      return await dispatchProviderCallback(provider, payload, active, received, telegram);
     } finally {
       for (const key of active) activePollingCallbacks.delete(key);
     }
@@ -4478,7 +4486,7 @@ export function createBotsService(
 
   async function dispatchProviderCallback(
     provider: BotProvider, payload: unknown, active: string[], received?: BotConfig,
-    onFirstBinding?: (providerUserId: string) => void,
+    telegram?: TelegramPollingSource,
   ): Promise<BotProviderCallbackResult> {
     if (storageRecoveryPromise || shutdownPromise) return { ok: false, replies: [], status: 503 };
     const adapter = providers[provider];
@@ -4672,7 +4680,14 @@ export function createBotsService(
           );
         }
       }
-      const deliveryKey = callbackDeliveryKey(inboundMessage, bot);
+      // 轮询器保留收包时的队列；直接回调只从本机配置取来源，不信任外部载荷里的身份字段。
+      let telegramQueue = telegram?.queueFingerprint;
+      if (!telegramQueue && provider === "telegram" && bot?.enabled && bot.provider === provider &&
+          bot.credentialRef && inboundMessage.actor.providerMessageId?.trim()) {
+        const token = await channelCredentials.load(bot.credentialRef);
+        if (token?.trim()) telegramQueue = telegramQueueFingerprint(token);
+      }
+      const deliveryKey = callbackDeliveryKey(inboundMessage, bot, telegramQueue);
       const pollKey = pollingKey(inboundMessage, payload);
       if (pollKey && activePollingCallbacks.has(pollKey) && !active.includes(pollKey)) {
         // 另一回调尚在等待工作台确认，不能由并发重投提前确认游标。
@@ -4699,7 +4714,9 @@ export function createBotsService(
         activePollingCallbacks.add(pollKey);
         active.push(pollKey);
       }
-      const source: CallbackSource | undefined = bot ? { bot, key: pollKey, onFirstBinding } : undefined;
+      const source: CallbackSource | undefined = bot
+        ? { bot, key: pollKey, onFirstBinding: telegram?.onFirstBinding }
+        : undefined;
       let outbound: BotOutboundMessage[];
       let reconnectStartingReply: BotOutboundMessage | null = null;
       let inboundBusinessFailure = false;
@@ -4716,6 +4733,7 @@ export function createBotsService(
             ? await callbackSource.run(source, () => prepareWeixinInbound(inboundMessage, false))
             : await prepareWeixinInbound(inboundMessage, false);
           outbound = activation ?? await handleReconnect(inboundMessage, {
+            telegramDeliveryKey: provider === "telegram" ? deliveryKey : undefined,
             onReconnectStart: async (auth) => {
               reconnectStartingReply = createOutbound(
                 inboundMessage.actor,
@@ -7101,6 +7119,7 @@ export function createBotsService(
   async function handleReconnect(
     message: BotInboundMessage,
     options: {
+      telegramDeliveryKey?: string | null;
       beforeReconnect?: () => Promise<void>;
       onReconnectStart?: (
         auth: Extract<Awaited<ReturnType<typeof withAuthorizedContext>>, { ok: true }>,
@@ -7125,7 +7144,7 @@ export function createBotsService(
 
     const now = Date.now();
     pruneRecentRemoteReconnectDeliveryDedupe(now);
-    const deliveryKey = buildRemoteReconnectDeliveryKey(message);
+    const deliveryKey = options.telegramDeliveryKey ?? buildRemoteReconnectDeliveryKey(message);
     if (deliveryKey && recentRemoteReconnectDeliveryAtByKey.has(deliveryKey)) {
       return [];
     }

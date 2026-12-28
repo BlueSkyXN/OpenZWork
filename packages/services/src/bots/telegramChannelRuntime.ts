@@ -37,6 +37,16 @@ interface TelegramGetUpdatesResponse {
 const TELEGRAM_LONG_POLL_REQUEST_TIMEOUT_MS = 40_000;
 const TELEGRAM_MENU_DELETE_MAX_ATTEMPTS = 3;
 
+// OW-P115：与轮询锁按同一份有效凭据区分队列。接收代次、绑定人和凭据引用变化都不说明换了队列。
+export function telegramQueueFingerprint(token: string): string {
+  return createBotConnectionFingerprint(["telegram-polling", token.trim()]);
+}
+
+export interface TelegramPollingSource {
+  queueFingerprint: string;
+  onFirstBinding: (providerUserId: string) => void;
+}
+
 interface TelegramChannelRuntimeDeps {
   onBindingReady?: BindingReady;
   runBackgroundTasks?: boolean;
@@ -53,7 +63,7 @@ interface TelegramChannelRuntimeDeps {
     provider: "telegram",
     payload: unknown,
     received: BotConfig,
-    onFirstBinding?: (providerUserId: string) => void,
+    source: TelegramPollingSource,
   ): Promise<BotProviderCallbackResult>;
   acquirePollingLock?: typeof acquireTelegramPollingLock;
 }
@@ -163,6 +173,7 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
       return;
     }
 
+    const queueFingerprint = telegramQueueFingerprint(token);
     let consecutiveFailures = 0;
     while (!signal.aborted) {
       let lock: Awaited<ReturnType<typeof acquireTelegramPollingLock>>;
@@ -298,7 +309,7 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
             const callbackResult = await deps.processProviderCallback("telegram", {
               botId: bot.id,
               update,
-            }, received, onFirstBinding);
+            }, received, { queueFingerprint, onFirstBinding });
             if (!callbackResult.ok && !(await isBotConnectionCurrent(bot, deps.readConfig, signal))) return false;
             assertBotCallbackSucceeded("Telegram", callbackResult);
             if (updateId !== null) {

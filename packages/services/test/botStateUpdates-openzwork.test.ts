@@ -528,7 +528,13 @@ async function pollBatch(
   h: ReturnType<typeof host>,
   config: BotConfig,
   ids: number[],
-  batch?: { text?: string; texts?: string[]; buf?: string; missingId?: boolean },
+  batch?: {
+    text?: string;
+    texts?: string[];
+    buf?: string;
+    missingId?: boolean;
+    firstUpdate?: number;
+  },
 ) {
   const telegram = config.provider === "telegram";
   const original = globalThis.fetch;
@@ -537,7 +543,7 @@ async function pollBatch(
     ? {
         ok: true,
         result: ids.map((id, index) => ({
-          update_id: id,
+          update_id: batch?.firstUpdate === undefined ? id : batch.firstUpdate + index,
           message: {
             message_id: batch?.missingId ? undefined : id,
             from: { id: 17 },
@@ -2180,6 +2186,132 @@ it("微信激活投影兼容只有旧会话的文件，不影响其他渠道", a
   const status = await host(a).service.getStatus();
   expect(status.botRuntime.find((s) => s.botId === wx.id)).toMatchObject({ weixinActivated: true });
   expect(status.botRuntime.find((s) => s.botId === right.id)).not.toHaveProperty("weixinActivated");
+});
+
+// OW-P115：同一 Host、同一配置和接收人。两条队列各自分配 update_id，消息编号可以相同。
+it.each(["help", "notice", "accepted", "binding", "same-token", "same-number-new-host"] as const)(
+  "Telegram 队列去重 %s 核对绑定、游标、真实提交与重投",
+  async (mode) => {
+    const { h, config } =
+      mode === "notice"
+        ? await interruptBatch("telegram", [31]).then(({ B, config }) => ({ h: B, config }))
+        : await preparedPoll("telegram");
+    const run = async (
+      owner: ReturnType<typeof host>,
+      ids: number[],
+      texts: string[],
+      firstUpdate: number,
+    ) => {
+      const poll = await pollBatch(owner, config, ids, { texts, firstUpdate });
+      try {
+        await vi.waitFor(() => expect(poll.requests()).toBe(2));
+      } finally {
+        await poll.runtime.dispose();
+      }
+    };
+    const previousText = mode === "help" || mode === "binding" ? "/help" : "相同的输入";
+    const oldId = mode === "binding" ? 30 : 31;
+    await run(h, [oldId], [previousText], 31);
+    expect(await h.cursor.readTelegramOffset(config.id)).toBe(32);
+    if (mode === "notice") expect(writes.at(-1)?.body).toMatch(/停用.*重新发送/u);
+    const oldInput = h.task.sendPrompt.mock.calls[0]?.[0];
+    expect(Boolean(oldInput)).toBe(
+      ["accepted", "same-token", "same-number-new-host"].includes(mode),
+    );
+    h.task.sendPrompt.mockClear();
+    h.task.createTask.mockClear();
+    // 沿用设置页先解绑、重置会话，再移除凭据和重新录入的顺序。
+    await h.service.saveBot({ previous: config, bot: { ...config, providerUserId: undefined } });
+    await h.service.resetBotState(config.id);
+    const empty = await h.service.removeBotSecret(config.id);
+    const replacement = await h.service.saveBot({
+      previous: empty,
+      bot: empty,
+      credentialValue: mode === "same-token" ? "fixture" : "fixture-next",
+    });
+    expect(replacement.credentialRef).not.toBe(config.credentialRef);
+    expect(await h.cursor.readTelegramOffset(config.id)).toBeUndefined();
+    if (mode === "same-number-new-host") await h.service.disposeAllAndWait();
+    const owner =
+      mode === "same-number-new-host"
+        ? host(new BotsRepo(), new Map([[replacement.credentialRef!, "fixture-next"]]))
+        : h;
+    const grant = await owner.service.createBindCode({
+      botId: config.id,
+      allowedWorkspaces: ["*"],
+    });
+    const texts = ["/bind " + grant.code, "相同的输入"];
+    writes.length = 0;
+    await run(owner, [30, 31], texts, 730);
+    expect((await b.readConfig()).bots[0]?.providerUserId).toBe("17");
+    expect(await owner.cursor.readTelegramOffset(config.id)).toBe(732);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]?.body).toContain("绑定成功");
+    const count = mode === "same-token" ? 0 : 1;
+    expect(owner.task.sendPrompt).toHaveBeenCalledTimes(count);
+    expect(owner.task.createTask).toHaveBeenCalledTimes(count);
+    const poll = (await b.readState()).polling?.poll;
+    expect(poll?.consumed ?? []).toHaveLength(count);
+    expect(Object.keys(poll?.pending ?? {})).toHaveLength(0);
+    if (oldInput && count) {
+      const input = owner.task.sendPrompt.mock.calls[0]![0];
+      expect(input.taskId).not.toBe(oldInput.taskId);
+      expect(input.traceId).toBe(oldInput.traceId);
+    }
+    // 同批 /bind 从未绑定切到已绑定，重投原批不能再次消耗绑定码或执行消息。
+    await run(owner, [30, 31], texts, 730);
+    expect(writes).toHaveLength(1);
+    expect(owner.task.sendPrompt).toHaveBeenCalledTimes(count);
+    if (count) {
+      await owner.service.disposeAllAndWait();
+      const restart = host(new BotsRepo(), new Map([[replacement.credentialRef!, "fixture-next"]]));
+      await run(restart, [31, 32], ["相同的输入", "下一条"], 731);
+      expect(restart.task.sendPrompt).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ content: "下一条" }),
+      );
+      expect(await restart.cursor.readTelegramOffset(config.id)).toBe(733);
+    }
+  },
+);
+
+it("Telegram 队列去重在直接回调和重连指令中也区分实际队列", async () => {
+  const config = polledBot("telegram");
+  await a.writeConfig({ version: 3, bots: [config] });
+  await a.writeState({
+    version: 3,
+    bots: {
+      poll: {
+        ...existing(config),
+        hostId: "remote",
+        workspaceIdentity: buildServerRemoteWorkspaceIdentity({
+          serverId: "fixture",
+          workspacePath,
+        }),
+      },
+    },
+  });
+  const remote = host(b);
+  const h = host(a, new Map(), undefined, remote.task as unknown as IZCodeTaskService);
+  const first = await polledMessage(h, config, 31, "/reconnect");
+  expect(first.ok).toBe(true);
+  expect(first.replies).toHaveLength(1);
+  const next = await h.service.saveBot({
+    previous: config,
+    bot: config,
+    credentialValue: "fixture-next",
+  });
+  const switched = await polledMessage(h, next, 31, "/reconnect");
+  expect(switched.ok).toBe(true);
+  expect(switched.replies).toHaveLength(1);
+  expect(switched.replies[0]?.text).toBe(first.replies[0]?.text);
+  const repeat = await pollBatch(h, next, [31], { text: "/reconnect", firstUpdate: 731 });
+  try {
+    await vi.waitFor(() => expect(repeat.requests()).toBe(2));
+  } finally {
+    await repeat.runtime.dispose();
+  }
+  expect(writes).toHaveLength(2);
+  expect(await h.cursor.readTelegramOffset(config.id)).toBe(732);
 });
 
 // OW-P109：同一轮询连接完成 /bind 后继续使用原 Telegram 队列，不要求重启或换连接。

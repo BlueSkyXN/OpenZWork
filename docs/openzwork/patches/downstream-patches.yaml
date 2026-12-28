@@ -1454,6 +1454,25 @@ patches:
       - docs/openzwork/patches/bot-state-updates.md
     retire: 上游等效呈现无项目和已有会话的激活状态，迁移、换号和迟到刷新回归通过。
 
+  - id: OW-P115
+    title: Telegram 更换轮询队列后，同一私聊的同号新消息被旧回调去重
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 在同一 Host 中解绑并移除凭据，换另一条 Telegram 队列，原接收人重新绑定后发来与旧队列同编号的新消息。
+    impact: 回调跳过业务处理却返回成功，轮询游标前进，工作台未收到输入。
+    cause: 短期回调去重只比较机器人配置、渠道、聊天和消息编号，没有区分实际轮询队列。
+    evidence: 旧队列处理帮助命令或重发提示后，新队列同号均零次提交，offset 从 731 变成 732。重建 Host 或换编号各提交一次。
+    fix: 用轮询持锁的有效凭据在内存中区分 Telegram 消息来源，保留同队列去重和原始任务命令编号。
+    files:
+      - packages/services/src/bots/botsService.ts
+      - packages/services/src/bots/telegramChannelRuntime.ts
+    regression:
+      - packages/services/test/botStateUpdates-openzwork.test.ts
+    refs:
+      - docs/openzwork/patches/bot-state-updates.md
+    retire: 上游回调已区分 Telegram 队列，跨队列同号、同队列重投和原编号回查回归通过。
+
   - id: OW-P059
     title: 同机混合来源凭据库阻断 Bot 列表
     kind: product
