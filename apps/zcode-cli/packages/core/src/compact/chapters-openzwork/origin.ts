@@ -14,7 +14,8 @@ export function ownReconstructionInput(text: string, intent: unknown): string {
   const data = record(intent);
   if (data?.source !== undefined) {
     const source = record(data.source);
-    const delivery = data.admittedDelivery ?? record(data.delivery)?.admitted;
+    // 准入时可能回退到队列，重放也可能立即消费排队输入。只有原请求能区分首发与回流。
+    const delivery = data.requestedDelivery ?? record(data.delivery)?.requested;
     if (
       source?.kind !== "extension" ||
       source.pluginId !== ZBOT_PLUGIN_ID ||
