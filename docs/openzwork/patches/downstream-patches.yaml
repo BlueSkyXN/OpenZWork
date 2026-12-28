@@ -1473,6 +1473,24 @@ patches:
       - docs/openzwork/patches/bot-state-updates.md
     retire: 上游回调已区分 Telegram 队列，跨队列同号、同队列重投和原编号回查回归通过。
 
+  - id: OW-P116
+    title: 绑定成功提示未送达时，旧码重投会误导用户重新绑定
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: Telegram 已保存绑定，成功提示发送失败或结果不明，原绑定命令再次到达。
+    impact: 当前聊天已绑定，用户却收到直接生成新码的指引。
+    cause: 绑定码在成功提示发出前即已消耗，失效码本身无法说明当前聊天是否已绑定。
+    evidence: 模拟平台拒收或回执丢失，配置中的绑定人仍然有效。旧提示在首次无效码和已绑定重投两种情况下都要求重新生成。
+    fix: 中英文提示均先请用户核对绑定状态，仅在当前聊天尚未绑定时建议生成新码。保留一次性码校验。
+    files:
+      - packages/services/src/bots/messages.ts
+    regression:
+      - packages/services/test/botStateUpdates-openzwork.test.ts
+    refs:
+      - docs/openzwork/patches/bot-state-updates.md
+    retire: 上游能在绑定回执丢失后正确引导用户，且不会将无效码误报为成功。
+
   - id: OW-P059
     title: 同机混合来源凭据库阻断 Bot 列表
     kind: product

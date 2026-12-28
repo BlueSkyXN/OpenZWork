@@ -28,7 +28,8 @@ const messages = {
     admissionUnknown: "无法确认工作台是否已处理这条消息。请先在 OpenZWork 中核实结果，避免重复执行。",
     admissionRejected: "工作台未接收这条输入。请在 OpenZWork 中检查任务状态，确认后再发送。",
     workspaceOutOfScope: "当前聊天上下文的 workspace 已不在授权范围内，请重新选择 **/项目**。",
-    bindCodeInvalid: "绑定码无效或已过期，请在 OpenZWork 中重新生成。",
+    // OW-P116：一次性码在发送成功提示前已消耗，重投时先让用户核对绑定状态。
+    bindCodeInvalid: "绑定码无效或已过期。请先在 OpenZWork 中查看绑定状态。如果当前聊天还没绑定，再生成新码。",
     bindBotMissing: "绑定失败：bot 不存在。",
     bindSuccess: "绑定成功。发送 **/帮助** 查看可用命令。",
     weixinActivatedWelcome: "微信 Bot 已激活。发送 **/帮助** 查看命令，或直接描述你要做的事。",
@@ -161,7 +162,7 @@ const messages = {
     admissionRejected: "The workspace did not accept this input. Check the task in OpenZWork before sending it again.",
     workspaceOutOfScope:
       "The workspace in this chat is no longer authorized. Please select **/workspace** again.",
-    bindCodeInvalid: "The bind code is invalid or expired. Generate a new one in OpenZWork.",
+    bindCodeInvalid: "The bind code is invalid or expired. Check the binding status in OpenZWork. Generate a new code only if this chat is not yet bound.",
     bindBotMissing: "Bind failed: bot does not exist.",
     bindSuccess: "Bound successfully. Send **/help** to see available commands.",
     weixinActivatedWelcome:

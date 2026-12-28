@@ -1294,6 +1294,42 @@ it("Telegram 批次交接写游标失败，首条已接收，只有第二条提�
   expect(B.task.sendPrompt).not.toHaveBeenCalled();
 });
 
+// OW-P116：成功回复未送达时绑定已经生效。重投的失效码不能证明当前聊天还没绑定。
+for (const locale of ["zh-CN", "en-US"] as const) {
+  it.each(["reject", "lost", "invalid"] as const)(
+    "OW-P116 " + locale + " 绑定回执 %s 时先核对状态再决定是否生成新码",
+    async (result) => {
+      const config = { ...polledBot("telegram"), providerUserId: undefined };
+      await a.writeConfig({ version: 3, bots: [config] });
+      await a.writeState({ version: 3, bots: {} });
+      const settings = async () => ({ locale });
+      let command = "/bind invalid";
+      if (result !== "invalid") {
+        const first = host(a, undefined, undefined, undefined, settings);
+        const grant = await first.service.createBindCode({ botId: config.id });
+        command = "/bind " + grant.code;
+        await holdPollingReply(first, config, [command], 1, result, async () => {
+          expect((await b.readConfig()).bots[0]?.providerUserId).toBe("17");
+        });
+      }
+      const before = (await b.readConfig()).bots[0]!;
+      const next = host(b, undefined, undefined, undefined, settings);
+      const reply = await polledMessage(next, before, 31, command);
+      expect(reply.ok).toBe(true);
+      expect(reply.replies).toHaveLength(1);
+      const text = reply.replies[0]!.text;
+      expect(text).toContain("OpenZWork");
+      expect(text).toMatch(
+        locale === "zh-CN"
+          ? /无效.*绑定状态.*还没绑定.*生成/u
+          : /invalid.*binding status.*only if.*not yet bound/iu,
+      );
+      expect((await b.readConfig()).bots[0]).toEqual(before);
+      expect(next.task.sendPrompt).not.toHaveBeenCalled();
+    },
+  );
+}
+
 it.each(["help", "bind", "reject", "lost", "invalid", "replace", "rotate"] as const)(
   "Telegram 批次交接首次绑定 %s 只沿用本次实际确认的接收人",
   async (mode) => {
