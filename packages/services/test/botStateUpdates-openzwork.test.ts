@@ -528,7 +528,7 @@ async function pollBatch(
   h: ReturnType<typeof host>,
   config: BotConfig,
   ids: number[],
-  batch?: { text?: string; buf?: string; missingId?: boolean },
+  batch?: { text?: string; texts?: string[]; buf?: string; missingId?: boolean },
 ) {
   const telegram = config.provider === "telegram";
   const original = globalThis.fetch;
@@ -536,25 +536,27 @@ async function pollBatch(
   const payload = telegram
     ? {
         ok: true,
-        result: ids.map((id) => ({
+        result: ids.map((id, index) => ({
           update_id: id,
           message: {
             message_id: batch?.missingId ? undefined : id,
             from: { id: 17 },
             chat: { type: "private", id: 17 },
-            text: batch?.text ?? "输入" + id,
+            text: batch?.texts?.[index] ?? batch?.text ?? "输入" + id,
           },
         })),
       }
     : {
         ret: 0,
         get_updates_buf: batch?.buf ?? "next",
-        msgs: ids.map((id) => ({
+        msgs: ids.map((id, index) => ({
           message_id: batch?.missingId ? undefined : id,
           from_user_id: member,
           message_type: 1,
           context_token: "fixture",
-          item_list: [{ type: 1, text_item: { text: batch?.text ?? "输入" + id } }],
+          item_list: [
+            { type: 1, text_item: { text: batch?.texts?.[index] ?? batch?.text ?? "输入" + id } },
+          ],
         })),
       };
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
@@ -1165,6 +1167,176 @@ for (const provider of ["telegram", "weixin"] as const) {
     expect(B.task.sendPrompt).not.toHaveBeenCalled();
   });
 }
+
+// OW-P110：真实轮询已核实整批，停在当前回复的 HTTP 请求内。等待另一个 Host 完成配置保存后再给出渠道结果。
+async function holdPollingReply(
+  h: ReturnType<typeof host>,
+  config: BotConfig,
+  texts: string[],
+  replyIndex: number,
+  result: "ok" | "reject" | "lost",
+  change: () => Promise<void>,
+) {
+  const entered = Promise.withResolvers<void>(),
+    release = Promise.withResolvers<void>();
+  const original = globalThis.fetch;
+  let replies = 0;
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (/\/sendmessage$/iu.test(url) && ++replies === replyIndex) {
+      entered.resolve();
+      await release.promise;
+      if (result === "lost") throw new Error("synthetic reply lost");
+      if (result === "reject")
+        return config.provider === "telegram"
+          ? Response.json({ ok: false, error_code: 429 }, { status: 429 })
+          : Response.json({ ret: -1 });
+    }
+    return original(url, init);
+  });
+  const channel = config.provider === "telegram" ? h.cursor : h.weixin;
+  const dispatch = vi.spyOn(channel, "processProviderCallback");
+  const poll = await pollBatch(
+    h,
+    config,
+    texts.map((_, i) => 31 + i),
+    { texts },
+  );
+  try {
+    await entered.promise;
+    await change();
+    release.resolve();
+    const callback = dispatch.mock.results.at(-1)!.value;
+    if (result === "ok") expect((await callback).ok).toBe(true);
+    else await expect(callback).rejects.toThrow();
+  } finally {
+    release.resolve();
+    await poll.runtime.dispose();
+  }
+  expect(h.task.sendPrompt).not.toHaveBeenCalled();
+  await h.service.disposeAllAndWait();
+}
+
+for (const provider of ["telegram", "weixin"] as const) {
+  for (const result of ["reject", "lost"] as const) {
+    it.each(["help", "notice", "steady"] as const)(
+      provider + " 批次交接 %s 回复 " + result + " 时区分停用与普通重试",
+      async (kind) => {
+        const { h, config } =
+          kind === "notice"
+            ? await interruptBatch(provider, [31]).then(({ B, config }) => ({ h: B, config }))
+            : await preparedPoll(provider);
+        const other = host(new BotsRepo());
+        const head = kind === "notice" ? "相同的输入" : "/help";
+        await holdPollingReply(h, config, [head, "后续"], 1, result, async () => {
+          if (kind !== "steady")
+            await other.service.saveBot({ previous: config, bot: { ...config, enabled: false } });
+        });
+        const saved = (await b.readConfig()).bots[0]!;
+        if (!saved.enabled)
+          await other.service.saveBot({ previous: saved, bot: { ...saved, enabled: true } });
+        const restart = host(new BotsRepo());
+        expect(await restart.cursor.readTelegramOffset(config.id)).toBeUndefined();
+        expect(await restart.weixin.readWeixinGetUpdatesBuf(config.id)).toBeUndefined();
+        const first = await polledMessage(restart, config, 31, head);
+        if (kind === "notice") {
+          expect(first.replies).toHaveLength(result === "reject" ? 1 : 0);
+          if (result === "reject") expect(first.replies[0]?.text).toMatch(/停用.*重新发送/u);
+        } else {
+          expect(first.replies).toHaveLength(1);
+          expect(first.replies[0]?.text).not.toContain("停用");
+        }
+        const tail = await polledMessage(restart, config, 32, "后续");
+        if (kind === "steady") expect(tail.replies).toEqual([]);
+        else expect(tail.replies[0]?.text).toMatch(/停用.*重新发送/u);
+        expect(restart.task.sendPrompt).toHaveBeenCalledTimes(kind === "steady" ? 1 : 0);
+        await restart.service.disposeAllAndWait();
+        const next = host(new BotsRepo());
+        expect((await polledMessage(next, config, 32, "后续")).replies).toEqual([]);
+        expect(next.task.sendPrompt).not.toHaveBeenCalled();
+        await polledMessage(next, config, 33, "后续");
+        expect(next.task.sendPrompt).toHaveBeenCalledOnce();
+      },
+    );
+  }
+}
+
+it("Telegram 批次交接写游标失败，首条已接收，只有第二条提示重发", async () => {
+  const { h, config } = await preparedPoll("telegram");
+  const B = host(b);
+  const writing = Promise.withResolvers<void>();
+  vi.spyOn(h.cursor, "writeTelegramOffset").mockImplementationOnce(async () => {
+    await B.service.saveBot({ previous: config, bot: { ...config, enabled: false } });
+    writing.resolve();
+    throw new Error("synthetic offset failure");
+  });
+  const poll = await pollBatch(h, config, [31, 32]);
+  try {
+    await writing.promise;
+  } finally {
+    await poll.runtime.dispose();
+  }
+  expect(h.task.sendPrompt).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ content: "输入31" }),
+  );
+  expect(await B.cursor.readTelegramOffset(config.id)).toBeUndefined();
+  const off = (await b.readConfig()).bots[0]!;
+  const enabled = await B.service.saveBot({ previous: off, bot: { ...off, enabled: true } });
+  expect((await polledMessage(B, enabled, 31, "输入31")).replies).toEqual([]);
+  expect((await polledMessage(B, enabled, 32, "输入32")).replies[0]?.text).toMatch(
+    /停用.*重新发送/u,
+  );
+  expect(B.task.sendPrompt).not.toHaveBeenCalled();
+});
+
+it.each(["help", "bind", "reject", "lost", "invalid", "replace", "rotate"] as const)(
+  "Telegram 批次交接首次绑定 %s 只沿用本次实际确认的接收人",
+  async (mode) => {
+    const config = { ...polledBot("telegram"), providerUserId: undefined };
+    await a.writeConfig({ version: 3, bots: [config] });
+    await a.writeState({ version: 3, bots: {} });
+    const A = host(a),
+      B = host(b);
+    const grant = await A.service.createBindCode({ botId: config.id, allowedWorkspaces: ["*"] });
+    const binding = mode === "invalid" ? "/bind invalid" : "/bind " + grant.code;
+    const texts = mode === "help" ? [binding, "/help", "后续"] : [binding, "后续"];
+    const result = mode === "reject" || mode === "lost" ? mode : "ok";
+    await holdPollingReply(A, config, texts, texts.length - 1, result, async () => {
+      const saved = (await b.readConfig()).bots[0]!;
+      expect(saved.providerUserId).toBe(mode === "invalid" ? undefined : "17");
+      // 无效绑定遇到别处同名接收人、成功后又换人，都不应产生本批的本人证明。
+      const edited =
+        mode === "rotate"
+          ? await B.service.saveBot({
+              previous: saved,
+              bot: saved,
+              credentialValue: "fixture-next",
+            })
+          : mode === "invalid" || mode === "replace"
+            ? await B.service.saveBot({
+                previous: saved,
+                bot: { ...saved, providerUserId: mode === "invalid" ? "17" : "18" },
+              })
+            : saved;
+      await B.service.saveBot({ previous: edited, bot: { ...edited, enabled: false } });
+    });
+    const off = (await b.readConfig()).bots[0]!;
+    const enabled = await B.service.saveBot({ previous: off, bot: { ...off, enabled: true } });
+    const restart = host(new BotsRepo());
+    const id = 30 + texts.length;
+    expect(await restart.cursor.readTelegramOffset(config.id)).toBe(
+      result === "ok" && mode !== "rotate" ? id : undefined,
+    );
+    const same = mode !== "invalid" && mode !== "replace" && mode !== "rotate";
+    expect((await b.readState()).polling?.poll?.interrupted ?? []).toHaveLength(same ? 1 : 0);
+    if (!same) return;
+    const tail = await polledMessage(restart, enabled, id, "后续");
+    expect(tail.replies[0]?.text).toMatch(/停用.*重新发送/u);
+    expect(restart.task.createTask).not.toHaveBeenCalled();
+    expect(restart.task.sendPrompt).not.toHaveBeenCalled();
+    await polledMessage(restart, enabled, id + 1, "后续");
+    expect(restart.task.sendPrompt).toHaveBeenCalledOnce();
+  },
+);
 
 it("微信停用拦截记录不能提示另一接收人，换账号后原编号可正常激活", async () => {
   const { B, config } = await interruptBatch("weixin", [208]);

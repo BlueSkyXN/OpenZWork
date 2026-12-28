@@ -14,6 +14,7 @@ import {
   createLatestRuntimeRefreshQueue,
   getBotPollingRetryDelayMs,
   isBotConnectionCurrent,
+  processPollingBatch,
   readCurrentBotConnection,
   type BotRuntimeLogger,
   type BotRuntimeStatusSink,
@@ -149,14 +150,9 @@ export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
             }
           }
           const occurrences = new Map<string, number>();
-          // OW-P110：保留已核实批次中尚未进入回调的稳定标识，旧连接不能提前确认整批。
-          const interrupt = async (from: number) => {
-            if (from < result.messages.length) await deps.rememberInterrupted?.(batch, result.messages.slice(from));
-            return "refresh" as const;
-          };
-          for (const [index, inbound] of result.messages.entries()) {
-            const received = await readCurrentBotConnection(bot, deps.readConfig, signal);
-            if (!received) return await interrupt(index);
+          // OW-P110：回调抛错时也核对剩余消息，只有整批完成才写入微信游标。
+          const receive = () => readCurrentBotConnection(bot, deps.readConfig, signal);
+          const complete = await processPollingBatch(result.messages, receive, async (inbound, received) => {
             // OW-P111：重拉同一游标时返回的批次可能增长。重复项按本次请求内的出现次数分开，
             // 不能用变化的返回游标识别原操作，也不能把该摘要当成可重试的工作台命令号。
             let anonymousKey: string | undefined;
@@ -188,9 +184,11 @@ export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
               ...(result.buf ? { buf: result.buf } : {}),
               ...(anonymousKey ? { anonymousKey } : {}),
             }, received);
-            if (!callbackResult.ok && !(await isBotConnectionCurrent(bot, deps.readConfig, signal))) return await interrupt(index + 1);
+            if (!callbackResult.ok && !(await isBotConnectionCurrent(bot, deps.readConfig, signal))) return false;
             assertBotCallbackSucceeded("Weixin", callbackResult);
-          }
+            return true;
+          }, (remaining) => deps.rememberInterrupted?.(batch, remaining));
+          if (!complete) return "refresh";
           if (result.buf) {
             // Bugfix: 微信 get_updates_buf 代表服务端游标，必须等本批消息全部进入业务处理后再持久化。
             // 之前先写游标再处理回复，进程在中途失败会跳过未完成消息，导致 AskUserQuestion 回复顺序错乱或丢失。

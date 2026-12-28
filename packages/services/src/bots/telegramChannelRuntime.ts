@@ -18,6 +18,7 @@ import {
   createLatestRuntimeRefreshQueue,
   getBotPollingRetryDelayMs,
   isBotConnectionCurrent,
+  processPollingBatch,
   readCurrentBotConnection,
   type BotRuntimeLogger,
   type BindingReady,
@@ -52,6 +53,7 @@ interface TelegramChannelRuntimeDeps {
     provider: "telegram",
     payload: unknown,
     received: BotConfig,
+    onFirstBinding?: (providerUserId: string) => void,
   ): Promise<BotProviderCallbackResult>;
   acquirePollingLock?: typeof acquireTelegramPollingLock;
 }
@@ -280,20 +282,15 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
             await waitFor(5_000, signal);
             continue;
           }
-          // OW-P110：只有在启用时已核实的批次才有收包依据。当前条目由回调负责，尚未进入回调的尾项在交接前登记。
-          const updates = payload.result;
-          const interrupt = async (from: number) => {
-            if (from < updates.length) await deps.rememberInterrupted?.(batch, updates.slice(from).flatMap(
-              (update) => deps.telegramProvider?.parseCallback({ botId: bot.id, update }) ?? [],
-            ));
-            return "refresh" as const;
+          // OW-P110：仅接续本批实际完成的首次绑定。停用后再读配置，可能已经换了账号或接收人。
+          let scope = batch;
+          const onFirstBinding = (providerUserId: string) => {
+            if (!scope.providerUserId) scope = { ...batch, providerUserId };
           };
-          // OW-P110、OW-P112：已核实的批次在停用时交接，只有仍在接收的连接可以签发绑定码。
-          if (signal.aborted) return await interrupt(0);
-          if (lock.nonce) retire ??= deps.onBindingReady?.(bot, lock.nonce, signal);
-          for (const [index, update] of updates.entries()) {
-            const received = await readCurrentBotConnection(bot, deps.readConfig, signal);
-            if (!received) return await interrupt(index);
+          // OW-P110、OW-P112：停用后不再签发，已核实批次中未进入回调的消息仍由批次收尾处理。
+          if (!signal.aborted && lock.nonce) retire ??= deps.onBindingReady?.(bot, lock.nonce, signal);
+          const receive = () => readCurrentBotConnection(bot, deps.readConfig, signal);
+          const complete = await processPollingBatch(payload.result, receive, async (update, received) => {
             const updateId =
               isRecord(update) && typeof update.update_id === "number"
                 ? update.update_id
@@ -301,8 +298,8 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
             const callbackResult = await deps.processProviderCallback("telegram", {
               botId: bot.id,
               update,
-            }, received);
-            if (!callbackResult.ok && !(await isBotConnectionCurrent(bot, deps.readConfig, signal))) return await interrupt(index + 1);
+            }, received, onFirstBinding);
+            if (!callbackResult.ok && !(await isBotConnectionCurrent(bot, deps.readConfig, signal))) return false;
             assertBotCallbackSucceeded("Telegram", callbackResult);
             if (updateId !== null) {
               // Bugfix: offset 是 Telegram 外部队列的消费确认点。业务回调失败前推进会让
@@ -310,7 +307,12 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
               // OW-P109：处理期间可能已经换号，提交游标必须携带原轮询账号。
               await deps.writeTelegramOffset(bot.id, updateId + 1, bot);
             }
-          }
+            return true;
+          }, (remaining) => deps.rememberInterrupted?.(scope, remaining.flatMap(
+            (update) => deps.telegramProvider?.parseCallback({ botId: bot.id, update }) ?? [],
+          )));
+          if (!complete) return "refresh";
+          if (signal.aborted) return;
           consecutiveFailures = 0;
           deps.statusSink.setRuntimeStatus({
             botId: bot.id,

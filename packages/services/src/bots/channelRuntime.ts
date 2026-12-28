@@ -156,6 +156,29 @@ export async function readCurrentBotConnection(
       (bot.provider !== "weixin" || current.providerUserId === bot.providerUserId)) return current;
 }
 
+// OW-P110：当前消息一旦交给回调，接收结果就由回调负责。回复或游标写入抛错也必须在释放
+// 轮询锁前核对未交给回调的部分。是否确因停用而中断，由服务按原账号和接收代次判断。
+export async function processPollingBatch<T>(
+  items: readonly T[],
+  receive: () => Promise<BotConfig | undefined>,
+  dispatch: (item: T, received: BotConfig) => Promise<boolean>,
+  onRemaining: (remaining: T[]) => Promise<void> | undefined,
+): Promise<boolean> {
+  let next = 0;
+  try {
+    while (next < items.length) {
+      const received = await receive();
+      if (!received) return false;
+      const item = items[next]!;
+      next += 1;
+      if (!(await dispatch(item, received))) return false;
+    }
+    return true;
+  } finally {
+    if (next < items.length) await onRemaining(items.slice(next));
+  }
+}
+
 function isNodeError(error: unknown): error is NodeJS.ErrnoException {
   return error instanceof Error && "code" in error;
 }

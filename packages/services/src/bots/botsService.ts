@@ -1306,6 +1306,7 @@ export function createBotsService(
     claimed?: boolean;
     noticeOnly?: boolean;
     interrupted?: string;
+    onFirstBinding?: (providerUserId: string) => void;
     guard?: BotStorageGuard;
   };
   const callbackSource = new AsyncLocalStorage<CallbackSource>();
@@ -4461,10 +4462,11 @@ export function createBotsService(
     provider: BotProvider,
     payload: unknown,
     received?: BotConfig,
+    onFirstBinding?: (providerUserId: string) => void,
   ): Promise<BotProviderCallbackResult> {
     const active: string[] = [];
     try {
-      return await dispatchProviderCallback(provider, payload, active, received);
+      return await dispatchProviderCallback(provider, payload, active, received, onFirstBinding);
     } finally {
       for (const key of active) activePollingCallbacks.delete(key);
     }
@@ -4472,6 +4474,7 @@ export function createBotsService(
 
   async function dispatchProviderCallback(
     provider: BotProvider, payload: unknown, active: string[], received?: BotConfig,
+    onFirstBinding?: (providerUserId: string) => void,
   ): Promise<BotProviderCallbackResult> {
     if (storageRecoveryPromise || shutdownPromise) return { ok: false, replies: [], status: 503 };
     const adapter = providers[provider];
@@ -4692,7 +4695,7 @@ export function createBotsService(
         activePollingCallbacks.add(pollKey);
         active.push(pollKey);
       }
-      const source: CallbackSource | undefined = bot ? { bot, key: pollKey } : undefined;
+      const source: CallbackSource | undefined = bot ? { bot, key: pollKey, onFirstBinding } : undefined;
       let outbound: BotOutboundMessage[];
       let reconnectStartingReply: BotOutboundMessage | null = null;
       let inboundBusinessFailure = false;
@@ -7427,6 +7430,11 @@ export function createBotsService(
     }));
     if (!change) return [createOutbound(message.actor, msg(locale, "bindCodeInvalid"))];
     bindCodes.delete(record.code);
+    // OW-P110：绑定已在配置锁内提交，回复可能失败。只把原队列本代首次绑定的结果交给当前批次。
+    const source = callbackSource.getStore();
+    if (source?.onFirstBinding && !source.bot.providerUserId && source.bot.provider === "telegram" &&
+        sameInboundAuthorization({ ...source.bot, providerUserId: message.actor.providerUserId }, change.bound))
+      source.onFirstBinding(message.actor.providerUserId);
     return [
       createOutbound(
         message.actor,
