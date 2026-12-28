@@ -130,7 +130,7 @@ export function createBotProjectRuntime(port: BotProjectRuntimePort): BotRemoteR
         return { ok: false, message: error instanceof Error ? error.message : String(error) };
       }
     },
-    async getZCodeTaskService(target) {
+    async getZCodeTaskService(target, unbindSignal) {
       const lease = await admit(target);
       await lease.connection.agentService.syncAppRuntimePreferences(
         await port.readRuntimePreferences(),
@@ -146,6 +146,8 @@ export function createBotProjectRuntime(port: BotProjectRuntimePort): BotRemoteR
           if (typeof value !== "function") return value;
           return async (...args: unknown[]) => {
             await assertLease(target, lease);
+            // OW-P112：核验连接期间解绑窗口可能已关闭，旧撤销不能再使接管方的准备失效。
+            if (property === "invalidateBotTopicInputs") unbindSignal?.throwIfAborted();
             return Reflect.apply(value, base, args);
           };
         },

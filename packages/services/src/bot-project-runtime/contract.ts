@@ -28,7 +28,11 @@ export interface BotProjectRuntimePort {
 export interface BotRemoteRuntimeService {
   isConnected(target: BotRemoteTarget): Promise<boolean>;
   ensureConnected(target: BotRemoteTarget): Promise<{ ok: boolean; message?: string }>;
-  getZCodeTaskService(target: BotRemoteTarget): Promise<IZCodeTaskService | null>;
+  /** OW-P112：解绑信号只由本机代理在转发话题撤销前检查，不属于工作区或远端参数。 */
+  getZCodeTaskService(
+    target: BotRemoteTarget,
+    unbindSignal?: AbortSignal,
+  ): Promise<IZCodeTaskService | null>;
   getModelSelectionService(
     target: BotRemoteTarget,
   ): Promise<Pick<IModelSelectionService, "getView"> | null>;

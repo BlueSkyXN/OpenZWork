@@ -10,8 +10,13 @@ import {
   type BotBindingBridge,
 } from "../src/bot-bind-routing/index.js";
 import type { BindingPort } from "../src/bot-bind-routing/contract.js";
+import { createBotProjectRuntime } from "../src/bot-project-runtime/index.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { BotConfig, BotProvider } from "@zcode/shared";
+import {
+  buildServerRemoteWorkspaceIdentity,
+  remoteHostIdFromWorkspaceIdentity,
+} from "@zcode/shared";
 import { withFileLock } from "@zcode/shared/node";
 import { ChannelClient, ChannelServer, createQueuePair, ProxyChannel } from "@zcode/rpc";
 import { IBotsService } from "../src/bots/bots.js";
@@ -1442,10 +1447,21 @@ it("OW-P112：保存撤销话题时关闭，已启动的本机读取先结束且
 });
 
 // OW-P112：传输故意忽略取消信号，确保迟到的查询本身不能触发下一步操作。
-it.each(["正常解绑", "表情查询", "首个删除", "远端服务", "撤销回执", "直接关闭"])(
-  "OW-P112：话题解绑与关闭交错时保留必要清理，隔离迟到结果（%s）",
-  async (phase) => {
-    const remote = phase === "远端服务";
+it.each([
+  { phase: "正常解绑", gets: 2, removes: 2 },
+  { phase: "表情查询", gets: 2, removes: 0 },
+  { phase: "首个删除", gets: 2, removes: 1 },
+  { phase: "远端服务", gets: 1, removes: 0 },
+  { phase: "撤销回执", gets: 1, removes: 0 },
+  { phase: "直接关闭", gets: 1, removes: 0 },
+  { phase: "远端离线", gets: 2, removes: 2 },
+  { phase: "远端离线且删除失败", gets: 2, removes: 1 },
+])(
+  "OW-P112：话题解绑与关闭交错时保留必要清理，隔离迟到结果（$phase）",
+  async ({ phase, gets, removes }) => {
+    const remote = phase.startsWith("远端");
+    const offline = phase.startsWith("远端离线");
+    const offlineError = new Error("fixture offline");
     const target = bot(phase === "首个删除" ? "lark" : "feishu");
     const actor = {
       botId: target.id,
@@ -1489,7 +1505,11 @@ it.each(["正常解绑", "表情查询", "首个删除", "远端服务", "撤销
         });
       }
       if (init.method === "POST") waiting.resolve();
-      if (init.method === "DELETE" && ++deletes === 1 && phase === "首个删除") await pause();
+      if (init.method === "DELETE") {
+        deletes++;
+        if (phase === "远端离线且删除失败") throw new Error("fixture reaction unavailable");
+        if (deletes === 1 && phase === "首个删除") await pause();
+      }
       return Response.json({ code: 0, data: {} });
     });
     const admission = createBotTopicAdmission();
@@ -1534,6 +1554,7 @@ it.each(["正常解绑", "表情查询", "首个删除", "远端服务", "撤销
             isConnected: async () => true,
             ensureConnected: vi.fn(),
             getZCodeTaskService: async () => {
+              if (unbinding && offline) throw offlineError;
               if (unbinding) await pause();
               return task;
             },
@@ -1590,7 +1611,10 @@ it.each(["正常解绑", "表情查询", "首个删除", "远端服务", "撤销
       } else {
         unbinding = true;
         save = owner.saveBot({ previous, bot: { ...previous, providerUserId: undefined } });
-        if (phase === "正常解绑") {
+        if (offline) {
+          await expect(save).rejects.toBe(offlineError);
+          expect((await repo.readConfig()).bots[0]?.providerUserId).toBeUndefined();
+        } else if (phase === "正常解绑") {
           await save;
           expect(broadcasts()).toBeGreaterThan(before);
         } else
@@ -1601,7 +1625,7 @@ it.each(["正常解绑", "表情查询", "首个删除", "远端服务", "撤销
             }),
           ]);
         await owner.disposeAllAndWait();
-        await save;
+        if (!offline) await save;
         expect((await repo.readState()).bots[key]?.group?.enabled).toBe(false);
       }
       expect(await inbound).toEqual([]);
@@ -1615,8 +1639,8 @@ it.each(["正常解绑", "表情查询", "首个删除", "远端服务", "撤销
       expect.soft(admission.capture(key)).toBe(next);
       expect.soft(broadcasts()).toBe(atClose);
       expect.soft(stop).not.toHaveBeenCalled();
-      expect.soft(queries).toBe(["正常解绑", "表情查询", "首个删除"].includes(phase) ? 2 : 1);
-      expect.soft(deletes).toBe(phase === "正常解绑" ? 2 : phase === "首个删除" ? 1 : 0);
+      expect.soft(queries).toBe(gets);
+      expect.soft(deletes).toBe(removes);
       if (!remote)
         await expect(admission.run(key, original, async () => true)).rejects.toThrow(/cancelled/);
       await expect(admission.run(key, next, async () => true)).resolves.toBe(true);
@@ -1625,6 +1649,122 @@ it.each(["正常解绑", "表情查询", "首个删除", "远端服务", "撤销
       finishRead.resolve();
       await Promise.allSettled([inbound, save, submitted]);
       await owner.disposeAllAndWait();
+    }
+  },
+);
+
+// OW-P112：在真实项目路由取到撤销方法后暂停最后一次目录读取，不依赖此前查询的次数。
+it.each(["正常", "转发前关闭", "更换连接", "已转发"])(
+  "OW-P112：远端解绑撤销在转发前核对连接和本机发起方（%s）",
+  async (phase) => {
+    const target = bot("feishu");
+    const workspaceIdentity = buildServerRemoteWorkspaceIdentity({
+      serverId: "fixture",
+      workspacePath: root,
+    });
+    const hostId = remoteHostIdFromWorkspaceIdentity(workspaceIdentity)!;
+    const topic = {
+      botId: target.id,
+      chatType: "group" as const,
+      chatId: "chat",
+      threadId: "thread",
+    };
+    const key = getBotConversationKey(topic);
+    const admission = createBotTopicAdmission();
+    const entered = Promise.withResolvers<void>(),
+      release = Promise.withResolvers<void>();
+    const pause = async () => {
+      entered.resolve();
+      await release.promise;
+    };
+    let checking = false;
+    const invalidate = vi.fn(async () => {
+      await admission.invalidate(key);
+      if (phase === "已转发") await pause();
+    });
+    const connection = {
+      owner: {},
+      taskService: {
+        get invalidateBotTopicInputs() {
+          checking = true;
+          return invalidate;
+        },
+      } as unknown as IZCodeTaskService,
+      agentService: { syncAppRuntimePreferences: vi.fn() },
+      modelSelectionService: { getView: vi.fn() },
+      bindWorkspace: vi.fn(),
+    };
+    let online = connection;
+    const remoteWorkspaceService = createBotProjectRuntime({
+      remoteProjectService: {
+        readDirectory: async () => {
+          if (checking && (phase === "转发前关闭" || phase === "更换连接")) await pause();
+          return {
+            entries: [],
+            hosts: [
+              { id: hostId, membershipId: "member", kind: "server", target: null, position: 0 },
+            ],
+          };
+        },
+        connectHost: vi.fn(),
+      },
+      resolveOnline: () => online,
+      onConnectionsChanged: vi.fn(),
+      readBoundTargets: async () => [],
+      readRuntimePreferences: async () => ({ askUserQuestionAutoResolutionEnabled: false }),
+      warn: vi.fn(),
+    });
+    await repo.writeConfig({ version: 3, bots: [target] });
+    const owner = host(false, undefined, repo, undefined, { remoteWorkspaceService });
+    const previous = (await owner.getConfig()).bots[0]!;
+    await repo.updateContext(key, () => ({
+      botId: target.id,
+      workspacePath: root,
+      workspaceIdentity,
+      hostId,
+      mode: "task",
+      activeTaskId: "task",
+      updatedAt: 1,
+      group: {
+        chatId: topic.chatId,
+        threadId: topic.threadId,
+        name: "group",
+        enabled: true,
+        ownerId: target.providerUserId!,
+        authorizationId: "original",
+        taskIds: ["task"],
+        currentOptions: {},
+        topicActive: true,
+      },
+    }));
+    const save = owner.saveBot({ previous, bot: { ...previous, providerUserId: undefined } });
+    try {
+      if (phase === "正常") await save;
+      else
+        await Promise.race([
+          entered.promise,
+          save.then(() => {
+            throw new Error("missing lease check");
+          }),
+        ]);
+      if (phase === "更换连接") {
+        online = { ...connection, owner: {} };
+        release.resolve();
+        await expect(save).rejects.toThrow(/connection changed/);
+      }
+      await owner.disposeAllAndWait();
+      const next = admission.capture(key);
+      release.resolve();
+      await nextTurn();
+      const forwarded = phase === "正常" || phase === "已转发";
+      expect(invalidate.mock.calls).toStrictEqual(
+        forwarded ? [[{ taskId: "task", workspacePath: root, workspaceIdentity }]] : [],
+      );
+      expect(next).toBe(forwarded ? 1 : 0);
+      await expect(admission.run(key, next, async () => true)).resolves.toBe(true);
+    } finally {
+      release.resolve();
+      await Promise.allSettled([save, owner.disposeAllAndWait()]);
     }
   },
 );

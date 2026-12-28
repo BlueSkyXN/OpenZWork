@@ -880,8 +880,8 @@ export function createBotsService(
   const inboundProcessingQueuesByContext = new Map<string, Promise<void>>();
   let botStorageMigrationPromise: Promise<void> | null = null;
   let cachedLocale: Locale | undefined;
-  // OW-P112：结束保存等待后表情查询仍可能返回，关闭时通知渠道停止后续清理。
-  const reactionCleanup = new AbortController();
+  // OW-P112：结束保存等待后查询仍可能返回，关闭时停止表情清理和尚未转发的解绑撤销。
+  const topicCleanup = new AbortController();
   const providers: Record<BotProvider, BotProviderAdapter | null> = {
     telegram: createTelegramBotProvider({
       loadCredential: (key) => deps.credentialService.load(key),
@@ -890,12 +890,12 @@ export function createBotsService(
       loadCredential: (key) => deps.credentialService.load(key),
     }),
     feishu: createFeishuBotProvider({
-      reactionCleanupSignal: reactionCleanup.signal,
+      reactionCleanupSignal: topicCleanup.signal,
       onDeliveryResult,
       loadCredential: (key) => deps.credentialService.load(key),
     }),
     lark: createFeishuBotProvider({
-      reactionCleanupSignal: reactionCleanup.signal,
+      reactionCleanupSignal: topicCleanup.signal,
       onDeliveryResult,
       loadCredential: (key) => deps.credentialService.load(key),
     }),
@@ -1576,7 +1576,9 @@ export function createBotsService(
     const { previous, saved } = change;
     // 授权变更还必须失效尚未提交的材料，不能等旧准备返回后再生成回复。
     await untilSettingsClose((async () => {
-      await Promise.all(invalidatedTopics.map(cancelTopicInputs));
+      await Promise.all(
+        invalidatedTopics.map((actor) => cancelTopicInputs(actor, topicCleanup.signal)),
+      );
       if (shutdownPromise) return;
       if (changedBindings.size)
         await deps.broadcastService
@@ -2540,15 +2542,19 @@ export function createBotsService(
 
   async function resolveZCodeTaskServiceForContext(
     context: Pick<BotContextState, "workspacePath" | "workspaceIdentity" | "hostId">,
+    unbindSignal?: AbortSignal,
   ): Promise<IZCodeTaskService> {
     if (!context.workspaceIdentity) {
       return deps.zcodeTaskService;
     }
-    const remoteZCodeTaskService = await deps.remoteWorkspaceService?.getZCodeTaskService?.({
-      workspacePath: context.workspacePath,
-      workspaceIdentity: context.workspaceIdentity,
-      ...(context.hostId ? { hostId: context.hostId } : {}),
-    });
+    const remoteZCodeTaskService = await deps.remoteWorkspaceService?.getZCodeTaskService?.(
+      {
+        workspacePath: context.workspacePath,
+        workspaceIdentity: context.workspaceIdentity,
+        ...(context.hostId ? { hostId: context.hostId } : {}),
+      },
+      unbindSignal,
+    );
     if (remoteZCodeTaskService) {
       return remoteZCodeTaskService;
     }
@@ -8387,7 +8393,7 @@ export function createBotsService(
     );
   }
 
-  async function cancelTopicInputs(actor: BotActor): Promise<void> {
+  async function cancelTopicInputs(actor: BotActor, unbindSignal?: AbortSignal): Promise<void> {
     const key = getBotConversationKey(actor);
     topicPreparation.clear(key);
     topicGenerations.set(key, (topicGenerations.get(key) ?? 0) + 1);
@@ -8400,25 +8406,32 @@ export function createBotsService(
     if (shutdownPromise) return;
     const bot = findBot(await settingsStorage(() => repo.readConfig()), actor.botId);
     if (shutdownPromise) return;
-    // OW-P112：先使尚未提交的材料失效，不能被表情查询拖到下一任 Host 接管后。
-    // 关闭时仍在准备的话题由 disposeAllAndWait 收尾，迟到的服务查询不再发起第二次撤销。
-    if (context?.activeTaskId) {
-      const service = await resolveZCodeTaskServiceForContext(context);
-      if (shutdownPromise) return;
-      if (!service.invalidateBotTopicInputs)
-        throw new Error("Topic preparation cancellation is unavailable");
-      await service.invalidateBotTopicInputs({
-        taskId: context.activeTaskId,
-        workspacePath: context.workspacePath,
-        workspaceIdentity: context.workspaceIdentity,
-      });
-      if (shutdownPromise) return;
-    }
-    if (context && bot) {
+    const clearReactions = async () => {
+      if (shutdownPromise || !context || !bot) return;
       await Promise.all(
         cancelledIds.map((id) => updateGroupInputReaction(bot, context, id, "cancelled")),
       );
+    };
+    // OW-P112：先使尚未提交的材料失效，不能被表情查询拖到下一任 Host 接管后。
+    // 关闭时仍在准备的话题由 disposeAllAndWait 收尾，迟到的服务查询不再发起第二次撤销。
+    if (context?.activeTaskId) {
+      try {
+        const service = await resolveZCodeTaskServiceForContext(context, unbindSignal);
+        if (shutdownPromise) return;
+        if (!service.invalidateBotTopicInputs)
+          throw new Error("Topic preparation cancellation is unavailable");
+        await service.invalidateBotTopicInputs({
+          taskId: context.activeTaskId,
+          workspacePath: context.workspacePath,
+          workspaceIdentity: context.workspaceIdentity,
+        });
+      } catch (error) {
+        // OW-P112：解绑已落盘，远端离线仍可清理表情；渠道失败不替换原撤销错误。
+        if (unbindSignal) await clearReactions();
+        throw error;
+      }
     }
+    await clearReactions();
     if (shutdownPromise) return;
     await publishTopicPreparation();
   }
@@ -11158,7 +11171,7 @@ export function createBotsService(
       }
       detachBinding?.();
       bindCodes.clear();
-      reactionCleanup.abort();
+      topicCleanup.abort();
       for (const stop of stopSettingsWaits) stop();
       stopSettingsWaits.clear();
       memoryDiagnostics.dispose();
