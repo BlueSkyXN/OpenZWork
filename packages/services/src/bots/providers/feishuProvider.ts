@@ -36,6 +36,7 @@ import { createGroupInputReactionUpdater } from "#src/bots/providers/groupInputR
 
 interface FeishuProviderDeps {
   loadCredential(key: string): Promise<string | null>;
+  reactionCleanupSignal?: AbortSignal;
   onDeliveryResult?(bot: BotConfig, error: string | undefined): void;
 }
 
@@ -1416,7 +1417,8 @@ async function readTenantAccessToken(
     return null;
   }
   const appSecret = await deps.loadCredential(bot.credentialRef);
-  if (!appSecret) {
+  // OW-P112：读取凭据期间也可能关闭，旧表情清理不再发起令牌请求。
+  if (!appSecret || (signal?.aborted && signal === deps.reactionCleanupSignal)) {
     return null;
   }
   const cacheKey = `${getFeishuDomainProvider(bot)}:${bot.feishuAppId}:${bot.credentialRef}`;
@@ -2015,9 +2017,13 @@ export async function startFeishuBotWebSocket(params: {
 export function createFeishuBotProvider(deps: FeishuProviderDeps): BotProviderAdapter {
   const reactionBots = new Map<string, BotConfig>();
   const updateReaction = createGroupInputReactionUpdater(async (key, state) => {
+    // OW-P112：队列和平台响应都可能晚于 Host 关闭；每次异步返回后再决定是否继续撤销。
+    const signal = state === "cancelled" ? deps.reactionCleanupSignal : undefined;
+    if (signal?.aborted) return;
     const [botKey, messageId] = JSON.parse(key) as [string, string];
     const bot = reactionBots.get(botKey)!;
-    const token = await readTenantAccessToken(bot, deps);
+    const token = await readTenantAccessToken(bot, deps, signal);
+    if (signal?.aborted) return;
     if (!token) throw new Error("Feishu reaction credentials unavailable");
     const url = `${getFeishuBaseUrl(bot)}/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/reactions`;
     const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
@@ -2051,7 +2057,9 @@ export function createFeishuBotProvider(deps: FeishuProviderDeps): BotProviderAd
       }>(`${url}?page_size=50${cursor ? `&page_token=${encodeURIComponent(cursor)}` : ""}`, {
         method: "GET",
         headers,
+        signal,
       });
+      if (signal?.aborted) return;
       if (!response.ok || response.payload?.code !== 0)
         throw new Error(response.payload?.msg || "Feishu list reactions failed");
       for (const item of response.payload.data?.items ?? []) {
@@ -2072,8 +2080,9 @@ export function createFeishuBotProvider(deps: FeishuProviderDeps): BotProviderAd
     for (const id of obsolete) {
       const response = await fetchBotProviderJson<FeishuReactionResponse>(
         `${url}/${encodeURIComponent(id)}`,
-        { method: "DELETE", headers },
+        { method: "DELETE", headers, signal },
       );
+      if (signal?.aborted) return;
       if (!response.ok || response.payload?.code !== 0)
         throw new Error(response.payload?.msg || "Feishu delete status reaction failed");
     }

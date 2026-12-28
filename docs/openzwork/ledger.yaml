@@ -1079,7 +1079,7 @@ entries:
     kind: change
     status: active
     title: 本地引导与 Bot 数据边界
-    summary: 本地首次引导按次初始化草稿，设置刷新和迟到的保存回执保留当前选择与编辑进度。跨窗口按 Bot 迁移旧凭据并保护共用引用、按字段保存配置、凭据引用切换、恢复代次核对、接收窗口定向签发与锁内授权核验、设置页同步接管失效及重新启用、Telegram 菜单清理。各机器人分别保留待保存的范围，签发只用已提交值。关闭时等待本机配置及关联状态提交和锁释放，阻止已撤销的排队保存或恢复重新进入存储。
+    summary: 本地首次引导按次初始化草稿，设置刷新和迟到的保存回执保留当前选择与编辑进度。跨窗口按 Bot 迁移旧凭据并保护共用引用、按字段保存配置、凭据引用切换、恢复代次核对、接收窗口定向签发与锁内授权核验、设置页同步接管失效及重新启用、Telegram 菜单清理。各机器人分别保留待保存的范围，签发只用已提交值。关闭时等待本机配置及关联状态提交和锁释放，阻止已撤销的排队保存或恢复重新进入存储。话题解绑时先撤销未提交的准备，关闭后旧查询不再清理表情、撤销新输入或广播。
     spec: docs/specs/onboarding-local-settings-openzwork.md
     modules: [bot-bind-routing]
     paths:
@@ -1111,6 +1111,7 @@ entries:
       - packages/ui/src/BotsDialog/BotSummaryCard.tsx
       - packages/ui/src/BotsDialog/shared.tsx
       - packages/services/src/bots/botsService.ts
+      - packages/services/src/bots/providers/feishuProvider.ts
       - packages/services/src/bots/repo.ts
       - packages/services/src/bots/telegramChannelRuntime.ts
       - packages/services/src/bots/feishuChannelRuntime.ts

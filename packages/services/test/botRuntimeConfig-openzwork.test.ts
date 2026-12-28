@@ -18,11 +18,13 @@ import { IBotsService } from "../src/bots/bots.js";
 import { createBotsService } from "../src/bots/botsService.js";
 import { BOTS_CONFIG_FILE, BOTS_STATE_FILE, createDefaultBotCommands } from "../src/bots/config.js";
 import { createFeishuChannelRuntime } from "../src/bots/feishuChannelRuntime.js";
+import { getBotConversationKey } from "../src/bots/groupSessions.js";
 import { BotsRepo } from "../src/bots/repo.js";
 import { createTelegramChannelRuntime } from "../src/bots/telegramChannelRuntime.js";
 import { createWeixinChannelRuntime } from "../src/bots/weixinChannelRuntime.js";
 import { getAppConfigDir, setDataBaseDir } from "../src/paths.js";
 import type { IZCodeTaskService } from "../src/session/zcodeTaskService.js";
+import { createBotTopicAdmission } from "../src/zcode-agent/botTopicAdmission.js";
 
 // OW-P112：只在指定目标文件的真实原子替换前暂停一次，临时文件及锁操作仍走正式实现。
 const replacement = vi.hoisted(() => ({
@@ -121,6 +123,12 @@ function host(
   bindingBridge?: BotBindingBridge,
   storage = new BotsRepo(),
   getTaskSnapshot = async () => null,
+  overrides: Partial<
+    Pick<
+      Parameters<typeof createBotsService>[0],
+      "zcodeTaskService" | "remoteWorkspaceService" | "broadcastService"
+    >
+  > = {},
 ) {
   const service = createBotsService({
     bindingBridge,
@@ -143,6 +151,7 @@ function host(
       getTaskSnapshot,
       onDynamicTaskEvent: () => () => ({ dispose() {} }),
     } as unknown as IZCodeTaskService,
+    ...overrides,
   });
   hosts.push(service);
   return service;
@@ -1431,6 +1440,194 @@ it("OW-P112：保存撤销话题时关闭，已启动的本机读取先结束且
     await saving;
   }
 });
+
+// OW-P112：传输故意忽略取消信号，确保迟到的查询本身不能触发下一步操作。
+it.each(["正常解绑", "表情查询", "首个删除", "远端服务", "撤销回执", "直接关闭"])(
+  "OW-P112：话题解绑与关闭交错时保留必要清理，隔离迟到结果（%s）",
+  async (phase) => {
+    const remote = phase === "远端服务";
+    const target = bot(phase === "首个删除" ? "lark" : "feishu");
+    const actor = {
+      botId: target.id,
+      provider: target.provider,
+      providerUserId: target.providerUserId!,
+      chatType: "group" as const,
+      chatId: "chat",
+      threadId: "thread",
+      providerMessageId: "message",
+    };
+    const key = getBotConversationKey(actor);
+    const reading = Promise.withResolvers<void>(),
+      finishRead = Promise.withResolvers<void>();
+    const waiting = Promise.withResolvers<void>(),
+      entered = Promise.withResolvers<void>(),
+      release = Promise.withResolvers<void>();
+    const pause = async () => {
+      entered.resolve();
+      await release.promise;
+    };
+    let queries = 0,
+      deletes = 0;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (url.includes("/tenant_access_token/"))
+        return Response.json({ code: 0, tenant_access_token: "fixture", expire: 60 });
+      if (!url.includes("/reactions")) throw new Error("unexpected channel request");
+      if (init.method === "GET") {
+        queries++;
+        if (queries === 2 && phase === "表情查询") await pause();
+        const items =
+          queries === 1
+            ? []
+            : ["first", "second"].map((reaction_id) => ({
+                reaction_id,
+                operator: { operator_type: "app", operator_id: target.feishuAppId },
+                reaction_type: { emoji_type: "OneSecond" },
+              }));
+        return Response.json({
+          code: 0,
+          data: { items, has_more: queries === 2 && phase === "表情查询", page_token: "more" },
+        });
+      }
+      if (init.method === "POST") waiting.resolve();
+      if (init.method === "DELETE" && ++deletes === 1 && phase === "首个删除") await pause();
+      return Response.json({ code: 0, data: {} });
+    });
+    const admission = createBotTopicAdmission();
+    const original = admission.capture(key);
+    // 已发出的上一条输入仍在等回执，撤销准备只应阻止尚未发送的旧输入。
+    const submitted =
+      phase === "撤销回执"
+        ? admission.run(key, original, async () => {
+            await release.promise;
+            return "accepted";
+          })
+        : undefined;
+    const stop = vi.fn();
+    const task = {
+      readBotTopicExecution: async () => {
+        reading.resolve();
+        await finishRead.promise;
+        return undefined;
+      },
+      invalidateBotTopicInputs: async () => {
+        const invalidated = admission.invalidate(key);
+        if (submitted) entered.resolve();
+        await invalidated;
+        if (phase === "直接关闭") await pause();
+      },
+      stopBotTopicExecution: stop,
+      onDynamicTaskEvent: () => () => ({ dispose() {} }),
+      getTaskSnapshot: async () => null,
+    } as unknown as IZCodeTaskService;
+    let unbinding = false;
+    const send = vi
+      .fn<(event: { channel: string }) => Promise<void>>()
+      .mockResolvedValue(undefined);
+    const broadcasts = () =>
+      send.mock.calls.filter(([event]) => event.channel === "bots:group-state").length;
+    await repo.writeConfig({ version: 3, bots: [target] });
+    const owner = host(false, undefined, repo, undefined, {
+      zcodeTaskService: task,
+      broadcastService: { send } as never,
+      remoteWorkspaceService: remote
+        ? {
+            isConnected: async () => true,
+            ensureConnected: vi.fn(),
+            getZCodeTaskService: async () => {
+              if (unbinding) await pause();
+              return task;
+            },
+          }
+        : undefined,
+    });
+    const previous = (await owner.getConfig()).bots[0]!;
+    await repo.updateContext(key, () => ({
+      botId: target.id,
+      workspacePath: root,
+      workspaceIdentity: remote ? "remote" : undefined,
+      hostId: remote ? "remote" : "local",
+      mode: "task",
+      activeTaskId: "task",
+      updatedAt: 1,
+      group: {
+        chatId: actor.chatId,
+        threadId: actor.threadId,
+        name: "group",
+        enabled: true,
+        ownerId: actor.providerUserId,
+        authorizationId: "original",
+        taskIds: ["task"],
+        currentOptions: {},
+        topicActive: true,
+      },
+    }));
+    const inbound = owner.handleInboundMessage({
+      actor,
+      botId: target.id,
+      text: "fixture",
+      mentionedBot: true,
+    });
+    let save: Promise<unknown> | undefined;
+    try {
+      await Promise.race([
+        Promise.all([reading.promise, waiting.promise]),
+        inbound.then(() => {
+          throw new Error("topic preparation ended early");
+        }),
+      ]);
+      const before = broadcasts();
+      if (phase === "直接关闭") {
+        // 关闭本身仍须撤销已在准备的话题，不能一律跳过失效调用。
+        let closed = false;
+        const closing = owner.disposeAllAndWait().then(() => {
+          closed = true;
+        });
+        await entered.promise;
+        await nextTurn();
+        expect(closed).toBe(false);
+        release.resolve();
+        await closing;
+      } else {
+        unbinding = true;
+        save = owner.saveBot({ previous, bot: { ...previous, providerUserId: undefined } });
+        if (phase === "正常解绑") {
+          await save;
+          expect(broadcasts()).toBeGreaterThan(before);
+        } else
+          await Promise.race([
+            entered.promise,
+            save.then(() => {
+              throw new Error("missing cancellation");
+            }),
+          ]);
+        await owner.disposeAllAndWait();
+        await save;
+        expect((await repo.readState()).bots[key]?.group?.enabled).toBe(false);
+      }
+      expect(await inbound).toEqual([]);
+      const next = admission.capture(key);
+      const atClose = broadcasts();
+      release.resolve();
+      finishRead.resolve();
+      if (submitted) expect(await submitted).toBe("accepted");
+      await nextTurn();
+      expect.soft(next).toBe(remote ? original : original + 1);
+      expect.soft(admission.capture(key)).toBe(next);
+      expect.soft(broadcasts()).toBe(atClose);
+      expect.soft(stop).not.toHaveBeenCalled();
+      expect.soft(queries).toBe(["正常解绑", "表情查询", "首个删除"].includes(phase) ? 2 : 1);
+      expect.soft(deletes).toBe(phase === "正常解绑" ? 2 : phase === "首个删除" ? 1 : 0);
+      if (!remote)
+        await expect(admission.run(key, original, async () => true)).rejects.toThrow(/cancelled/);
+      await expect(admission.run(key, next, async () => true)).resolves.toBe(true);
+    } finally {
+      release.resolve();
+      finishRead.resolve();
+      await Promise.allSettled([inbound, save, submitted]);
+      await owner.disposeAllAndWait();
+    }
+  },
+);
 
 // OW-P112：真实 RPC 断开时客户端已结束等待，但服务内已经申请的文件锁仍会继续执行。
 it.each([

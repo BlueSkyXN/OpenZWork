@@ -876,6 +876,8 @@ export function createBotsService(
   const inboundProcessingQueuesByContext = new Map<string, Promise<void>>();
   let botStorageMigrationPromise: Promise<void> | null = null;
   let cachedLocale: Locale | undefined;
+  // OW-P112：结束保存等待后表情查询仍可能返回，关闭时通知渠道停止后续清理。
+  const reactionCleanup = new AbortController();
   const providers: Record<BotProvider, BotProviderAdapter | null> = {
     telegram: createTelegramBotProvider({
       loadCredential: (key) => deps.credentialService.load(key),
@@ -884,10 +886,12 @@ export function createBotsService(
       loadCredential: (key) => deps.credentialService.load(key),
     }),
     feishu: createFeishuBotProvider({
+      reactionCleanupSignal: reactionCleanup.signal,
       onDeliveryResult,
       loadCredential: (key) => deps.credentialService.load(key),
     }),
     lark: createFeishuBotProvider({
+      reactionCleanupSignal: reactionCleanup.signal,
       onDeliveryResult,
       loadCredential: (key) => deps.credentialService.load(key),
     }),
@@ -8377,13 +8381,11 @@ export function createBotsService(
     if (shutdownPromise) return;
     const bot = findBot(await settingsStorage(() => repo.readConfig()), actor.botId);
     if (shutdownPromise) return;
-    if (context && bot) {
-      await Promise.all(
-        cancelledIds.map((id) => updateGroupInputReaction(bot, context, id, "cancelled")),
-      );
-    }
+    // OW-P112：先使尚未提交的材料失效，不能被表情查询拖到下一任 Host 接管后。
+    // 关闭时仍在准备的话题由 disposeAllAndWait 收尾，迟到的服务查询不再发起第二次撤销。
     if (context?.activeTaskId) {
       const service = await resolveZCodeTaskServiceForContext(context);
+      if (shutdownPromise) return;
       if (!service.invalidateBotTopicInputs)
         throw new Error("Topic preparation cancellation is unavailable");
       await service.invalidateBotTopicInputs({
@@ -8391,7 +8393,14 @@ export function createBotsService(
         workspacePath: context.workspacePath,
         workspaceIdentity: context.workspaceIdentity,
       });
+      if (shutdownPromise) return;
     }
+    if (context && bot) {
+      await Promise.all(
+        cancelledIds.map((id) => updateGroupInputReaction(bot, context, id, "cancelled")),
+      );
+    }
+    if (shutdownPromise) return;
     await publishTopicPreparation();
   }
 
@@ -11130,6 +11139,7 @@ export function createBotsService(
       }
       detachBinding?.();
       bindCodes.clear();
+      reactionCleanup.abort();
       for (const stop of stopSettingsWaits) stop();
       stopSettingsWaits.clear();
       memoryDiagnostics.dispose();
