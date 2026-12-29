@@ -1334,6 +1334,20 @@ export function createBotsService(
       current.providerUserId === bot.providerUserId;
   }
 
+  // OW-P110：在同一机器人的操作锁内复核后立即派发，回执留在锁外等待。
+  async function startAuthorizedInbound<T>(bot: BotConfig, context: BotContextState, start: () => Promise<T>) {
+    const guard = stateGuard.getStore();
+    const latest = (await repo.readState()).bots[getBotStateKey(context)];
+    const current = findBot(await repo.readConfig(), bot.id);
+    guard?.check();
+    if (!current || !sameInboundAuthorization(bot, current) || !sameBinding(latest, context) ||
+        (guard?.inbound && !sameInboundAuthorization(guard.inbound, current)) ||
+        !isWorkspaceAllowed(context.workspaceId ?? getWorkspaceKey(context.workspacePath, context.workspaceIdentity),
+          current.allowedWorkspaces)) return;
+    const invoke = async () => start();
+    return { result: invoke().then((value) => ({ value }), (error: unknown) => ({ error })) };
+  }
+
   async function beginInboundOperation<T>(bot: BotConfig, context: BotContextState, start: () => Promise<T>, target = "action") {
     return repo.withBotMutation(bot.id, async () => {
       const guard = stateGuard.getStore();
@@ -1344,18 +1358,10 @@ export function createBotsService(
       if (source?.key && !sameInboundAuthorization(source.bot, findBot(await repo.readConfig(), bot.id))) return;
       const previouslyClaimed = source?.claimed;
       await reservePollingAction(target);
-      let started = false;
+      let started;
       try {
-        const latest = (await repo.readState()).bots[getBotStateKey(context)];
-        const current = findBot(await repo.readConfig(), bot.id);
-        if (!current || !sameInboundAuthorization(bot, current) || !sameBinding(latest, context) ||
-            (guard?.inbound && !sameInboundAuthorization(guard.inbound, current)) ||
-            !isWorkspaceAllowed(context.workspaceId ?? getWorkspaceKey(context.workspacePath, context.workspaceIdentity),
-              current.allowedWorkspaces)) return;
-        // 锁内只发起调用，锁外等待，避免回执阻塞停用。
-        const invoke = async () => start();
-        started = true;
-        return { result: invoke().then((value) => ({ value }), (error: unknown) => ({ error })) };
+        started = await startAuthorizedInbound(bot, context, start);
+        return started;
       } finally {
         // 占位落盘后仍须复核。只撤回从未调用的首次占位，不清掉已经创建任务或发出原命令的依据。
         if (!started && !previouslyClaimed && source?.claimed) await releasePollingAction(source, target);
@@ -3810,11 +3816,27 @@ export function createBotsService(
     const source = callbackSource.getStore();
     if (!source || (source.bot.provider !== "telegram" && source.bot.provider !== "weixin"))
       return send({});
+    // OW-P110：等待任务服务或落盘占位时，另一窗口可能已停用并重新启用。占位只防重，不能代替派发授权。
+    const { bot, claimed: previouslyClaimed } = source;
+    if (!sameInboundAuthorization(bot, findBot(await repo.readConfig(), bot.id))) return;
     await reservePollingAction();
     let commandId: string | undefined;
+    let started;
     try {
-      return await send({ [botInteractionCommand]: (id) => { commandId = id; } });
-    } catch (error) {
+      started = await repo.withBotMutation(bot.id, async () => {
+        const guard = stateGuard.getStore();
+        guard?.check();
+        if (guard && guard.epoch !== await repo.recoveryGeneration()) return;
+        return startAuthorizedInbound(bot, context, () =>
+          send({ [botInteractionCommand]: (id) => { commandId = id; } }));
+      });
+    } finally {
+      if (!started && !previouslyClaimed) await releasePollingAction(source, "action");
+    }
+    if (!started) return;
+    const result = await started.result;
+    if ("error" in result) {
+      const { error } = result;
       if (commandId) {
         const ack = isRecord(error) && error.code === "ZCODE_V4_COMMAND_REJECTED" && isRecord(error.ack)
           ? error.ack as CommandAck : undefined;
@@ -3830,6 +3852,7 @@ export function createBotsService(
       await releasePollingAction(source, "action");
       throw error;
     }
+    return result.value;
   }
 
   async function recoverPollingAction(message: BotInboundMessage, source: CallbackSource, locale: Locale | undefined) {
@@ -5558,6 +5581,7 @@ export function createBotsService(
       action,
       content,
     }));
+    if (submitted === undefined) return [];
     // 修复原因：v4 resolveInteraction 才是业务确认点。若在 ACK 前写 handledAt，
     // 瞬时失败后的同一按钮重试会被误判为已处理，Agent 将永久停在等待用户输入。
     const handledAt = Date.now();
@@ -11011,6 +11035,7 @@ export function createBotsService(
               optionId: option.optionId,
               response: option.response,
             }));
+            if (submitted === undefined) return [];
             // 修复原因：权限和问答必须以同一个 v4 ACK 为提交点。ACK 失败前不能持久化
             // handledAt，否则 Telegram/文本序号按钮无法重试，runtime 仍会继续等待权限。
             const handledAt = Date.now();
@@ -11093,6 +11118,7 @@ export function createBotsService(
               optionId: command.optionId,
               response: pendingOption.response,
             }));
+            if (submitted === undefined) return [];
             if (!submitted)
               return [createOutbound(message.actor, msg(auth.locale, "permissionHandled"))];
             if (auth.bot.provider === "telegram")
@@ -11129,6 +11155,7 @@ export function createBotsService(
                 reason: "Denied by bot command",
               },
             }));
+            if (submitted === undefined) return [];
             if (!submitted)
               return [createOutbound(message.actor, msg(auth.locale, "permissionHandled"))];
             if (auth.bot.provider === "telegram")

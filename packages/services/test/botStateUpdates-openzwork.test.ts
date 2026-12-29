@@ -1001,6 +1001,122 @@ async function preparedPoll(provider: "telegram" | "weixin") {
   return { h, config, query, state };
 }
 
+// OW-P110：轮询防重占位已经落盘，任务服务仍未收到回答。对照已发出、仍在等待回执的情形。
+for (const provider of ["telegram", "weixin"] as const) {
+  for (const kind of ["审批", "问答"] as const) {
+    it.each(["normal", "disabled", "cycle", "sent"] as const)(
+      provider + " 轮询" + kind + "派发边界 %s",
+      async (stage) => {
+        const { h, config, state, query } = await preparedPoll(provider);
+        const B = host(b);
+        const telegram = provider === "telegram";
+        const approve = kind === "审批";
+        const text = approve ? "/permission 1" : "1";
+        const request = approve ? "respondPermission" : "respondElicitation";
+        const pending = approve
+          ? { pendingPermissionOptions: [permission] }
+          : {
+              pendingElicitation: {
+                taskId: state.activeTaskId!,
+                runId: "run",
+                requestId: "q",
+                actorKey: [config.id, provider, telegram ? config.providerUserId : member].join(
+                  "::",
+                ),
+                currentQuestionIndex: 0,
+                questions: [
+                  {
+                    question: "如何处理",
+                    header: "选择",
+                    options: [{ value: "yes", label: "继续" }],
+                  },
+                ],
+                answers: {},
+              },
+            };
+        await a.updateContext(config.id, () => ({ ...state, ...pending }));
+        const entered = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        if (stage === "sent") {
+          h.task[request].mockImplementationOnce(async () => {
+            entered.resolve();
+            await release.promise;
+            return true;
+          });
+        } else {
+          const update = a.updateState.bind(a);
+          vi.spyOn(a, "updateState").mockImplementation(async (...args) => {
+            const saved = await update(...args);
+            if (Object.values(saved?.polling?.[config.id]?.pending ?? {}).includes("action")) {
+              entered.resolve();
+              await release.promise;
+            }
+            return saved;
+          });
+        }
+        const dispatch = vi.spyOn(telegram ? h.cursor : h.weixin, "processProviderCallback");
+        const poll = await pollBatch(h, config, [81], { text });
+        const blocked = stage === "disabled" || stage === "cycle";
+        try {
+          await entered.promise;
+          expect(h.task[request]).toHaveBeenCalledTimes(stage === "sent" ? 1 : 0);
+          if (stage !== "normal") {
+            const off = await B.service.saveBot({
+              previous: config,
+              bot: { ...config, enabled: false },
+            });
+            if (stage !== "disabled")
+              await B.service.saveBot({ previous: off, bot: { ...off, enabled: true } });
+          }
+          release.resolve();
+          const result = await dispatch.mock.results[0]!.value;
+          expect(h.task[request]).toHaveBeenCalledTimes(blocked ? 0 : 1);
+          expect(result.ok).toBe(!blocked);
+          if (stage === "normal") await vi.waitFor(() => expect(poll.requests()).toBe(2));
+        } finally {
+          release.resolve();
+          await poll.runtime.dispose();
+        }
+        expect(query).not.toHaveBeenCalled();
+        expect(h.task.stopGeneration).not.toHaveBeenCalled();
+        const saved = await b.readState();
+        const progress = saved.polling?.[config.id];
+        expect(Object.keys(progress?.pending ?? {})).toHaveLength(0);
+        expect(progress?.consumed?.length ?? 0).toBe(blocked ? 0 : 1);
+        expect(progress?.interrupted?.length ?? 0).toBe(blocked ? 1 : 0);
+        if (blocked) {
+          expect(saved.bots.poll).toMatchObject(pending);
+          expect(saved.bots.poll?.pendingPermissionOptions?.[0]?.handledAt).toBeUndefined();
+          expect(saved.bots.poll?.pendingElicitation?.handledAt).toBeUndefined();
+          expect(saved.bots.poll?.telegramOffset).toBeUndefined();
+          expect(saved.bots.poll?.weixinGetUpdatesBuf).toBeUndefined();
+          expect(writes).toHaveLength(0);
+        }
+        await h.service.disposeAllAndWait();
+        if (stage === "disabled") {
+          const off = (await b.readConfig()).bots[0]!;
+          await B.service.saveBot({ previous: off, bot: { ...off, enabled: true } });
+        }
+        const restart = host(new BotsRepo());
+        const replay = await polledMessage(restart, config, 81, text);
+        expect(replay.replies).toHaveLength(blocked ? 1 : 0);
+        if (blocked) expect(replay.replies[0]?.text).toMatch(/停用.*重新发送/u);
+        expect((await polledMessage(restart, config, 81, text)).replies).toHaveLength(0);
+        expect(restart.task[request]).not.toHaveBeenCalled();
+        if (blocked) {
+          await polledMessage(restart, config, 82, text);
+          expect(restart.task[request]).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+              taskId: state.activeTaskId,
+              requestId: approve ? "request" : "q",
+            }),
+          );
+        }
+      },
+    );
+  }
+}
+
 // OW-P110：两个服务共用文件仓。旧连接已收到整批，停用时仅第一条进入回调，新连接才能确认游标。
 async function interruptBatch(
   provider: "telegram" | "weixin",
