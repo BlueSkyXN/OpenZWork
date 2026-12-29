@@ -752,6 +752,44 @@ it("返工以 Zbot 客户端身份提交到原会话，新委托带原委托出�
   });
 });
 
+it("ZB-44 返工接纳未知时按原命令跟踪到完成，不补发", async () => {
+  const h = harness();
+  await h.service.startCore({ prompt: "开始", requestId: "first" });
+  const target = ref("t1");
+  const { id } = store.insertDelegation({
+    assistantId: "core",
+    target: { ...target, sourceServerId: HOST },
+    commandId: "first",
+    kind: "send",
+    title: "初版",
+    createdAt: 1,
+  });
+  store.updateDelegation(id, { status: "completed", settledAt: Date.now() });
+  h.control.sendToSession.mockResolvedValueOnce({
+    requestId: "once",
+    session: target,
+    operation: { session: target, sessionId: target.sessionId, commandId: "revision" },
+    admission: "unknown",
+    delivery: "unknown",
+  });
+  const result = await h.service.requestRevision({
+    delegationId: id,
+    requestId: "once",
+    text: "复核",
+  });
+  expect(result.admission).toBe("unknown");
+  expect(store.getDelegation(result.delegationId!)).toMatchObject({
+    revisionOf: id,
+    commandId: "revision",
+    status: "pending",
+  });
+  h.waitResults.push([snapshot("t1", "revision", "completed")]);
+  await vi.waitFor(() =>
+    expect(store.getDelegation(result.delegationId!)?.status).toBe("completed"),
+  );
+  expect(h.control.sendToSession).toHaveBeenCalledTimes(1);
+});
+
 it("ZB-43 返工提交期间更换核心，迟到回执只更新工作台，本人再次返工可回流", async () => {
   const h = harness({ now: () => 1 });
   const { session } = await h.service.startCore({ prompt: "初次派工", requestId: "old" });

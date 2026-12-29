@@ -43,3 +43,7 @@ CLI 的 `v4-gateway.test.ts` 检查实时取消和同 ID 重试，`persistent-co
 ## ZB-43 更换核心后保留原委托
 
 在两个 Host 连接之间交错执行派工、解绑、重新创建和状态更新。原命令的运行、待审批和完成都要更新工作台，但不产生发给新核心的批次。对照解绑前已生成的事件、解绑途中返回的返工回执、不同 Host 或工作区的同名会话、新核心下的返工与重复解绑。覆盖 `zbotReports-openzwork.test.ts`、`zbotNative-openzwork.test.ts`，旧库升级由 `zbotTracking-openzwork.test.ts` 核对。
+
+## ZB-44 工作台返工的接纳状态
+
+浏览器验收用隔离的已完成委托，展开交付、输入修改要求，点一次「要求修改」。在 1200px 和 390px、深浅主题下分别返回三种回执，核对提示完整可见、每次只有一个提交。已接纳显示成功，接纳未知显示正在核对，两者各刷新一次并收起输入区。明确拒绝显示原因，保留可编辑草稿。服务侧再让未知命令变为已完成，确认只更新同一条返工。回归见 `zbotDelegations-openzwork.test.ts`、`zbotNative-openzwork.test.ts`。
