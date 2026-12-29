@@ -1658,9 +1658,11 @@ it.each(["正常", "转发前关闭", "更换连接", "已转发"])(
   "OW-P112：远端解绑撤销在转发前核对连接和本机发起方（%s）",
   async (phase) => {
     const target = bot("feishu");
+    // 本机临时目录 root 可能带 Windows 盘符或反斜杠，远端项目应使用独立的 POSIX 路径。
+    const workspacePath = "/work/bot";
     const workspaceIdentity = buildServerRemoteWorkspaceIdentity({
       serverId: "fixture",
-      workspacePath: root,
+      workspacePath,
     });
     const hostId = remoteHostIdFromWorkspaceIdentity(workspaceIdentity)!;
     const topic = {
@@ -1719,7 +1721,7 @@ it.each(["正常", "转发前关闭", "更换连接", "已转发"])(
     const previous = (await owner.getConfig()).bots[0]!;
     await repo.updateContext(key, () => ({
       botId: target.id,
-      workspacePath: root,
+      workspacePath,
       workspaceIdentity,
       hostId,
       mode: "task",
@@ -1758,7 +1760,7 @@ it.each(["正常", "转发前关闭", "更换连接", "已转发"])(
       await nextTurn();
       const forwarded = phase === "正常" || phase === "已转发";
       expect(invalidate.mock.calls).toStrictEqual(
-        forwarded ? [[{ taskId: "task", workspacePath: root, workspaceIdentity }]] : [],
+        forwarded ? [[{ taskId: "task", workspacePath, workspaceIdentity }]] : [],
       );
       expect(next).toBe(forwarded ? 1 : 0);
       await expect(admission.run(key, next, async () => true)).resolves.toBe(true);
