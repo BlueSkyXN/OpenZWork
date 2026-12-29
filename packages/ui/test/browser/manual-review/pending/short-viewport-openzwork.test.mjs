@@ -26,7 +26,9 @@ before(async () => {
     optimizeDeps: { entries: ["index.html", fixture] },
   });
   server = createHttpServer(async (req, res) => {
-    if (!req.url.startsWith("/models?")) return vite.middlewares(req, res);
+    if (!req.url.startsWith("/models?") && !req.url.startsWith("/metrics?")) {
+      return vite.middlewares(req, res);
+    }
     res.setHeader("Content-Type", "text/html");
     res.end(
       await vite.transformIndexHtml(
@@ -52,14 +54,15 @@ after(async () => {
 async function inView(locator) {
   const bounds = await locator.evaluate((el) => {
     const { top, bottom, left, right } = el.getBoundingClientRect();
+    const { offsetLeft, offsetTop, width, height } = window.visualViewport;
     const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
     return {
-      top,
-      bottom,
-      left,
-      right,
-      width: innerWidth,
-      height: innerHeight,
+      top: top - offsetTop,
+      bottom: bottom - offsetTop,
+      left: left - offsetLeft,
+      right: right - offsetLeft,
+      width,
+      height,
       hit: el.contains(hit),
     };
   });
@@ -68,6 +71,57 @@ async function inView(locator) {
     bounds.hit && top >= 0 && bottom <= height && left >= 0 && right <= width,
     JSON.stringify(bounds),
   );
+}
+
+for (const [query, name, scale] of [
+  ["en&lower", "Turn statistics", 2],
+  ["dark", "本轮统计", 1.5],
+]) {
+  test("NCM07 短视口内用键盘查看本轮统计首尾并关闭 " + name, async (t) => {
+    const page = await browser.newPage({ viewport: { width: 320, height: 568 } });
+    t.after(() => page.close());
+    await page.goto(origin + "/metrics?" + query);
+    const trigger = page.getByRole("button", { name });
+    await trigger.waitFor();
+    await page.keyboard.press("Tab");
+    assert.ok(await trigger.evaluate((el) => el === document.activeElement));
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog");
+    await dialog.waitFor();
+    await page.screenshot({
+      path: join(artifacts, "metrics-" + query + ".png"),
+      animations: "disabled",
+    });
+    await inView(dialog);
+    assert.ok(await dialog.evaluate((el) => el === document.activeElement));
+    const first = dialog.locator("dt").first();
+    await inView(first);
+    await page.keyboard.press("End");
+    await page.waitForFunction(() => {
+      const el = document.activeElement;
+      return el.scrollHeight - el.clientHeight - el.scrollTop <= 1;
+    });
+    await inView(dialog.locator("p").last());
+    await page.keyboard.press("Home");
+    await page.waitForFunction(() => document.activeElement.scrollTop === 0);
+    await inView(first);
+    // 放大后按钮可能移出可视区域，弹层里的数值仍应完整可见。
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: scale });
+    await page.waitForFunction((scale) => {
+      const view = window.visualViewport;
+      return view.scale === scale && document.activeElement.clientWidth <= view.width;
+    }, scale);
+    await page.screenshot({
+      path: join(artifacts, "metrics-zoom-" + scale + ".png"),
+      animations: "disabled",
+    });
+    await inView(dialog);
+    assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth));
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    assert.ok(await trigger.evaluate((el) => el === document.activeElement));
+  });
 }
 
 for (const [width, height, query] of [

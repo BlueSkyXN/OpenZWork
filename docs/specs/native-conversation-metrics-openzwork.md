@@ -22,6 +22,8 @@
 
 更多明细在窄容器使用单列、数值不换行，展开区限制高度并可滚动。更多默认收起，只在浏览器本地记住一个版本化展开偏好，不持久化统计副本。展开才挂载本机/子任务查询；会话终态和用户刷新时更新，无秒级 RPC。子任务汇总不递归，后台跨轮任务计入会话直接子任务，不能归到当前轮。
 
+历史轮次的“本轮统计”弹层按按钮上方或下方的可用空间展示。窄屏或放大后，首项和末尾说明都能在弹层内滚动查看。键盘可打开弹层并滚动，按 Esc 关闭后焦点回到原轮次的按钮。
+
 ## 状态与恢复
 
 ### 用量缺项（2026-11-05）
@@ -136,7 +138,7 @@ must-inspect：runtime 结算、消息 part、cold hydration、V4 row schema、C
 | NCM04 | 会话 A→B，同路径不同 identity，迟到查询               | 清空旧数据，拒绝迟到响应；展开不发送对话                     | hook + UI                     |
 | NCM05 | 本地/无本地 base，日界线与时区                        | 本机今日来自正确日期；不可用无 fallback                      | hook + model                  |
 | NCM06 | 直接子任务重复引用/后台跨轮/孙任务                    | 直接子去重、主链独立、只读不激活子 runtime                   | bootstrap query               |
-| NCM07 | 390px 与桌面、中文英文、深浅主题                      | 关键值/更多/统计可达、无横向溢出、编辑不挂指标               | UI + browser/E2E              |
+| NCM07 | 320×568、390px 与桌面、中文英文、深浅主题、缩放       | 关键值/更多/统计可达、无横向溢出、编辑不挂指标               | UI + browser/E2E              |
 | NCM08 | 外观页修改字段、总开关、全不选、恢复默认              | 主栏即时变化、无残留 footer；预览不查询；历史明细完整        | UI + 真实设置入口 E2E         |
 | NCM09 | 保存偏好、重载、同域另一窗口、独立存储域              | 恢复选择；同域同步无回写；独立域隔离；未知/重复/损坏值归一化 | store UT + 产品多窗口 E2E     |
 | NCM10 | 只选速度/本轮与全选；390px/1200px、大字号、两语言主题 | 已选字段按实际空间显示；未选字段不恢复；无横向溢出或测量抖动 | 布局 UT + 截图 E2E            |
@@ -160,6 +162,7 @@ accepted：NCM01–NCM11。pruned：额度/费用/壁纸/云遥测；递归后�
 | 偏好 key / 窗口 URL 与 session            | 旧偏好恢复、同存储域同步、独立域隔离，事件不回写         | conversationMetricsPreferences.test.ts + 产品多窗口 E2E  |
 | 请求结算 / usage 归一化                   | 重试失败、旁路与重复终态口径保持                         | Core native-metrics 定向测试                             |
 | 历史轮次 / 已停止                         | 无助手内容时也能打开本轮统计，显示该轮请求与失败数       | conversationMetrics.test.ts + 浏览器验收                 |
+| 历史轮次 / 本轮统计                       | 弹层不超出视口，键盘能滚动到首尾，关闭后还焦             | short-viewport-openzwork.test.mjs（NCM07）               |
 | part JSON / ProductProjection / hydration | 可选字段保留、live/cold 一致、累计不双计                 | bootstrap native-conversation-metrics + 冷恢复 E2E       |
 | 子任务 includeMetrics / scope             | opt-in 兼容，查询只读，主链和子任务分开                  | subagent-session-query 定向测试                          |
 

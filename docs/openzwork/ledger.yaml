@@ -148,6 +148,8 @@ entries:
       - packages/desktop/test/e2e/fixtures/upstream/conversation-session/conversation-session-native-metrics.json
       - packages/shared/src/conversation-metrics/contract.test.ts
       - packages/ui/src/conversation-metrics/contract.test.ts
+      - packages/ui/test/browser/manual-review/pending/short-viewport-openzwork.fixture.tsx
+      - packages/ui/test/browser/manual-review/pending/short-viewport-openzwork.test.mjs
       - packages/ui/test/conversationMetrics.test.ts
       - packages/ui/test/conversationMetricsPreferences.test.ts
     source: "PR #38"

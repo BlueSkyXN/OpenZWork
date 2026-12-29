@@ -1,7 +1,8 @@
+import { useRef } from "react";
 import { tokensPerSecond, type MetricsUsage } from "@zcode/shared/conversation-metrics";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { Button } from "@/components/ui/button.js";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover.js";
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover.js";
 import type { TurnMetricsDetailsProps } from "./contract.js";
 
 export function formatMetricCount(
@@ -80,14 +81,45 @@ export function TurnMetricsDetails({ header }: TurnMetricsDetailsProps) {
 
 export function TurnMetricsAction({ header }: TurnMetricsDetailsProps) {
   const { intl } = useZCodeIntl();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const anchor = useRef({
+    get contextElement() {
+      return trigger.current ?? undefined;
+    },
+    getBoundingClientRect() {
+      const button = trigger.current;
+      if (!button) return new DOMRect();
+      const rect = button.getBoundingClientRect();
+      const view = button.ownerDocument.defaultView?.visualViewport;
+      // 双指放大后按钮可能移出可视区。Radix 只横向平移上下展开的弹层，纵向锚点也要留在可视区内。
+      if (view && view.scale > 1) {
+        const maxTop = view.offsetTop + view.height - rect.height;
+        rect.y = Math.max(view.offsetTop, Math.min(rect.y, maxTop));
+      }
+      return rect;
+    },
+  });
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button type="button" size="xs" variant="ghost" data-testid="conversation-turn-metrics">
+        <Button
+          ref={trigger}
+          type="button"
+          size="xs"
+          variant="ghost"
+          data-testid="conversation-turn-metrics"
+        >
           {intl.formatMessage({ id: "metrics.turnDetails" })}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-80 max-w-full">
+      <PopoverAnchor virtualRef={anchor} />
+      {/* 按钮在屏幕中部时，上下都可能放不下明细，按实际可用空间在弹层内滚动。 */}
+      <PopoverContent
+        align="end"
+        collisionPadding={8}
+        sticky="always"
+        className="w-80 max-w-(--radix-popover-content-available-width) max-h-(--radix-popover-content-available-height) overflow-y-auto overscroll-y-contain"
+      >
         <TurnMetricsDetails header={header} />
       </PopoverContent>
     </Popover>
