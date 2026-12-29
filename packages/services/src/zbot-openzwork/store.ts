@@ -29,8 +29,13 @@ const { DatabaseSync } = require("node:sqlite") as typeof import("node:sqlite");
 
 /** 已结束的委托保留条数；未结束的全部保留。 */
 export const SETTLED_DELEGATION_LIMIT = 200;
-/** 交付预览上限（字符）。 */
+/** 委托预览和请教答复的 UTF-16 码元上限。 */
 export const PREVIEW_LIMIT = 4000;
+
+/** 截点拆开代理对时退一位，避免工作台落库时出现替换字符、请教汇总中留下孤立的高代理项。 */
+export function clipReplyPreview(text: string): string {
+  return text.slice(0, PREVIEW_LIMIT).replace(/[\uD800-\uDBFF]$/u, "");
+}
 
 const CORE_SQL = `
 CREATE TABLE zbot_assistants (
@@ -461,9 +466,7 @@ export class ZbotStore {
       attention:
         settled || patch.attention === null ? undefined : (patch.attention ?? current.attention),
       title: patch.title ?? current.title,
-      // 截点若拆开代理对，SQLite 会把孤立的高代理项写成替换字符。只在写入预览时退一位。
-      preview:
-        patch.preview?.slice(0, PREVIEW_LIMIT).replace(/[\uD800-\uDBFF]$/u, "") ?? current.preview,
+      preview: patch.preview != null ? clipReplyPreview(patch.preview) : current.preview,
       settledAt: settled ? current.settledAt : patch.settledAt,
     };
     const reportable =

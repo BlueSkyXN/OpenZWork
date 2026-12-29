@@ -1,7 +1,7 @@
 // OZ-F015：Host 内 Zbot 服务的委托记录、跟进、核心会话与返工（docs/specs/zbot-openzwork.md）。
 import { link, mkdtemp, mkdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { buildServerRemoteWorkspaceIdentity } from "@zcode/shared";
+import { buildServerRemoteWorkspaceIdentity, ZBOT_DISCUSSION_PREFIX } from "@zcode/shared";
 import { getAppConfigDir, getZCodeDataRootDir, setDataBaseDir } from "../src/paths.js";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -9,12 +9,14 @@ import type { ModelSelectionView } from "@zcode/provider";
 import { Emitter } from "@zcode/rpc";
 import {
   SessionControlError,
+  type AppCreateSessionInput,
   type AppSessionRef,
   type AppTrustedContext,
   type OperationSnapshot,
   type SendToSessionResult,
 } from "@zcode/session-control/contracts";
 import type { AppControlService, AppControlServiceHandle } from "../src/app-control/contract.js";
+import type { CommandReply } from "../src/zbot-openzwork/command-reply.js";
 import {
   SETTLED_DELEGATION_LIMIT,
   ZBOT_PLUGIN_ID,
@@ -76,7 +78,7 @@ function harness(
     enabled?: boolean;
     pluginState?: { enabled: boolean };
     now?: () => number;
-    reply?: string;
+    reply?: CommandReply;
     pollMs?: number;
     openStore?: () => Promise<ZbotStore>;
     beforePluginRead?: () => Promise<void>;
@@ -100,7 +102,7 @@ function harness(
       ],
       searchScope: { scopes: [], unavailableSources: [] },
     })),
-    createSession: vi.fn(async (_ctx: unknown, input: { requestId: string }) => ({
+    createSession: vi.fn(async (_ctx: unknown, input: AppCreateSessionInput) => ({
       requestId: input.requestId,
       creation: "created" as const,
       firstInput: "accepted" as const,
@@ -1022,7 +1024,7 @@ function addWorker(path: string): AppSessionRef {
   return worker;
 }
 
-function discussionHarness(reply?: string) {
+function discussionHarness(reply?: CommandReply) {
   const h = harness({ reply });
   const source = { sessionId: "project", workspacePath: "/work/project" };
   const worker = addWorker(join(root, "worker"));
@@ -1117,6 +1119,32 @@ it("ZB-29 受邀者按命令回答，Zbot 收齐后仅文字汇总，重复提�
     "conflict",
   );
 });
+
+it.each([
+  [0, 3999, ""],
+  [4, 3995, ""],
+  [4, 3994, "🙂"],
+] as const)(
+  "ZB-29 请教记录和汇总在 %i 个空格、%i 个汉字后只保留完整表情",
+  async (spaces, count, kept) => {
+    const prefix = " ".repeat(spaces) + "字".repeat(count);
+    const { service, control, input, source } = discussionHarness([
+      { text: "前段" },
+      { text: prefix + "🙂注" },
+    ]);
+    await service.startDiscussion(input);
+    await vi.waitFor(async () => {
+      const [d] = (await service.getDiscussions(source))!;
+      expect(d?.replies.map((r) => r.status)).toEqual(["completed", "completed", "completed"]);
+    });
+    const [discussion] = (await service.getDiscussions(source))!;
+    const answer = prefix + kept;
+    expect(discussion!.replies.map((r) => r.answer)).toEqual([answer, answer, answer]);
+    const prompt = control.createSession.mock.calls[0]![1].prompt;
+    const summary = JSON.parse(prompt.slice(ZBOT_DISCUSSION_PREFIX.length));
+    expect(summary.replies).toMatchObject([{ answer }, { answer }]);
+  },
+);
 
 it("ZB-30 停用时请教入口不可用，拒绝新请求，重新启用后可读记录", async () => {
   const { service, control, input, source } = discussionHarness();
