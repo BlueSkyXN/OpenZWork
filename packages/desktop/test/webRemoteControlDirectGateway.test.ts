@@ -3,9 +3,12 @@ import { createNodeWebRemoteControlRelayAuthProvider } from "../src/main/web-rem
 import { createHmac, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createConnection } from "node:net";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { get, type IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { buffer } from "node:stream/consumers";
+import { gunzipSync } from "node:zlib";
 import { WebSocket } from "ws";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -28,20 +31,31 @@ async function staticRoot() {
 const auth = { deviceSid: "synthetic-device", passHash: "synthetic-pass-hash" };
 async function gateway() {
   const controller = new AbortController();
+  const root = await staticRoot();
   const server = await createWebRemoteControlDirectGateway({
     listenHost: "127.0.0.1",
     port: 0,
-    staticRoot: await staticRoot(),
+    staticRoot: root,
     signal: controller.signal,
     auth,
   });
   cleanup.push(server.dispose);
   return {
     ...server,
+    root,
     controller,
     origin: `http://127.0.0.1:${server.port}`,
     url: `ws://127.0.0.1:${server.port}/ws`,
   };
+}
+// fetch 会自动解压，验证传输长度和编码协商需要读取实际 HTTP 响应体。
+async function readAsset(url: string, acceptEncoding?: string, method = "GET") {
+  const headers = acceptEncoding === undefined ? {} : { "Accept-Encoding": acceptEncoding };
+  const response = await new Promise<IncomingMessage>((resolve, reject) => {
+    get(url, { method, headers }, resolve).on("error", reject);
+  });
+  expect(response.headers["cache-control"]).toBe("no-store");
+  return { status: response.statusCode, headers: response.headers, body: await buffer(response) };
 }
 async function client(url: string) {
   const socket = new WebSocket(`${url}?mid=synthetic-device-mid`);
@@ -81,6 +95,80 @@ async function authenticate(
 }
 
 describe("direct V1 gateway", () => {
+  it("V1-13：压缩大脚本，HEAD 使用相同编码和长度，替换同名文件后返回新内容", async () => {
+    const { origin, root } = await gateway();
+    await mkdir(join(root, "assets"));
+    const path = join(root, "assets", "app.js");
+    const url = origin + "/remote/assets/app.js";
+    for (const revision of ["一", "二"]) {
+      const source = Buffer.from(`const label = "${revision.repeat(4096)}";`);
+      await writeFile(path, source);
+      const { status, headers, body } = await readAsset(url, "br, GZip;q=0.8");
+      expect(status).toBe(200);
+      expect(headers["content-encoding"]).toBe("gzip");
+      expect(headers["content-type"]).toContain("javascript");
+      expect(headers.vary).toBe("Accept-Encoding");
+      expect(Number(headers["content-length"])).toBe(body.length);
+      expect(body.length).toBeLessThan(source.length);
+      expect(gunzipSync(body).equals(source)).toBe(true);
+      const head = await readAsset(url, "gzip", "HEAD");
+      expect(head.status).toBe(200);
+      expect(head.headers["content-encoding"]).toBe("gzip");
+      expect(head.headers["content-length"]).toBe(headers["content-length"]);
+      expect(head.body.length).toBe(0);
+    }
+  });
+  it("V1-13：样式按显式权重和通配符协商，不支持压缩时回退原文", async () => {
+    const { origin, root } = await gateway();
+    await mkdir(join(root, "assets"));
+    const css = "p { color: red; }\n".repeat(256);
+    await writeFile(join(root, "assets", "app.css"), css);
+    const url = origin + "/remote/assets/app.css";
+    for (const header of [
+      undefined,
+      "",
+      "br",
+      "gzip;q=0, *",
+      "gzip;q=0.1, identity;q=1",
+      "*;q=0, identity;q=0.5",
+      "gzip;q=invalid",
+    ]) {
+      const { status, headers, body } = await readAsset(url, header);
+      expect(status).toBe(200);
+      expect(headers["content-encoding"]).toBeUndefined();
+      expect(headers.vary).toBe("Accept-Encoding");
+      expect(Number(headers["content-length"])).toBe(body.length);
+      expect(body.toString()).toBe(css);
+    }
+    const wildcard = await readAsset(url, "br, *;q=0.5");
+    expect(gunzipSync(wildcard.body).toString()).toBe(css);
+    expect((await readAsset(url, "gzip;q=0, identity;q=0")).status).toBe(406);
+    await writeFile(join(root, "assets", "tiny.mjs"), "export {};");
+    const gzipOnly = await readAsset(origin + "/remote/assets/tiny.mjs", "gzip, *;q=0");
+    expect(gzipOnly.headers["content-encoding"]).toBe("gzip");
+    expect(gunzipSync(gzipOnly.body).toString()).toBe("export {};");
+  });
+  it("V1-13：入口、非目标资源和错误响应不压缩也不缓存", async () => {
+    const { origin, root } = await gateway();
+    await mkdir(join(root, "assets"));
+    const large = Buffer.alloc(4096, "a");
+    for (const [name, bytes] of [
+      ["index.html", large],
+      ["outside.js", large],
+      ["assets/icon.png", large],
+      ["assets/tiny.js", large.subarray(0, 100)],
+      ["assets/no-gain.mjs", randomBytes(4096)],
+    ] as const) {
+      await writeFile(join(root, name), bytes);
+      const route = name === "index.html" ? "?sid=example" : name;
+      const { headers, body } = await readAsset(origin + "/remote/" + route, "gzip");
+      expect(headers["content-encoding"]).toBeUndefined();
+      expect(body.equals(bytes)).toBe(true);
+    }
+    for (const route of ["/remote/assets/missing.js", "/ws", "/api/server-info"]) {
+      expect((await readAsset(origin + route, "gzip")).status).toBe(404);
+    }
+  });
   it("拒绝无法解析的 Upgrade 地址后仍可提供页面", async () => {
     const server = await gateway();
     const socket = createConnection(server.port, "127.0.0.1");

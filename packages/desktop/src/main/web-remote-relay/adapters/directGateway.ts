@@ -3,6 +3,8 @@ import { createServer } from "node:http";
 import { readFile, access } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
 import { networkInterfaces } from "node:os";
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
 import { WebSocket, WebSocketServer } from "ws";
 import { WEB_REMOTE_CONTROL_RPC_TRANSPORT_LIMITS } from "@zcode/shared";
 import type { WebRemoteControlDirectGatewayOptions } from "../contract.js";
@@ -28,6 +30,39 @@ const CONTENT_TYPES: Record<string, string> = {
   ".md": "text/plain; charset=utf-8",
   ".webp": "image/webp",
 };
+
+const gzipAsync = promisify(gzip);
+
+async function encodeStaticText(bytes: Buffer, acceptEncoding = "") {
+  const weights = new Map<string, number>();
+  for (const item of acceptEncoding.toLowerCase().split(",")) {
+    const [name, ...params] = item.split(";");
+    const coding = name?.trim();
+    if (coding !== "gzip" && coding !== "identity" && coding !== "*") continue;
+    const match = /^q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/.exec(params.join(";").trim());
+    const weight = params.length === 0 ? 1 : Number(match?.[1] ?? 0);
+    weights.set(coding, Math.min(weights.get(coding) ?? 1, weight));
+  }
+
+  // 显式禁用 gzip 时不能被通配符重新开启。原文默认可用，除非客户端明确排除。
+  const wildcard = weights.get("*");
+  const gzipWeight = weights.get("gzip") ?? wildcard ?? 0;
+  const identityWeight = weights.get("identity");
+  const allowIdentity = (identityWeight ?? wildcard) !== 0;
+  if (
+    gzipWeight > 0 &&
+    gzipWeight >= (identityWeight ?? 0) &&
+    (bytes.length >= 1024 || !allowIdentity)
+  ) {
+    // 网关在桌面主进程中运行，异步快速压缩，不留跨请求的文件副本。
+    const compressed = await gzipAsync(bytes, { level: 3 }).catch(() => undefined);
+    if (compressed && (!allowIdentity || compressed.length < bytes.length)) {
+      return { body: compressed, encoding: "gzip" };
+    }
+  }
+  return allowIdentity ? { body: bytes, encoding: undefined } : undefined;
+}
+
 interface Peer {
   socket: WebSocket;
   role?: "device" | "terminal";
@@ -70,20 +105,31 @@ export async function createWebRemoteControlDirectGateway(
             ? pathname.slice(8)
             : "";
       const file = resolve(root, relative);
+      const extension = extname(file);
       if (
         !relative ||
         !file.startsWith(root + sep) ||
         relative.includes("\\") ||
         relative.split("/").some((part) => part.startsWith(".")) ||
-        !CONTENT_TYPES[extname(file)]
+        !CONTENT_TYPES[extension]
       ) {
         response.writeHead(404).end();
         return;
       }
-      const bytes = await readFile(file);
-      response.setHeader("Content-Type", CONTENT_TYPES[extname(file)]!);
-      response.setHeader("Content-Length", bytes.length);
-      response.end(request.method === "HEAD" ? undefined : bytes);
+      let body: Buffer = await readFile(file);
+      if (relative.startsWith("assets/") && [".js", ".mjs", ".css"].includes(extension)) {
+        response.setHeader("Vary", "Accept-Encoding");
+        const selected = await encodeStaticText(body, request.headers["accept-encoding"]);
+        if (!selected) {
+          response.writeHead(406).end();
+          return;
+        }
+        if (selected.encoding) response.setHeader("Content-Encoding", selected.encoding);
+        body = selected.body;
+      }
+      response.setHeader("Content-Type", CONTENT_TYPES[extension]!);
+      response.setHeader("Content-Length", body.length);
+      response.end(request.method === "HEAD" ? undefined : body);
     })().catch(() => {
       if (!response.headersSent) response.writeHead(404);
       response.end();
