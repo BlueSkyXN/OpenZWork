@@ -15,6 +15,13 @@
   ],
   "requests": [
     {
+      "id": "zb45-approval-title",
+      "kind": "common",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "用独立标题区分待本人处理的项目会话。"
+    },
+    {
       "id": "zbot-inline-title",
       "description": "E2E_ZBOT_INLINE 首发的标题生成响应。",
       "kind": "common",
@@ -28,6 +35,244 @@
       "source": "synthetic",
       "timingPolicy": "fast-text",
       "syntheticReason": "标题生成不是本 case 的产品语义，只需要稳定返回。"
+    },
+    {
+      "id": "zb45-find-writer",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "研究助理只从本机清单发现写作助理。"
+    },
+    {
+      "id": "zb45-denied-send",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "对其他小 bot 的提交必须被 Host 拒绝。"
+    },
+    {
+      "id": "zb45-research-result",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "回读被拒的工具结果，不根据回答文案判断是否派工。"
+    },
+    {
+      "id": "zb45-approval",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "使用临时路径触发待本人处理的审批，没有批准时不写入。"
+    },
+    {
+      "id": "zb45-owner-result",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "测试者回到原项目拒绝写入。"
+    },
+    {
+      "id": "zb45-busy",
+      "kind": "main",
+      "timingPolicy": "controlled-stream",
+      "source": "synthetic",
+      "syntheticReason": "项目 B 保持运行，待跨端查询和待处理断言完成后放行。"
+    },
+    {
+      "id": "zb45-list",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "核心只读本机项目清单，保留运行时发现的会话身份。"
+    },
+    {
+      "id": "zb45-running",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "读取忙碌项目的实时摘要。"
+    },
+    {
+      "id": "zb45-unavailable",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "旧会话已不存在，检查读取失败不会产生派工、创建或代批。"
+    },
+    {
+      "id": "zb45-query-result",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "保留不可读范围，工具失败与写入数由测试独立核对。"
+    },
+    {
+      "id": "zb45-pending",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "只读核对项目 A 正等待本人审批。"
+    },
+    {
+      "id": "zb45-pending-result",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "仅确认审批仍待本人处理。"
+    },
+    {
+      "id": "zb45-read",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "从原项目 A 获取明确结论。"
+    },
+    {
+      "id": "zb45-read-result",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "读完后等待本人点名接收会话。"
+    },
+    {
+      "id": "zb45-forward",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "仅向被点名且有限时授权的 B 提交一次。"
+    },
+    {
+      "id": "zb45-forward-result",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "接纳回执只说明已提交，等待后续跟进。"
+    },
+    {
+      "id": "zb45-deliver",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "失败仅在正文中间，真实回流节选无法覆盖。"
+    },
+    {
+      "id": "zb45-handoff",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "跨出项目授权范围后仍由本人单次确认。"
+    },
+    {
+      "id": "zb45-handoff-result",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "记录写作助理收到的命令和来源。"
+    },
+    {
+      "id": "zb45-notes",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "向核心回报写作完成。"
+    },
+    {
+      "id": "zb45-review",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "收到节选后按真实派工回执读取 B 的原文。"
+    },
+    {
+      "id": "zb45-review-result",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "只有回查工具带回中段失败才结束该轮。"
+    },
+    {
+      "id": "zb45-revoked",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "桌面撤销限时授权后，同一目标必须重新询问。"
+    },
+    {
+      "id": "zb45-revoked-result",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "用户拒绝后目标不得有新输入。"
+    },
+    {
+      "id": "zb42-warm-project",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "ZB-42 WARM 两端分别提交返工，两笔终态应进入同一批次。"
+    },
+    {
+      "id": "zb42-warm-writer",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "ZB-42 WARM 两端分别提交返工，两笔终态应进入同一批次。"
+    },
+    {
+      "id": "zb42-hold-warm",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "ZB-42 通过审批维持核心忙碌，等待真实合批窗口到期。"
+    },
+    {
+      "id": "zb42-release-warm",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "ZB-42 撤回后由本人拒绝工具写入，释放核心。"
+    },
+    {
+      "id": "zb42-cold-project",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "ZB-42 COLD 两端分别提交返工，两笔终态应进入同一批次。"
+    },
+    {
+      "id": "zb42-cold-writer",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "ZB-42 COLD 两端分别提交返工，两笔终态应进入同一批次。"
+    },
+    {
+      "id": "zb42-hold-cold",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "ZB-42 通过审批维持核心忙碌，等待真实合批窗口到期。"
+    },
+    {
+      "id": "zb42-release-cold",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "ZB-42 撤回后由本人拒绝工具写入，释放核心。"
+    },
+    {
+      "id": "zb42-survivor-report",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "不同批次重新唤醒同一个核心，证实未误停其他委托。"
+    },
+    {
+      "id": "zb42-survivor",
+      "kind": "main",
+      "timingPolicy": "fast-text",
+      "source": "synthetic",
+      "syntheticReason": "重新开启后，原目标正常接收另一笔返工。"
     },
     {
       "id": "zbot-assistant-models-first",

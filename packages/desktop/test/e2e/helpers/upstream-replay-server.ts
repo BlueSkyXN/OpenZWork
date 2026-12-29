@@ -436,7 +436,8 @@ async function handleReplayRequest(
     if (
       resolvedBody.body.includes(BROWSER_FIXTURE_URL_REPLAY_TOKEN) ||
       resolvedBody.body.includes(LATEST_WORKFLOW_RUN_ID_REPLAY_TOKEN) ||
-      /\{\{appControl(?:Target(?:Project)?Ref|Result:[^}]+)\}\}/u.test(resolvedBody.body)
+      // OpenZWork(OZ-F015)：未找到用户点名的会话时，回放不能把模板文本交给工具。
+      /\{\{appControl(?:Target(?:Project)?Ref|TargetSessionId|Result:[^}]+)\}\}/u.test(resolvedBody.body)
     ) {
       // 修复原因：动态 URL marker 缺失或格式错误时保留模板会让 Browser tool
       // 导航到字面量 `{{browserFixtureUrl}}`，随后可能被 compact 摘要掩盖成成功。
@@ -446,7 +447,7 @@ async function handleReplayRequest(
           error: {
             message: resolvedBody.body.includes(BROWSER_FIXTURE_URL_REPLAY_TOKEN)
               ? "Missing E2E_BROWSER_FIXTURE_URL replay variable"
-              : /\{\{appControl(?:Target(?:Project)?Ref|Result:[^}]+)\}\}/u.test(resolvedBody.body)
+              : /\{\{appControl(?:Target(?:Project)?Ref|TargetSessionId|Result:[^}]+)\}\}/u.test(resolvedBody.body)
                 ? "Missing authoritative App session ref replay variable"
                 : "Missing workflow-hole run ID replay variable",
           },
@@ -636,10 +637,24 @@ function readAppControlTargetRef(
   text: string,
   request: unknown,
 ): Record<string, unknown> | undefined {
-  const sessionId = text.match(/E2E_SCT(?:03|07)_TARGET_SESSION_ID:([A-Za-z0-9_-]+)/u)?.[1];
-  if (!sessionId || !request || typeof request !== "object") return;
+  if (!request || typeof request !== "object") return;
   const messages = (request as { messages?: unknown[] }).messages;
   if (!Array.isArray(messages)) return;
+  // OpenZWork(OZ-F015)：同一助理依次点名来源与收件人。标题和回查正文也可能包含旧标记，
+  // 只读取用户文本里的最后一次选择，完整会话仍须出现在工具回执中。
+  let sessionId = text.match(/E2E_SCT(?:03|07)_TARGET_SESSION_ID:([A-Za-z0-9_-]+)/u)?.[1];
+  if (text.includes("E2E_ZB45_TARGET_SESSION_ID:")) {
+    for (const message of messages) {
+      const row = message as { role?: string; content?: unknown } | null;
+      if (row?.role !== "user") continue;
+      const content = Array.isArray(row.content)
+        ? row.content.filter((part) => part?.type === "text")
+        : row.content;
+      const selected = readMessageContentText(content).match(/E2E_ZB45_TARGET_SESSION_ID:([A-Za-z0-9_.-]+)/u);
+      if (selected) sessionId = selected[1];
+    }
+  }
+  if (!sessionId) return;
   let ref: Record<string, unknown> | undefined;
   const inspectResult = (value: unknown): void => {
     if (typeof value === "string") {

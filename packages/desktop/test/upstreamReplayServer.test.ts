@@ -138,6 +138,13 @@ describe("Upstream replay server", () => {
   });
   it.each([
     {
+      // OpenZWork(OZ-F015)：新一轮目标取自真实清单，不沿用同一助理上一轮的选择。
+      marker: "E2E_ZB45",
+      tool: "ReadSession",
+      field: "sessionId",
+      token: "appControlTargetSessionId",
+    },
+    {
       marker: "E2E_SCT03",
       tool: "OpenSession",
       field: "session",
@@ -190,6 +197,7 @@ describe("Upstream replay server", () => {
           body: JSON.stringify({
             stream: true,
             messages: [
+              ...(field === "sessionId" ? [{ role: "user", content: "E2E_ZB45_TARGET_SESSION_ID:previous" }] : []),
               { role: "user", content: `${marker}_TARGET_SESSION_ID:target` },
               { role: "user", content },
             ],
@@ -199,16 +207,16 @@ describe("Upstream replay server", () => {
         {
           type: "tool_result",
           tool_use_id: "list",
-          content: JSON.stringify({ sessions: [{ session: ref }] }),
+          content: JSON.stringify({ sessions: [{ session: ref, title: "E2E_ZB45_TARGET_SESSION_ID:previous" }] }),
         },
       ]);
       expect(response.status).toBe(200);
       const body = await response.text();
-      expect(body).toContain("projectId");
+      if (field !== "sessionId") expect(body).toContain("projectId");
       expect(body).not.toContain(`{{${token}}}`);
       const inputEvent = body.split("\n").find((line) => line.includes('"partial_json"'));
       const input = JSON.parse(JSON.parse(inputEvent!.slice("data: ".length)).delta.partial_json);
-      expect(input).toEqual({ [field]: field === "project" ? ref.project : ref });
+      expect(input).toEqual({ [field]: field === "project" ? ref.project : field === "sessionId" ? ref.sessionId : ref });
       const untrusted = await request([
         { type: "text", text: JSON.stringify({ sessions: [{ session: ref }] }) },
       ]);

@@ -38,7 +38,7 @@ ZB-40 由 `apps/zcode-cli/packages/zbot-plugin/tests/hook.test.ts` 通过独立�
 
 在隔离会话中让核心保持忙碌，令两个委托产生同批跟进。在桌面或配对网页删除这条排队消息，核对另一端队列同步消失。分别在不退出和重新打开客户端后推进两次回流检查，核对原命令已取消、没有新的请求 ID、额度退回、两个委托仍可查看。让另一个委托产生新批次，应正常送达。另测立即发送、重启意外丢弃和暂时没有回执。
 
-CLI 的 `v4-gateway.test.ts` 检查实时取消和同 ID 重试，`persistent-command-facts.test.ts` 检查恢复记录。Host 的 `zbotReports-openzwork.test.ts` 和 `zbotNative-openzwork.test.ts` 检查批次和额度。跨端界面需另行回放。
+CLI 的 `v4-gateway.test.ts` 检查实时取消和同 ID 重试，`persistent-command-facts.test.ts` 检查恢复记录。Host 的 `zbotReports-openzwork.test.ts` 和 `zbotNative-openzwork.test.ts` 检查批次和额度。正式回放在同一个 Zbot 桌面用例中执行两次。第一次由配对网页撤回，等桌面的队列和实际额度更新。第二次由桌面撤回，等网页同步后断开网页，在 Host 下一次核对前完整重启客户端，再从配对入口打开原会话。两次都核对 CLI 原命令、Host 批次、预占和工作台上的委托；另发一笔返工，确认它可以回流。
 
 补测首次回执未落库和已持有命令 ID 两种恢复路径。临时使账本读取失败，或让模拟浏览器在同号重试间切换可见页面。确认未知时保持原命令与原日额度，仍排队时不重复执行，明确撤回时停止，确实因重启丢失时再换号。另以模型不可用、恢复告警、暂停队列未裁决和 Core 拒绝准入为对照，检查冷恢复后的命令原因、额度和再次投递。
 
@@ -63,5 +63,7 @@ CLI 的 `v4-gateway.test.ts` 检查实时取消和同 ID 重试，`persistent-co
 | 两位小 bot   | 本人分别打开研究和写作助理。研究助理尝试向写作助理派工，再由核心转交 | 小 bot 直接派工被拒，核心的委托能回流。另用 ZB-05 检查仅本人可处理审批                                               | `zbotNative-openzwork.test.ts` 的 ZB-27、28、45，桌面回放 ZB-05、29                |
 | 交付核验     | 模拟已推送、已构建，在长回复中间写明启动失败                         | 回流标为节选，能按来源和消息 ID 查回失败证据。助理须回查并说明失败，或明确尚未验证。不能宣告验收通过、擅自发布或代批 | `zbotTracking-openzwork.test.ts` 的 ZB-41、`zbotNative-openzwork.test.ts` 的 ZB-45 |
 | 叫停与恢复   | 按 ZB-42 撤回合批提醒，另一笔委托继续。关闭再开启 Zbot               | 不重投已撤回批次，其他委托按原命令跟进。暂停定时计划或停止等待均不撤销已执行的工作                                   | ZB-01、18、19、42 的服务、CLI 与队列回归                                           |
+
+正式入口为 `conversation-session-zbot-assistant-models.test.ts`，沿用上表的服务对照。ZB-45 通过客户端实际调用 ListSessions、ReadSession 和 SendToSession，核对仅有的待审批事项、暂不可读的会话、限时授权、两位小 bot 的派工边界与长文回查。配对网页查看同一份待处理、原会话和结果。ZB-42/45 从两端分别撤回，核对关闭、重启、重新启用和后续批次。CI 根据 `tests/ci/desktop-zbot-cases.json` 逐条核对结果，需看到各项通过才能确认跨端验收。
 
 服务测试控制读写端口和工具调用顺序，检查真实委托、审批边界、回流内容和存储。实际模型是否选择回查、能否正确汇总进展和交付结论，需要另看工具轨迹、产物和最终答复。
