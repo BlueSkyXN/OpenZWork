@@ -89,6 +89,7 @@ import {
   type SelectionPrompt,
 } from "@zcode/shared";
 import type { BotRemoteRuntimeService } from "#src/bot-project-runtime/contract.js";
+import { prepareBotTaskDispatch } from "#src/bot-project-runtime/index.js";
 import {
   readProjectCatalog,
   projectSelectionId,
@@ -3809,13 +3810,14 @@ export function createBotsService(
   }
 
   // OW-P111：未开始交互或明确拒绝时原回调仍可重试。发送后只回查原命令，不重放审批或问答。
-  async function submitPollingInteraction(
+  async function submitPollingInteraction<P extends object>(
     context: BotContextState, service: IZCodeTaskService,
-    send: (tracking: { [botInteractionCommand]?: (id: string) => void }) => Promise<boolean>,
+    select: (tasks: Pick<IZCodeTaskService, "respondPermission" | "respondElicitation">) => (params: P) => Promise<boolean>,
+    params: NoInfer<P>,
   ) {
     const source = callbackSource.getStore();
     if (!source || (source.bot.provider !== "telegram" && source.bot.provider !== "weixin"))
-      return send({});
+      return select(service).call(service, params);
     // OW-P110：等待任务服务或落盘占位时，另一窗口可能已停用并重新启用。占位只防重，不能代替派发授权。
     const { bot, claimed: previouslyClaimed } = source;
     if (!sameInboundAuthorization(bot, findBot(await repo.readConfig(), bot.id))) return;
@@ -3823,12 +3825,14 @@ export function createBotsService(
     let commandId: string | undefined;
     let started;
     try {
+      // OW-P110：项目代理核对目录时仍可停用。取得实际发送方法后才进入本机操作锁。
+      const send = await prepareBotTaskDispatch(service, select);
       started = await repo.withBotMutation(bot.id, async () => {
         const guard = stateGuard.getStore();
         guard?.check();
         if (guard && guard.epoch !== await repo.recoveryGeneration()) return;
-        return startAuthorizedInbound(bot, context, () =>
-          send({ [botInteractionCommand]: (id) => { commandId = id; } }));
+        return startAuthorizedInbound(bot, context, () => send(context.workspaceIdentity
+          ? params : { ...params, [botInteractionCommand]: (id: string) => { commandId = id; } }));
       });
     } finally {
       if (!started && !previouslyClaimed) await releasePollingAction(source, "action");
@@ -5571,8 +5575,7 @@ export function createBotsService(
       return [createOutbound(actor, msg(auth.locale, "elicitationHandled"))];
     }
     const zcodeTaskService = await resolveZCodeTaskServiceForContext(auth.context);
-    const submitted = await submitPollingInteraction(auth.context, zcodeTaskService, (tracking) => zcodeTaskService.respondElicitation({
-      ...tracking,
+    const submitted = await submitPollingInteraction(auth.context, zcodeTaskService, (tasks) => tasks.respondElicitation, {
       taskId: pending.taskId,
       workspacePath: auth.context.workspacePath,
       workspaceIdentity: auth.context.workspaceIdentity,
@@ -5580,7 +5583,7 @@ export function createBotsService(
       requestId: pending.requestId,
       action,
       content,
-    }));
+    });
     if (submitted === undefined) return [];
     // 修复原因：v4 resolveInteraction 才是业务确认点。若在 ACK 前写 handledAt，
     // 瞬时失败后的同一按钮重试会被误判为已处理，Agent 将永久停在等待用户输入。
@@ -8214,7 +8217,8 @@ export function createBotsService(
     const zcodeTaskService = await resolveZCodeTaskServiceForContext(context);
     // OW-P111：仅核对实际路由，不允许用私聊参数指定目标。原接收范围必须贯穿回查与补交。
     const expectedBotWorkspace = { workspacePath: context.workspacePath, workspaceIdentity: context.workspaceIdentity };
-    const send = () => zcodeTaskService.sendPrompt({
+    const prepareSend = () => prepareBotTaskDispatch(zcodeTaskService, (tasks) => tasks.sendPrompt);
+    const params: Parameters<IZCodeTaskService["sendPrompt"]>[0] = {
       expectedBotWorkspace,
       taskId,
       traceId,
@@ -8231,10 +8235,12 @@ export function createBotsService(
       }),
       modelSelection,
       modelSelectionBasis,
-    });
+    };
     const stableText = !attachments.length && !!actor.providerMessageId?.trim();
     const target = stableText ? pollTarget(context) : "action";
-    const started = await beginInboundOperation(bot, context, () => {
+    const polling = bot.provider === "telegram" || bot.provider === "weixin";
+    const send = polling ? await prepareSend() : undefined;
+    const startFeedback = () => {
       runningTasks.set(taskId, traceId);
       const key = taskStreamKey(context, actor);
       const signature = privateWatchSignature(context, bot.provider, actor.providerUserId);
@@ -8249,7 +8255,11 @@ export function createBotsService(
         // 否则回调收尾会将它当作短命令表情立即删除。终态/交互等待沿用原清理路径。
         if (!context.group) startTyping(bot, actor, taskId);
       }
-      return send();
+    };
+    const started = await beginInboundOperation(bot, context, () => {
+      if (send) return send(params, startFeedback);
+      startFeedback();
+      return zcodeTaskService.sendPrompt(params);
     }, target);
     // OW-P110：已绑定的空任务仍能续办，不展示未提交的正文或标题，也不覆盖原任务状态。
     if (!started) {
@@ -8270,7 +8280,7 @@ export function createBotsService(
         },
       });
     }
-    if (bot.provider === "telegram" || bot.provider === "weixin") {
+    if (polling) {
       // OW-P111：等待 CLI 接收回执，不等任务完成。仅原命令明确查无记录时允许同号重试一次。
       let result = await started.result;
       for (let attempt = 0; ; attempt++) {
@@ -8295,7 +8305,9 @@ export function createBotsService(
         }
         // 远端 RPC 可能只支持按编号回查，未核对实际发送目标时不能据此补交。
         if (status === "unknown" && stableText && attempt === 0) {
-          const retry = await beginInboundOperation(bot, context, send, target);
+          // OW-P110：回查期间连接和接收资格均可能改变，不能复用首次准备的租约。
+          const resend = await prepareSend();
+          const retry = await beginInboundOperation(bot, context, () => resend(params), target);
           if (retry) {
             result = await retry.result;
             continue;
@@ -8927,7 +8939,11 @@ export function createBotsService(
         },
       };
       const zcodeTaskService = await resolveZCodeTaskServiceForContext(auth.context);
-      const creating = await beginInboundOperation(auth.bot, auth.context, () => zcodeTaskService.createTask({
+      // OW-P110：草稿首发的第一次远端副作用是创建任务，不能在旧租约检查返回后越过停用。
+      const createTask = auth.bot.provider === "telegram" || auth.bot.provider === "weixin"
+        ? await prepareBotTaskDispatch(zcodeTaskService, (tasks) => tasks.createTask)
+        : zcodeTaskService.createTask.bind(zcodeTaskService);
+      const creating = await beginInboundOperation(auth.bot, auth.context, () => createTask({
         workspacePath: auth.context.workspacePath,
         workspaceIdentity: auth.context.workspaceIdentity,
         projectId: auth.context.projectId ?? null,
@@ -11028,13 +11044,12 @@ export function createBotsService(
             if (option.handledAt !== undefined)
               return [createOutbound(message.actor, msg(auth.locale, "permissionHandled"))];
             const zcodeTaskService = await resolveZCodeTaskServiceForContext(auth.context);
-            const submitted = await submitPollingInteraction(auth.context, zcodeTaskService, (tracking) => zcodeTaskService.respondPermission({
-              ...tracking,
+            const submitted = await submitPollingInteraction(auth.context, zcodeTaskService, (tasks) => tasks.respondPermission, {
               taskId: auth.context.activeTaskId!,
               requestId: option.requestId,
               optionId: option.optionId,
               response: option.response,
-            }));
+            });
             if (submitted === undefined) return [];
             // 修复原因：权限和问答必须以同一个 v4 ACK 为提交点。ACK 失败前不能持久化
             // handledAt，否则 Telegram/文本序号按钮无法重试，runtime 仍会继续等待权限。
@@ -11111,13 +11126,12 @@ export function createBotsService(
               return [createOutbound(message.actor, msg(auth.locale, "permissionHandled"))];
             }
             const zcodeTaskService = await resolveZCodeTaskServiceForContext(auth.context);
-            const submitted = await submitPollingInteraction(auth.context, zcodeTaskService, (tracking) => zcodeTaskService.respondPermission({
-              ...tracking,
+            const submitted = await submitPollingInteraction(auth.context, zcodeTaskService, (tasks) => tasks.respondPermission, {
               taskId: auth.context.activeTaskId!,
               requestId: command.requestId,
               optionId: command.optionId,
               response: pendingOption.response,
-            }));
+            });
             if (submitted === undefined) return [];
             if (!submitted)
               return [createOutbound(message.actor, msg(auth.locale, "permissionHandled"))];
@@ -11145,8 +11159,7 @@ export function createBotsService(
             if (auth.bot.provider === "telegram" && pendingOption?.handledAt !== undefined)
               return [createOutbound(message.actor, msg(auth.locale, "permissionHandled"))];
             const zcodeTaskService = await resolveZCodeTaskServiceForContext(auth.context);
-            const submitted = await submitPollingInteraction(auth.context, zcodeTaskService, (tracking) => zcodeTaskService.respondPermission({
-              ...tracking,
+            const submitted = await submitPollingInteraction(auth.context, zcodeTaskService, (tasks) => tasks.respondPermission, {
               taskId: auth.context.activeTaskId!,
               requestId: command.requestId,
               optionId: "deny",
@@ -11154,7 +11167,7 @@ export function createBotsService(
                 decision: "deny",
                 reason: "Denied by bot command",
               },
-            }));
+            });
             if (submitted === undefined) return [];
             if (!submitted)
               return [createOutbound(message.actor, msg(auth.locale, "permissionHandled"))];

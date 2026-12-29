@@ -4,6 +4,10 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { BotActor, BotConfig, BotContextState, ZCodeStreamEvent } from "@zcode/shared";
 import { createBotsService } from "../src/bots/botsService.js";
+import {
+  createBotProjectRuntime,
+  type BotRemoteRuntimeService,
+} from "../src/bot-project-runtime/index.js";
 import { BOTS_STATE_FILE, createDefaultBotCommands } from "../src/bots/config.js";
 import { getBotConversationKey } from "../src/bots/groupSessions.js";
 import { BotsRepo } from "../src/bots/repo.js";
@@ -17,7 +21,10 @@ import { createZCodeTaskServiceAdapter } from "../src/zcode-agent/zcodeTaskServi
 import type { CommandAck } from "@zcode/shared/zcode-protocol-v4";
 import type { BroadcastMessage } from "../src/broadcast/broadcast.js";
 import type { BotTaskBroadcastPayload } from "@zcode/shared";
-import { buildServerRemoteWorkspaceIdentity } from "@zcode/shared";
+import {
+  buildServerRemoteWorkspaceIdentity,
+  remoteHostIdFromWorkspaceIdentity,
+} from "@zcode/shared";
 import { ChannelClient, ChannelServer, createQueuePair, ProxyChannel } from "@zcode/rpc";
 
 // OW-P093：只截取 Host 交给轮询器的读写入口，不启动联网轮询。
@@ -69,7 +76,7 @@ function host(
   repo: BotsRepo,
   credentials = new Map<string, string>(),
   broadcast?: (message: BroadcastMessage) => Promise<void>,
-  remote?: IZCodeTaskService,
+  remote?: IZCodeTaskService | BotRemoteRuntimeService,
   readSetting?: () => Promise<{ locale: string }>,
   readCredential?: (key: string) => Promise<string | null>,
 ) {
@@ -163,12 +170,15 @@ function host(
     remoteProjectService: { readDirectory } as never,
     ...(remote
       ? {
-          remoteWorkspaceService: {
-            isConnected: async () => true,
-            ensureConnected: async () => ({ ok: true as const }),
-            getZCodeTaskService: async () => remote,
-            getModelSelectionService: async () => ({ getView: getView as never }),
-          },
+          remoteWorkspaceService:
+            "getZCodeTaskService" in remote
+              ? remote
+              : {
+                  isConnected: async () => true,
+                  ensureConnected: async () => ({ ok: true as const }),
+                  getZCodeTaskService: async () => remote,
+                  getModelSelectionService: async () => ({ getView: getView as never }),
+                },
         }
       : {}),
     zcodeTaskService: task as unknown as IZCodeTaskService,
@@ -2379,6 +2389,260 @@ for (const provider of ["telegram", "weixin"] as const) {
       }
     },
   );
+}
+
+// OW-P110：延迟项目代理转发前的目录读取，分别观察 RPC、任务适配器与 V4 命令。
+for (const provider of ["telegram", "weixin"] as const) {
+  for (const method of [
+    "respondPermission",
+    "respondElicitation",
+    "sendPrompt",
+    "createTask",
+  ] as const) {
+    const stages = [
+      "normal",
+      "off",
+      "cycle",
+      "owner",
+      "lateOwner",
+      ...(method === "createTask" ? [] : ["lost"]),
+      ...(method === "sendPrompt" ? ["retry", "retryCycle"] : []),
+    ];
+    it.each(stages)(provider + " 项目租约与派发 " + method + " %s", async (stage) => {
+      const config = polledBot(provider);
+      const workspaceIdentity = buildServerRemoteWorkspaceIdentity({
+        serverId: "fixture",
+        workspacePath,
+      });
+      const hostId = remoteHostIdFromWorkspaceIdentity(workspaceIdentity)!;
+      const context = { ...existing(config), workspaceIdentity, hostId };
+      const taskId = context.activeTaskId!;
+      if (method === "createTask")
+        Object.assign(context, {
+          mode: "draft",
+          activeTaskId: null,
+          draftOptions: { provider: "glm", modelSelection: selection },
+        });
+      if (provider === "weixin")
+        Object.assign(context, { privateRecipientId: member, weixinActivatedAt: 1 });
+      if (method === "respondPermission") context.pendingPermissionOptions = [permission];
+      if (method === "respondElicitation")
+        context.pendingElicitation = {
+          taskId,
+          runId: "run",
+          requestId: "q",
+          actorKey: [
+            config.id,
+            provider,
+            provider === "weixin" ? member : config.providerUserId,
+          ].join("::"),
+          currentQuestionIndex: 0,
+          questions: [
+            { question: "如何处理", header: "选择", options: [{ value: "yes", label: "继续" }] },
+          ],
+          answers: {},
+        };
+      await a.writeConfig({ version: 3, bots: [config] });
+      await a.writeState({ version: 3, bots: { poll: context } });
+      const entered = Promise.withResolvers<void>(),
+        release = Promise.withResolvers<void>();
+      const pause = async () => {
+        entered.resolve();
+        await release.promise;
+      };
+      const retry = stage === "retry" || stage === "retryCycle";
+      const send = vi.fn(async ({ envelope }) => {
+        if (stage === "lost") {
+          await pause();
+          throw new Error("synthetic lost ack");
+        }
+        return decision(envelope.commandId);
+      });
+      if (retry) send.mockRejectedValueOnce(new Error("synthetic lost ack"));
+      const query = vi.fn(async ({ commands: [key] }) => ({
+        results: [{ key, result: retry ? "unknown" : decision(key.commandId) }],
+      }));
+      const event = () => ({ dispose() {} });
+      const adapter = createZCodeTaskServiceAdapter({
+        zcodeAgentService: {
+          sendConversationCommandV4: send,
+          queryConversationCommandsV4: query,
+          disposeAll: vi.fn(),
+        },
+        taskIndexRepo: { close: vi.fn() },
+        taskIndexSyncer: {
+          onSessionReadyEvent: event,
+          onSessionTerminalEvent: event,
+          ensureSessionSubscription: vi.fn(),
+          disposeAll: vi.fn(),
+        },
+      } as never);
+      adapter.onDynamicTaskEvent({
+        taskId,
+        workspacePath,
+        workspaceIdentity,
+        deliveryKind: "bot-channel-continuous",
+      });
+      const [left, right] = createQueuePair();
+      const client = new ChannelClient(left),
+        server = new ChannelServer(right, "fixture");
+      const remote = {
+        createTask: vi.fn(async (_params: object) => ({ taskId, workspacePath, provider: "glm" })),
+        respondPermission: vi.fn(adapter.respondPermission),
+        respondElicitation: vi.fn(adapter.respondElicitation),
+        sendPrompt: vi.fn(adapter.sendPrompt),
+        queryBotInput: adapter.queryBotInput,
+        getTaskModelSelection: async () => selection,
+        resumeTask: vi.fn(),
+        getTaskSnapshot: async () => null,
+        getTaskConfigOptions: async () => [],
+        listDeletedTaskIds: async () => [],
+        listTasks: async () => [],
+        onDynamicTaskEvent: () => event,
+      };
+      server.registerChannel("task", ProxyChannel.fromService(remote));
+      const channel = client.getChannel("task");
+      const calls = vi.spyOn(channel, "call");
+      const dispatches = () => calls.mock.calls.filter(([name]) => name === method).length;
+      let checking = false;
+      const taskService = new Proxy(ProxyChannel.toService<IZCodeTaskService>(channel), {
+        get(target, key, receiver) {
+          if (key === method) checking = true;
+          return Reflect.get(target, key, receiver);
+        },
+      });
+      const connection = {
+        owner: {},
+        taskService,
+        agentService: { syncAppRuntimePreferences: vi.fn() },
+        modelSelectionService: {
+          getView: vi.fn().mockResolvedValue({
+            preferredSelection: selection,
+            effectiveSelection: selection,
+            providers: [],
+          }),
+        },
+        bindWorkspace: vi.fn(),
+      };
+      let online = connection;
+      const runtime = createBotProjectRuntime({
+        remoteProjectService: {
+          readDirectory: async () => {
+            if (checking) {
+              checking = false;
+              if (stage !== "lost" && (!retry || send.mock.calls.length === 1)) await pause();
+            }
+            return {
+              entries: [],
+              hosts: [
+                { id: hostId, membershipId: "member", kind: "server", target: null, position: 0 },
+              ],
+            };
+          },
+          connectHost: vi.fn(),
+        },
+        resolveOnline: () => online,
+        onConnectionsChanged: () => ({ dispose() {} }),
+        readBoundTargets: async () => [],
+        readRuntimePreferences: async () => ({ askUserQuestionAutoResolutionEnabled: false }),
+        warn: vi.fn(),
+      });
+      const A = host(a, undefined, undefined, runtime),
+        B = host(b);
+      const callback = vi.spyOn(
+        provider === "telegram" ? A.cursor : A.weixin,
+        "processProviderCallback",
+      );
+      const text =
+        method === "respondPermission"
+          ? "/permission 1"
+          : method === "respondElicitation"
+            ? "1"
+            : "继续";
+      const poll = await pollBatch(A, config, [81], { text });
+      try {
+        await entered.promise;
+        const sent = stage === "lost" || retry ? 1 : 0;
+        expect(dispatches()).toBe(sent);
+        expect(remote[method]).toHaveBeenCalledTimes(sent);
+        expect(send).toHaveBeenCalledTimes(sent);
+        if (stage === "owner") online = { ...connection, owner: {} };
+        else if (stage === "lateOwner") {
+          // 租约已通过，切到本机锁内读取时物理连接才换代，仍不能转给旧连接。
+          const read = a.readConfig.bind(a);
+          vi.spyOn(a, "readConfig").mockImplementationOnce(async () => {
+            online = { ...connection, owner: {} };
+            return read();
+          });
+        } else if (stage !== "normal" && stage !== "retry") {
+          const off = await B.service.saveBot({
+            previous: config,
+            bot: { ...config, enabled: false },
+          });
+          if (stage !== "off")
+            await B.service.saveBot({ previous: off, bot: { ...off, enabled: true } });
+        }
+        expect(dispatches()).toBe(sent);
+        release.resolve();
+        const result = await callback.mock.results[0]!.value;
+        const count = stage === "retry" ? 2 : stage === "normal" ? 1 : sent;
+        expect(dispatches()).toBe(count);
+        expect(remote[method]).toHaveBeenCalledTimes(count);
+        expect(send).toHaveBeenCalledTimes(count);
+        if (count) {
+          expect(send.mock.calls[0]![0].envelope.type).toBe(
+            method === "sendPrompt" || method === "createTask" ? "sendText" : "resolveInteraction",
+          );
+          expect(Object.getOwnPropertySymbols(remote[method].mock.calls[0]![0])).toHaveLength(0);
+        }
+        if (sent && method === "sendPrompt")
+          expect(query).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+              commands: [
+                { sessionId: taskId, commandId: send.mock.calls[0]![0].envelope.commandId },
+              ],
+            }),
+          );
+        else expect(query).not.toHaveBeenCalled();
+        if (stage === "retry")
+          expect(send.mock.calls[1]![0].envelope.commandId).toBe(
+            send.mock.calls[0]![0].envelope.commandId,
+          );
+        await poll.runtime.dispose();
+        if (stage === "normal") return;
+        const interrupted = stage === "off" || stage === "cycle";
+        const saved = await b.readState();
+        if (interrupted) expect(result.status).toBe(409);
+        // 换 owner 或回执丢失不能让重投再答一次，也不能误记为停用拦截。
+        else expect(result.ok).toBe(true);
+        expect(Object.keys(saved.polling?.poll?.pending ?? {})).toHaveLength(0);
+        expect(saved.polling?.poll?.interrupted?.length ?? 0).toBe(interrupted ? 1 : 0);
+        if (stage === "off") {
+          const off = (await b.readConfig()).bots[0]!;
+          await B.service.saveBot({ previous: off, bot: { ...off, enabled: true } });
+        }
+        await A.service.disposeAllAndWait();
+        const next = host(new BotsRepo(), undefined, undefined, runtime);
+        const replay = await polledMessage(next, config, 81, text);
+        expect(replay.replies).toHaveLength(interrupted ? 1 : 0);
+        if (interrupted) expect(replay.replies[0]?.text).toMatch(/停用.*重新发送/u);
+        expect(dispatches()).toBe(count);
+        if (interrupted) {
+          await polledMessage(next, config, 82, text);
+          expect(dispatches()).toBe(1);
+          expect(send).toHaveBeenCalledOnce();
+        }
+        await next.service.disposeAllAndWait();
+      } finally {
+        release.resolve();
+        await poll.runtime.dispose();
+        await A.service.disposeAllAndWait();
+        client.dispose();
+        server.dispose();
+        (adapter as unknown as { disposeAll(): void }).disposeAll();
+      }
+    });
+  }
 }
 
 // OW-P111：真实 RPC 会移除 Host 内的 Symbol，不能把未收到命令号当作未提交。
