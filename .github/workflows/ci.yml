@@ -507,8 +507,10 @@ jobs:
           test -x "$driver"
           echo "CHROMEDRIVER_PATH=$driver" >> "$GITHUB_ENV"
 
-      # 复用桌面 Agent 的统一构建链（hub 用例经真实内置 CLI 读取工作流）。
+      # 与 WDIO 的测试环境一致，在本作业的检出上先完整构建 Agent 和插件。
       - name: Build CLI and required MCP runtimes
+        env:
+          ZCODE_ENV: test
         run: node scripts/build-desktop-agent-cli.mjs
 
       # wdio 的报告器在启动时导入 @zcode/e2e-report 的 dist-node（本机由
@@ -519,6 +521,8 @@ jobs:
       - name: Run workflows hub E2E
         id: hub_e2e
         env:
+          # 仅中枢复用本作业刚构建的 Agent。onPrepare 仍校验 MCP 入口并重新暂存 CLI。
+          ZCODE_DESKTOP_AGENT_PREBUILT: "1"
           ZCODE_E2E_RENDERER_BRIDGE_PREFLIGHT_TIMEOUT_MS: "60000"
           # OW-P024 R4：grep 必须覆盖本任务的每个目标 describe。此前只有
           # 「已保存工作流中枢 E2E」，新增的三个场景从未被收集，job 却仍显示成功。
