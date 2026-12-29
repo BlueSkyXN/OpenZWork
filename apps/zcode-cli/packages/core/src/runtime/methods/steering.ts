@@ -4,6 +4,7 @@ import {
   recoverPendingPermissionGrant,
 } from "../permission-grant-recovery.js";
 import { runtimeInputMetadata } from "../../agent/runtime-input-presentation.js";
+import { withMemoryInput } from "../helpers/conversation-quotes.js";
 import { refreshWorkspaceTrustAdmission } from "./mcp.js";
 import { withConversationQuotes } from "../helpers/conversation-quotes.js";
 import {
@@ -1456,7 +1457,12 @@ async function drainPendingInputUnlocked(
         ),
         resolvedAttachments,
       ),
-      runtimeInputMetadata(inputPresentation) ?? realUserRuntimeMetadata(),
+      // OW-P091：排队或内联消费时保留与直接输入相同的来源边界。
+      withMemoryInput(
+        runtimeInputMetadata(inputPresentation),
+        pendingInput.intent,
+        pendingInput.input,
+      ) ?? realUserRuntimeMetadata(),
     );
     await this.persistUserPrompt(
       messageId,

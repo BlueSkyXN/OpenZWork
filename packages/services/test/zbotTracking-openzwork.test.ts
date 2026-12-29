@@ -18,6 +18,7 @@ import {
   type ZbotTrackerPorts,
 } from "../src/zbot-openzwork/tracking.js";
 import { ZbotStore } from "../src/zbot-openzwork/store.js";
+import { bindZbotReportSender } from "../src/zbot-openzwork/report-delivery.js";
 
 type Snapshot = OperationSnapshot<AppSessionRef>;
 type Target = { session: AppSessionRef; commandId: string };
@@ -371,8 +372,8 @@ it("相同会话中两条委托按命令取本轮最终正文，跨页、空回�
       "e",
       new AbortController().signal,
     );
-  expect(await read("first")).toBe(first);
-  expect(await read("second")).toBe("SECOND final");
+  expect(await read("first")).toEqual([{ text: "draft" }, { text: first }]);
+  expect(await read("second")).toEqual([{ text: "SECOND final" }]);
   expect(await read("empty")).toBeUndefined();
   expect(await read("missing")).toBeUndefined();
 
@@ -390,9 +391,147 @@ it("相同会话中两条委托按命令取本轮最终正文，跨页、空回�
   ).refresh();
   expect(store.getDelegation(id)?.preview).toBe(first.slice(0, 4000));
   expect(store.automatic.claim(60_001)).toMatchObject({
-    events: [{ commandId: "first", reply: "excerpt", detail: expect.stringMatching(/尚未验收$/) }],
+    events: [
+      {
+        commandId: "first",
+        reply: "excerpt",
+        detail: expect.stringMatching(/^draft\n\nFIRST final.*尚未验收$/s),
+        segmentCount: 2,
+        originalLength: first.length + "draft\n\n".length,
+      },
+    ],
   });
 
   olderEpoch = "replacement";
   expect(await read("first")).toBeUndefined();
+});
+
+it.each([
+  [3998, "🙂"],
+  [3999, ""],
+] as const)("ZB-41 工作台预览在 %i 个普通字符后只保存完整表情", async (length, kept) => {
+  const id = delegate("preview");
+  const prefix = "文".repeat(length);
+  const text = prefix + "🙂仍待验收";
+  await observe(
+    async (_ctx, query) => ({
+      status: "completed",
+      operations: [snapshot(query.operations[0]!, "completed")],
+    }),
+    store,
+    { readCommandReply: async () => [{ text: "前段" }, { text }] },
+  ).refresh();
+
+  // SQLite 会将半个代理对替换成乱码，必须检查写入后读回的预览。
+  expect(store.getDelegation(id)?.preview).toBe(prefix + kept);
+});
+
+it.each([
+  { name: "普通正文", last: "已提交" },
+  { name: "结构化正文", last: "    files:\n      - report.md  \n" },
+  ...[599, 600, 601].map((length) => ({
+    name: `${length} 码元`,
+    last: "    " + "文".repeat(length - "尚未验收\n\n    ".length),
+  })),
+])("ZB-41 同命令跨页交付保留前段限制，工作台仍展示末段，长文可回查（$name）", async ({ last }) => {
+  const { readCommandReply } = await import("../src/zbot-openzwork/command-reply.js");
+  const a = delegate("segments");
+  const b = delegate("long");
+  const recipient = { sourceServerId: "local", workspacePath: "/assistant", sessionId: "core" };
+  store.saveCore({ workspacePath: recipient.workspacePath, projectId: "p", now: 1 });
+  store.adoptSession("core", recipient, 1);
+  const long = "前".repeat(350) + "禁止发布" + "后".repeat(500);
+  const row = (rowId: number, turnId: string, text: string, state = "complete") => ({
+    kind: "assistantText",
+    rowId,
+    turnId,
+    text,
+    state,
+    assistantResponseId: `msg_${rowId}`,
+  });
+  const header = (id: string) => ({
+    kind: "turnHeader",
+    rowId: 1,
+    turnId: id,
+    state: "completedSuccess",
+    sourceCommandId: id,
+  });
+  const agent = {
+    conversationRowsRangeV4: async ({
+      beforeRowId,
+      sessionId,
+    }: {
+      beforeRowId?: number;
+      sessionId: string;
+    }) => {
+      const single = sessionId === "sess_long";
+      return {
+        atLogEpoch: "e",
+        hasMore: !single && !beforeRowId,
+        rows: single
+          ? [header("long"), row(2, "long", long)]
+          : beforeRowId
+            ? [
+                header("segments"),
+                row(2, "segments", "尚未验收"),
+                row(3, "segments", "未完成", "streaming"),
+              ]
+            : [row(4, "segments", " \t\n"), row(5, "segments", last), row(6, "other", "别的回合")],
+      };
+    },
+  };
+  await observe(
+    async (_ctx, query) => ({
+      status: "completed",
+      operations: query.operations.map((op) => snapshot(op, "completed")),
+    }),
+    store,
+    {
+      readCommandReply: (...args) => readCommandReply(agent as never, ...args),
+      now: () => 1,
+    },
+  ).refresh();
+  const batch = store.automatic.claim(60_001);
+  if (!batch || batch === "skipped") throw new Error("missing report");
+  const sendToSession = vi.fn(async (_ctx: unknown, _input: { prompt: string }) => ({
+    admission: "accepted",
+    operation: { commandId: "report" },
+  }));
+  const send = bindZbotReportSender(
+    { service: { control: { sendToSession } } } as never,
+    {} as never,
+  );
+  await send(batch, recipient, async () => store.automatic.beginSubmission(batch, 60_001));
+  const prompt = sendToSession.mock.calls[0]![1].prompt;
+  expect(prompt).toContain("ReadSession");
+  const events = JSON.parse(prompt.split("\n").at(-1)!);
+  expect(events).toMatchObject([
+    { commandId: "segments", sessionId: "sess_segments" },
+    {
+      commandId: "long",
+      sessionId: "sess_long",
+      reply: "excerpt",
+      segmentCount: 1,
+      firstMessageId: "msg_2",
+      lastMessageId: "msg_2",
+      originalLength: long.length,
+      detail: expect.stringContaining("中间已省略"),
+    },
+  ]);
+  const full = "尚未验收\n\n" + last;
+  if (full.length <= 600) {
+    expect(events[0]).toMatchObject({ reply: "full", detail: full });
+  } else {
+    expect(events[0]).toMatchObject({
+      reply: "excerpt",
+      originalLength: 601,
+      segmentCount: 2,
+      firstMessageId: "msg_2",
+      lastMessageId: "msg_5",
+      detail: expect.stringMatching(/^尚未验收\n\n    文+\n…（中间已省略）…\n文+$/),
+    });
+    expect(events[0].detail).toHaveLength(600);
+  }
+  expect(store.getDelegation(a)?.preview).toBe(last);
+  expect(store.getDelegation(b)?.preview).toBe(long);
 });

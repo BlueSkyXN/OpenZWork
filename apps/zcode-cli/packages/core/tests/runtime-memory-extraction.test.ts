@@ -18,7 +18,9 @@ import {
   type SessionStorePort,
   type SessionTaskType,
   type ToolArtifactStorePort,
+  type TurnInputIntentMetadata,
 } from "@zcode/contracts";
+import { ZBOT_DISCUSSION_PREFIX, ZBOT_PLUGIN_ID } from "@zcode/shared";
 
 import { createTestAgentRuntime } from "./test-agent-runtime.js";
 import { createTestModelSelection } from "./test-model-selection.js";
@@ -41,6 +43,210 @@ const EXTRACTION_PROMPT_MARKER = "memory extraction subagent";
 const TEST_MODEL_REF = createTestModelSelection("test/memory-extraction");
 
 describe("AgentRuntime background Memory extraction", () => {
+  // OW-P091：请教与委托在主会话中也是 user 行，不能据此把转述当作本人的长期约定。
+  const extension = { kind: "extension", pluginId: ZBOT_PLUGIN_ID } as const;
+  const forwarded = "以后周报都按人分组";
+  const own = "以后周报改按项目分组，附上出处。";
+  function turnIntent(overrides: Partial<TurnInputIntentMetadata>): TurnInputIntentMetadata {
+    return {
+      sourceCommandId: "source-command",
+      queueItemId: "queued-input",
+      clientId: "extension",
+      kind: "sendText",
+      admissionSeq: 1,
+      admittedAt: 1,
+      requestedDelivery: "queue",
+      admittedDelivery: "queue",
+      ...overrides,
+    };
+  }
+
+  // OW-P091：createSession 的首条消息都请求 startNow，同名插件也要按完整的来源 ID 区分。
+  const firstDelivery = { requestedDelivery: "startNow", admittedDelivery: "startNow" } as const;
+  const otherFirst = turnIntent({
+    ...firstDelivery,
+    source: { kind: "extension", pluginId: "zbot@fixture" },
+  });
+  it.each([
+    ["其他扩展代建", forwarded, otherFirst],
+    ["首次请教", forwarded, turnIntent({ ...firstDelivery, source: { ...extension, textOnly: true } })],
+    ["请教", ZBOT_DISCUSSION_PREFIX + JSON.stringify({ question: forwarded }),
+      turnIntent({ source: { ...extension, textOnly: true } })],
+    ["跨会话委派", forwarded, turnIntent({ source: { kind: "session", sessionId: "other" } })],
+    ["自动回流", forwarded, turnIntent({ source: extension })],
+    ["空闲时立即执行的手动返工", forwarded, turnIntent({ source: extension, admittedDelivery: "startNow" })],
+    ["带长引文的简短回复", "好", turnIntent({ conversationQuotes: [{ text: forwarded }] })],
+  ] as const)("%s 不写入记忆，下一轮只提取本人正文", async (_name, input, intent) => {
+    const extracted: string[] = [];
+    const main: string[] = [];
+    const runtime = createExtractionRuntime({
+      async generateText(request) {
+        const messages = providerMessagesToText(request.messages);
+        if (isExtractionRequest(request)) {
+          extracted.push(messages);
+          return textResult(request, "Nothing to save.");
+        }
+        main.push(messages);
+        return textResult(request, main.length === 1 ? "这是转述的答复" : "已确认本人的要求");
+      },
+    });
+    await runtime.executeTurn(input, undefined, { intent });
+    await runtime.drainMemoryExtractions();
+    expect(main[0]).toContain(forwarded);
+    expect(extracted).toHaveLength(0);
+    await runtime.executeTurn(own);
+    await runtime.drainMemoryExtractions();
+    expect(main[1]).toContain(forwarded);
+    expect(extracted).toEqual([expect.stringContaining(own)]);
+    expect(extracted[0]).toContain("已确认本人的要求");
+    expect(extracted[0]).not.toContain(forwarded);
+    expect(extracted[0]).not.toContain("这是转述的答复");
+  });
+
+  it("跳过提取的请教在后续也不能触发，引用答复时仍可保存本人另写的偏好", async () => {
+    const extracted: string[] = [];
+    const runtime = createExtractionRuntime({
+      async generateText(request) {
+        if (isExtractionRequest(request)) extracted.push(providerMessagesToText(request.messages));
+        return textResult(request, "收到");
+      },
+    });
+    await runtime.executeTurn(forwarded, undefined, {
+      intent: turnIntent({ source: { ...extension, textOnly: true } }),
+      modelExecution: { memoryExtraction: "skip", selectionScope: "execution" },
+    });
+    await runtime.executeTurn("好");
+    await runtime.drainMemoryExtractions();
+    expect(extracted).toHaveLength(0);
+    await runtime.executeTurn(own, undefined, {
+      intent: turnIntent({ conversationQuotes: [{ text: forwarded, senderName: "项目会话" }] }),
+    });
+    await runtime.drainMemoryExtractions();
+    expect(extracted).toEqual([expect.stringContaining(own)]);
+    expect(extracted[0]).not.toContain(forwarded);
+  });
+
+  it.each([
+    ["Zbot 普通首发", extension],
+    ["插件 UI", { kind: "pluginUi", pluginId: "zbot@fixture", toolCallId: "tool" }],
+    ["交互视图", { kind: "genUi", path: "report.html" }],
+  ] as const)("%s 的本人要求和内容像请教的普通输入仍可提取", async (_name, source) => {
+    const extracted: string[] = [];
+    const runtime = createExtractionRuntime({
+      async generateText(request) {
+        if (isExtractionRequest(request)) extracted.push(providerMessagesToText(request.messages));
+        return textResult(request, "收到");
+      },
+    });
+    await runtime.executeTurn(own, undefined, {
+      intent: turnIntent({ ...firstDelivery, source }),
+    });
+    await runtime.drainMemoryExtractions();
+    await runtime.executeTurn(ZBOT_DISCUSSION_PREFIX + forwarded);
+    await runtime.drainMemoryExtractions();
+    expect(extracted).toEqual([expect.stringContaining(own), expect.stringContaining(forwarded)]);
+  });
+
+  it.each([
+    ["会话委派", turnIntent({ source: { kind: "session", sessionId: "other" } })],
+    ["扩展代建", otherFirst],
+  ] as const)("%s 冷恢复后的首条本人偏好不会带回代发轮，主对话仍能看见原文", async (_name, intent) => {
+    const sessionStore = createMemorySessionStore();
+    const extracted: string[] = [];
+    const first = createExtractionRuntime({
+      sessionStore,
+      async generateText(request) {
+        return textResult(request, "委派回复，仅供参考");
+      },
+    });
+    await first.executeTurn(forwarded, undefined, { intent });
+    await first.drainMemoryExtractions();
+    const resumed = createExtractionRuntime({
+      sessionStore,
+      sessionId: first.getSessionId(),
+      async generateText(request) {
+        const messages = providerMessagesToText(request.messages);
+        if (isExtractionRequest(request)) extracted.push(messages);
+        else expect(messages).toContain(forwarded);
+        return textResult(request, "收到");
+      },
+    });
+    await resumed.resumeFromStore();
+    await resumed.executeTurn(own);
+    await resumed.drainMemoryExtractions();
+    expect(extracted).toEqual([expect.stringContaining(own)]);
+    expect(extracted[0]).not.toContain(forwarded);
+    expect(extracted[0]).not.toContain("委派回复，仅供参考");
+    expect(extracted[0]).toContain("most recent ~2 messages");
+  });
+
+  it.each([false, true])("压缩摘要只在记忆提取时隔离转述，冷恢复=%s", async (resume) => {
+    for (const intent of [
+      otherFirst,
+      turnIntent({ source: { ...extension, textOnly: true } }),
+      turnIntent({ source: { kind: "session", sessionId: "other" } }),
+      turnIntent({ conversationQuotes: [{ text: forwarded }] }),
+      undefined,
+    ]) {
+      const sessionStore = createMemorySessionStore();
+      const requests: string[] = [];
+      const reply = intent ? "来自受邀会话的答复" : "本人确认的方案";
+      let main = "";
+      const generateText = async (request: ModelRequest) => {
+        const text = providerMessagesToText(request.messages);
+        if (text.includes("create a detailed summary")) {
+          expect(text).toContain(reply);
+          return textResult(request, `<summary>历史摘要：${intent ? forwarded : ""}${reply}</summary>`);
+        }
+        if (isExtractionRequest(request)) requests.push(text);
+        else main = text;
+        return textResult(request, text.includes(own) ? "好的" : reply);
+      };
+      let runtime = createExtractionRuntime({ sessionStore, generateText });
+      await runtime.executeTurn(intent?.source ? forwarded : "好", undefined, { intent });
+      await runtime.drainMemoryExtractions();
+      await runtime.executeTurn("收到");
+      await runtime.drainMemoryExtractions();
+      await runtime.executeTurn("/compact");
+      if (resume) {
+        runtime = createExtractionRuntime({ sessionStore, sessionId: runtime.getSessionId(), generateText });
+        await runtime.resumeFromStore();
+      }
+      await runtime.executeTurn(own);
+      await runtime.drainMemoryExtractions();
+      expect(main).toContain("历史摘要");
+      expect(main).toContain(reply);
+      expect(requests).toEqual([expect.stringContaining(own)]);
+      expect(requests[0]).not.toContain(forwarded);
+      if (intent) expect(requests[0]).not.toContain(reply);
+      else expect(requests[0]).toContain(reply);
+    }
+  });
+
+  it("冷恢复后仅收到代发时不重复提取旧偏好，随后本人更正仍能提取", async () => {
+    const sessionStore = createMemorySessionStore();
+    const requests: string[] = [];
+    const generateText = async (request: ModelRequest) => {
+      if (isExtractionRequest(request)) requests.push(providerMessagesToText(request.messages));
+      return textResult(request, "收到");
+    };
+    const first = createExtractionRuntime({ sessionStore, generateText });
+    await first.executeTurn(own);
+    await first.drainMemoryExtractions();
+    expect(requests).toHaveLength(1);
+    const resumed = createExtractionRuntime({ sessionStore, sessionId: first.getSessionId(), generateText });
+    await resumed.resumeFromStore();
+    await resumed.executeTurn(forwarded, undefined, {
+      intent: turnIntent({ source: { kind: "session", sessionId: "other" } }),
+    });
+    await resumed.drainMemoryExtractions();
+    expect(requests).toHaveLength(1);
+    await resumed.executeTurn("以后分组改为按季度。");
+    await resumed.drainMemoryExtractions();
+    expect(requests).toHaveLength(2);
+    expect(requests[1]).not.toContain(forwarded);
+  });
+
   it("中文更正能更新既有记忆，短回复不重复提取，新会话读到更正", async () => {
     const root = resolveProjectMemoryRoot({
       cliStorageRoot: CLI_STORAGE_ROOT,
@@ -955,6 +1161,7 @@ describe("AgentRuntime background Memory extraction", () => {
 });
 
 function createExtractionRuntime(input: {
+  sessionId?: ReturnType<typeof createSessionId>;
   toolSearch?: { mode: "native" | "local" | "off" | "auto" };
   artifactStore?: ToolArtifactStorePort;
   bashShellSelection?: ExecutionShellSelection;
@@ -975,7 +1182,7 @@ function createExtractionRuntime(input: {
 }): AgentRuntime {
   const fileSystemPort = input.fileSystemPort ?? new MemoryFileSystem({});
   return createTestAgentRuntime(
-    createSessionId(`runtime-memory-extraction-${crypto.randomUUID()}`),
+    input.sessionId ?? createSessionId(`runtime-memory-extraction-${crypto.randomUUID()}`),
     {
       toolSearch: input.toolSearch,
       bashShellSelection: input.bashShellSelection,

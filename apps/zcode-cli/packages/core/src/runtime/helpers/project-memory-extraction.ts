@@ -3,6 +3,7 @@ import { selectActiveConversationBranch, type TraceContext } from "../deps.js";
 import {
   buildMemoryExtractionPrompt,
   createMemoryExtractionScheduler,
+  personalMemoryText,
   type MemoryExtractionScheduler,
   type MemoryExtractionSnapshot,
 } from "../../memory/extraction.js";
@@ -17,9 +18,54 @@ import {
   type ProjectMemoryAgentContext,
 } from "./project-memory-agent.js";
 import { resolveEnabledProjectMemoryRoot } from "./project-memory.js";
+import { createRuntimeUserEntry, type RuntimeMessageEntry } from "../../agent/message-history.js";
 
 const EXTRACTION_MAX_TURNS = 5;
 const EXTRACTION_DRAIN_TIMEOUT_MS = 60_000;
+
+// OW-P091：仅跳过当轮调度不够，下一次提取还会继承原历史。转述及其答复、
+// 工具结果均留在主对话；带引文的本人消息只把原文交给记忆模型。
+function extractionEntries(
+  entries: readonly RuntimeMessageEntry[],
+  messages: MemoryExtractionSnapshot["durableMessages"],
+): readonly RuntimeMessageEntry[] {
+  // OW-P091：摘要已丢失逐句来源。只在提取副本中排除混入外来材料的压缩边界。
+  const mixedSummaries = new Set<string>();
+  if (entries.some((entry) => entry.metadata?.compactBoundary)) {
+    let mixed = false;
+    for (const message of messages) {
+      if (message.info.role !== "user") continue;
+      if (personalMemoryText(message) !== undefined) mixed = true;
+      if (!mixed) continue;
+      for (const part of message.parts) {
+        if (part.type === "compaction" && part.compactBoundary)
+          mixedSummaries.add(part.compactBoundary.boundaryId);
+      }
+    }
+  }
+  if (!mixedSummaries.size && !entries.some((entry) => entry.metadata?.memoryInputText !== undefined)) {
+    return entries;
+  }
+  const result: RuntimeMessageEntry[] = [];
+  let excludeReply = false;
+  for (const entry of entries) {
+    const boundary = entry.metadata?.compactBoundary;
+    if (boundary && mixedSummaries.has(boundary.boundaryId)) continue;
+    if (entry.metadata?.source === "real_user") {
+      const text = entry.metadata.memoryInputText;
+      excludeReply = text !== undefined;
+      if (text) result.push(createRuntimeUserEntry(text));
+    }
+    if (
+      !excludeReply ||
+      entry.metadata?.source === "context_prefix" ||
+      (entry.kind !== "attachment" && entry.message.role === "system")
+    ) {
+      result.push(entry);
+    }
+  }
+  return result;
+}
 
 interface ProjectMemoryExtractionSnapshot
   extends MemoryExtractionSnapshot, ProjectMemoryAgentContext {}
@@ -53,6 +99,7 @@ export function scheduleProjectMemoryExtraction(
   });
   const snapshotBoundaryMessageId = runtime.latestConversationMessageId;
   if (!snapshotBoundaryMessageId) return;
+  const firstTurn = runtime.memoryExtractionScheduler ? undefined : input.traceContext.turnId;
   const durableMessages = runtime.sessionStore.messages({ sessionID: runtime.sessionId });
   const session = runtime.sessionStore.getSession(runtime.sessionId);
   const snapshot = Promise.all([durableMessages, session]).then(
@@ -69,10 +116,19 @@ export function scheduleProjectMemoryExtraction(
       if (boundaryIndex < 0) {
         throw new Error("Extraction boundary is missing from the scheduled active branch");
       }
+      const durableMessages = activeMessages.slice(0, boundaryIndex + 1);
+      // 冷恢复没有进程内游标。首次仅收到代发时，从本轮开始判定，不能靠上一会话的本人发言触发。
+      const start = firstTurn
+        ? durableMessages.findIndex(({ info }) =>
+            info.role === "user" && info.anchor?.turnId === firstTurn && info.anchor.origin === "realUser",
+          )
+        : -1;
+      const onlyCurrentTurn = start > 0 && personalMemoryText(durableMessages[start]!) !== undefined;
       return {
         ...snapshotBase,
+        providerEntries: extractionEntries(snapshotBase.providerEntries, durableMessages),
         boundaryMessageId: snapshotBoundaryMessageId,
-        durableMessages: activeMessages.slice(0, boundaryIndex + 1),
+        durableMessages: onlyCurrentTurn ? durableMessages.slice(start) : durableMessages,
       };
     },
   );

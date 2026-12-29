@@ -399,9 +399,11 @@ export function createAppExecutionPorts(
         mode: input.mode ?? ("build" as const),
         planEnabled: false,
       };
-      // 客户端类（扩展）的首条输入带它的来源（§17.8）；会话类沿用原行为。
+      // OW-P091：首发和续办都要标明代发会话，否则新建任务的首条指令会被提取为本人偏好。
       const source =
-        context.caller === "client" ? await clientInputSource(context, directories) : undefined;
+        context.caller === "client"
+          ? await clientInputSource(context, directories)
+          : { kind: "session" as const, sessionId: context.rootSession.sessionId };
       // OpenZWork(OZ-F015)：首次受邀汇总可能需要建立核心会话，沿用续办时的单轮工具限制。
       if (input.textOnly && source?.kind !== "extension")
         throw new SessionControlError("invalid_input", "Text-only input requires an extension caller");

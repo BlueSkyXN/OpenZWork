@@ -214,6 +214,81 @@ it("桌面原生通道显式发布才可修改授权，普通凭据 RPC 拒绝�
   await expect(service.delete(name)).rejects.toThrow("Host-private");
 });
 
+it("OW-P091 会话代建和续办向同一项目提交时都保留来源会话", async () => {
+  const sent: unknown[] = [];
+  const task = tree.tasks[0]!;
+  const model = { providerId: "test", modelId: "model", options: { reasoningLevel: "low" } };
+  const exec = createAppExecutionPorts(
+    {
+      sourceServerId: "local",
+      prepareCreation: async () => ({ projectId: "p", workspacePath: task.workspacePath }),
+      models: {
+        getView: async () => ({
+          preferredSelection: model,
+          providers: [
+            {
+              providerId: "test",
+              config: {},
+              models: [
+                {
+                  modelId: "model",
+                  config: { optionSpecs: { reasoningLevel: { values: ["low"] } } },
+                },
+              ],
+            },
+          ],
+        }),
+      },
+      agent: {
+        sendConversationCommandV4: async ({ envelope }: { envelope: { payload: unknown } }) => {
+          sent.push(envelope.payload);
+          return { status: "accepted", result: { type: "createSession", sessionId: task.taskId } };
+        },
+      },
+    } as unknown as AppControlServiceDependencies,
+    async (_ctx, session) => ({ ...task, taskId: session.sessionId }),
+    (item) => ({
+      kind: "app",
+      sourceServerId: "local",
+      workspacePath: item.workspacePath,
+      sessionId: item.taskId,
+    }),
+  );
+  const ctx = {
+    caller: "session",
+    callerId: "origin",
+    rootSession: { ...source, kind: "app" },
+    [appControlBindingKey]: binding,
+  } as unknown as AppTrustedContext;
+  const grant = { fence: binding.connectionId } as never;
+  const prompt = "以后周报都按人分组";
+  await exec.createSession(
+    ctx,
+    {
+      project: { kind: "app", sourceServerId: "local", projectId: "p" },
+      requestId: "create",
+      prompt,
+    },
+    grant,
+  );
+  await exec.sendToSession(
+    ctx,
+    {
+      session: {
+        kind: "app",
+        sourceServerId: "local",
+        workspacePath: task.workspacePath,
+        sessionId: task.taskId,
+      },
+      requestId: "continue",
+      prompt,
+    },
+    grant,
+  );
+  const expected = { text: prompt, source: { kind: "session", sessionId: source.sessionId } };
+  expect(sent).toMatchObject([{ firstInput: expected }, expected]);
+});
+
 it("反向 RPC 发出许可后，Host 在准备目标期间撤销，sendText 不会提交", async () => {
   const a = dispatch();
   const row = (await a.settings.allow(projectGrant)).grants[0]!;

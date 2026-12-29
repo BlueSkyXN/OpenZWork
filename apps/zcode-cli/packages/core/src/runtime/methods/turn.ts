@@ -7,6 +7,7 @@ import {
   type LocalTtftDetail,
 } from "@zcode/contracts";
 import { runtimeInputMetadata } from "../../agent/runtime-input-presentation.js";
+import { withMemoryInput } from "../helpers/conversation-quotes.js";
 import {
   buildLifecycleHookContextEntry,
   commitPendingSessionStartContext,
@@ -635,7 +636,12 @@ export async function executeTurnCommand(
                 ...(options?.intent?.clientId ? { inputClientId: options.intent.clientId } : {}),
               },
             ).map((entry) => {
-              const metadata = runtimeInputMetadata(options?.inputPresentation);
+              // OW-P091：仅记忆投影使用拼接引用前的原文，主轮仍接收完整内容。
+              const metadata = withMemoryInput(
+                runtimeInputMetadata(options?.inputPresentation),
+                options?.intent,
+                input,
+              );
               // 合并而不是替换：输入 entry 上还挂着页面状态（genUiState）。
               // 修复原因：整体替换会删掉它，抢占运行中轮次的立即发送在热态请求里丢失页面状态，
               // 冷恢复按合并恢复又带上，前后请求不一致。写法与冷恢复相同。

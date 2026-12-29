@@ -1,4 +1,36 @@
 import type { TurnInputIntentMetadata } from "@zcode/contracts";
+import { ZBOT_PLUGIN_ID } from "@zcode/shared";
+import type { RuntimeMessageMetadata } from "../../agent/message-history.js";
+
+// OW-P091：实时输入、冷恢复和提取门槛共用结构化来源，不能从 user 角色或正文前缀推测发言人。
+export function memoryInputText(intent: unknown, input?: string): string | undefined {
+  if (!intent || typeof intent !== "object") return undefined;
+  const value = intent as Partial<TurnInputIntentMetadata> & {
+    delivery?: { requested?: TurnInputIntentMetadata["requestedDelivery"] };
+  };
+  const source = value.source;
+  // OW-P091：扩展代建也请求 startNow。仅 Zbot 普通首发来自本人，首次请教带 textOnly，返工和回流请求 queue。
+  const requested = value.delivery?.requested ?? value.requestedDelivery;
+  if (
+    source?.kind === "session" ||
+    (source?.kind === "extension" &&
+      (source.pluginId !== ZBOT_PLUGIN_ID || source.textOnly || requested !== "startNow"))
+  ) {
+    return "";
+  }
+  if (!value.conversationQuotes?.length) return undefined;
+  return typeof value.text === "string" ? value.text : input ?? "";
+}
+
+export function withMemoryInput(
+  metadata: RuntimeMessageMetadata | undefined,
+  intent: unknown,
+  input?: string,
+): RuntimeMessageMetadata | undefined {
+  const text = memoryInputText(intent, input);
+  if (text === undefined) return metadata;
+  return { ...(metadata ?? { source: "real_user" }), memoryInputText: text };
+}
 
 const QUOTE_COMMENT_GUIDANCE =
   "Each conversation_quote item with a `comment` field is a user annotation on that exact quoted text: treat the comment as the user's question or instruction about that passage. An `agent` field names the subagent that produced the quoted text.";
