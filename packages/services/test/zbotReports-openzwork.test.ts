@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { COMMAND_QUERY_UNAVAILABLE_REASON } from "@zcode/shared/zcode-protocol-v4";
 import { ZbotStore } from "../src/zbot-openzwork/index.js";
 import type { ClaimedReport } from "../src/zbot-openzwork/automatic-store.js";
 import { bindZbotReportSender } from "../src/zbot-openzwork/report-delivery.js";
@@ -270,6 +271,92 @@ it.each(["queued", "lost-ack"])(
     ]);
   },
 );
+
+it.each([
+  ["已落库，首次查询失败", true, COMMAND_QUERY_UNAVAILABLE_REASON],
+  ["未落库，同号重试遇到账本故障", false, COMMAND_QUERY_UNAVAILABLE_REASON],
+  ["未落库，同号重试发生请求冲突", false, "proto.commandConflict"],
+] as const)("ZB-42 %s，沿用原命令直到查到撤回才退还原日额度", async (_, known, reason) => {
+  first.updateDelegation(delegate("withdraw"), { status: "needs_attention" }, start);
+  const sent = claim(first, start);
+  const operation = { session: core, sessionId: core.sessionId, commandId: "original" };
+  if (known) first.automatic.finish(sent, "unknown", start, operation.commandId);
+  const sendToSession = vi.fn(async () => ({ admission: "rejected", operation, reason }));
+  const facts = [
+    ...(known ? [{ status: "failed", reason }] : []),
+    { status: "failed", reason: COMMAND_QUERY_UNAVAILABLE_REASON },
+    { status: "queued" },
+    { status: "failed", reason: "fault.command.inputCancelled" },
+  ];
+  const waitSessions = vi.fn(async () => ({ operations: [{ operation, ...facts.shift() }] }));
+  const send = bindZbotReportSender(
+    { sourceServerId: "local", service: { control: { sendToSession, waitSessions } } } as never,
+    {} as never,
+  );
+  for (const step of [0, 1, 2, 3]) {
+    const db = step % 2 ? first : second;
+    const now = start + (2 + step) * minute;
+    const batch = db.automatic.claim(now);
+    if (!batch || batch === "skipped") throw new Error("跟进批次提前结案");
+    expect(batch.requestId).toBe(sent.requestId);
+    if (step > 0) expect(batch.commandId).toBe(operation.commandId);
+    const reply = await send(batch, core, async () => db.automatic.beginSubmission(batch, now));
+    expect(reply.outcome).toBe(step === 3 ? "cancelled" : "unknown");
+    db.automatic.finish(batch, reply.outcome, now, reply.commandId);
+    expect(db.automatic.usage(start).used).toBe(step === 3 ? 0 : 1);
+    expect(db.automatic.usage(now).used).toBe(0);
+  }
+  expect(sendToSession).toHaveBeenCalledTimes(known ? 0 : 1);
+  expect(facts).toHaveLength(0);
+  expect(first.automatic.nextDue()).toBeUndefined();
+});
+
+it.each([
+  "fault.command.inputDiscardedOnRestart",
+  "modelUnavailable",
+  "restoreWarning",
+  "heldQueueDispositionRequired",
+  "activePrompt",
+])("ZB-42 查询恢复并确认未准入（%s）后才换号重投", async (reason) => {
+  first.updateDelegation(delegate("recover"), { status: "needs_attention" }, start);
+  const original = claim(first, start);
+  const operation = { session: core, sessionId: core.sessionId, commandId: "original" };
+  first.automatic.finish(original, "unknown", start, operation.commandId);
+  const sendToSession = vi.fn(async () => ({
+    admission: "accepted",
+    delivery: "start_now",
+    operation: { ...operation, commandId: "retry" },
+  }));
+  const waitSessions = vi
+    .fn(async () => ({ operations: [{ operation, status: "failed", reason }] }))
+    .mockResolvedValueOnce({
+      operations: [{ operation, status: "failed", reason: COMMAND_QUERY_UNAVAILABLE_REASON }],
+    });
+  const send = bindZbotReportSender(
+    { sourceServerId: "local", service: { control: { sendToSession, waitSessions } } } as never,
+    {} as never,
+  );
+  const unavailable = claim(second, start + minute);
+  const pending = await send(unavailable, core, async () => true);
+  expect(pending.outcome).toBe("unknown");
+  second.automatic.finish(unavailable, pending.outcome, start + minute);
+  const check = claim(first, start + 2 * minute);
+  expect(check.requestId).toBe(original.requestId);
+  expect(check.commandId).toBe(operation.commandId);
+  const reply = await send(check, core, async () => true);
+  expect(reply.outcome).toBe("rejected");
+  first.automatic.finish(check, reply.outcome, start + 2 * minute);
+  expect(first.automatic.usage(start).used).toBe(0);
+  const retry = claim(second, start + 3 * minute);
+  expect(retry.requestId).not.toBe(original.requestId);
+  expect(retry.events).toEqual(original.events);
+  expect(retry.commandId).toBeUndefined();
+  const result = await send(retry, core, async () => true);
+  second.automatic.finish(retry, result.outcome, start + 3 * minute, result.commandId);
+  expect(sendToSession).toHaveBeenCalledTimes(1);
+  expect(first.automatic.usage(start + 3 * minute).used).toBe(1);
+  expect(second.automatic.nextDue()).toBeUndefined();
+});
 
 it("更换已删除的助理会话后，不把旧事件发给新会话", () => {
   first.updateDelegation(delegate("stale"), { status: "needs_attention" }, start);

@@ -12,6 +12,8 @@ Zbot 是 Host 内的原生功能（[规格](../../../../../docs/specs/zbot-openz
 
 结果回流使用普通输入队列。本人移除或清空排队输入后，CLI 对原命令的查询和同 ID 重试都返回执行前取消（`fault.command.inputCancelled`），与恢复时读取的取消记录一致。立即发送的移出和正常消费仍由执行事实接续。Host 依据取消结果停止该批投递；重启丢失使用独立的 `fault.command.inputDiscardedOnRestart`。
 
+`sendText` 在准入前被拒也会留下 `cancelled` 记录。命令查询和同 ID 重试应保留原有的 `modelUnavailable`、`restoreWarning`、`heldQueueDispositionRequired` 和 `activePrompt` 原因码，避免将准入失败解释为本人撤回。账本暂不可用或同号重试冲突时，Host 继续核对原命令。
+
 ## 助理 Hook
 
 随包 Zbot 插件声明一个进程 Hook（`dist/workspace-hook.js`），挂在 `UserPromptSubmit` 和 `PreToolUse`（`Write|Edit`）两个事件上。插件发现时只在会话项目根带 Host 写入的 `.zbot/assistant.json` 时注册它，经软链打开的同一目录同样识别；在项目内单独打开的子目录不注册。`UserPromptSubmit` 从 stdin 的 `workspace_root` 读取项目根的 `SOUL.md` 并作为附加上下文返回，文件不存在或为空时不输出。`PreToolUse` 只在写入目标是本助理项目根的 `SOUL.md`（不是符号链接）时返回 `allow`，其他调用不输出，Hook 出错时按原权限流程处理。

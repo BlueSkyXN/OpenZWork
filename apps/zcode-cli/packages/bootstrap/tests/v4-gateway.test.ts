@@ -4931,6 +4931,52 @@ describe("v4/command 收口", () => {
     });
   });
 
+  // OW-P119：账本中的 cancelled 同时用于本人撤回和准入拒绝，恢复后仍须区分。
+  it("OZ-F015 ZB-42 冷恢复与缓存淘汰后保留 sendText 的未准入原因", async () => {
+    const store = await createSqliteSessionStore({ dbPath: ":memory:" });
+    const sessionID = createSessionId("zbot-admission");
+    const reasons = [
+      "user_removed",
+      "modelUnavailable",
+      "restoreWarning",
+      "heldQueueDispositionRequired",
+      "activePrompt",
+    ];
+    try {
+      await store.createSession({
+        id: sessionID,
+        projectID: createProjectId("project"),
+        slug: "admission",
+        directory: "/work",
+        title: "admission",
+        version: "0.1.0",
+      });
+      for (const reason of reasons) {
+        const id = "queue_" + reason;
+        await store.saveSessionInput({
+          id,
+          sessionID,
+          kind: "sendText",
+          delivery: "queue",
+          payload: { text: "report", conversationInputIntent: { sourceCommandId: reason } },
+        });
+        await store.settleSessionInput({ id, sessionID, status: "cancelled", reason });
+      }
+      for (const discardAdmittedOnLoad of [true, false]) {
+        const facts = await loadPersistentCommandFacts(store, sessionID, { discardAdmittedOnLoad });
+        expect(facts.discarded).toMatchObject(
+          reasons.map((reason) => ({
+            commandId: reason,
+            status: "failed",
+            reasonCode: reason === "user_removed" ? "fault.command.inputCancelled" : reason,
+          })),
+        );
+      }
+    } finally {
+      store.close();
+    }
+  });
+
   // OW-P118：热态与重启后的取消事实必须一致，否则跟进消息会被再次投递。
   it("OZ-F015 ZB-42 用户移除排队输入后，实时查询和同 ID 重试都返回取消", async () => {
     const host = makeHost();

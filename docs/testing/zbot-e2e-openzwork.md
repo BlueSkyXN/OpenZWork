@@ -40,6 +40,8 @@ ZB-40 由 `apps/zcode-cli/packages/zbot-plugin/tests/hook.test.ts` 通过独立�
 
 CLI 的 `v4-gateway.test.ts` 检查实时取消和同 ID 重试，`persistent-command-facts.test.ts` 检查恢复记录。Host 的 `zbotReports-openzwork.test.ts` 和 `zbotNative-openzwork.test.ts` 检查批次和额度。跨端界面需另行回放。
 
+补测首次回执未落库和已持有命令 ID 两种恢复路径。临时使账本读取失败，或让模拟浏览器在同号重试间切换可见页面。确认未知时保持原命令与原日额度，仍排队时不重复执行，明确撤回时停止，确实因重启丢失时再换号。另以模型不可用、恢复告警、暂停队列未裁决和 Core 拒绝准入为对照，检查冷恢复后的命令原因、额度和再次投递。
+
 ## ZB-43 更换核心后保留原委托
 
 在两个 Host 连接之间交错执行派工、解绑、重新创建和状态更新。原命令的运行、待审批和完成都要更新工作台，但不产生发给新核心的批次。对照解绑前已生成的事件、解绑途中返回的返工回执、不同 Host 或工作区的同名会话、新核心下的返工与重复解绑。覆盖 `zbotReports-openzwork.test.ts`、`zbotNative-openzwork.test.ts`，旧库升级由 `zbotTracking-openzwork.test.ts` 核对。
