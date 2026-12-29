@@ -296,8 +296,13 @@
       "capability": "retained-bot-delivery-and-runtime",
       "files": [
         "packages/services/test/botBindCode.test.ts",
+        "packages/services/test/botRuntimeConfig-openzwork.test.ts",
+        "packages/services/test/botStateUpdates-openzwork.test.ts",
+        "packages/services/test/feishuCardDelivery-openzwork.test.ts",
         "packages/services/test/feishuSdkVersion.test.ts",
-        "packages/services/test/telegramDisabledRuntime.test.ts"
+        "packages/services/test/telegramDisabledRuntime.test.ts",
+        "packages/services/test/telegramProvider-openzwork.test.ts",
+        "packages/services/test/weixinProvider-openzwork.test.ts"
       ]
     },
     {

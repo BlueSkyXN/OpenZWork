@@ -17,6 +17,8 @@ import type {
 import type { ZCodeAgentAppRuntimePreferences } from "../zcode-agent/zcodeAgent.js";
 
 export interface BotCreateBindCodeParams {
+  /** OW-P112：仅用于当前设置页撤销自己的未完成申请。 */
+  requestId?: string;
   botId?: string;
   allowedWorkspaces?: string[];
   ttlMs?: number;
@@ -148,7 +150,8 @@ export interface IBotsService {
    * 将 App 全局交互偏好同步给 Bot 已持有的远端 runtime；不得为此建立新的远端连接。
    */
   syncAppRuntimePreferences(preferences: ZCodeAgentAppRuntimePreferences): Promise<void>;
-  getStatus(): Promise<BotServiceStatus>;
+  /** OW-P112：仅本机桌面连接可核对自己正在展示的申请，状态响应不包含授权标记。 */
+  getStatus(bindingRequestId?: string): Promise<BotServiceStatus & { bindingWatch?: true; bindingCurrent?: boolean }>;
   getConfig(): Promise<BotsConfigFile>;
   /** 返回可显式恢复的损坏文件快照；普通 IO 失败仍抛错，不作为清空依据。 */
   getStorageIssues(): Promise<BotStorageIssue[]>;
@@ -173,6 +176,7 @@ export interface IBotsService {
   deleteBot(botId: string): Promise<void>;
   testBot(botId: string): Promise<BotTestResult>;
   createBindCode(params: BotCreateBindCodeParams): Promise<BotBindCodeResult>;
+  cancelBindCodeRequest?(requestId: string): Promise<void>;
   getGroupMemberNames?(params: { botId: string; chatId: string }): Promise<Record<string, string>>;
   getBotStates(): Promise<BotContextState[]>;
   retryTopicPreparation?(params: {

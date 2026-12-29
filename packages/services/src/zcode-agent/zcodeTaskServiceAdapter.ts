@@ -127,6 +127,7 @@ import type {
   ZCodeTaskReadyOutcome,
   ZCodeTaskTerminalOutcome,
 } from "../session/zcodeTaskService.js";
+import { botInteractionCommand } from "../session/zcodeTaskService.js";
 import { createServiceLogger } from "#src/logger/serviceLogger.js";
 import { AUTOMATION_MUTATION_TOOL_NAMES } from "#src/zcode-agent/automationToolPolicy.js";
 import type { ISettingService } from "#src/setting/setting.js";
@@ -987,6 +988,12 @@ export function createZCodeTaskServiceAdapter(
       });
     }
     return target;
+  }
+
+  // OW-P111：查询和派发必须使用同一目标判定，不能只按历史 taskId 或远端路径匹配。
+  function matchesBotInputTarget(target: TaskTarget, expected: ZCodeAgentWorkspaceTarget) {
+    return workspaceKey(target) === workspaceKey(expected) && target.workspacePath === expected.workspacePath &&
+      target.remoteSessionId === expected.remoteSessionId;
   }
 
   function getToolProjectionMemory(params: TaskTarget): ZCodeToolProjectionMemory {
@@ -2065,12 +2072,46 @@ export function createZCodeTaskServiceAdapter(
       return params.source.threadId ? topicAdmission.run(admissionKey, version, send) : send();
     },
 
+    // OW-P111：沿用 Bot 的可信连接和 CLI 命令账本。不能把查询失败或错配结果当成查无记录。
+    async queryBotInput(params) {
+      const target = taskTargets.get(params.taskId);
+      if (target && !matchesBotInputTarget(target, params))
+        throw new Error("Bot task workspace changed");
+      const workspace = {
+        workspacePath: params.workspacePath,
+        workspaceIdentity: params.workspaceIdentity,
+        remoteSessionId: target?.remoteSessionId ?? params.remoteSessionId,
+      };
+      const key = { sessionId: params.taskId, commandId: params.commandId };
+      const query = await botAgent(workspace).queryConversationCommandsV4({ ...workspace, commands: [key] });
+      const entry = query.results[0];
+      if (query.results.length !== 1 || entry?.key.sessionId !== key.sessionId ||
+          entry.key.commandId !== key.commandId ||
+          (entry.result !== "unknown" && entry.result.commandId !== key.commandId))
+        throw new Error("Bot command query result mismatch");
+      // OW-P111：查询期间可能加载了其他工作区的同号任务。只在原目标仍有效时确认支持安全补交。
+      if (entry.result === "unknown" && params.verifyTarget) {
+        const current = taskTargets.get(params.taskId);
+        if (!target || !current || !matchesBotInputTarget(current, params))
+          throw new Error("Bot task workspace changed");
+        return {
+          status: "unknown" as const, taskId: params.taskId, commandId: params.commandId,
+          workspaceKey: workspaceKey(current), remoteSessionId: current.remoteSessionId,
+        };
+      }
+      return entry.result;
+    },
+
     async sendPrompt(params): Promise<CommandAck | undefined> {
       const storedTarget = getTaskTarget(params.taskId);
       const target = {
         ...storedTarget,
         ...(params.remoteSessionId ? { remoteSessionId: params.remoteSessionId } : {}),
       };
+      // OW-P111：历史数据允许不同工作区出现同号任务，回查后按 taskId 重新查到的目标可能已经改变。
+      const expected = params.expectedBotWorkspace;
+      if (expected && !matchesBotInputTarget(storedTarget, { ...expected, remoteSessionId: params.remoteSessionId }))
+        throw new Error("Bot task workspace changed");
       return sendPromptToAgent(target, {
         traceId: params.traceId,
         queryId: params.queryId,
@@ -2368,17 +2409,17 @@ export function createZCodeTaskServiceAdapter(
       // interactionId ≡ 业务 requestId（CLI interaction-broker 同源注册）；optionId 由
       // CLI 侧 buildProtocolPermissionOptions 精确回映 response（allow_project 的
       // permissionUpdates 持久化规则不丢，见 interaction-broker v4AnswerToPermissionResponse）。
+      const envelope = createHostCommandEnvelope({
+        type: "resolveInteraction",
+        payload: { interactionId: params.requestId, answer: { optionId: params.optionId } },
+        sessionId: params.taskId,
+      });
+      // OW-P111：回调编号只用于渠道去重，丢回执时必须按这个信封查询。
+      params[botInteractionCommand]?.(envelope.commandId);
       const ack = await options.zcodeAgentService.sendConversationCommandV4({
         workspacePath: target.workspacePath,
         workspaceIdentity: target.workspaceIdentity,
-        envelope: createHostCommandEnvelope({
-          type: "resolveInteraction",
-          payload: {
-            interactionId: params.requestId,
-            answer: { optionId: params.optionId },
-          },
-          sessionId: params.taskId,
-        }),
+        envelope,
       });
       assertV4CommandAckOk("resolveInteraction", ack, `permission ${params.requestId}`);
       return true;
@@ -2395,20 +2436,22 @@ export function createZCodeTaskServiceAdapter(
       // AskUserQuestion/plan-approval 回执收敛 v4 resolveInteraction。
       // answer.action/content 是 additive 扩展（多题答案/注解无损承载，CLI 侧
       // interaction-broker 优先按 action 精确映射，缺省回落 optionId/freeText 兼容路径）。
+      const envelope = createHostCommandEnvelope({
+        type: "resolveInteraction",
+        payload: {
+          interactionId: params.requestId,
+          answer: {
+            action: params.action,
+            ...(params.content ? { content: params.content } : {}),
+          },
+        },
+        sessionId: params.taskId,
+      });
+      params[botInteractionCommand]?.(envelope.commandId);
       const ack = await options.zcodeAgentService.sendConversationCommandV4({
         workspacePath: target.workspacePath,
         workspaceIdentity: target.workspaceIdentity,
-        envelope: createHostCommandEnvelope({
-          type: "resolveInteraction",
-          payload: {
-            interactionId: params.requestId,
-            answer: {
-              action: params.action,
-              ...(params.content ? { content: params.content } : {}),
-            },
-          },
-          sessionId: params.taskId,
-        }),
+        envelope,
       });
       assertV4CommandAckOk("resolveInteraction", ack, `elicitation ${params.requestId}`);
       if (params.clientMode === "web-remote-replayable") {

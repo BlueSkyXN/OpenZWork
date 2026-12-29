@@ -66,6 +66,13 @@ function createEmptyConfig(): BotsConfigFile {
   return { version: 3, bots: [] };
 }
 
+function bindingScopeFor(bot: BotConfig | null | undefined) {
+  return bot?.enabled && bot.credentialRef && !bot.providerUserId &&
+    (isFeishuBotProvider(bot.provider) || bot.provider === "telegram")
+    ? JSON.stringify([bot.id, bot.provider, bot.feishuAppId, bot.credentialRef, bot.allowedWorkspaces])
+    : null;
+}
+
 function createDraftBot(params: { provider: BotProvider }): BotConfig {
   // Bugfix: Bot id 只是配置实体身份，不应该带 provider 前缀；
   // 新建时如果看到 telegram-* 这类 id，容易误以为渠道被固定到了 Telegram。
@@ -100,7 +107,9 @@ export function BotsDialog({
   const { botsService } = useServices();
   const [config, setConfig] = useState<BotsConfigFile>(() => createEmptyConfig());
   const [workspaceRefs, setWorkspaceRefs] = useState<BotWorkspaceRef[]>([]);
-  const [status, setStatus] = useState<BotServiceStatus | null>(null);
+  const [status, setStatus] = useState<(BotServiceStatus & { bindingWatch?: true }) | null>(null);
+  const statusRequest = useRef(0);
+  const configRequest = useRef(0);
   const [botStates, setBotStates] = useState<BotState[]>([]);
   const [selectedBotId, setSelectedBotId] = useState<string | null>(null);
   const [creatingBot, setCreatingBot] = useState(false);
@@ -112,7 +121,7 @@ export function BotsDialog({
   // OW-P076：存储检查和恢复完成前，手动新建与渠道快捷入口都不能提交。
   const canAddBot = configLoaded && !hasStorageIssue && !recoveringStorage;
   const [creatingProvider, setCreatingProvider] = useState<BotProvider | null>(null);
-  const [issuedBindCode, setBindCode] = useState<(BindCodeState & { scope: string }) | null>(null);
+  const [issuedBindCode, setBindCode] = useState<(BindCodeState & { scope: string; requestId: string }) | null>(null);
   const [feishuRegistration, setFeishuRegistration] = useState<FeishuRegistrationState | null>(
     null,
   );
@@ -124,18 +133,34 @@ export function BotsDialog({
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [credentialValue, setCredentialValue] = useState("");
   const [secretSaving, setSecretSaving] = useState(false);
-  const [workspaceAccessSaving, setWorkspaceAccessSaving] = useState(false);
+  // OW-P112：未提交的工作区只给选择卡展示。按机器人保留草稿，切换页面不结束原保存。
+  const [workspaceDrafts, setWorkspaceDrafts] = useState(() => new Map<string, string[]>());
   const [botNameDraft, setBotNameDraft] = useState<{
     previous: BotConfig;
     value: string;
   } | null>(null);
   const [renamingBotId, setRenamingBotId] = useState<string | null>(null);
   const botNameCompositionActiveRef = useRef(false);
-  const pendingBindRequest = useRef<symbol | null>(null);
+  // OW-P112：手动申请和续签共用一个在途请求，窗口或授权范围变化时只撤销本次请求。
+  const pendingBindRequest = useRef<string | null>(null);
+  const [bindingWaiting, setBindingWaiting] = useState(false);
   const handledEntryProviderRef = useRef<BotProvider | null>(null);
+  // OW-P112：同一机器人切走再回来也是新表单。旧保存回执只归原编辑，不能替用户切换选择。
+  const activeForm = useRef<{ creating: boolean } | null>(null);
+  useLayoutEffect(() => {
+    activeForm.current = open ? { creating: creatingBot } : null;
+    return () => { activeForm.current = null; };
+  }, [botsService, creatingBot, open, selectedBotId]);
 
   const selectedBot = config.bots.find((bot) => bot.id === selectedBotId) ?? null;
+  const workspaceDraft = selectedBot && workspaceDrafts.get(selectedBot.id);
+  const workspaceAccessSaving = Boolean(workspaceDraft);
   const selectedBotState = botStates.find((state) => state.botId === selectedBotId) ?? null;
+  const selectedRuntime = selectedBot
+    ? status?.botRuntime.find((item) => item.botId === selectedBot.id && item.provider === selectedBot.provider)
+    : undefined;
+  // OW-P113：无项目也能激活。旧 Host 才从会话读取，换号后的明确 false 优先于旧会话。
+  const weixinActivated = selectedRuntime?.weixinActivated ?? Boolean(selectedBotState?.weixinActivatedAt);
   const selectedBotName =
     selectedBot && botNameDraft?.previous.id === selectedBot.id
       ? botNameDraft.value
@@ -145,19 +170,17 @@ export function BotsDialog({
   });
   const selectedBotDisplayName = formatBotDisplayName(selectedBotName, fallbackBotName);
   // OZ-C005：禁用再启用时 id 可保持不变。每次离开启用状态，都要使在途签发和旧工作区范围失效。
-  const bindScope =
-    open && !creatingBot && selectedBot?.enabled && selectedBot.credentialRef &&
-    !selectedBot.providerUserId && (isFeishuBotProvider(selectedBot.provider) || selectedBot.provider === "telegram")
-      ? JSON.stringify([
-          selectedBot.id, selectedBot.provider, selectedBot.feishuAppId,
-          selectedBot.credentialRef, selectedBot.allowedWorkspaces,
-        ])
-      : null;
+  // OW-P112：工作区先乐观显示，保存完成前不能按尚未提交的范围签发。
+  const bindingDraftSaving = workspaceAccessSaving || (status?.bindingWatch && secretSaving);
+  const bindScope = open && !creatingBot && !bindingDraftSaving ? bindingScopeFor(selectedBot) : null;
   const bindCode = issuedBindCode?.scope === bindScope ? issuedBindCode : null;
   useLayoutEffect(() => {
     setBindCode(null);
+    setBindingWaiting(false);
     return () => {
+      const request = pendingBindRequest.current;
       pendingBindRequest.current = null;
+      if (request) void botsService.cancelBindCodeRequest?.(request).catch(() => undefined);
     };
   }, [bindScope, botsService]);
   const bindRemainingMs = bindCode ? Math.max(0, bindCode.expiresAt - nowMs) : 0;
@@ -182,15 +205,17 @@ export function BotsDialog({
   }, [bindCode, open]);
 
   useEffect(() => {
-    if (!open || !bindCode || bindExpired) return undefined;
+    if (status?.bindingWatch || !open || !bindScope || (!bindingWaiting && (!bindCode || bindExpired))) return undefined;
     let cancelled = false;
 
     const pollBindResult = async () => {
       try {
         const nextConfig = await botsService.getConfig();
         if (cancelled) return;
+        const targetBot = nextConfig.bots.find((bot) => bot.id === selectedBotId);
+        // 等待期间也要感知其他窗口的停用、撤销或绑定。范围未变时别重置重试计时器。
+        if (bindingWaiting && bindingScopeFor(targetBot) === bindScope) return;
         setConfig(nextConfig);
-        const targetBot = nextConfig.bots.find((bot) => bot.id === bindCode.botId);
         if (targetBot?.providerUserId) {
           // Bugfix: /bind 是从第三方聊天回写配置，UI 没有直接事件。
           // 绑定码展开期间低频刷新配置，绑定成功后立即收起绑定区域。
@@ -213,24 +238,52 @@ export function BotsDialog({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [bindCode, bindExpired, botsService, open]);
+  }, [bindCode, bindExpired, bindScope, bindingWaiting, botsService, open, selectedBotId, status?.bindingWatch]);
 
   useEffect(() => {
     setCredentialValue("");
     setSecretSaving(false);
-    setWorkspaceAccessSaving(false);
     setFeishuRegistration(null);
     setWeixinRegistration(null);
   }, [selectedBotId, selectedBot?.provider]);
 
+  // OW-P112：仅本机桌面连接支持核对当前申请。停用时也保留所选机器人的观察，避免错过其他窗口重新启用。
+  const watchedBot =
+    status?.bindingWatch && !creatingBot && !bindingDraftSaving && selectedBot?.credentialRef &&
+    !selectedBot.providerUserId && (isFeishuBotProvider(selectedBot.provider) || selectedBot.provider === "telegram")
+      ? selectedBot
+      : null;
+  const watchedRequest = watchedBot ? bindCode?.requestId : undefined;
   useEffect(() => {
     if (!open || hasStorageIssue || recoveringStorage) return undefined;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const pollStatus = async () => {
+      const request = ++statusRequest.current;
       try {
-        const nextStatus = await botsService.getStatus();
-        if (!cancelled) setStatus(nextStatus);
+        const nextStatus = watchedRequest
+          ? await botsService.getStatus(watchedRequest) : await botsService.getStatus();
+        // OW-P112、OW-P113：切换账号或主动刷新时，前一轮的状态和绑定检查一起失效。
+        if (cancelled || request !== statusRequest.current) return;
+        setStatus(nextStatus);
+        if (!watchedBot || !nextStatus.bindingWatch) return;
+        const { bots } = await botsService.getConfig();
+        if (cancelled || request !== statusRequest.current) return;
+        const next = bots.find((bot) => bot.id === watchedBot.id);
+        if (!next || next.enabled !== watchedBot.enabled || bindingScopeFor(next) !== bindingScopeFor(watchedBot)) {
+          // 仅同步绑定相关字段。保存中或已切换的表单不能被较早发出的轮询覆盖。
+          setConfig((previous) => {
+            if (!previous.bots.includes(watchedBot)) return previous;
+            if (!next) return { ...previous, bots: previous.bots.filter((bot) => bot !== watchedBot) };
+            const { enabled, provider, feishuAppId, credentialRef, providerUserId, displayName, allowedWorkspaces } = next;
+            const updated = { ...watchedBot, enabled, provider, feishuAppId, credentialRef, providerUserId, displayName, allowedWorkspaces };
+            return { ...previous, bots: previous.bots.map((bot) => bot === watchedBot ? updated : bot) };
+          });
+        }
+        // 两次刷新之间撤销再恢复，配置可以完全相同，只有原申请已经失效。
+        if (watchedRequest && nextStatus.bindingCurrent === false) {
+          setBindCode((current) => current?.requestId === watchedRequest ? null : current);
+        }
       } catch (error) {
         logger.debug("[BotsDialog] 刷新 Bot 运行状态失败", error);
       } finally {
@@ -243,9 +296,12 @@ export function BotsDialog({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [botsService, hasStorageIssue, open, recoveringStorage]);
+  }, [botsService, hasStorageIssue, open, recoveringStorage, watchedBot, watchedRequest]);
 
   const refresh = useCallback(async () => {
+    // 换号和移除都会触发刷新，之前在途的配置或状态不能恢复旧账号的激活提示。
+    const configRead = ++configRequest.current;
+    const statusRead = ++statusRequest.current;
     try {
       const [nextConfig, nextStatus, nextWorkspaces, nextBotStates] = await Promise.all([
         botsService.getConfig(),
@@ -253,8 +309,9 @@ export function BotsDialog({
         botsService.listWorkspaceRefs(),
         botsService.getBotStates(),
       ]);
+      if (configRead !== configRequest.current) return;
       setConfig(nextConfig);
-      setStatus(nextStatus);
+      if (statusRead === statusRequest.current) setStatus(nextStatus);
       setWorkspaceRefs(nextWorkspaces);
       setBotStates(nextBotStates);
       setStorageIssues([]);
@@ -285,7 +342,8 @@ export function BotsDialog({
       selectedBot?.provider !== "weixin" ||
       !selectedBot.enabled ||
       !selectedBot.credentialRef ||
-      selectedBotState?.weixinActivatedAt
+      selectedRuntime?.weixinActivated !== undefined ||
+      weixinActivated
     ) {
       return undefined;
     }
@@ -317,7 +375,9 @@ export function BotsDialog({
     selectedBot?.credentialRef,
     selectedBot?.enabled,
     selectedBot?.provider,
-    selectedBotState?.weixinActivatedAt,
+    selectedBotId,
+    selectedRuntime?.weixinActivated,
+    weixinActivated,
   ]);
 
   useEffect(() => {
@@ -332,27 +392,44 @@ export function BotsDialog({
   }, [entryProvider, open]);
 
   // OW-P076：创建与编辑分开。把编辑前的配置一同交给 Host，避免旧表单覆盖别处的凭据或授权。
+  const commitBotEdit = useCallback(
+    (bot: BotConfig, previous: BotConfig | null, credentialValue?: string) =>
+      botsService.saveBot({ bot, previous, credentialValue }),
+    [botsService],
+  );
   const saveBot = useCallback(
     async (bot: BotConfig, previous: BotConfig | null, secrets?: { credentialValue?: string }) => {
-      const saved = await botsService.saveBot({
-        bot,
-        previous,
-        credentialValue: secrets?.credentialValue,
-      }).catch((error: unknown) => {
-        void refresh();
+      const origin = activeForm.current;
+      // 快捷入口会在同一次操作里进入新建页并提交，允许该页选中新建结果。
+      const stillHere = () => activeForm.current !== null &&
+        (activeForm.current === origin || (!previous && activeForm.current.creating));
+      const saved = await commitBotEdit(bot, previous, secrets?.credentialValue).catch((error: unknown) => {
+        if (stillHere()) void refresh();
         throw error;
       });
+      if (!stillHere()) {
+        // 后台完成的保存只合并原条目，不重载其他机器人的表单或覆盖更新的本地编辑。
+        setConfig((current) => ({
+          ...current,
+          bots: previous
+            ? current.bots.map((item) => item === bot || item === previous ? saved : item)
+            : [...current.bots.filter((item) => item.id !== saved.id), saved],
+        }));
+        return saved;
+      }
       setConfig((previous) => ({
         ...previous,
         bots: [...previous.bots.filter((item) => item.id !== saved.id), saved],
       }));
-      setSelectedBotId(saved.id);
-      setCreatingBot(false);
-      setCredentialValue("");
+      if (!previous) {
+        setSelectedBotId(saved.id);
+        setCreatingBot(false);
+      }
+      if (secrets || !previous) setCredentialValue("");
       void refresh();
       return saved;
     },
-    [botsService, refresh],
+    [commitBotEdit, refresh],
   );
 
   const showSaveFailure = useCallback((error: unknown) => {
@@ -361,19 +438,22 @@ export function BotsDialog({
 
   const requestBindCode = useCallback(async () => {
     if (!selectedBot || !bindScope || pendingBindRequest.current) return;
-    const request = Symbol();
+    const request = createUuid();
     pendingBindRequest.current = request;
     const createdAt = Date.now();
     try {
       const result = await botsService.createBindCode({
+        requestId: request,
         botId: selectedBot.id,
         ttlMs: BIND_CODE_TTL_MS,
         allowedWorkspaces: selectedBot.allowedWorkspaces,
       });
       if (pendingBindRequest.current !== request) return;
+      setBindingWaiting(false);
       setNowMs(Date.now());
       setBindCode({
         scope: bindScope,
+        requestId: request,
         botId: selectedBot.id,
         code: result.code,
         createdAt,
@@ -383,6 +463,11 @@ export function BotsDialog({
     } catch (error) {
       if (pendingBindRequest.current === request) {
         const message = error instanceof Error ? error.message : String(error);
+        if (message.includes("bot-binding-unavailable")) {
+          setBindingWaiting(true);
+          setBindCode(null);
+          return;
+        }
         toast(intl.formatMessage({ id: "bots.bindCodeFailed" }, { error: message }));
       }
     } finally {
@@ -674,32 +759,37 @@ export function BotsDialog({
   const patchAllowedWorkspaces = useCallback(
     async (allowedWorkspaces: string[]) => {
       // OW-P076：只有显式选择全部才能写入通配符，拒绝空选择。
-      if (!selectedBot || allowedWorkspaces.length === 0) return;
-      setWorkspaceAccessSaving(true);
-      const previousBot = selectedBot;
-      const optimisticBot = {
-        ...selectedBot,
-        allowedWorkspaces,
+      if (!selectedBot || workspaceAccessSaving || allowedWorkspaces.length === 0) return;
+      const { id } = selectedBot;
+      setWorkspaceDrafts((current) => new Map(current).set(id, allowedWorkspaces));
+      const applySaved = (saved: BotConfig) => {
+        // 只合并本次编辑的字段，保留其他表单和保存期间已更新的开关。
+        setConfig((current) => ({
+          ...current,
+          bots: current.bots.map((bot) => bot.id === id && bot.provider === saved.provider
+            ? { ...bot, allowedWorkspaces: saved.allowedWorkspaces } : bot),
+        }));
       };
-      setConfig((previous) => ({
-        ...previous,
-        bots: previous.bots.map((bot) => (bot.id === optimisticBot.id ? optimisticBot : bot)),
-      }));
       try {
-        await saveBot(optimisticBot, previousBot);
+        applySaved(await commitBotEdit({ ...selectedBot, allowedWorkspaces }, selectedBot));
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         logger.error("[BotsDialog] 保存工作区访问范围失败", message);
-        setConfig((previous) => ({
-          ...previous,
-          bots: previous.bots.map((bot) => (bot.id === previousBot.id ? previousBot : bot)),
-        }));
+        // 拒绝可能来自其他窗口已修改授权。核对完成前保持保存中，读取失败仍保留原已提交值。
+        const latest = await botsService.getConfig().catch(() => undefined);
+        const saved = latest?.bots.find((bot) => bot.id === id);
+        if (saved) applySaved(saved);
         toast(intl.formatMessage({ id: "bots.saveFailed" }, { error: message }));
       } finally {
-        setWorkspaceAccessSaving(false);
+        setWorkspaceDrafts((current) => {
+          if (current.get(id) !== allowedWorkspaces) return current;
+          const next = new Map(current);
+          next.delete(id);
+          return next;
+        });
       }
     },
-    [intl, saveBot, selectedBot],
+    [botsService, commitBotEdit, intl, selectedBot, workspaceAccessSaving],
   );
 
   const toggleWorkspaceAccess = useCallback(
@@ -779,6 +869,7 @@ export function BotsDialog({
 
   const handleSaveSecret = async () => {
     if (!selectedBot || secretSaving) return;
+    const origin = activeForm.current;
     setSecretSaving(true);
     try {
       await saveBot(selectedBot, selectedBot, { credentialValue });
@@ -787,7 +878,7 @@ export function BotsDialog({
       logger.error("[BotsDialog] 保存 Bot secret 失败", message);
       toast(intl.formatMessage({ id: "bots.saveFailed" }, { error: message }));
     } finally {
-      setSecretSaving(false);
+      if (activeForm.current === origin) setSecretSaving(false);
     }
   };
 
@@ -869,8 +960,15 @@ export function BotsDialog({
   }, [botsService, intl, selectedBot]);
 
   useEffect(() => {
-    if (bindScope && (!bindCode || bindExpired)) void requestBindCode();
-  }, [bindCode, bindExpired, bindScope, requestBindCode]);
+    if (!bindScope || (bindCode && !bindExpired)) return;
+    if (!bindingWaiting) {
+      void requestBindCode();
+      return;
+    }
+    // 等待窗口不一定会收到接管通知。轮询就绪时不重复弹出失败提示。
+    const timer = window.setInterval(() => void requestBindCode(), 5000);
+    return () => window.clearInterval(timer);
+  }, [bindCode, bindExpired, bindScope, bindingWaiting, requestBindCode]);
 
   const handleOpenTelegramBotFather = () => {
     platform.openExternal(TELEGRAM_BOTFATHER_URL);
@@ -989,9 +1087,6 @@ export function BotsDialog({
     }
   };
 
-  const selectedRuntime = selectedBot
-    ? status?.botRuntime.find((item) => item.botId === selectedBot.id)
-    : undefined;
   const formatChannelName = (provider: BotProviderEntryId) =>
     intl.formatMessage({ id: `bots.channel.${provider}` });
   const renderChannelName = (provider: BotProviderEntryId) => {
@@ -1225,6 +1320,7 @@ export function BotsDialog({
 
               <ProviderSettingsCard
                 bot={selectedBot}
+                directedBinding={status?.bindingWatch}
                 runtime={selectedRuntime}
                 credentialValue={credentialValue}
                 bindCode={bindCode}
@@ -1235,7 +1331,7 @@ export function BotsDialog({
                 feishuRegistrationLoading={feishuRegistrationLoading}
                 weixinRegistration={weixinRegistration}
                 weixinRegistrationLoading={weixinRegistrationLoading}
-                weixinActivated={Boolean(selectedBotState?.weixinActivatedAt)}
+                weixinActivated={weixinActivated}
                 secretSaving={secretSaving}
                 onCredentialValueChange={setCredentialValue}
                 onSaveSecret={() => void handleSaveSecret()}
@@ -1247,6 +1343,11 @@ export function BotsDialog({
                 onUnbind={() => void handleUnbind().catch(showSaveFailure)}
                 onCopyBindCommand={() => void copyBindCommand()}
               />
+              {bindScope && bindingWaiting && !(isFeishuBotProvider(selectedBot.provider) && selectedRuntime?.status === "error") && (
+                <div role="status" className="text-ui-base text-foreground-subtle">
+                  {intl.formatMessage({ id: "bots.runtime.connectionBlocksBinding" })}
+                </div>
+              )}
 
               <SettingsGroupCard>
                 <BotReplyGranularityCard bot={selectedBot} onPatchBot={patchSelectedBot} />
@@ -1257,7 +1358,7 @@ export function BotsDialog({
                   */}
 
                 <WorkspaceAccessCard
-                  bot={selectedBot}
+                  bot={workspaceDraft ? { ...selectedBot, allowedWorkspaces: workspaceDraft } : selectedBot}
                   workspaceRefs={workspaceRefs}
                   loading={workspaceAccessSaving}
                   onPatchAllowedWorkspaces={patchAllowedWorkspaces}

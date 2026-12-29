@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { BotConfig, BotProviderCallbackResult, BotRuntimeInfo } from "@zcode/shared";
+import type { BotConfig, BotProviderCallbackResult, BotRuntimeInfo, BotsConfigFile } from "@zcode/shared";
 import { getAppConfigDir } from "../paths.js";
 
 export const BOT_RUNTIME_LOCK_RETRY_MS = 10_000;
@@ -49,9 +49,13 @@ export function getBotPollingRetryDelayMs(consecutiveFailures: number): number {
 export function createLatestRuntimeRefreshQueue() {
   let generation = 0;
   let queue: Promise<void> = Promise.resolve();
+  let paused = false;
+  let storage: Promise<unknown> | undefined;
 
   function append(reconcile: (isLatest: () => boolean) => Promise<void>, currentGeneration: number) {
-    const result = queue.then(() => reconcile(() => currentGeneration === generation));
+    if (paused) return Promise.resolve();
+    const isLatest = () => !paused && currentGeneration === generation;
+    const result = queue.then(() => isLatest() ? reconcile(isLatest) : undefined);
     // 一轮失败后仍允许后续刷新继续。
     queue = result.catch(() => undefined);
     return result;
@@ -65,8 +69,23 @@ export function createLatestRuntimeRefreshQueue() {
     afterPending(reconcile: (isLatest: () => boolean) => Promise<void>): Promise<void> {
       return append(reconcile, generation);
     },
-    invalidate(): void {
+    // OW-P112：刷新串行执行，同一时刻至多一次存储访问。只等已开始的本机读写，
+    // 不把菜单同步、凭据查询等外部工作并入关闭等待。失效后不能进入下一段存储访问。
+    async trackStorage<T>(work: Promise<T>): Promise<T> {
+      storage = work;
+      try {
+        return await work;
+      } finally {
+        storage = undefined;
+      }
+    },
+    pause() {
+      paused = true;
       generation += 1;
+      return storage;
+    },
+    resume() {
+      paused = false;
     },
   };
 }
@@ -78,9 +97,88 @@ interface BotRuntimeLockOwner {
   createdAt: number;
 }
 
-interface BotRuntimeLock {
+export interface BotRuntimeLock {
+  readonly nonce?: string;
   release(): Promise<void>;
 }
+
+// OW-P112：绑定签发核对实际账号锁和租约，不能从运行状态文案推断接收窗口。
+export async function readBindingLease(bot: BotConfig, load: (key: string) => Promise<string | null>) {
+  const telegram = bot.provider === "telegram";
+  if (!bot.enabled || !bot.credentialRef || (!telegram && bot.provider !== "feishu" && bot.provider !== "lark")) return;
+  const key = telegram ? await load(bot.credentialRef) : bot.feishuAppId;
+  if (!key?.trim()) return;
+  const path = getBotRuntimeLockPath(telegram ? "telegram-polling" : `${bot.provider}-websocket`, key);
+  const botId = bot.id;
+  const lease = await liveBindingLease(path, botId);
+  if (!lease) return;
+  return {
+    ...lease,
+    // OW-P112：只复查当时持有的账号锁，不让页面持有账号标识或从状态刷新重复读取凭据。
+    async isCurrent() {
+      const current = await liveBindingLease(path, botId);
+      return current?.pid === lease.pid && current.nonce === lease.nonce;
+    },
+  };
+}
+
+async function liveBindingLease(path: string, botId: string) {
+  const owner = await readBotRuntimeLockOwner(path);
+  if (!owner || owner.botId !== botId || !isProcessAlive(owner.pid)) return;
+  const leaseAt = await readBotRuntimeLockLeaseAt(path, owner.nonce);
+  if (leaseAt > 0 && Date.now() - leaseAt < BOT_RUNTIME_LOCK_LEASE_MS) {
+    return { pid: owner.pid, nonce: owner.nonce };
+  }
+}
+
+export type BindingReady = (bot: BotConfig, nonce: string, signal: AbortSignal) => () => void;
+
+// OW-P106：新入站也可能先于文件通知到达，按已提交的开关和连接身份决定能否交给业务层。
+export async function isBotConnectionCurrent(
+  bot: BotConfig,
+  readConfig: () => Promise<BotsConfigFile>,
+  signal: AbortSignal,
+): Promise<boolean> {
+  return Boolean(await readCurrentBotConnection(bot, readConfig, signal));
+}
+
+// OW-P110：传递逐条接收时已核实的配置。首次绑定会改变本人身份，不能一直用连接启动时的用户。
+export async function readCurrentBotConnection(
+  bot: BotConfig,
+  readConfig: () => Promise<BotsConfigFile>,
+  signal: AbortSignal,
+): Promise<BotConfig | undefined> {
+  if (signal.aborted) return;
+  const current = (await readConfig()).bots.find((item) => item.id === bot.id);
+  if (!signal.aborted && current?.enabled && current.inboundGeneration === bot.inboundGeneration &&
+      current.provider === bot.provider && current.credentialRef === bot.credentialRef &&
+      current.feishuAppId === bot.feishuAppId &&
+      (bot.provider !== "weixin" || current.providerUserId === bot.providerUserId)) return current;
+}
+
+// OW-P110：当前消息一旦交给回调，接收结果就由回调负责。回复或游标写入抛错也必须在释放
+// 轮询锁前核对未交给回调的部分。是否确因停用而中断，由服务按原账号和接收代次判断。
+export async function processPollingBatch<T>(
+  items: readonly T[],
+  receive: () => Promise<BotConfig | undefined>,
+  dispatch: (item: T, received: BotConfig) => Promise<boolean>,
+  onRemaining: (remaining: T[]) => Promise<void> | undefined,
+): Promise<boolean> {
+  let next = 0;
+  try {
+    while (next < items.length) {
+      const received = await receive();
+      if (!received) return false;
+      const item = items[next]!;
+      next += 1;
+      if (!(await dispatch(item, received))) return false;
+    }
+    return true;
+  } finally {
+    if (next < items.length) await onRemaining(items.slice(next));
+  }
+}
+
 function isNodeError(error: unknown): error is NodeJS.ErrnoException {
   return error instanceof Error && "code" in error;
 }
@@ -232,6 +330,7 @@ async function acquireBotRuntimeLock(
       }, BOT_RUNTIME_LOCK_HEARTBEAT_MS);
       heartbeat.unref();
       return {
+        nonce: owner.nonce,
         async release() {
           clearInterval(heartbeat);
           const currentOwner = await readBotRuntimeLockOwner(lockPath);

@@ -1208,6 +1208,24 @@ patches:
       - packages/services/test/telegramDisabledRuntime.test.ts
     retire: 上游的停用配置可静默加载，运行中停用仍能清理当前账号菜单。
 
+  - id: OW-P102
+    title: Telegram 回调反馈未检查拒绝回执且长文本会拆开组合字素
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: Telegram 回调提示或按钮清理返回 HTTP 或业务失败，或长消息第 3900 个码元落在组合字素内。
+    impact: 服务未获知反馈失败，用户可能仍看到可操作按钮；按固定长度切片会破坏表情和组合文字。
+    cause: 回调只消费响应体且忽略状态，清理按钮还吞掉异常；正文直接按码元索引切片。
+    evidence: 合成拒绝回执在修复前正常返回，服务未记录反馈失败。代理对、肤色、旗帜、家庭表情及组合音标均可被切断。
+    fix: 两步分别检查 HTTP 和业务回执，异常由现有反馈边界处理；正文按完整字素分段，保留末段按钮。
+    files:
+      - packages/services/src/bots/providers/telegramProvider.ts
+    regression:
+      - packages/services/test/telegramProvider-openzwork.test.ts
+    retire: 上游报告两步反馈失败，已处理的审批不会因反馈失败重放，长消息分段保留完整字素和原文。
+    refs:
+      - docs/openzwork/patches/telegram-provider.md
+
   - id: OW-P058
     title: 回合开始事件的全字段测试缺少输入接纳字段
     kind: test
@@ -1225,6 +1243,273 @@ patches:
     regression:
       - apps/zcode-cli/packages/bootstrap/tests/session-mapper-turn-payload.test.ts
     retire: 上游测试样例可独立通过类型检查并覆盖开始事件字段。
+
+  - id: OW-P103
+    title: 微信轮询的相邻长消息编号被舍入为同一条消息
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 微信 iLink 轮询以 JSON 数字传入超出安全整数范围的消息编号。
+    impact: 两条私聊消息可能拥有同一去重键，后收到的消息被当作重投丢弃。
+    cause: 读取消息编号之前普通 JSON 解析已将数字舍入，后续转成字符串无法恢复原值。
+    evidence: 合成原始回执中的 9007199254740992 与 9007199254740993 均被解析为前者。修复后两条消息分别进入业务处理，重复投递只处理一次。
+    fix: 仅微信轮询在读取响应体时按对象和字段保留整数原文，构造消息身份时按原有字段优先级取值。没有原文时不用不安全数字构造身份。
+    files:
+      - packages/services/src/bots/providers/providerRequest.ts
+      - packages/services/src/bots/providers/weixinProvider.ts
+    regression:
+      - packages/services/test/weixinProvider-openzwork.test.ts
+    retire: 上游微信收消息能区分相邻长整数编号，兼容原字符串编号和重复投递，不改变其他渠道的数值类型。
+    refs:
+      - docs/openzwork/patches/weixin-provider.md
+
+  - id: OW-P104
+    title: Telegram 历史审批按钮会提交后来请求的同序号选项
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 审批 A 的按钮清理失败后被再次点击，或结果消息投递失败后重投，此时同一会话已经收到审批 B。
+    impact: 用户点击 A 的按钮可能意外提交 B。
+    cause: 回调只携带选项序号，服务按当前待审批列表解释，缺少原请求与用户绑定信息。
+    evidence: 合成任务流中分别让清理按钮或发送结果返回 429，点击 A 的原按钮会使审批提交记录同时出现 A 和 B。
+    fix: 按现有绑定、任务、请求与选项构造短标识，授权后校验归属。旧格式或失配时提示用户回到 OpenZWork 处理。
+    files:
+      - packages/services/src/bots/botsService.ts
+      - packages/services/src/bots/providers/telegramProvider.ts
+    regression:
+      - packages/services/test/telegramProvider-openzwork.test.ts
+    retire: 上游按钮能确认同一请求和选择，回调失效或重投时不会提交后续审批，原请求的有效按钮和手动指令仍可用。
+    refs:
+      - docs/openzwork/patches/telegram-provider.md
+
+  - id: OW-P105
+    title: 微信输入提示在配置响应为空时抛出异常
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 微信输入提示读取 /getconfig 时收到 HTTP 200 空正文、204 或 JSON null。
+    impact: Provider 读取 typing_ticket 时抛出 TypeError，服务层虽能继续回复，提示调用仍异常结束。
+    cause: 读取可选字段前假定配置一定是对象。
+    evidence: 三种合成空响应均在修复前抛出 TypeError，普通 /help 的命令回复仍可送出。
+    fix: 仅在输入提示处判空；无票据时结束，有票据时沿用原请求。
+    files:
+      - packages/services/src/bots/providers/weixinProvider.ts
+    regression:
+      - packages/services/test/weixinProvider-openzwork.test.ts
+    retire: 上游无配置时正常结束可选输入提示，有票据时正常发送，普通命令回复不受影响。
+    refs:
+      - docs/openzwork/patches/weixin-provider.md
+
+  - id: OW-P106
+    title: 其他窗口停用机器人后旧轮询与长连接仍接收消息
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 飞书、Lark、Telegram 或微信的接收连接由另一窗口持有，或等待窗口在停用提交后才拿到账号锁。
+    impact: 已停用的机器人仍可收到新消息并回复未启用，旧等待方也可能重建连接。
+    cause: 保存只刷新本窗口的渠道，其他窗口仍按旧配置运行或等待账号锁，接管前未复核开关。
+    evidence: 合成多窗口场景中四个渠道的旧连接均未退出。让拿锁晚于停用提交，两个轮询渠道仍发起请求，两个长连接渠道仍创建连接。
+    fix: 各后台 Host 监听已提交的配置，沿用恢复周期补查开关。拿锁后及收到新事件或轮询批次时复核连接身份，停用后不再处理新入站或据此推进游标，退出并释放锁。未变的连接和同账号同命令菜单继续复用。
+    files:
+      - packages/services/src/bots/botsService.ts
+      - packages/services/src/bots/channelRuntime.ts
+      - packages/services/src/bots/feishuChannelRuntime.ts
+      - packages/services/src/bots/telegramChannelRuntime.ts
+      - packages/services/src/bots/weixinChannelRuntime.ts
+    regression:
+      - packages/services/test/botRuntimeConfig-openzwork.test.ts
+    retire: 上游各窗口都按已保存的开关启停，等待期间发生停用不会建立连接，重新启用后每个账号只有一条有效接收连接。
+    refs:
+      - docs/specs/onboarding-local-settings-openzwork.md
+
+  - id: OW-P107
+    title: 跨窗口重新启用后，已有私聊任务的快速回复和审批漏发
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 窗口 A 已订阅原任务，窗口 B 停用机器人后重新启用，A 在订阅恢复周期前收到新的普通私聊输入。
+    impact: 飞书、Lark 和 Telegram 将输入交给原任务后，用户收不到快速返回的正文或审批通知。
+    cause: 启停会轮换私聊绑定，接收窗口复用同任务、同工作区和同会话的旧订阅，回传时被绑定校验拒绝。
+    evidence: 两个合成 Host 共用临时文件仓，三个渠道在恢复前漏发、恢复后正常，微信入站已核对订阅。另在等待期间更换接收人，验证旧回调不能向新绑定发送消息。
+    fix: 沿用常驻订阅的绑定签名，派发前仅在不匹配时按本次授权恢复。串行恢复时再次核对签名，未变的订阅继续复用。
+    files:
+      - packages/services/src/bots/botsService.ts
+    regression:
+      - packages/services/test/botStateUpdates-openzwork.test.ts
+    retire: 上游重新启用后首条私聊输入的快速正文和审批都能回传一次，未变的订阅继续复用，换绑时旧回调不发给新接收人。
+    refs:
+      - docs/openzwork/patches/bot-state-updates.md
+
+  - id: OW-P108
+    title: 私聊任务恢复期间停用或换绑，旧操作占用新订阅或向新用户回传
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 旧任务恢复仍在等待时，另一窗口停用或更换接收人并保留任务，原窗口完成周期性订阅恢复后旧操作才返回。
+    impact: 重新启用后的新输入持续漏回传，或旧输入的正文和审批被发送给新接收人。
+    cause: 旧操作仍可按任务键挂回失效订阅，恢复时未核实实际订阅身份。任务事件只记录是否来自 IM，丢失了发起时的绑定。
+    evidence: 四个渠道停用跨过恢复周期后，新输入立即和延时两轮均无回复。同任务换人后，飞书、Lark、Telegram 的旧正文和审批均进入新绑定。设置页解绑重置任务的对照未复现。
+    fix: 注册前复核授权，只登记实际建立的订阅。将本 Host 的 IM 输入关联到发起时的绑定，隔离失配轮次的正文、交互和收尾，任务仍沿用原执行路径。
+    files:
+      - packages/services/src/bots/botsService.ts
+    regression:
+      - packages/services/test/botStateUpdates-openzwork.test.ts
+    retire: 上游旧操作不再复活已失效的订阅，换绑后旧轮不能回传给新用户，合法新轮在恢复检查前后都只回传一次。
+    refs:
+      - docs/openzwork/patches/bot-state-updates.md
+
+  - id: OW-P109
+    title: 无项目时轮询进度丢失，重投会再次提示或执行旧消息
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: Telegram 或微信首次私聊没有可用项目和会话，随后重启或新增项目。
+    impact: 相同消息反复触发提示，项目恢复后旧输入可能成为新任务。
+    cause: 游标只能写在带工作区的会话内，无项目时提前返回，进程内去重无法跨重启识别已提示的消息。
+    evidence: 两渠道空目录时游标均未保存。恢复项目后，Telegram 提交旧消息，微信对旧消息再次发送帮助。
+    fix: 在授权范围内区分目录读取失败与确认空目录。没有项目时记录轮询进度、消息摘要和微信接收关系，明确拒绝后只补提示。按轮询账号核对游标，Telegram 正常绑定后继续确认，换号后拒绝旧游标。
+    files:
+      - packages/services/src/bots/botsService.ts
+      - packages/services/src/bots/messages.ts
+      - packages/shared/src/bots.ts
+      - packages/services/src/bots/telegramChannelRuntime.ts
+      - packages/services/src/bots/weixinChannelRuntime.ts
+      - packages/services/src/bots/providers/weixinProvider.ts
+      - packages/services/src/project-catalog/contract.ts
+      - packages/services/src/project-catalog/index.ts
+    regression:
+      - packages/services/test/botStateUpdates-openzwork.test.ts
+    refs:
+      - docs/openzwork/patches/bot-state-updates.md
+    retire: 上游无项目时正确消费并提示重发，重启、重投和项目恢复不再执行旧输入。
+
+  - id: OW-P110
+    title: 停用或重新启用后，旧入站仍可创建任务或提交新输入
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 等待模型、恢复任务、准备审批或问答、处理上一条消息时，另一窗口停用机器人，或紧接着重新启用。
+    impact: 旧操作拿着之前的授权继续提交，同一批后面的消息也会被处理。
+    cause: 原实现只在入站和整批开始时检查开关。逐条校验后又丢弃收包时的配置，语言读取结束时可能把新账号或新代次当成本条消息的接收方。批内回复抛错会跳过后续条目的拦截登记，首次绑定落盘后还会沿用批次开始时的未绑定身份。审批和问答等待任务服务、写入防重占位后未复核接收资格。远端项目代理在授权复核后仍会异步读取目录，进入代理时 RPC 尚未发出。
+    evidence: 四渠道模型等待和任务恢复期间的旧操作均越过停用边界，两种轮询都处理了第二条旧消息。配置通知缺失且快速重启用时，旧连接未让出，首条消息无法消费。两渠道草稿等待模型期间停用再启用时，任务调用为零但占位被计为消费并推进游标。保留游标后，同编号重投又会自动提交一次。停用期间重存相同凭据会更换引用，导致旧回调无法登记或已登记的轮询记录被清除。迁移的微信旧值带首尾空白时，请求使用的有效值未变，重投仍会误交。Telegram 和微信的审批、问答在占位后停用或停用再启用，八种组合修前各发出一次 resolveInteraction，修后均未发出。暂停项目租约复核后保存停用或停用再启用，两渠道的审批、问答、续办和建任务修前均会迟发 RPC，修后均未发出。
+    fix: 配置仓在重新启用时更新接收代次。逐条检查连接，创建任务、提交输入及回答交互前在同一机器人的操作锁内复核原授权、会话和项目，失效时仅撤回尚未派发的本次占位。远端项目在锁外校验目录和租约，进入锁后同步核对物理连接再发出 RPC，同号补交也重新校验。已发起的调用在锁外等回执，不停止已接收的任务。私聊发起提交后再发运行通知，提交前停用只同步已建立的空任务。轮询记录停用前已收且尚未派发的稳定消息摘要，原账号本人重投同编号只提示重发。批次退出时统一核对未处理条目，Telegram 同批首次绑定按实际提交结果衔接。锁外确认同值且绑定未变时保留原引用和接收记录，配置提交时仍撤销旧绑定码。
+    files:
+      - packages/shared/src/bots.ts
+      - packages/services/src/bot-project-runtime/index.ts
+      - packages/services/src/bots/repo.ts
+      - packages/services/src/bots/channelRuntime.ts
+      - packages/services/src/bots/feishuChannelRuntime.ts
+      - packages/services/src/bots/telegramChannelRuntime.ts
+      - packages/services/src/bots/weixinChannelRuntime.ts
+      - packages/services/src/bots/botsService.ts
+      - packages/services/src/bots/messages.ts
+    regression:
+      - packages/services/test/botStateUpdates-openzwork.test.ts
+      - packages/services/test/botRuntimeConfig-openzwork.test.ts
+      - packages/services/test/botBindCode.test.ts
+    refs:
+      - docs/openzwork/patches/bot-state-updates.md
+    retire: 上游停用后不再接收旧操作，重新启用、旧批次和已接收任务回归通过。
+
+  - id: OW-P111
+    title: 私聊轮询在工作台确认输入前推进，结果未知时可能丢失或重复提交
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: Telegram 或微信等待任务提交、响应丢失、批次重投或提交后重启。
+    impact: 用户看不到可靠的接收结果，重投可能重复建任务或重做操作。
+    cause: 轮询将后台调用已启动当成处理完成，只有短期内存去重，任务服务未把 V4 命令回查提供给私聊。
+    evidence: 合成丢回执时没有查询原命令，创建任务响应丢失后回调要求重做。微信扩批时无编号输入重复进入发送入口，历史同号任务在回查期间切换后补交目标改变。
+    fix: 轮询等待接收裁决，保留未决操作摘要。原 V4 文本命令确认查无记录且授权有效时同号重试一次。通过 RPC 传递预期工作区，适配器在回查和实际派发时复核目标。交互明确失败时保留原请求重试，丢回执时按实际交互命令回查，远端无法提供命令号且结果未知时只提示本人核实。
+    files:
+      - packages/services/src/bots/botsService.ts
+      - packages/services/src/bots/messages.ts
+      - packages/services/src/bots/weixinChannelRuntime.ts
+      - packages/services/src/session/zcodeTaskService.ts
+      - packages/services/src/zcode-agent/zcodeTaskServiceAdapter.ts
+      - packages/shared/src/bots.ts
+    regression:
+      - packages/services/test/botStateUpdates-openzwork.test.ts
+    refs:
+      - docs/openzwork/patches/bot-state-updates.md
+    retire: 私聊接收确认、原命令回查、附件和控制命令、重启与重复投递在上游等效处理并通过回归。
+
+  - id: OW-P113
+    title: 微信无项目激活后设置页仍提示本人发送首条消息
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 微信首条私聊已完成激活，但当前没有可用项目。
+    impact: 设置页仍提示先发送消息，用户容易重复发送。
+    cause: 设置页只查私聊会话，缺少无项目时保存在轮询记录中的激活事实。
+    evidence: 合成首条入站已有激活时间且会话数为零，实际设置组件仍显示激活提示。
+    fix: 现有运行状态按当前账号投影微信激活标记，界面优先使用最新状态，兼容旧会话，丢弃迟到回执。
+    files:
+      - packages/shared/src/bots.ts
+      - packages/services/src/bots/botsService.ts
+      - packages/ui/src/BotsDialog.tsx
+    regression:
+      - packages/services/test/botStateUpdates-openzwork.test.ts
+      - packages/ui/test/botLocalBoundaries.test.ts
+    refs:
+      - docs/openzwork/patches/bot-state-updates.md
+    retire: 上游等效呈现无项目和已有会话的激活状态，迁移、换号和迟到刷新回归通过。
+
+  - id: OW-P115
+    title: Telegram 更换轮询队列后，同一私聊的同号新消息被旧回调去重
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 在同一 Host 中解绑并移除凭据，换另一条 Telegram 队列，原接收人重新绑定后发来与旧队列同编号的新消息。
+    impact: 回调跳过业务处理却返回成功，轮询游标前进，工作台未收到输入。
+    cause: 短期回调去重只比较机器人配置、渠道、聊天和消息编号，没有区分实际轮询队列。
+    evidence: 旧队列处理帮助命令或重发提示后，新队列同号均零次提交，offset 从 731 变成 732。重建 Host 或换编号各提交一次。
+    fix: 用轮询持锁的有效凭据在内存中区分 Telegram 消息来源，保留同队列去重和原始任务命令编号。
+    files:
+      - packages/services/src/bots/botsService.ts
+      - packages/services/src/bots/telegramChannelRuntime.ts
+    regression:
+      - packages/services/test/botStateUpdates-openzwork.test.ts
+    refs:
+      - docs/openzwork/patches/bot-state-updates.md
+    retire: 上游回调已区分 Telegram 队列，跨队列同号、同队列重投和原编号回查回归通过。
+
+  - id: OW-P116
+    title: 绑定成功提示未送达时，旧码重投会误导用户重新绑定
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: Telegram 已保存绑定，成功提示发送失败或结果不明，原绑定命令再次到达。
+    impact: 当前聊天已绑定，用户却收到直接生成新码的指引。
+    cause: 绑定码在成功提示发出前即已消耗，失效码本身无法说明当前聊天是否已绑定。
+    evidence: 模拟平台拒收或回执丢失，配置中的绑定人仍然有效。旧提示在首次无效码和已绑定重投两种情况下都要求重新生成。
+    fix: 中英文提示均先请用户核对绑定状态，仅在当前聊天尚未绑定时建议生成新码。保留一次性码校验。
+    files:
+      - packages/services/src/bots/messages.ts
+    regression:
+      - packages/services/test/botStateUpdates-openzwork.test.ts
+    refs:
+      - docs/openzwork/patches/bot-state-updates.md
+    retire: 上游能在绑定回执丢失后正确引导用户，且不会将无效码误报为成功。
+
+  - id: OW-P117
+    title: 飞书和 Lark 私聊任务收尾与入站回调重复删除同一条 Typing 表情
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 同一私聊消息在去重窗口外重投，两个清理入口同时运行，或重投创建与旧表情删除交错。
+    impact: 渠道可能对同一表情重复删除，任务运行时缺少输入提示，或任务结束后留下迟到的提示。
+    cause: 本地任务已移除输入提示登记，渠道删除仍在等待。仅合并删除时，接管可能提前创建新表情且无人清理。若只在读完创建正文后比对编号，旧删除此时已成功，同号回执又会登记已删除的表情。
+    evidence: 合成私聊从完整回调入口跨过去重窗口后，首次表情删除一次，重投表情删除两次。暂停旧删除，分别模拟重投同号、创建失败及新号，前两种在接管创建迟到时留下表情。只暂停同号回执正文并先完成旧删除，运行时没有提示，终态重复删除原编号。
+    fix: 按当前账号、接收代次和原消息登记表情。同一表情共用删除结果，失败允许重试，成功只清除原登记。按发出创建请求时的登记识别同号回执。接管时按任务是否仍需提示决定是否补发，收尾后清理迟到的新表情。回放分别等待桌面完成事件和对应表情的删除请求。
+    files:
+      - packages/services/src/bots/providers/feishuProvider.ts
+      - packages/desktop/test/e2e/bots/delivery/bot-private-redelivery.test.ts
+    regression:
+      - packages/services/test/feishuCardDelivery-openzwork.test.ts
+    refs:
+      - docs/openzwork/patches/bot-state-updates.md
+    retire: 上游合并同一表情的在途清理，失败重试、跨账号隔离、运行中接管和迟到创建回归通过。
 
   - id: OW-P059
     title: 同机混合来源凭据库阻断 Bot 列表
@@ -1264,6 +1549,41 @@ patches:
     regression:
       - packages/services/test/botBindCode.test.ts
     retire: 上游能够跨窗口撤销绑定授权，且确认绑定与工作区权限变更串行生效。
+
+  - id: OW-P112
+    title: 等待窗口生成的绑定码无法在接收消息的窗口确认
+    kind: product
+    status: fixed
+    upstream:
+      since: 4.2.0
+      checked: 4.2.0
+    trigger: 飞书、Lark 或 Telegram 的接收连接在另一窗口，用户在当前窗口申请绑定。
+    impact: 用户收到绑定码后发送绑定指令，接收窗口找不到这条记录。
+    cause: 账号接收锁为跨进程独占，绑定码只保存在申请窗口的内存中。
+    evidence: 两个独立 Host 共用临时配置与真实账号锁，修复前在等待方申请后，三种渠道在持有方均无法确认。关闭后仍有配置读取重建旧目录，暂停文件替换时也可观察到关闭完成后授权才扩大。解绑时暂停表情查询或代理最后一次连接核验，关闭后放行仍可能清理表情、广播或撤销接管方的新输入。远端离线时，已落盘的解绑漏清理表情。
+    fix: 由 Main 为两个已登记的本机窗口配对私有端口。持有方核对租约和接收就绪，收到确认后在同一把配置锁内核验授权并激活内存记录。设置页按本连接的申请编号核对签发方、接收锁代次和授权，停用期间仍观察重新启用。各机器人分别保存工作区草稿，切回后仍等保存结果，离开后不切换选择或触发续签。关闭时撤销尚未取得锁的设置请求，收齐配置替换、关联状态写入和已开始的恢复提交，不等待渠道名称或订阅恢复。解绑先撤销话题准备，代理转发前核对本机关闭信号。远端撤销失败仍尝试清理表情并返回原错误，关闭后忽略迟到的查询。
+    files:
+      - packages/shared/src/node/privateFilePersistence.ts
+      - packages/desktop/src/host/index.ts
+      - packages/desktop/src/main/desktopHostProcess.ts
+      - packages/services/src/node.ts
+      - packages/services/src/bot-bind-routing/index.ts
+      - packages/services/src/bot-project-runtime/contract.ts
+      - packages/services/src/bot-project-runtime/index.ts
+      - packages/services/src/bots/bots.ts
+      - packages/services/src/bots/botsService.ts
+      - packages/services/src/bots/providers/feishuProvider.ts
+      - packages/services/src/bots/repo.ts
+      - packages/services/src/bots/channelRuntime.ts
+      - packages/services/src/bots/feishuChannelRuntime.ts
+      - packages/services/src/bots/telegramChannelRuntime.ts
+      - packages/services/src/bots/weixinChannelRuntime.ts
+      - packages/ui/src/BotsDialog.tsx
+      - packages/ui/src/BotsDialog/ProviderSettingsCard.tsx
+    regression:
+      - packages/services/test/botRuntimeConfig-openzwork.test.ts
+      - packages/ui/test/botLocalBoundaries.test.ts
+    retire: 上游能在任一本机窗口申请，由当前就绪的接收方独立核验并签发，且支持失效和定向交付。
 
   - id: OW-P061
     title: 手机侧栏与项目选择器忽略桌面上报的顺序
@@ -1343,6 +1663,65 @@ patches:
     regression:
       - apps/zcode-cli/packages/bootstrap/tests/plugins-protocol.test.ts
     retire: 上游所有安装来源在写入记录前均按运行时发现规则验证插件名与市场条目一致。
+
+  - id: OW-P092
+    title: 飞书与 Lark 回复重复提醒、截断正文或误报投递成功
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 结构化群回复长 1,901–2,000 个 UTF-16 单元，正文或工具摘要在组合字符处截断，流式内容超出单卡预算，跨卡追加变更摘要，或封存和重发时缺少发送配置。
+    impact: 重复发卡或提醒，表情、代码缩进损坏，流式请求超限，或正文未送达却显示完成、失去重发入口。
+    cause: 普通分段重复携带全部原生节点，切点未检查字素。流式只计元素并按历史卡数跳过前缀，追加摘要时裁掉剩余正文的空白。提供方缺配置时静默返回，调用方按成功推进。
+    evidence: 两渠道合成回放共 400 个长结构化样例各生成两次请求。1,899 个汉字后接表情导致两段独立编码损坏，12,000 个汉字的流式创建和更新均超过 36,000 字节。封存缺配置时 28,803 个字符仅显示 53 个，显式重发零请求也清除了入口。
+    fix: 原生节点单次渲染，普通回复仅首段提醒。分段和摘要截短保护字素，追加摘要保留正文空白。流式按元素和请求字节分段，成功封存后才移去前缀。缺配置时报错并保留全文供用户重发。
+    files:
+      - packages/services/src/bots/botsService.ts
+      - packages/services/src/bots/providers/feishuProvider.ts
+      - packages/services/src/bots/replyFormatter.ts
+    regression:
+      - packages/services/test/feishuCardDelivery-openzwork.test.ts
+    refs:
+      - docs/openzwork/patches/feishu-card-delivery.md
+    retire: 上游在两个渠道等效保证原生单条投递、正文和摘要完整、流式请求预算，封存、缺配置恢复与重放场景通过。
+
+  - id: OW-P093
+    title: 不同窗口的机器人状态更新相互覆盖
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 两个窗口交错执行 /new、轮询、话题更新或交互确认，或命令准备期间发生存储恢复。
+    impact: 已切换的任务复活，下一条输入投递到旧任务，已提交的游标、话题检查点或待答交互丢失。
+    cause: 窗口内队列无法串行化其他 Host。读取和写回整份状态分两次持锁，迟到的操作还会覆盖同一会话中的新字段。群聊两次草稿的任务编号都为空，仅凭群授权和任务编号无法识别旧创建结果。
+    evidence: 两个独立服务共享临时文件，控制写锁前的交错顺序，游标由 111 退到 110。重启后下一条输入及订阅均指向旧任务。迟到的审批回执可恢复已切走的任务。
+    fix: 复用 Repo 的锁内读改写，按恢复代次、会话键、工作区和原任务绑定校验，独立合并游标、交互、话题及投递字段。复用私聊订阅时在 IM 新轮次开始处更新审批快照。连续审批和问答按请求编号建立，回答和清理按原状态核对。群聊首发核对草稿标识，订阅准备后与新建草稿串行复核并发起提交，过期且尚未提交的原记录标记为拒绝。
+    files:
+      - packages/services/src/bots/botsService.ts
+      - packages/shared/src/bots.ts
+    regression:
+      - packages/services/test/botStateUpdates-openzwork.test.ts
+    refs:
+      - docs/openzwork/patches/bot-state-updates.md
+    retire: 上游等效保护跨窗口写入，交错、迟到回执、恢复与重启后的投递回归通过。
+
+  - id: OW-P094
+    title: 微信扫码后的首次普通消息误建任务
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 微信扫码后发送第一条普通私聊消息，或在此前轮询已创建默认草稿。
+    impact: 激活用语被提交为任务，用户没有收到欢迎和命令帮助。
+    cause: 保存接收人时先创建默认草稿，激活判断又把默认草稿当成已有业务会话。
+    evidence: 空状态和仅轮询的两组模拟回调中，发送“你好”均创建并提交一次任务，返回零条帮助消息。
+    fix: 标记待激活的默认草稿，验证绑定及真实接收人，首次普通入站仅激活。按账号和消息标识识别重投，保留首条命令、旧草稿、任务和待答交互。
+    files:
+      - packages/services/src/bots/botsService.ts
+      - packages/shared/src/bots.ts
+      - packages/desktop/test/e2e/bots/delivery/bot-private-redelivery.test.ts
+    regression:
+      - packages/services/test/botStateUpdates-openzwork.test.ts
+    refs:
+      - docs/openzwork/patches/bot-state-updates.md
+    retire: 上游保证首次普通入站只激活，命令、旧状态、重投、重启和换绑回归通过。
 
   - id: OW-P064
     title: 迟到的手动运行回执会释放同一计划的新认领

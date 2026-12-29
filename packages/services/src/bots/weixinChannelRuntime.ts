@@ -1,5 +1,6 @@
 import type {
   BotConfig,
+  BotInboundMessage,
   BotProviderCallbackResult,
   BotsConfigFile,
 } from "@zcode/shared";
@@ -12,6 +13,9 @@ import {
   createBotConnectionFingerprint,
   createLatestRuntimeRefreshQueue,
   getBotPollingRetryDelayMs,
+  isBotConnectionCurrent,
+  processPollingBatch,
+  readCurrentBotConnection,
   type BotRuntimeLogger,
   type BotRuntimeStatusSink,
   waitFor,
@@ -25,10 +29,12 @@ interface WeixinChannelRuntimeDeps {
   ensureBotStorageMigrated(): Promise<void>;
   readConfig(): Promise<BotsConfigFile>;
   readWeixinGetUpdatesBuf(botId: string): Promise<string | undefined>;
-  writeWeixinGetUpdatesBuf(botId: string, buf: string): Promise<void>;
+  writeWeixinGetUpdatesBuf(botId: string, buf: string, source?: BotConfig): Promise<void>;
+  rememberInterrupted?(bot: BotConfig, messages: BotInboundMessage[]): Promise<void>;
   processProviderCallback(
     provider: "weixin",
     payload: unknown,
+    received: BotConfig,
   ): Promise<BotProviderCallbackResult>;
   getUpdates?: typeof getWeixinUpdates;
   acquirePollingLock?: typeof acquireWeixinPollingLock;
@@ -37,6 +43,7 @@ interface WeixinChannelRuntimeDeps {
 export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
   interface RuntimeEntry {
     controller: AbortController;
+    inboundGeneration?: string;
     fingerprint: string;
     done: Promise<void>;
   }
@@ -50,12 +57,14 @@ export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
       : null;
     return createBotConnectionFingerprint([
       bot.provider,
+      // OW-P110：同批后续入站仍属于取得这批数据的连接。
+      bot.inboundGeneration ?? "",
       bot.credentialRef ?? "",
       credential ?? "",
     ]);
   }
 
-  async function pollBot(bot: BotConfig, signal: AbortSignal): Promise<void> {
+  async function pollBot(bot: BotConfig, signal: AbortSignal): Promise<void | "refresh"> {
     const token = bot.credentialRef
       ? await deps.credentialService.load(bot.credentialRef)
       : null;
@@ -90,6 +99,7 @@ export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
         continue;
       }
       if (!lock) {
+        if (signal.aborted) return;
         deps.statusSink.setRuntimeStatus({
           botId: bot.id,
           provider: "weixin",
@@ -100,6 +110,8 @@ export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
         continue;
       }
       try {
+        // OW-P106：等待方可能先拿锁、后收到停用通知。先复核配置，失效时由 finally 释放锁。
+        if (!(await isBotConnectionCurrent(bot, deps.readConfig, signal))) return "refresh";
         deps.statusSink.setRuntimeStatus({
           botId: bot.id,
           provider: "weixin",
@@ -116,9 +128,9 @@ export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
             buf,
             signal,
           });
-          if (signal.aborted) {
-            return;
-          }
+          // OW-P106：停用后才返回的批次不进入回调，也不推进 buf。
+          const batch = await readCurrentBotConnection(bot, deps.readConfig, signal);
+          if (!batch) return "refresh";
           if ((result.rawMessageCount ?? 0) > 0 || result.messages.length > 0) {
             const attachmentCount = result.messages.reduce(
               (count, message) => count + (message.attachments?.length ?? 0),
@@ -137,9 +149,22 @@ export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
               );
             }
           }
-          for (const inbound of result.messages) {
-            if (signal.aborted) {
-              return;
+          const occurrences = new Map<string, number>();
+          // OW-P110：回调抛错时也核对剩余消息，只有整批完成才写入微信游标。
+          const receive = () => readCurrentBotConnection(bot, deps.readConfig, signal);
+          const complete = await processPollingBatch(result.messages, receive, async (inbound, received) => {
+            // OW-P111：重拉同一游标时返回的批次可能增长。重复项按本次请求内的出现次数分开，
+            // 不能用变化的返回游标识别原操作，也不能把该摘要当成可重试的工作台命令号。
+            let anonymousKey: string | undefined;
+            if (!inbound.actor.providerMessageId?.trim()) {
+              const fingerprint = createBotConnectionFingerprint([
+                bot.id, buf ?? "", inbound.actor.providerUserId, inbound.actor.chatId ?? "",
+                inbound.text, JSON.stringify(inbound.attachments?.map((item) =>
+                  [item.kind, item.providerFileId ?? item.id, item.dataBase64]) ?? []),
+              ]);
+              const occurrence = occurrences.get(fingerprint) ?? 0;
+              occurrences.set(fingerprint, occurrence + 1);
+              anonymousKey = createBotConnectionFingerprint([fingerprint, String(occurrence)]);
             }
             const callbackResult = await deps.processProviderCallback("weixin", {
               botId: bot.id,
@@ -157,13 +182,18 @@ export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
                 },
               ],
               ...(result.buf ? { buf: result.buf } : {}),
-            });
+              ...(anonymousKey ? { anonymousKey } : {}),
+            }, received);
+            if (!callbackResult.ok && !(await isBotConnectionCurrent(bot, deps.readConfig, signal))) return false;
             assertBotCallbackSucceeded("Weixin", callbackResult);
-          }
+            return true;
+          }, (remaining) => deps.rememberInterrupted?.(batch, remaining));
+          if (!complete) return "refresh";
           if (result.buf) {
             // Bugfix: 微信 get_updates_buf 代表服务端游标，必须等本批消息全部进入业务处理后再持久化。
             // 之前先写游标再处理回复，进程在中途失败会跳过未完成消息，导致 AskUserQuestion 回复顺序错乱或丢失。
-            await deps.writeWeixinGetUpdatesBuf(bot.id, result.buf);
+            // OW-P109：迟到的整批确认只能提交给取得该批次的账号。
+            await deps.writeWeixinGetUpdatesBuf(bot.id, result.buf, bot);
           }
           consecutiveFailures = 0;
           deps.statusSink.setRuntimeStatus({
@@ -241,6 +271,7 @@ export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
     });
     const runtime: RuntimeEntry = {
       controller,
+      inboundGeneration: bot.inboundGeneration,
       fingerprint,
       done: Promise.resolve(),
     };
@@ -258,6 +289,9 @@ export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
           });
         }
       }
+    }).then((result) => {
+      // 旧实例退出后再刷新，避免快速重新启用时复用正在退出的实例。
+      if (result === "refresh" && !controller.signal.aborted) scheduleRefresh();
     });
     runtimes.set(bot.id, runtime);
   }
@@ -266,9 +300,10 @@ export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
     config: BotsConfigFile | undefined,
     isLatest: () => boolean,
   ): Promise<void> {
-    await deps.ensureBotStorageMigrated();
+    await refreshQueue.trackStorage(deps.ensureBotStorageMigrated());
+    if (!isLatest()) return;
     // Bot secret prefix migration may commit a fresh config while the initial refresh is queued.
-    const currentConfig = await deps.readConfig();
+    const currentConfig = await refreshQueue.trackStorage(deps.readConfig());
     if (!isLatest()) {
       return;
     }
@@ -335,13 +370,14 @@ export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
   }
 
   async function dispose(): Promise<void> {
-    refreshQueue.invalidate();
+    // OW-P112：先阻止排队的刷新再读配置，再并行收尾已经开始的读取和接收锁。
+    const storage = refreshQueue.pause();
     const activeRuntimes = [...runtimes.values()];
     for (const runtime of activeRuntimes) {
       runtime.controller.abort();
     }
     // Bugfix：微信 buf 只能由锁 owner 提交；销毁必须等待请求退出和 finally 释放锁后才完成。
-    await Promise.allSettled(activeRuntimes.map((runtime) => runtime.done));
+    await Promise.allSettled([storage, ...activeRuntimes.map((runtime) => runtime.done)]);
     for (const [botId, runtime] of runtimes) {
       if (activeRuntimes.includes(runtime)) {
         runtimes.delete(botId);
@@ -351,6 +387,9 @@ export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
 
   return {
     dispose,
+    // OW-P110：恢复检查只比较正在接收或等锁的实例，不读取凭据或重新登记菜单。
+    hasCurrentGeneration: (bot: BotConfig) => runtimes.get(bot.id)?.inboundGeneration === bot.inboundGeneration,
+    resume: refreshQueue.resume,
     refresh,
     scheduleRefresh,
     stopPolling,

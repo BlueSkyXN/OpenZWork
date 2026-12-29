@@ -1,5 +1,6 @@
 import type {
   BotConfig,
+  BotInboundMessage,
   BotProviderCallbackResult,
   BotsConfigFile,
 } from "@zcode/shared";
@@ -16,7 +17,11 @@ import {
   createBotConnectionFingerprint,
   createLatestRuntimeRefreshQueue,
   getBotPollingRetryDelayMs,
+  isBotConnectionCurrent,
+  processPollingBatch,
+  readCurrentBotConnection,
   type BotRuntimeLogger,
+  type BindingReady,
   type BotRuntimeStatusSink,
   waitFor,
 } from "./channelRuntime.js";
@@ -32,7 +37,18 @@ interface TelegramGetUpdatesResponse {
 const TELEGRAM_LONG_POLL_REQUEST_TIMEOUT_MS = 40_000;
 const TELEGRAM_MENU_DELETE_MAX_ATTEMPTS = 3;
 
+// OW-P115：与轮询锁按同一份有效凭据区分队列。接收代次、绑定人和凭据引用变化都不说明换了队列。
+export function telegramQueueFingerprint(token: string): string {
+  return createBotConnectionFingerprint(["telegram-polling", token.trim()]);
+}
+
+export interface TelegramPollingSource {
+  queueFingerprint: string;
+  onFirstBinding: (providerUserId: string) => void;
+}
+
 interface TelegramChannelRuntimeDeps {
+  onBindingReady?: BindingReady;
   runBackgroundTasks?: boolean;
   credentialService: Pick<ICredentialService, "load">;
   telegramProvider: BotProviderAdapter | null;
@@ -41,10 +57,13 @@ interface TelegramChannelRuntimeDeps {
   ensureBotStorageMigrated(): Promise<void>;
   readConfig(): Promise<BotsConfigFile>;
   readTelegramOffset(botId: string): Promise<number | undefined>;
-  writeTelegramOffset(botId: string, offset: number): Promise<void>;
+  writeTelegramOffset(botId: string, offset: number, source?: BotConfig): Promise<void>;
+  rememberInterrupted?(bot: BotConfig, messages: BotInboundMessage[]): Promise<void>;
   processProviderCallback(
     provider: "telegram",
     payload: unknown,
+    received: BotConfig,
+    source: TelegramPollingSource,
   ): Promise<BotProviderCallbackResult>;
   acquirePollingLock?: typeof acquireTelegramPollingLock;
 }
@@ -56,6 +75,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
   interface RuntimeEntry {
     controller: AbortController;
+    inboundGeneration?: string;
     fingerprint: string;
     done: Promise<void>;
   }
@@ -65,10 +85,11 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
   // OW-P057：命令菜单独立于轮询锁；仅跟踪本 Host 已登记的凭据，冷启动的停用配置没有菜单要清理。
   const registeredMenus = new Map<string, {
     fingerprint: string;
+    commands: string;
     deleteAttempts: number;
     retry?: ReturnType<typeof setTimeout>;
   }>();
-  let disposed = false;
+  let menuGeneration = 0;
 
   function forgetMenu(botId: string): void {
     clearTimeout(registeredMenus.get(botId)?.retry);
@@ -81,6 +102,8 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
       : null;
     const fingerprint = createBotConnectionFingerprint([
       bot.provider,
+      // OW-P110：重新启用必须重建旧轮询。
+      bot.inboundGeneration ?? "",
       bot.credentialRef ?? "",
       credential ?? "",
     ]);
@@ -113,7 +136,7 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
 
     menu.deleteAttempts++;
     const cleared = await syncCommands(bot, credential);
-    if (disposed) return;
+    if (registeredMenus.get(bot.id) !== menu) return;
     if (cleared || menu.deleteAttempts >= TELEGRAM_MENU_DELETE_MAX_ATTEMPTS) {
       forgetMenu(bot.id);
       return;
@@ -123,7 +146,7 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
       menu.retry = undefined;
       void refreshQueue.afterPending(async (isCurrent) => {
         if (!isCurrent() || registeredMenus.get(bot.id) !== menu) return;
-        const config = await deps.readConfig();
+        const config = await refreshQueue.trackStorage(deps.readConfig());
         const current = config.bots.find((item) => item.id === bot.id);
         if (isCurrent() && current?.provider === "telegram" && !current.enabled) {
           await clearDisabledMenu(current, isCurrent);
@@ -135,7 +158,7 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
     menu.retry.unref();
   }
 
-  async function pollBot(bot: BotConfig, signal: AbortSignal): Promise<void> {
+  async function pollBot(bot: BotConfig, signal: AbortSignal): Promise<void | "refresh"> {
     const token = bot.credentialRef
       ? await deps.credentialService.load(bot.credentialRef)
       : null;
@@ -150,6 +173,7 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
       return;
     }
 
+    const queueFingerprint = telegramQueueFingerprint(token);
     let consecutiveFailures = 0;
     while (!signal.aborted) {
       let lock: Awaited<ReturnType<typeof acquireTelegramPollingLock>>;
@@ -175,6 +199,7 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
         continue;
       }
       if (!lock) {
+        if (signal.aborted) return;
         deps.statusSink.setRuntimeStatus({
           botId: bot.id,
           provider: "telegram",
@@ -186,7 +211,11 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
         await waitFor(BOT_RUNTIME_LOCK_RETRY_MS, signal);
         continue;
       }
+      // OW-P112：拿锁和设置 polling 都早于真正收包。失败退避时不能继续签发。
+      let retire: (() => void) | undefined;
       try {
+        // OW-P106：等待方可能先拿锁、后收到停用通知。先复核配置，失效时由 finally 释放锁。
+        if (!(await isBotConnectionCurrent(bot, deps.readConfig, signal))) return "refresh";
         try {
           await fetchBotProvider(
             `https://api.telegram.org/bot${token}/deleteWebhook`,
@@ -229,7 +258,12 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
               },
               TELEGRAM_LONG_POLL_REQUEST_TIMEOUT_MS,
             );
+          // OW-P106：停用后才返回的批次不进入回调，也不推进 offset。
+          const batch = await readCurrentBotConnection(bot, deps.readConfig, signal);
+          if (!batch) return "refresh";
           if (!response.ok) {
+            retire?.();
+            retire = undefined;
             deps.statusSink.setRuntimeStatus({
               botId: bot.id,
               provider: "telegram",
@@ -245,6 +279,8 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
           }
           const payload = response.payload;
           if (payload?.ok !== true || !Array.isArray(payload.result)) {
+            retire?.();
+            retire = undefined;
             deps.statusSink.setRuntimeStatus({
               botId: bot.id,
               provider: "telegram",
@@ -257,13 +293,15 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
             await waitFor(5_000, signal);
             continue;
           }
-          if (signal.aborted) {
-            return;
-          }
-          for (const update of payload.result) {
-            if (signal.aborted) {
-              return;
-            }
+          // OW-P110：仅接续本批实际完成的首次绑定。停用后再读配置，可能已经换了账号或接收人。
+          let scope = batch;
+          const onFirstBinding = (providerUserId: string) => {
+            if (!scope.providerUserId) scope = { ...batch, providerUserId };
+          };
+          // OW-P110、OW-P112：停用后不再签发，已核实批次中未进入回调的消息仍由批次收尾处理。
+          if (!signal.aborted && lock.nonce) retire ??= deps.onBindingReady?.(bot, lock.nonce, signal);
+          const receive = () => readCurrentBotConnection(bot, deps.readConfig, signal);
+          const complete = await processPollingBatch(payload.result, receive, async (update, received) => {
             const updateId =
               isRecord(update) && typeof update.update_id === "number"
                 ? update.update_id
@@ -271,14 +309,21 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
             const callbackResult = await deps.processProviderCallback("telegram", {
               botId: bot.id,
               update,
-            });
+            }, received, { queueFingerprint, onFirstBinding });
+            if (!callbackResult.ok && !(await isBotConnectionCurrent(bot, deps.readConfig, signal))) return false;
             assertBotCallbackSucceeded("Telegram", callbackResult);
             if (updateId !== null) {
               // Bugfix: offset 是 Telegram 外部队列的消费确认点。业务回调失败前推进会让
               // 用户消息、权限和 elicitation 响应永久跳过；成功后逐条提交才能安全重试。
-              await deps.writeTelegramOffset(bot.id, updateId + 1);
+              // OW-P109：处理期间可能已经换号，提交游标必须携带原轮询账号。
+              await deps.writeTelegramOffset(bot.id, updateId + 1, bot);
             }
-          }
+            return true;
+          }, (remaining) => deps.rememberInterrupted?.(scope, remaining.flatMap(
+            (update) => deps.telegramProvider?.parseCallback({ botId: bot.id, update }) ?? [],
+          )));
+          if (!complete) return "refresh";
+          if (signal.aborted) return;
           consecutiveFailures = 0;
           deps.statusSink.setRuntimeStatus({
             botId: bot.id,
@@ -291,6 +336,7 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
           });
         }
       } catch (error) {
+        retire?.();
         if (signal.aborted) {
           return;
         }
@@ -312,6 +358,7 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
         });
         await waitFor(retryDelayMs, signal);
       } finally {
+        retire?.();
         await lock.release().catch((error: unknown) => {
           deps.logger.debug(
             undefined,
@@ -356,6 +403,7 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
     });
     const runtime: RuntimeEntry = {
       controller,
+      inboundGeneration: bot.inboundGeneration,
       fingerprint,
       done: Promise.resolve(),
     };
@@ -380,6 +428,9 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
           });
         }
       }
+    }).then((result) => {
+      // 旧实例退出后再刷新，避免快速重新启用时复用正在退出的实例。
+      if (result === "refresh" && !controller.signal.aborted) scheduleRefresh();
     });
     runtimes.set(bot.id, runtime);
   }
@@ -390,9 +441,10 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
   ): Promise<void> {
     // Bugfix: polling 游标和微信 buf 会写入 bot-state.v3.json。
     // 启动轮询前必须先完成旧 state 迁移，否则迁移写回可能覆盖刚更新的第三方游标。
-    await deps.ensureBotStorageMigrated();
+    await refreshQueue.trackStorage(deps.ensureBotStorageMigrated());
+    if (!isLatest()) return;
     // Bot secret prefix migration may commit a fresh config while the initial refresh is queued.
-    const currentConfig = await deps.readConfig();
+    const currentConfig = await refreshQueue.trackStorage(deps.readConfig());
     if (!isLatest()) {
       return;
     }
@@ -429,8 +481,14 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
         } else {
           forgetMenu(bot.id);
         }
-        if (credential?.trim() && (await syncCommands(bot, credential)) && !disposed) {
-          registeredMenus.set(bot.id, { fingerprint, deleteAttempts: 0 });
+        // OW-P106：其他窗口保存时也会触发刷新。只复用仍在线且已成功登记的同账号同命令菜单。
+        const commands = JSON.stringify(bot.allowedCommands);
+        const registered = runtimes.has(bot.id) && menu?.fingerprint === fingerprint &&
+          menu.commands === commands;
+        // 恢复后可重新接收，旧一轮的菜单回执不能重新登记到新一轮。
+        const generation = menuGeneration;
+        if (!registered && credential?.trim() && (await syncCommands(bot, credential)) && generation === menuGeneration) {
+          registeredMenus.set(bot.id, { fingerprint, commands, deleteAttempts: 0 });
         }
         if (!isLatest()) {
           return;
@@ -460,7 +518,6 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
   }
 
   function refresh(config?: BotsConfigFile): Promise<void> {
-    if (disposed) return Promise.resolve();
     return refreshQueue.enqueue((isLatest) => reconcile(config, isLatest));
   }
 
@@ -479,15 +536,16 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
   }
 
   async function dispose(): Promise<void> {
-    disposed = true;
-    refreshQueue.invalidate();
+    menuGeneration += 1;
+    // OW-P112：先阻止排队的刷新再读配置，再并行收尾已经开始的读取和接收锁。
+    const storage = refreshQueue.pause();
     for (const id of registeredMenus.keys()) forgetMenu(id);
     const activeRuntimes = [...runtimes.values()];
     for (const runtime of activeRuntimes) {
       runtime.controller.abort();
     }
     // Bugfix：服务销毁返回前必须等长轮询退出并释放 token 锁，避免新 host 被迫等待下一轮重试。
-    await Promise.allSettled(activeRuntimes.map((runtime) => runtime.done));
+    await Promise.allSettled([storage, ...activeRuntimes.map((runtime) => runtime.done)]);
     for (const [botId, runtime] of runtimes) {
       if (activeRuntimes.includes(runtime)) {
         runtimes.delete(botId);
@@ -497,6 +555,9 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
 
   return {
     dispose,
+    // OW-P110：恢复检查只比较正在接收或等锁的实例，不读取凭据或重新登记菜单。
+    hasCurrentGeneration: (bot: BotConfig) => runtimes.get(bot.id)?.inboundGeneration === bot.inboundGeneration,
+    resume: refreshQueue.resume,
     refresh,
     scheduleRefresh,
     stopPolling,

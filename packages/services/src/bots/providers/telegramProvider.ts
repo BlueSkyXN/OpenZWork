@@ -69,11 +69,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function splitTelegramText(text: string): string[] {
   const limit = 3900;
+  if (text.length <= limit) return [text];
+  // OW-P102：按 UTF-16 预算定位，再退回字素起点，避免拆开代理对或组合表情。
+  const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text);
   const chunks: string[] = [];
-  for (let index = 0; index < text.length; index += limit) {
-    chunks.push(text.slice(index, index + limit));
+  let start = 0;
+  while (start + limit < text.length) {
+    const end = segments.containing(start + limit)?.index;
+    if (end === undefined || end <= start) {
+      throw new Error("Telegram message contains a grapheme exceeding the chunk limit.");
+    }
+    chunks.push(text.slice(start, end));
+    start = end;
   }
-  return chunks.length > 0 ? chunks : [text];
+  chunks.push(text.slice(start));
+  return chunks;
 }
 
 function truncateCallbackToast(text: string): string {
@@ -186,12 +196,17 @@ function readTelegramAttachments(message: Record<string, unknown>): BotInboundAt
   ].filter((attachment): attachment is BotInboundAttachment => attachment !== null);
 }
 
+// OW-P104：一次点击必须有自己的编号，原消息的 message_id 不能用于回调去重或确认。
+function isTelegramCallbackId(id: unknown): id is string {
+  return typeof id === "string" && id.trim().length > 0;
+}
+
 function readTelegramCallbackMessage(
   botId: string,
   update: Record<string, unknown>,
 ): BotInboundMessage | null {
   const callbackQuery = isRecord(update.callback_query) ? update.callback_query : null;
-  if (!callbackQuery) {
+  if (!callbackQuery || !isTelegramCallbackId(callbackQuery.id)) {
     return null;
   }
   const message = isRecord(callbackQuery.message) ? callbackQuery.message : null;
@@ -203,7 +218,11 @@ function readTelegramCallbackMessage(
   if (!data || !userId) {
     return null;
   }
-  const commandText = decodeTelegramCallbackData(data);
+  const decoded = decodeTelegramCallbackData(data);
+  // OW-P104：按钮不能回退到手动指令。只有带请求标识的按钮可选项，旧序号交给服务提示过期。
+  const commandText = /^\/(?:permission|approve|deny)(?:\s|$)/iu.test(decoded.trim())
+    ? `/permission button:${data.startsWith("zc:permission:") ? data.slice("zc:permission:".length) : "expired"}`
+    : decoded;
   return {
     botId,
     text: commandText,
@@ -220,12 +239,7 @@ function readTelegramCallbackMessage(
       chatType: chat?.type === "private" ? "private" : "group",
       chatId:
         typeof chat?.id === "number" || typeof chat?.id === "string" ? String(chat.id) : undefined,
-      providerMessageId:
-        typeof callbackQuery.id === "string"
-          ? callbackQuery.id
-          : typeof message?.message_id === "number" || typeof message?.message_id === "string"
-            ? String(message.message_id)
-            : undefined,
+      providerMessageId: callbackQuery.id,
     },
   };
 }
@@ -236,7 +250,7 @@ function readTelegramCallbackId(payload: unknown): string | null {
   }
   const update = isRecord(payload.update) ? payload.update : payload;
   const callbackQuery = isRecord(update.callback_query) ? update.callback_query : null;
-  return typeof callbackQuery?.id === "string" ? callbackQuery.id : null;
+  return isTelegramCallbackId(callbackQuery?.id) ? callbackQuery.id : null;
 }
 
 function readTelegramCallbackMessageRef(
@@ -261,7 +275,11 @@ function buildSelectionCallbackData(
   index: number,
 ): string {
   if (selection.action === "permission.respond") {
-    return `zc:permission:${index + 1}`;
+    // OW-P104：请求和选项 ID 可能很长，使用服务给出的定长标识，整条数据不超过 64 字节。
+    if (!selection.token || !/^[A-Za-z0-9_-]{24}$/u.test(selection.token)) {
+      throw new Error("Telegram permission selection is missing its request identity.");
+    }
+    return `zc:permission:${selection.token}:${index + 1}`;
   }
   if (selection.action === "elicitation.respond") {
     return selection.token ? `zc:e:${selection.token}:${index + 1}` : `zc:elicitation:${index + 1}`;
@@ -464,32 +482,40 @@ export function createTelegramBotProvider(deps: TelegramProviderDeps): BotProvid
       _message?: BotOutboundMessage,
       signal?: AbortSignal,
     ) {
-      const token = await loadToken(bot);
       const callbackQueryId = readTelegramCallbackId(payload);
-      if (!token?.trim() || !callbackQueryId) {
-        return;
+      if (!callbackQueryId) return;
+      const token = await loadToken(bot);
+      if (!token?.trim()) throw new Error("Telegram bot token is missing");
+      // OW-P102：反馈发生在审批提交之后。两步都要确认 Telegram 回执，失败只向现有 ACK 边界报告。
+      async function post(method: "answerCallbackQuery" | "editMessageReplyMarkup", body: unknown) {
+        const response = await fetchBotProviderJson<{ ok?: boolean }>(
+          `https://api.telegram.org/bot${token}/${method}`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            signal,
+            body: JSON.stringify(body),
+          },
+        );
+        if (!response.ok || response.payload?.ok !== true) {
+          throw new Error(`Telegram rejected ${method} (HTTP ${response.status}).`);
+        }
       }
-      await fetchBotProvider(`https://api.telegram.org/bot${token}/answerCallbackQuery`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        signal,
-        body: JSON.stringify({
+      try {
+        await post("answerCallbackQuery", {
           callback_query_id: callbackQueryId,
           ...(text?.trim() ? { text: truncateCallbackToast(text) } : {}),
-        }),
-      });
-      const messageRef = readTelegramCallbackMessageRef(payload);
-      if (messageRef && text?.trim()) {
-        await fetchBotProvider(`https://api.telegram.org/bot${token}/editMessageReplyMarkup`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          signal,
-          body: JSON.stringify({
+        });
+      } finally {
+        // 提示失败仍应清理已处理的按钮，不能因反馈失败重新提交审批。
+        const messageRef = readTelegramCallbackMessageRef(payload);
+        if (messageRef && text?.trim() && !signal?.aborted) {
+          await post("editMessageReplyMarkup", {
             chat_id: messageRef.chatId,
             message_id: messageRef.messageId,
             reply_markup: { inline_keyboard: [] },
-          }),
-        }).catch(() => undefined);
+          });
+        }
       }
     },
 

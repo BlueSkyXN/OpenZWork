@@ -112,6 +112,7 @@ function TelegramBotFatherQrPanel({
 
 export function ProviderSettingsCard({
   bot,
+  directedBinding,
   runtime,
   credentialValue,
   bindCode,
@@ -135,6 +136,7 @@ export function ProviderSettingsCard({
   onCopyBindCommand,
 }: {
   bot: BotConfig;
+  directedBinding?: boolean;
   runtime: BotServiceStatus["botRuntime"][number] | undefined;
   credentialValue: string;
   bindCode: BindCodeState | null;
@@ -166,7 +168,9 @@ export function ProviderSettingsCard({
   const isWeixin = bot.provider === "weixin";
   const isConnected = isWeixin ? hasSecret : Boolean(bot.providerUserId);
   // OpenZWork(OZ-C005)：保存凭据和启用接收分属两个动作；停用时仍保留解绑和移除凭据。
-  const hasRuntimeError = bot.enabled && runtime?.status === "error";
+  // OW-P112：本窗口的错误不代表持有连接的窗口不可用，已确认的定向签发结果应能展示。
+  const showBindCode = bot.enabled && bindCode?.botId === bot.id;
+  const hasRuntimeError = bot.enabled && runtime?.status === "error" && !(directedBinding && showBindCode);
   const descriptionText = !bot.enabled && hasSecret
     ? intl.formatMessage({ id: "bots.enableToConnect" })
     : isFeishuLike && hasRuntimeError
@@ -180,7 +184,6 @@ export function ProviderSettingsCard({
         });
   const hasActiveFeishuRegistration = feishuRegistration?.botId === bot.id;
   const hasActiveWeixinRegistration = weixinRegistration?.botId === bot.id;
-  const showBindCode = bot.enabled && bindCode?.botId === bot.id;
 
   let control: ReactNode = null;
   let detail: ReactNode = null;
@@ -244,7 +247,7 @@ export function ProviderSettingsCard({
   } else {
     control = (
       <div className="flex w-full flex-wrap justify-end gap-2">
-        {bot.enabled && !showBindCode && !hasRuntimeError ? (
+        {bot.enabled && !showBindCode && (!hasRuntimeError || directedBinding) ? (
           <Button variant="outline" size="lg" onClick={onCreateBindCode}>
             {intl.formatMessage({ id: "bots.bind" })}
           </Button>

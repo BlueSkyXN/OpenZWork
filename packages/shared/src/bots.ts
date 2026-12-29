@@ -116,6 +116,8 @@ export interface BotConfig {
   name: string;
   provider: BotProvider;
   enabled: boolean;
+  /** OW-P110：只由配置仓在重新启用时更新，旧连接不能沿用新授权。 */
+  inboundGeneration?: string;
   credentialRef?: string;
   webhookSecretRef?: string;
   webhookUrl?: string;
@@ -187,6 +189,8 @@ export interface BotsConfigFile {
 export interface BotState {
   botId: string;
   group?: BotGroupSession;
+  /** OW-P093：群聊显式新建草稿时更换；旧版或首次启用的草稿可缺省。 */
+  groupDraftId?: string;
   workspacePath: string;
   workspaceIdentity?: string;
   workspaceId?: string;
@@ -202,6 +206,9 @@ export interface BotState {
   telegramOffset?: number;
   weixinGetUpdatesBuf?: string;
   weixinActivatedAt?: number;
+  /** OW-P094：区分轮询预建的草稿和旧会话；只保存激活消息身份摘要，供重启后去重。 */
+  weixinActivationPending?: boolean;
+  weixinActivationMessageKey?: string;
   /** 单聊绑定代际，阻止换绑后迟到事件恢复旧关联。 */
   privateBindingId?: string;
   /** iLink 登录返回机器人身份，单聊接收人来自已授权入站消息。 */
@@ -462,9 +469,23 @@ export type BotGroupInputSource = z.infer<typeof botGroupInputSourceSchema>;
 export interface BotsStateFile {
   version: 3;
   bots: Record<string, BotState>;
+  /** OW-P109：轮询可能先于首个可用项目。此时只记录消费和接收关系，不伪造工作区。 */
+  polling?: Record<string, {
+    telegramOffset?: number;
+    weixinGetUpdatesBuf?: string;
+    privateRecipientId?: string;
+    weixinActivatedAt?: number;
+    consumed?: string[];
+    /** OW-P110：停用前已收到但未派发的私聊标识摘要，和待确认的工作台命令分开。 */
+    interrupted?: string[];
+    /** OW-P111：原消息摘要对应的待确认操作，文本另存目标摘要，不保存输入内容。 */
+    pending?: Record<string, string>;
+  }>;
 }
 
 export interface BotRuntimeInfo {
+  /** OW-P113：微信私聊可能在首个项目可用前激活。旧 Host 可不提供。 */
+  weixinActivated?: boolean;
   /** 最近一次消息投递错误；独立于长连接状态，成功投递后清除。 */
   deliveryError?: string;
   /** 当前进程保留的失败单聊回复；显式重试可能重复此前已收到的内容。 */
@@ -802,6 +823,7 @@ export const botConfigSchema = z
     name: z.string(),
     provider: z.enum(botProviders),
     enabled: z.boolean(),
+    inboundGeneration: z.string().min(1).optional(),
     credentialRef: z.string().min(1).optional(),
     webhookSecretRef: z.string().min(1).optional(),
     webhookUrl: z.string().url().optional(),
@@ -831,6 +853,15 @@ export const botsConfigFileSchema = z
 export const botsStateFileSchema = z
   .object({
     version: z.literal(3),
+    polling: z.record(z.string(), z.object({
+      telegramOffset: z.number().optional(),
+      weixinGetUpdatesBuf: z.string().optional(),
+      privateRecipientId: z.string().min(1).optional(),
+      weixinActivatedAt: z.number().optional(),
+      consumed: z.array(z.string().length(64)).optional(),
+      interrupted: z.array(z.string().regex(/^[a-f0-9]{64}$/u)).max(256).optional(),
+      pending: z.record(z.string().length(64), z.union([z.enum(["action", "project", "welcome"]), z.string().length(64)])).optional(),
+    })).optional(),
     bots: z.record(
       z.string(),
       z.object({
@@ -897,6 +928,7 @@ export const botsStateFileSchema = z
         additionalDirectories: z.array(z.string().min(1)).max(256).optional(),
         mode: z.enum(["draft", "task"]),
         activeTaskId: z.string().min(1).nullable(),
+        groupDraftId: z.string().min(1).optional(),
         draftOptions: botDraftOptionsSchema.optional(),
         pendingPermissionOptions: z
           .array(
@@ -914,6 +946,8 @@ export const botsStateFileSchema = z
         telegramOffset: z.number().optional(),
         weixinGetUpdatesBuf: z.string().optional(),
         weixinActivatedAt: z.number().optional(),
+        weixinActivationPending: z.boolean().optional(),
+        weixinActivationMessageKey: z.string().min(1).optional(),
         privateBindingId: z.string().min(1).optional(),
         privateRecipientId: z.string().min(1).optional(),
         updatedAt: z.number(),

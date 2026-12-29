@@ -30,11 +30,13 @@ import type {
   BotTransientInteractionCardHandle,
 } from "./types.js";
 import { formatBotMessage } from "../messages.js";
+import { botTextSplitPoint } from "../replyFormatter.js";
 import { fetchBotProviderJson } from "#src/bots/providers/providerRequest.js";
 import { createGroupInputReactionUpdater } from "#src/bots/providers/groupInputReaction.js";
 
 interface FeishuProviderDeps {
   loadCredential(key: string): Promise<string | null>;
+  reactionCleanupSignal?: AbortSignal;
   onDeliveryResult?(bot: BotConfig, error: string | undefined): void;
 }
 
@@ -108,7 +110,10 @@ interface FeishuUserInfoResponse {
 }
 
 const accessTokenCache = new Map<string, { token: string; expiresAt: number }>();
-const typingReactionIds = new Map<string, string>();
+// OW-P117：同一表情的清理请求由登记项持有，重投创建的新表情独立收尾。
+const typingReactions = new Map<string, { id: string; deleting?: Promise<void> }>();
+// OW-P117：只有创建尚未结束时才保留需求，任务收尾无需等待渠道回执。
+const typingCreations = new Map<string, { needed: boolean }>();
 const userDisplayNameCache = new Map<string, { name: string | null; expiresAt: number }>();
 const FEISHU_ELICITATION_FORM_FIELD_NAME = "answer";
 const FEISHU_ELICITATION_FORM_VALUE_PREFIX = "__form__:";
@@ -1200,9 +1205,7 @@ function buildFeishuStreamingToolPanel(
   toolSummaries: readonly string[],
   options: { expanded: boolean; title: string },
 ): Record<string, unknown> | null {
-  const summaries = toolSummaries
-    .map((summary) => summary.trim())
-    .filter((summary) => summary.length > 0);
+  const summaries = toolSummaries.filter((summary) => summary.length > 0);
   if (summaries.length === 0) {
     return null;
   }
@@ -1249,7 +1252,8 @@ function buildFeishuStreamingCardPayload(
   const elements: Array<Record<string, unknown>> = [];
   for (const block of state.blocks) {
     if (block.type === "message") {
-      const text = block.text.trim();
+      // OW-P092：分段边界两侧的空白属于正文，不能逐卡 trim。
+      const text = block.text;
       if (text) {
         elements.push({
           tag: "markdown",
@@ -1303,24 +1307,90 @@ export function countFeishuCardTaggedElements(state: BotStreamingReplyCardState)
   return countTaggedElements(buildFeishuStreamingCardPayload(state));
 }
 
+// OW-P092：卡片嵌入外层 JSON 后还要再次转义。按实际请求计量，给状态和样式留余量。
+const STREAMING_REQUEST_BUDGET = 29_000;
+const CARD_REQUEST_MAX_BYTES = 30_000;
+
+type CardDelivery = { replyToMessageId?: string; uuid?: string; replyInThread?: boolean };
+
+function serializeCardRequest(card: Record<string, unknown>, receiveId?: string, delivery?: CardDelivery) {
+  return JSON.stringify({
+    ...(receiveId !== undefined && !delivery?.replyToMessageId ? { receive_id: receiveId } : {}),
+    ...(delivery?.uuid ? { uuid: delivery.uuid } : {}),
+    ...(delivery?.replyInThread ? { reply_in_thread: true } : {}),
+    msg_type: "interactive",
+    content: JSON.stringify(card),
+  });
+}
+
+function fitsStreamingCard(card: Record<string, unknown>, receiveId: string, limit: number): boolean {
+  // 创建请求比同一张卡的 PATCH 多收件人字段，按较大的请求预留空间。
+  return countTaggedElements(card) <= FEISHU_STREAMING_CARD_TAGGED_ELEMENT_BUDGET &&
+    Buffer.byteLength(serializeCardRequest(card, receiveId)) <= limit;
+}
+
+function checkedStreamingCard(state: BotStreamingReplyCardState) {
+  const card = buildFeishuStreamingCardPayload(state);
+  if (!fitsStreamingCard(card, state.providerUserId, CARD_REQUEST_MAX_BYTES)) {
+    throw Object.assign(new Error("Streaming card exceeds the request budget"), { deliveryRejected: true });
+  }
+  return card;
+}
+
+function fittingPrefix(length: number, fits: (end: number) => boolean): number {
+  let low = 0;
+  let high = Math.min(length, STREAMING_REQUEST_BUDGET);
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (fits(mid)) low = mid;
+    else high = mid - 1;
+  }
+  return low;
+}
+
 export function splitFeishuStreamingCardStates(
   state: BotStreamingReplyCardState,
 ): BotStreamingReplyCardState[] {
   const blockGroups: BotStreamingReplyCardState["blocks"][] = [];
   let current: BotStreamingReplyCardState["blocks"] = [];
-  for (const block of state.blocks) {
-    const candidate = [...current, block];
-    // 始终为状态行预留预算，使 running/completed 切换不会改变既有分段边界。
-    const candidateState = { ...state, blocks: candidate, status: "running" as const };
-    if (
-      current.length > 0 &&
-      countFeishuCardTaggedElements(candidateState) > FEISHU_STREAMING_CARD_TAGGED_ELEMENT_BUDGET
-    ) {
+  type Block = BotStreamingReplyCardState["blocks"][number];
+  const fits = (blocks: Block[]) =>
+    fitsStreamingCard(
+      buildFeishuStreamingCardPayload({ ...state, blocks, status: "running" }),
+      state.providerUserId,
+      STREAMING_REQUEST_BUDGET,
+    );
+  for (let block of state.blocks) {
+    if (current.length && !fits([...current, block])) {
       blockGroups.push(current);
-      current = [block];
-    } else {
-      current = candidate;
+      current = [];
     }
+    // 相邻流式增量会合并为一个块。先保留完整的工具行，单行也放不下时才按字素拆。
+    while (!current.length && !fits([block])) {
+      if (block.type === "tools" && block.summaries.length > 1) {
+        const panel = block;
+        const count = fittingPrefix(panel.summaries.length, (end) =>
+          fits([{ ...panel, summaries: panel.summaries.slice(0, end) }]),
+        );
+        if (count) {
+          blockGroups.push([{ ...panel, summaries: panel.summaries.slice(0, count) }]);
+          block = { ...panel, summaries: panel.summaries.slice(count) };
+          continue;
+        }
+      }
+      const source = block;
+      const text = source.type === "message" ? source.text : source.summaries[0] ?? "";
+      const prefix = (end: number): Block => source.type === "message"
+        ? { ...source, text: text.slice(0, end) }
+        : { ...source, summaries: [text.slice(0, end)] };
+      const end = botTextSplitPoint(text, fittingPrefix(text.length, (n) => fits([prefix(n)])));
+      if (end <= 0 || !fits([prefix(end)])) throw new Error("Cannot fit streaming card content");
+      blockGroups.push([prefix(end)]);
+      block = source.type === "message"
+        ? { ...source, text: text.slice(end) }
+        : { ...source, summaries: [text.slice(end), ...source.summaries.slice(1)] };
+    }
+    current.push(block);
   }
   blockGroups.push(current);
   return blockGroups.map((blocks, index) => ({
@@ -1333,10 +1403,12 @@ export function splitFeishuStreamingCardStates(
 export function splitFeishuText(text: string): string[] {
   const limit = 1900;
   const chunks: string[] = [];
-  for (let index = 0; index < text.length; index += limit) {
-    chunks.push(text.slice(index, index + limit));
+  while (text.length > limit) {
+    const end = botTextSplitPoint(text, limit);
+    chunks.push(text.slice(0, end));
+    text = text.slice(end);
   }
-  return chunks.length > 0 ? chunks : [text];
+  return [...chunks, text];
 }
 
 async function readTenantAccessToken(
@@ -1348,7 +1420,8 @@ async function readTenantAccessToken(
     return null;
   }
   const appSecret = await deps.loadCredential(bot.credentialRef);
-  if (!appSecret) {
+  // OW-P112：读取凭据期间也可能关闭，旧表情清理不再发起令牌请求。
+  if (!appSecret || (signal?.aborted && signal === deps.reactionCleanupSignal)) {
     return null;
   }
   const cacheKey = `${getFeishuDomainProvider(bot)}:${bot.feishuAppId}:${bot.credentialRef}`;
@@ -1445,7 +1518,7 @@ async function sendFeishuInteractiveCard(
   receiveId: string,
   card: Record<string, unknown>,
   signal?: AbortSignal,
-  delivery?: { replyToMessageId?: string; uuid?: string; replyInThread?: boolean },
+  delivery?: CardDelivery,
 ): Promise<string | null> {
   const response = await fetchBotProviderJson<FeishuSendMessageResponse>(
     delivery?.replyToMessageId
@@ -1457,13 +1530,7 @@ async function sendFeishuInteractiveCard(
         authorization: `Bearer ${token}`,
         "content-type": "application/json",
       },
-      body: JSON.stringify({
-        ...(!delivery?.replyToMessageId ? { receive_id: receiveId } : {}),
-        ...(delivery?.uuid ? { uuid: delivery.uuid } : {}),
-        ...(delivery?.replyInThread ? { reply_in_thread: true } : {}),
-        msg_type: "interactive",
-        content: JSON.stringify(card),
-      }),
+      body: serializeCardRequest(card, receiveId, delivery),
       signal,
     },
   );
@@ -1498,10 +1565,7 @@ async function updateFeishuInteractiveMessage(
         authorization: `Bearer ${token}`,
         "content-type": "application/json",
       },
-      body: JSON.stringify({
-        msg_type: "interactive",
-        content: JSON.stringify(card),
-      }),
+      body: serializeCardRequest(card),
       signal,
     },
   );
@@ -1667,22 +1731,61 @@ async function readFeishuUserDisplayName(
 }
 
 function getFeishuTypingReactionKey(bot: BotConfig, messageId: string): string {
-  return `${bot.id}:${messageId}`;
+  return JSON.stringify([
+    bot.provider,
+    bot.id,
+    bot.feishuAppId,
+    bot.credentialRef,
+    bot.providerUserId,
+    bot.inboundGeneration,
+    messageId,
+  ]);
 }
 
 async function addFeishuTypingReaction(
   bot: BotConfig,
   deps: FeishuProviderDeps,
   messageId: string,
+  source: "inbound" | "takeover",
 ): Promise<void> {
-  const token = await readTenantAccessToken(bot, deps);
-  if (!token) {
-    return;
-  }
   const key = getFeishuTypingReactionKey(bot, messageId);
-  if (typingReactionIds.has(key)) {
+  const pending = typingCreations.get(key);
+  if (pending) {
+    pending.needed = true;
     return;
   }
+  const previous = typingReactions.get(key);
+  if (previous && !previous.deleting) return;
+  const creation = { needed: true };
+  typingCreations.set(key, creation);
+  let id: string | undefined;
+  try {
+    // OW-P117：重投返回原编号或创建失败时，后台接管不能再抢发一次 POST。
+    // 旧删除成功后，仅仍运行的任务需要补回提示。入站消息不等待这一步。
+    if (source === "takeover" && previous?.deleting) {
+      await previous.deleting;
+      if (!creation.needed || typingReactions.has(key)) return;
+    }
+    const token = await readTenantAccessToken(bot, deps);
+    if (!token || !creation.needed) return;
+    // OW-P117：同一消息的创建互斥。按发出 POST 时的登记认出原编号，
+    // 避免读取响应正文期间旧删除已成功，同号回执又把它登记回来。
+    const existingId = typingReactions.get(key)?.id;
+    id = await requestTypingReactionCreation(bot, messageId, token);
+    if (!id || id === existingId) return;
+  } finally {
+    typingCreations.delete(key);
+  }
+  typingReactions.set(key, { id });
+  // 已发出的创建不能撤回。迟到后按实际返回的编号清理，仍有人接管则保留。
+  if (!creation.needed) await deleteFeishuTypingReaction(bot, deps, messageId);
+}
+
+async function requestTypingReactionCreation(
+  bot: BotConfig,
+  messageId: string,
+  token: string,
+): Promise<string | undefined> {
   const response = await fetchBotProviderJson<FeishuReactionResponse>(
     `${getFeishuBaseUrl(bot)}/open-apis/im/v1/messages/${messageId}/reactions`,
     {
@@ -1705,9 +1808,7 @@ async function addFeishuTypingReaction(
   if (payload.code !== 0) {
     throw new Error(payload.msg || "Feishu add typing reaction failed.");
   }
-  if (payload.data?.reaction_id) {
-    typingReactionIds.set(key, payload.data.reaction_id);
-  }
+  return payload.data?.reaction_id;
 }
 
 async function deleteFeishuTypingReaction(
@@ -1716,13 +1817,34 @@ async function deleteFeishuTypingReaction(
   messageId: string,
 ): Promise<void> {
   const key = getFeishuTypingReactionKey(bot, messageId);
-  const reactionId = typingReactionIds.get(key);
-  if (!reactionId) {
-    return;
+  const creation = typingCreations.get(key);
+  if (creation) creation.needed = false;
+  const reaction = typingReactions.get(key);
+  if (!reaction) return;
+  // OW-P117：任务终态和入站回调可能同时删除。失败保留原登记供重试，
+  // 成功也只清除本次持有的表情，不能覆盖随后重投建立的新登记。
+  if (reaction.deleting) return reaction.deleting;
+  reaction.deleting = requestTypingReactionDeletion(bot, deps, messageId, reaction.id).then(
+    (removed) => {
+      if (removed && typingReactions.get(key) === reaction) typingReactions.delete(key);
+    },
+  );
+  try {
+    await reaction.deleting;
+  } finally {
+    reaction.deleting = undefined;
   }
+}
+
+async function requestTypingReactionDeletion(
+  bot: BotConfig,
+  deps: FeishuProviderDeps,
+  messageId: string,
+  reactionId: string,
+): Promise<boolean> {
   const token = await readTenantAccessToken(bot, deps);
   if (!token) {
-    return;
+    return false;
   }
   const response = await fetchBotProviderJson<FeishuReactionResponse>(
     `${getFeishuBaseUrl(bot)}/open-apis/im/v1/messages/${messageId}/reactions/${reactionId}`,
@@ -1740,7 +1862,7 @@ async function deleteFeishuTypingReaction(
   if (payload.code !== 0) {
     throw new Error(payload.msg || "Feishu delete typing reaction failed.");
   }
-  typingReactionIds.delete(key);
+  return true;
 }
 
 async function readFeishuAppSecret(
@@ -1956,9 +2078,13 @@ export async function startFeishuBotWebSocket(params: {
 export function createFeishuBotProvider(deps: FeishuProviderDeps): BotProviderAdapter {
   const reactionBots = new Map<string, BotConfig>();
   const updateReaction = createGroupInputReactionUpdater(async (key, state) => {
+    // OW-P112：队列和平台响应都可能晚于 Host 关闭；每次异步返回后再决定是否继续撤销。
+    const signal = state === "cancelled" ? deps.reactionCleanupSignal : undefined;
+    if (signal?.aborted) return;
     const [botKey, messageId] = JSON.parse(key) as [string, string];
     const bot = reactionBots.get(botKey)!;
-    const token = await readTenantAccessToken(bot, deps);
+    const token = await readTenantAccessToken(bot, deps, signal);
+    if (signal?.aborted) return;
     if (!token) throw new Error("Feishu reaction credentials unavailable");
     const url = `${getFeishuBaseUrl(bot)}/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/reactions`;
     const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
@@ -1992,7 +2118,9 @@ export function createFeishuBotProvider(deps: FeishuProviderDeps): BotProviderAd
       }>(`${url}?page_size=50${cursor ? `&page_token=${encodeURIComponent(cursor)}` : ""}`, {
         method: "GET",
         headers,
+        signal,
       });
+      if (signal?.aborted) return;
       if (!response.ok || response.payload?.code !== 0)
         throw new Error(response.payload?.msg || "Feishu list reactions failed");
       for (const item of response.payload.data?.items ?? []) {
@@ -2013,8 +2141,9 @@ export function createFeishuBotProvider(deps: FeishuProviderDeps): BotProviderAd
     for (const id of obsolete) {
       const response = await fetchBotProviderJson<FeishuReactionResponse>(
         `${url}/${encodeURIComponent(id)}`,
-        { method: "DELETE", headers },
+        { method: "DELETE", headers, signal },
       );
+      if (signal?.aborted) return;
       if (!response.ok || response.payload?.code !== 0)
         throw new Error(response.payload?.msg || "Feishu delete status reaction failed");
     }
@@ -2071,6 +2200,10 @@ export function createFeishuBotProvider(deps: FeishuProviderDeps): BotProviderAd
       throw error;
     }
   }
+  // OW-P092：缺少发送配置时尚未写入任何卡片。必须让调用方保留待封存内容和重发入口，
+  // 不能静默返回，也不能把本地读取失败当成平台明确拒绝而自动重试流式请求。
+  const missingCardCredentials = (bot: BotConfig) =>
+    new Error(`${bot.provider === "lark" ? "Lark" : "Feishu"} credentials unavailable. Check bot settings.`);
   const sendCard = (...args: Parameters<typeof sendFeishuInteractiveCard>) =>
     trackDelivery(args[0], args[4], () => sendFeishuInteractiveCard(...args));
   const updateCard = (...args: Parameters<typeof updateFeishuInteractiveMessage>) =>
@@ -2666,11 +2799,9 @@ export function createFeishuBotProvider(deps: FeishuProviderDeps): BotProviderAd
       }
       const token = await readTenantAccessToken(bot, deps);
       if (!token) {
-        if (message.deliveryId)
-          throw Object.assign(new Error("Feishu credentials unavailable"), {
-            deliveryRejected: true,
-          });
-        return;
+        const error = missingCardCredentials(bot);
+        if (message.deliveryId) throw Object.assign(error, { deliveryRejected: true });
+        throw error;
       }
       if (message.selection) {
         const providerMessageId = await sendReplyCard(
@@ -2687,7 +2818,8 @@ export function createFeishuBotProvider(deps: FeishuProviderDeps): BotProviderAd
       }
       let partIndex = 0;
       let providerMessageId: string | null = null;
-      for (const text of splitFeishuText(message.text)) {
+      // OW-P092：已校验的原生节点是单条投递。分切其文本投影会让每一段重复渲染全部节点和提醒。
+      for (const text of message.contentParts ? [message.text] : splitFeishuText(message.text)) {
         // Bugfix: Feishu 普通文本消息会把 Markdown 原样展示，和 Telegram 的 Markdown 回复不一致。
         // 改用交互卡片的 markdown 元素承载普通回复，选择消息也继续复用同一套卡片结构。
         providerMessageId = await sendReplyCard(
@@ -2709,14 +2841,12 @@ export function createFeishuBotProvider(deps: FeishuProviderDeps): BotProviderAd
 
     async createStreamingReplyCard(bot, state, signal) {
       const token = await readTenantAccessToken(bot, deps, signal);
-      if (!token) {
-        return null;
-      }
+      if (!token) throw missingCardCredentials(bot);
       const providerMessageId = await sendCard(
         bot,
         token,
         state.providerUserId,
-        buildFeishuStreamingCardPayload(state),
+        checkedStreamingCard(state),
         signal,
       );
       return providerMessageId ? { providerMessageId } : null;
@@ -2724,10 +2854,8 @@ export function createFeishuBotProvider(deps: FeishuProviderDeps): BotProviderAd
 
     async updateStreamingReplyCard(bot, handle, state, signal) {
       const token = await readTenantAccessToken(bot, deps, signal);
-      if (!token) {
-        return;
-      }
-      await updateCard(bot, token, handle, buildFeishuStreamingCardPayload(state), signal);
+      if (!token) throw missingCardCredentials(bot);
+      await updateCard(bot, token, handle, checkedStreamingCard(state), signal);
     },
 
     async createTransientInteractionCard(bot, message) {
@@ -2795,7 +2923,7 @@ export function createFeishuBotProvider(deps: FeishuProviderDeps): BotProviderAd
       }
       // Bugfix: 飞书/Lark 普通命令不会进入长任务 stream，之前只实现 startTyping/stopTyping，
       // 所以 /状态、/项目 等命令没有任何处理中反馈。这里只加 Typing reaction，删除由 BotService 在同步回复发送完成后显式收口。
-      await addFeishuTypingReaction(bot, deps, target.providerMessageId);
+      await addFeishuTypingReaction(bot, deps, target.providerMessageId, "inbound");
     },
 
     async startTyping(bot, target) {
@@ -2804,7 +2932,7 @@ export function createFeishuBotProvider(deps: FeishuProviderDeps): BotProviderAd
       }
       // Bugfix: 飞书没有原生 typing 状态，只能用 Typing reaction 模拟。
       // reaction 不会自动消失，所以必须记录 reaction_id，任务结束或进入权限等待时再删除。
-      await addFeishuTypingReaction(bot, deps, target.providerMessageId);
+      await addFeishuTypingReaction(bot, deps, target.providerMessageId, "takeover");
     },
 
     async stopTyping(bot, target) {

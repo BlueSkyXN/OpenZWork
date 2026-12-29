@@ -56,6 +56,9 @@ import type {
   ZCodeWorkspaceEventSubscriptionParams,
 } from "#src/session/zcodeTaskListTypes.js";
 
+// OW-P111：仅供 Host 内的轮询调用观察实际签发的 V4 编号，不接受外部指定编号，也不进入 RPC。
+export const botInteractionCommand = Symbol("botInteractionCommand");
+
 export interface ZCodeTaskSnapshotWithEtagResult {
   snapshot: ZCodeTaskSnapshot | null;
   etag?: string;
@@ -292,12 +295,31 @@ export interface IZCodeTaskService {
     source: import("@zcode/shared").BotGroupInputSource;
   }): Promise<import("@zcode/shared/zcode-protocol-v4").CommandAck>;
 
+  /** OW-P111：只查询原工作区的 V4 命令。旧端缺少此能力时不得自动补交。 */
+  queryBotInput?(params: {
+    /** OW-P111：跨进程时由实际持有任务的适配器确认它能在派发点校验目标。 */
+    verifyTarget?: boolean;
+    workspacePath: string;
+    workspaceIdentity?: string;
+    remoteSessionId?: string;
+    taskId: string;
+    commandId: string;
+  }): Promise<CommandAck | "unknown" | {
+    status: "unknown";
+    commandId: string;
+    taskId: string;
+    workspaceKey: string;
+    remoteSessionId?: string;
+  }>;
+
   /**
    * 发送 prompt 到指定 task。
    * v4 文本路径返回 sendText ACK（含 duplicate）；附件旧路径与旧版远端不返回 ACK。
    */
   sendPrompt(
     params: {
+      /** 仅验证适配器现有目标，不能通过此字段指定发送路由。 */
+      expectedBotWorkspace?: { workspacePath: string; workspaceIdentity?: string };
       taskId: string;
       remoteSessionId?: string;
       traceId: TraceId;
@@ -395,6 +417,7 @@ export interface IZCodeTaskService {
 
   /** 响应权限请求 */
   respondPermission(params: {
+    [botInteractionCommand]?: (commandId: string) => void;
     taskId: string;
     workspacePath?: string;
     workspaceIdentity?: string;
@@ -406,6 +429,7 @@ export interface IZCodeTaskService {
 
   /** 响应用户问答请求（Elicitation） */
   respondElicitation(params: {
+    [botInteractionCommand]?: (commandId: string) => void;
     taskId: string;
     workspacePath?: string;
     workspaceIdentity?: string;

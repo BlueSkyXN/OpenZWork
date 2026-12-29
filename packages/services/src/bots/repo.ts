@@ -112,9 +112,10 @@ export class BotsRepo {
 
   // OW-P076：同一 Bot 的单次保存或清理跨越多个文件，
   // 用独立的跨 Host 锁保护该 Bot，不占用其他 Bot 读写配置的锁。
-  withBotMutation<T>(botId: string, operation: () => Promise<T>): Promise<T> {
+  withBotMutation<T>(botId: string, operation: () => Promise<T>, beforeAcquire?: () => void): Promise<T> {
     const id = createHash("sha256").update(botId).digest("hex");
-    return withFileLock(`${this.configPath}.${id}`, operation);
+    // OW-P112：同账号可能排在渠道名称查询后面，创建目录前也要复核保存代次。
+    return withFileLock(`${this.configPath}.${id}`, operation, { beforeAcquire });
   }
 
   async readConfig(): Promise<BotsConfigFile> {
@@ -152,16 +153,25 @@ export class BotsRepo {
   }
 
   // OW-P076：锁内读改写，返回同一次提交的前后配置供 Host 判断哪些上下文需要失效。
-  async updateConfig(update: (current: BotsConfigFile) => BotsConfigFile, generation?: string) {
+  async updateConfig(update: (current: BotsConfigFile) => BotsConfigFile, generation?: string, revokeBindCodeFor?: string) {
     return withFileLock(this.configPath, async () => {
       if (generation !== undefined && generation !== await this.recoveryGeneration())
         throw new Error("Bot storage changed during recovery. Refresh bot settings and try again.");
       const previous = await this.readConfigLocked();
       const parsed = botsConfigFileSchema.parse(update(previous));
+      // OW-P110：即使两个窗口之间漏看了停用通知，也能识别重新启用前的旧批次。
+      // 表单和整份保存都不能覆盖仓内代次；保留停用时的连接身份以便清理菜单。
+      for (const next of parsed.bots) {
+        const prior = previous.bots.find((item) => item.id === next.id);
+        if (prior && !prior.enabled && next.enabled) next.inboundGeneration = randomUUID();
+        else if (prior?.inboundGeneration) next.inboundGeneration = prior.inboundGeneration;
+        else delete next.inboundGeneration;
+      }
       const nextById = new Map(parsed.bots.map((bot) => [bot.id, bot]));
       for (const bot of previous.bots) {
         const next = nextById.get(bot.id);
-        if (!next || bindCodeScope(next) !== bindCodeScope(bot)) {
+        // OW-P110：原值重存沿用队列引用，但显式保存凭据仍须在配置锁内撤销已签发的旧码。
+        if (!next || bot.id === revokeBindCodeFor || bindCodeScope(next) !== bindCodeScope(bot)) {
           // OW-P060：先撤销再保存。即使另一窗口稍后恢复原设置，旧授权也不能复活。
           await rm(this.bindGenerationPath(bot.id), { force: true });
         }
@@ -189,10 +199,11 @@ export class BotsRepo {
     });
   }
 
-  async commitBinding(
+  // OW-P112：签发激活和聊天确认都在配置锁内核验，避免异步检查租约时授权被撤销再恢复。
+  async withCurrentBinding<T>(
     botId: string,
     authority: { generation: string; scope: string },
-    bind: (current: BotsConfigFile, bot: BotConfig) => BotConfig | undefined,
+    use: (current: BotsConfigFile, bot: BotConfig) => T | Promise<T>,
   ) {
     return withFileLock(this.configPath, async () => {
       const previous = await this.readConfigLocked();
@@ -200,6 +211,16 @@ export class BotsRepo {
       if (!bot?.enabled || bindCodeScope(bot) !== authority.scope) return;
       const path = this.bindGenerationPath(botId);
       if ((await readOptionalJson(path, (value) => value)) !== authority.generation) return;
+      return use(previous, bot);
+    });
+  }
+
+  async commitBinding(
+    botId: string,
+    authority: { generation: string; scope: string },
+    bind: (current: BotsConfigFile, bot: BotConfig) => BotConfig | undefined,
+  ) {
+    return this.withCurrentBinding(botId, authority, async (previous, bot) => {
       const bound = bind(previous, bot);
       if (!bound) return;
       const saved = botsConfigFileSchema.parse({
@@ -207,7 +228,7 @@ export class BotsRepo {
         bots: previous.bots.map((item) => item.id === botId ? bound : item),
       });
       // OW-P060：复核、消耗授权和写入必须共用配置锁，避免其他 Host 的新权限被旧快照覆盖。
-      await rm(path);
+      await rm(this.bindGenerationPath(botId));
       await writeJson(this.configPath, saved);
       return { previous, saved, bound };
     });

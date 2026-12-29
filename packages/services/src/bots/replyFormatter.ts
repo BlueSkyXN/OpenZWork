@@ -97,7 +97,8 @@ function normalizeInlineText(value: string): string {
 }
 
 function truncateText(value: string, maxLength = MAX_FIELD_LENGTH): string {
-  return value.length > maxLength ? `${value.slice(0, maxLength - 3)}...` : value;
+  // OW-P092：工具错误和命令摘要在卡片分段前就会截短，两端都须保留完整字素。
+  return value.length > maxLength ? `${value.slice(0, botTextSplitPoint(value, maxLength - 3))}...` : value;
 }
 
 function truncateMiddleText(value: string, maxLength = MAX_COMMAND_FIELD_LENGTH): string {
@@ -106,7 +107,10 @@ function truncateMiddleText(value: string, maxLength = MAX_COMMAND_FIELD_LENGTH)
   }
   const headLength = Math.ceil((maxLength - 5) * 0.65);
   const tailLength = Math.max(0, maxLength - 5 - headLength);
-  return `${value.slice(0, headLength)} ... ${value.slice(value.length - tailLength)}`;
+  const tailStart = value.length - tailLength;
+  const cluster = replyGraphemes.segment(value).containing(tailStart);
+  const start = cluster && cluster.index < tailStart ? cluster.index + cluster.segment.length : tailStart;
+  return `${value.slice(0, botTextSplitPoint(value, headLength))} ... ${value.slice(start)}`;
 }
 
 function formatMarkdownInlineCode(value: string): string {
@@ -267,6 +271,17 @@ function formatToolStatus(
   return t(locale, "pending");
 }
 
+// OW-P092：公共回复先于渠道分段，任一层切开代理对都会让两张卡各自编码出错。
+const replyGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+export function botTextSplitPoint(text: string, limit: number): number {
+  if (limit >= text.length) return text.length;
+  const boundary = replyGraphemes.segment(text).containing(limit)?.index;
+  if (boundary) return boundary;
+  // 极长的单个组合字素可能超过整段预算，此时至少保留完整码点。
+  return (text.codePointAt(limit - 1) ?? 0) > 0xffff ? limit - 1 : limit;
+}
+
 function splitLongReplyText(text: string): string[] {
   const chunks: string[] = [];
   let remaining = text.trim();
@@ -275,7 +290,7 @@ function splitLongReplyText(text: string): string[] {
       remaining.lastIndexOf("\n", MAX_REPLY_MESSAGE_LENGTH),
       remaining.lastIndexOf(" ", MAX_REPLY_MESSAGE_LENGTH),
     );
-    const end = breakpoint > 0 ? breakpoint : MAX_REPLY_MESSAGE_LENGTH;
+    const end = botTextSplitPoint(remaining, breakpoint > 0 ? breakpoint : MAX_REPLY_MESSAGE_LENGTH);
     chunks.push(remaining.slice(0, end).trim());
     remaining = remaining.slice(end).trim();
   }

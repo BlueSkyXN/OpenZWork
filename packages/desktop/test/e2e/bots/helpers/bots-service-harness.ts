@@ -183,6 +183,10 @@ export function createBotsServiceHarness(options: BotsServiceHarnessOptions): Bo
     onDynamicStreamEvent: () => () => ({ dispose() {} }),
   };
 
+  // OW-P076：渠道回放直接提供配置，绑定码的授权代次校验由文件仓库场景覆盖。
+  const unsupportedBinding = async () => {
+    throw new Error("渠道回放夹具不支持绑定码签发或确认，请使用 BotsRepo 文件仓库。");
+  };
   const service = createBotsService({
     ...createBotProjectFixture(options.projectWorkspaces),
     credentialService: {
@@ -206,6 +210,9 @@ export function createBotsServiceHarness(options: BotsServiceHarnessOptions): Bo
       // OW-P076：单 Host 渠道夹具没有损坏恢复，跨 Host 互斥由文件仓库场景覆盖。
       recoveryGeneration: async () => "",
       withBotMutation: async (_botId, operation) => operation(),
+      prepareBindCode: unsupportedBinding,
+      withCurrentBinding: unsupportedBinding,
+      commitBinding: unsupportedBinding,
       readConfig: async () => config,
       writeConfig: async (next: BotsConfigFile) => (config = next),
       // OW-P076：与文件仓库一样，一次更新返回同一笔提交前后的配置。
@@ -236,7 +243,7 @@ export function createBotsServiceHarness(options: BotsServiceHarnessOptions): Bo
       },
     } satisfies Omit<
       NonNullable<Parameters<typeof createBotsService>[0]["repo"]>,
-      "prepareBindCode" | "commitBinding" | "getStorageIssues" | "recoverStorage"
+      "getStorageIssues" | "recoverStorage"
     >,
     modelSelectionService: options.modelSelectionService ?? {
       getView: async () => createBotModelSelectionView(),

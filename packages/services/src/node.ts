@@ -204,6 +204,8 @@ export {
 export type { ZCodeStdioTapDevState } from "@zcode/shared";
 export { createProjectWorkspaceNavigation } from "#src/project-workspace-navigation/index.js";
 export { createBotsService } from "./bots/botsService.js";
+// OW-P112：仅 Node 侧装配私有端口，不注册跨窗口签发 RPC。
+export { createBotBindingBridge, routeBotBinding } from "./bot-bind-routing/index.js";
 export { createFileWatcherService } from "./fileWatcher/fileWatcherService.js";
 export { ensureDeviceMid } from "./device/deviceMid.js";
 export type { EnsureDeviceMidOptions } from "./device/deviceMid.js";
@@ -564,6 +566,7 @@ export function registerHostApiNetworkTransportForDispose(
  *        用于 BroadcastService 跨窗口中转。传 null 则广播为空操作。
  */
 export function createLocalServices(options: {
+  bindingBridge?: import("./bot-bind-routing/index.js").BotBindingBridge;
   /** Desktop 注入 Main 的私有加解密桥；系统主密钥不进入 Host/CLI。 */
   credentialCipherProvider?: CredentialCipher;
   /** 已鉴权 Desktop stdio 连接提供的私有回查频道；不作为公共 service 暴露。 */
@@ -1466,6 +1469,7 @@ export function createLocalServices(options: {
     .register(
       IBotsService,
       createBotsService({
+        bindingBridge: options.bindingBridge,
         repo: botsRepo,
         projectService,
         remoteProjectService,

@@ -15,6 +15,32 @@ export type {
 
 type Lease = { hostId: string; membershipId: string; connection: BotProjectConnection };
 
+// OW-P110：只有本机项目代理提供这条路径。目录校验在机器人操作锁外完成，转发时不再异步等待。
+const inboundRoute = Symbol("botInboundRoute");
+type InboundRoute = {
+  service: IZCodeTaskService;
+  validate(): Promise<void>;
+  current(): boolean;
+};
+
+export async function prepareBotTaskDispatch<P, R>(
+  service: IZCodeTaskService & { [inboundRoute]?: InboundRoute },
+  select: (tasks: Pick<IZCodeTaskService, "createTask" | "sendPrompt" | "respondPermission" | "respondElicitation">) => (params: P) => Promise<R>,
+) {
+  const route = service[inboundRoute];
+  const target = route?.service ?? service;
+  const invoke = select(target);
+  // 租约失败仍在原调用点交给回执处理。提前抛给轮询器会让同一操作在新 owner 上自动重试。
+  const failure = route && await route.validate().catch((error: unknown) => ({ error }));
+  return (params: P, beforeDispatch?: () => void) => {
+    if (failure) throw failure.error;
+    // 等待本机授权锁时仍可能换连接。只向这次租约的原 owner 派发，不把校验函数传给 RPC。
+    if (route && !route.current()) throw new Error("Bot Source connection changed during admission");
+    beforeDispatch?.();
+    return invoke.call(target, params);
+  };
+}
+
 export function createBotProjectRuntime(port: BotProjectRuntimePort): BotRemoteRuntimeService {
   async function readHost(target: BotRemoteTarget) {
     const parsed = parseRemoteWorkspaceIdentity(target.workspaceIdentity);
@@ -130,7 +156,7 @@ export function createBotProjectRuntime(port: BotProjectRuntimePort): BotRemoteR
         return { ok: false, message: error instanceof Error ? error.message : String(error) };
       }
     },
-    async getZCodeTaskService(target) {
+    async getZCodeTaskService(target, unbindSignal) {
       const lease = await admit(target);
       await lease.connection.agentService.syncAppRuntimePreferences(
         await port.readRuntimePreferences(),
@@ -138,6 +164,11 @@ export function createBotProjectRuntime(port: BotProjectRuntimePort): BotRemoteR
       await assertLease(target, lease);
       return new Proxy(lease.connection.taskService, {
         get(base, property, receiver) {
+          if (property === inboundRoute) return {
+            service: base,
+            validate: () => assertLease(target, lease),
+            current: () => port.resolveOnline(lease.hostId)?.owner === lease.connection.owner,
+          } satisfies InboundRoute;
           if (property === "onDynamicTaskEvent")
             return (params: Parameters<IZCodeTaskService["onDynamicTaskEvent"]>[0]) =>
               (receive: Parameters<ReturnType<IZCodeTaskService["onDynamicTaskEvent"]>>[0]) =>
@@ -146,6 +177,8 @@ export function createBotProjectRuntime(port: BotProjectRuntimePort): BotRemoteR
           if (typeof value !== "function") return value;
           return async (...args: unknown[]) => {
             await assertLease(target, lease);
+            // OW-P112：核验连接期间解绑窗口可能已关闭，旧撤销不能再使接管方的准备失效。
+            if (property === "invalidateBotTopicInputs") unbindSignal?.throwIfAborted();
             return Reflect.apply(value, base, args);
           };
         },

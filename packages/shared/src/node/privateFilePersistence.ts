@@ -99,6 +99,8 @@ export async function withCredentialFileMutation<T>(
 }
 
 export interface SharedFileLockOptions {
+  /** OW-P112：进程内排队结束后、创建锁目录之前，可由发起方同步拒绝已撤销的操作。 */
+  beforeAcquire?: () => void;
   lockRetryDelaysMs?: readonly number[];
   lockOwnerlessGraceMs?: number;
   lockMaxWaitMs?: number;
@@ -153,6 +155,7 @@ export async function withFileLock<T>(
 
   let releaseLock: (() => Promise<void>) | undefined;
   try {
+    options.beforeAcquire?.();
     await mkdir(dirname(filePath), { recursive: true });
     releaseLock = await acquireFileLock(
       filePath,

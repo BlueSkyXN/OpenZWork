@@ -19,8 +19,17 @@ const messages = {
     userNotBound: "当前 bot 未绑定。请先在 OpenZWork 中生成绑定码，然后发送 **/bind <code>**。",
     commandNotAllowed: "当前 bot 未启用这个命令。",
     noWorkspaceAllowed: "没有可用 workspace，请先在 Bots 设置里允许 workspace。",
+    // OW-P109：本条已经结束，选项目后需要用户重新发送。
+    selectProjectAndResend: "请先在 OpenZWork 中为机器人选择可用项目，再重新发送这条消息。",
+    // OW-P110：只在原消息确实被停用拦下、渠道再次投递给本人时提示。
+    interruptedBeforeSubmit: "机器人在提交这条消息前已停用。请重新发送这条消息。",
+    projectsUnavailable: "暂时无法读取项目，请稍后再试。",
+    // OW-P111：未确认与明确拒绝需要不同的用户操作，不能诱导重复执行。
+    admissionUnknown: "无法确认工作台是否已处理这条消息。请先在 OpenZWork 中核实结果，避免重复执行。",
+    admissionRejected: "工作台未接收这条输入。请在 OpenZWork 中检查任务状态，确认后再发送。",
     workspaceOutOfScope: "当前聊天上下文的 workspace 已不在授权范围内，请重新选择 **/项目**。",
-    bindCodeInvalid: "绑定码无效或已过期，请在 OpenZWork 中重新生成。",
+    // OW-P116：一次性码在发送成功提示前已消耗，重投时先让用户核对绑定状态。
+    bindCodeInvalid: "绑定码无效或已过期。请先在 OpenZWork 中查看绑定状态。如果当前聊天还没绑定，再生成新码。",
     bindBotMissing: "绑定失败：bot 不存在。",
     bindSuccess: "绑定成功。发送 **/帮助** 查看可用命令。",
     weixinActivatedWelcome: "微信 Bot 已激活。发送 **/帮助** 查看命令，或直接描述你要做的事。",
@@ -146,9 +155,14 @@ const messages = {
       "This bot is not bound. Generate a bind code in OpenZWork, then send **/bind <code>**.",
     commandNotAllowed: "This command is disabled for the current bot.",
     noWorkspaceAllowed: "No workspace is available. Allow a workspace in Bots settings first.",
+    selectProjectAndResend: "Select an available project for this bot in OpenZWork, then send this message again.",
+    interruptedBeforeSubmit: "The bot was disabled before it could submit this message. Please send it again.",
+    projectsUnavailable: "Projects are temporarily unavailable. Please try again later.",
+    admissionUnknown: "We couldn't confirm whether the workspace processed this message. Check the result in OpenZWork before sending it again.",
+    admissionRejected: "The workspace did not accept this input. Check the task in OpenZWork before sending it again.",
     workspaceOutOfScope:
       "The workspace in this chat is no longer authorized. Please select **/workspace** again.",
-    bindCodeInvalid: "The bind code is invalid or expired. Generate a new one in OpenZWork.",
+    bindCodeInvalid: "The bind code is invalid or expired. Check the binding status in OpenZWork. Generate a new code only if this chat is not yet bound.",
     bindBotMissing: "Bind failed: bot does not exist.",
     bindSuccess: "Bound successfully. Send **/help** to see available commands.",
     weixinActivatedWelcome:
