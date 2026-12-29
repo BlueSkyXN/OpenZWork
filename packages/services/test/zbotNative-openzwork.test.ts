@@ -824,6 +824,54 @@ it("ZB-44 返工接纳未知时按原命令跟踪到完成，不补发", async (
   expect(h.control.sendToSession).toHaveBeenCalledTimes(1);
 });
 
+it.each(["fault.command.queryUnavailable", "proto.commandConflict"])(
+  "ZB-44 返工回执 %s 后仍按原命令核对，账本暂不可查不结案",
+  async (reason) => {
+    const h = harness();
+    await h.service.startCore({ prompt: "开始", requestId: "first" });
+    const target = ref("project");
+    const { id } = store.insertDelegation({
+      assistantId: "core",
+      target: { ...target, sourceServerId: HOST },
+      commandId: "initial",
+      kind: "send",
+      title: "初版",
+      createdAt: 1,
+    });
+    store.updateDelegation(id, { status: "completed", settledAt: Date.now() });
+    h.control.sendToSession.mockResolvedValueOnce({
+      requestId: "once",
+      session: target,
+      operation: { session: target, sessionId: target.sessionId, commandId: "revision" },
+      admission: "rejected",
+      delivery: "none",
+      reason,
+    });
+    h.waitResults.push(
+      [{ ...snapshot("project", "revision", "failed"), reason: "fault.command.queryUnavailable" }],
+      [snapshot("project", "revision", "completed")],
+    );
+    const result = await h.service.requestRevision({
+      delegationId: id,
+      requestId: "once",
+      text: "复核",
+    });
+    expect(result.admission).toBe("unknown");
+    await vi.waitFor(() =>
+      expect(store.getDelegation(result.delegationId!)).toMatchObject({
+        revisionOf: id,
+        commandId: "revision",
+        status: "completed",
+      }),
+    );
+    expect(h.control.waitSessions).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ operations: [{ session: target, commandId: "revision" }] }),
+    );
+    expect(h.control.sendToSession).toHaveBeenCalledTimes(1);
+  },
+);
+
 it.each(["create", "send"] as const)(
   "ZB-43 %s 首个回执前另一窗口解绑，重启后仍跟踪原命令且不唤醒新核心",
   async (kind) => {

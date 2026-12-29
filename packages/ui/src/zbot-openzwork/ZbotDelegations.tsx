@@ -10,7 +10,7 @@ import { logger } from "@/logger.js";
 function Revision(props: { service: IZbotService; delegation: ZbotDelegation; onDone(): void }) {
   const { intl } = useZCodeIntl();
   const [text, setText] = useState("");
-  const [requestId] = useState(() => createUuid());
+  const [requestId, setRequestId] = useState(() => createUuid());
   const [sending, setSending] = useState(false);
   const send = async () => {
     if (!text.trim() || sending) return;
@@ -22,6 +22,8 @@ function Revision(props: { service: IZbotService; delegation: ZbotDelegation; on
         requestId,
       });
       if (result.admission === "rejected") {
+        // CLI 会记住已拒绝的请求。本人再次提交才使用新编号，已撤回的命令不能换号重投。
+        if (result.reason !== "fault.command.inputCancelled") setRequestId(createUuid());
         toast(
           intl.formatMessage(
             { id: "zbot.delegation.revisionRejected" },

@@ -1,11 +1,16 @@
 import type { ModelSelectionView } from "@zcode/provider";
 import { dirname } from "node:path";
 import { lockAssistant } from "#src/zbot-openzwork/companion-workspace.js";
-import { targetsOwnSession, toAppRef, toRef } from "#src/zbot-openzwork/session-refs.js";
-import type { ZbotCommandObserver } from "./observer.js";
+import {
+  needsCommandQuery,
+  targetsOwnSession,
+  toAppRef,
+  toRef,
+} from "#src/zbot-openzwork/session-refs.js";
+import { commandSource, type ZbotCommandObserver } from "./observer.js";
 import { CORE_SOUL, soulRevision } from "#src/zbot-openzwork/soul.js";
 import { Emitter, type Event } from "@zcode/rpc";
-import { resolveWorkspaceKey, type ModelSelection } from "@zcode/shared";
+import type { ModelSelection } from "@zcode/shared";
 import { SessionControlError } from "@zcode/session-control/contracts";
 import type { AppControlServiceHandle } from "#src/app-control/contract.js";
 import type { ServiceLogger } from "#src/logger/serviceLogger.js";
@@ -687,7 +692,9 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
         requestId: input.requestId,
       });
       assertCurrent(gen);
-      if (result.admission === "rejected")
+      // AppControl 也把查询失败和同号冲突映射为 rejected，此时只能按原命令跟踪。
+      const admission = needsCommandQuery(result.reason) ? "unknown" : result.admission;
+      if (admission === "rejected")
         return { admission: "rejected", ...(result.reason ? { reason: result.reason } : {}) };
       const { id } = store.insertDelegation({
         assistantId: original.assistantId,
@@ -701,7 +708,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       });
       changed.fire();
       tracker.ensure(true);
-      return { admission: result.admission, delegationId: id };
+      return { admission, delegationId: id };
     },
 
     async admitCommand(context, target) {
@@ -724,16 +731,9 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
           );
         return null;
       }
-      const assistant = store.findAssistantBySession(rootSource, root.sessionId);
-      if (
-        assistant?.kind !== "core" ||
-        !assistant.session ||
-        resolveWorkspaceKey(assistant.session) !== resolveWorkspaceKey(root) ||
-        !(await enabled(true)) ||
-        gen !== generation
-      )
-        return null;
-      return { id: assistant.id, session: assistant.session, generation: gen };
+      const assistant = commandSource(store, root, hostId);
+      if (!assistant || !(await enabled(true)) || gen !== generation) return null;
+      return { ...assistant, generation: gen };
     },
 
     async recordCommand(event, source) {
@@ -752,16 +752,8 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       const store = await deps.store();
       if (gen !== generation) return;
       // 已核实的旧核心仍可登记委托。insertDelegation 在写入事务内核对 reportTo，换绑后只更新工作台。
-      const assistant =
-        source ?? store.findAssistantBySession(root.sourceServerId ?? hostId, root.sessionId);
-      if (
-        !assistant?.session ||
-        assistant.session.sourceServerId !== (root.sourceServerId ?? hostId) ||
-        assistant.session.sessionId !== root.sessionId ||
-        resolveWorkspaceKey(assistant.session) !== resolveWorkspaceKey(root)
-      )
-        return;
-      if (!(await enabled(true)) || gen !== generation) return;
+      const assistant = commandSource(store, root, hostId, source);
+      if (!assistant || !(await enabled(true)) || gen !== generation) return;
       const { inserted } = store.insertDelegation({
         assistantId: assistant.id,
         reportTo: assistant.session,

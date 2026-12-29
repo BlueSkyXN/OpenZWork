@@ -1,12 +1,37 @@
-import type { AppTrustedContext } from "@zcode/session-control/contracts";
+import type { AppSessionRef, AppTrustedContext } from "@zcode/session-control/contracts";
+import { resolveWorkspaceKey } from "@zcode/shared";
 import type { AppControlService } from "#src/app-control/contract.js";
 import type { ZbotSessionRef } from "./contract.js";
-import type { ZbotCommandEvent, ZbotCommandTarget } from "./session-refs.js";
+import {
+  targetsOwnSession,
+  type ZbotCommandEvent,
+  type ZbotCommandTarget,
+} from "./session-refs.js";
+import type { ZbotStore } from "./store.js";
 
 export interface ZbotCommandSource {
   id: string;
   session: ZbotSessionRef;
   generation: number;
+}
+
+/** 已有提交时的来源就只核对它，不再按可能已换绑的名册查找调用方。 */
+export function commandSource(
+  store: ZbotStore,
+  root: AppSessionRef,
+  hostId: string,
+  captured?: ZbotCommandSource,
+) {
+  const assistant =
+    captured ?? store.findAssistantBySession(root.sourceServerId ?? hostId, root.sessionId);
+  if (
+    assistant?.id !== "core" ||
+    !assistant.session ||
+    !targetsOwnSession(root, assistant.session, hostId) ||
+    resolveWorkspaceKey(assistant.session) !== resolveWorkspaceKey(root)
+  )
+    return undefined;
+  return { id: assistant.id, session: assistant.session };
 }
 
 export interface ZbotCommandObserver {
