@@ -687,6 +687,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       assertCurrent(gen);
       const original = store.getDelegation(input.delegationId);
       if (!original) throw new SessionControlError("invalid_input", "Delegation not found");
+      const reportTo = store.getAssistant(original.assistantId)?.session ?? null;
       const { handle, context } = await client(true);
       assertCurrent(gen);
       const result = await handle.service.control.sendToSession(context, {
@@ -699,6 +700,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
         return { admission: "rejected", ...(result.reason ? { reason: result.reason } : {}) };
       const { id } = store.insertDelegation({
         assistantId: original.assistantId,
+        reportTo,
         target: toRef(result.operation.session, handle.sourceServerId),
         commandId: result.operation.commandId,
         kind: "send",
@@ -753,6 +755,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       if (!(await enabled(true)) || gen !== generation) return;
       const { inserted } = store.insertDelegation({
         assistantId: assistant.id,
+        reportTo: assistant.session,
         target: toRef(operation.session, hostId),
         commandId: operation.commandId,
         kind: event.kind,

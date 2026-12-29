@@ -655,6 +655,7 @@ entries:
       - packages/ui/test/zbotSoulForm-openzwork.test.ts
       - packages/ui/test/zbotCompanions-openzwork.test.ts
       - packages/ui/test/zbotInteraction-openzwork.test.ts
+      - packages/ui/test/zbotDelegations-openzwork.test.ts
       - packages/ui/test/zbotModelForm-openzwork.test.ts
       - packages/ui/test/sessionModelFollow-openzwork.test.ts
       - packages/desktop/test/e2e/conversation-session/zbot/conversation-session-zbot-assistant-models.test.ts

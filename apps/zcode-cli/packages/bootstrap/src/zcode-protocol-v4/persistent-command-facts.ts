@@ -131,7 +131,16 @@ export async function loadPersistentCommandFacts(
     if (!sourceCommandId) continue;
     const discardedOnRestart =
       terminalStatus === "discarded" && terminalReason === "session_resumed";
+    // OW-P119：sendText 准入失败也以 cancelled 落库。保留已知拒绝码，避免恢复时误判为本人撤回。
+    const admissionRejected =
+      terminalStatus === "cancelled" &&
+      record.kind === "sendText" &&
+      (terminalReason === "modelUnavailable" ||
+        terminalReason === "restoreWarning" ||
+        terminalReason === "heldQueueDispositionRequired" ||
+        terminalReason === "activePrompt");
     const cancelledReasonCode =
+      admissionRejected ||
       terminalReason?.startsWith("fault.") ||
       terminalReason?.startsWith("proto.") ||
       terminalReason?.startsWith("guard.")
@@ -145,7 +154,9 @@ export async function loadPersistentCommandFacts(
         : cancelledReasonCode,
       message: discardedOnRestart
         ? "Input was discarded when the CLI restarted; confirm before resending."
-        : "Input was cancelled before it entered the transcript.",
+        : admissionRejected
+          ? "Input was rejected before it entered the transcript."
+          : "Input was cancelled before it entered the transcript.",
       revisionAtDecision: 0,
       ...(discardedOnRestart
         ? {

@@ -31,7 +31,11 @@ function Revision(props: { service: IZbotService; delegation: ZbotDelegation; on
         );
         return;
       }
-      toast(intl.formatMessage({ id: "zbot.delegation.revisionSent" }), { variant: "success" });
+      // 回执丢失时 Host 已按原命令跟踪，提示等待核对并刷新，避免误报成功或重复提交。
+      if (result.admission === "unknown")
+        toast(intl.formatMessage({ id: "zbot.delegation.revisionUnknown" }), { variant: "info" });
+      else
+        toast(intl.formatMessage({ id: "zbot.delegation.revisionSent" }), { variant: "success" });
       props.onDone();
     } catch (error) {
       logger.warn("[zbot] revision failed", error);

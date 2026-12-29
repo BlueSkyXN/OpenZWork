@@ -703,6 +703,40 @@ it("ZB-05 不看列表状态，最近的会话按实时摘要判断：在等你�
   expect(probed).toEqual(Array.from({ length: 20 }, (_, index) => `again-${index}`));
 });
 
+it("ZB-45 跨项目刷新只读本机摘要，不因等待审批或读取失败而代发", async () => {
+  const { service, control } = harness();
+  const sessions = ["approval", "busy", "offline"].map((id) => ({
+    session: ref(id, "/projects/" + id),
+    title: id,
+    status: "unknown" as const,
+    availableActions: [],
+  }));
+  control.listSessions.mockResolvedValue({
+    sessions,
+    searchScope: { scopes: [], unavailableSources: [] },
+  });
+  control.readSession.mockImplementation(
+    async (_ctx: unknown, input: { session: AppSessionRef }) => {
+      if (input.session.sessionId === "offline")
+        throw new SessionControlError("unavailable", "offline");
+      return {
+        view: "summary",
+        summary: { status: input.session.sessionId === "busy" ? "running" : "needs_attention" },
+      } as never;
+    },
+  );
+  const overview = await service.getOverview();
+  expect(overview.attention.map((item) => item.session.sessionId)).toEqual(["approval"]);
+  expect(overview.delegations).toEqual([]);
+  for (const { session } of sessions)
+    expect(control.readSession).toHaveBeenCalledWith(expect.anything(), {
+      session,
+      view: "summary",
+    });
+  expect(control.sendToSession).not.toHaveBeenCalled();
+  expect(control.createSession).not.toHaveBeenCalled();
+});
+
 it("ZB-05 Zbot 自己的会话等你审批时也列入待处理", async () => {
   const { service, control } = harness();
   const core = await service.openCore();
@@ -749,6 +783,81 @@ it("返工以 Zbot 客户端身份提交到原会话，新委托带原委托出�
   expect(store.getDelegation(result.delegationId!)).toMatchObject({
     revisionOf: id,
     commandId: "cmd-revision",
+  });
+});
+
+it("ZB-44 返工接纳未知时按原命令跟踪到完成，不补发", async () => {
+  const h = harness();
+  await h.service.startCore({ prompt: "开始", requestId: "first" });
+  const target = ref("t1");
+  const { id } = store.insertDelegation({
+    assistantId: "core",
+    target: { ...target, sourceServerId: HOST },
+    commandId: "first",
+    kind: "send",
+    title: "初版",
+    createdAt: 1,
+  });
+  store.updateDelegation(id, { status: "completed", settledAt: Date.now() });
+  h.control.sendToSession.mockResolvedValueOnce({
+    requestId: "once",
+    session: target,
+    operation: { session: target, sessionId: target.sessionId, commandId: "revision" },
+    admission: "unknown",
+    delivery: "unknown",
+  });
+  const result = await h.service.requestRevision({
+    delegationId: id,
+    requestId: "once",
+    text: "复核",
+  });
+  expect(result.admission).toBe("unknown");
+  expect(store.getDelegation(result.delegationId!)).toMatchObject({
+    revisionOf: id,
+    commandId: "revision",
+    status: "pending",
+  });
+  h.waitResults.push([snapshot("t1", "revision", "completed")]);
+  await vi.waitFor(() =>
+    expect(store.getDelegation(result.delegationId!)?.status).toBe("completed"),
+  );
+  expect(h.control.sendToSession).toHaveBeenCalledTimes(1);
+});
+
+it("ZB-43 返工提交期间更换核心，迟到回执只更新工作台，本人再次返工可回流", async () => {
+  const h = harness({ now: () => 1 });
+  const { session } = await h.service.startCore({ prompt: "初次派工", requestId: "old" });
+  const { id } = store.insertDelegation({
+    assistantId: "core",
+    target: { ...session!, sessionId: "project", workspacePath: "/work/project" },
+    commandId: "initial",
+    kind: "send",
+    title: "初版",
+    createdAt: 1,
+  });
+  const replacement = { ...session!, sessionId: "new" };
+  h.control.sendToSession.mockImplementationOnce(async (_ctx, input) => {
+    store.releaseSession("core", session!.sessionId, 1);
+    store.adoptSession("core", replacement, 1);
+    return {
+      requestId: input.requestId,
+      session: input.session,
+      operation: { session: input.session, sessionId: input.session.sessionId, commandId: "late" },
+      admission: "accepted",
+      delivery: "start_now",
+    };
+  });
+  const revise = (requestId: string) =>
+    h.service.requestRevision({ delegationId: id, text: "修改", requestId });
+  const late = await revise("a");
+  store.updateDelegation(late.delegationId!, { status: "completed", settledAt: 2 }, 2);
+  expect(store.getDelegation(late.delegationId!)?.status).toBe("completed");
+  expect(store.automatic.nextDue()).toBeUndefined();
+  const fresh = await revise("b");
+  store.updateDelegation(fresh.delegationId!, { status: "completed", settledAt: 3 }, 3);
+  expect(store.automatic.claim(60_004)).toMatchObject({
+    targetSession: "new",
+    events: [{ commandId: "cmd-revision" }],
   });
 });
 
@@ -1000,12 +1109,12 @@ it("ZB-26 继承核心的已打开小 bot 随核心切换，单独指定模型�
 });
 
 /** 在名册中登记一位已建好会话的小 bot。 */
-function addWorker(path: string): AppSessionRef {
-  const worker = ref("sess_worker", path);
+function addWorker(path: string, id = "worker"): AppSessionRef {
+  const worker = ref("sess_" + id, path);
   store.companions.reserve(
-    "worker",
+    id,
     {
-      requestId: "worker",
+      requestId: id,
       name: "资料",
       role: "整理",
       directories: [],
@@ -1017,7 +1126,7 @@ function addWorker(path: string): AppSessionRef {
     1,
   );
   store.companions.activate(
-    "worker",
+    id,
     { sourceServerId: HOST, workspacePath: path, sessionId: worker.sessionId },
     1,
   );
@@ -1204,6 +1313,86 @@ it("ZB-30 拒绝自身、跨来源、归档及重复目标，收件不全不触�
   );
   expect(control.createSession).not.toHaveBeenCalled();
   expect(control.sendToSession).toHaveBeenCalledTimes(1);
+});
+
+it.each(["项目", "小 bot"])("ZB-45 核心读取 A 后向 B 续办，结果只回到核心（%s）", async (kind) => {
+  let now = 1000;
+  const failure = "安装后启动失败";
+  const body = "已推送并构建" + "甲".repeat(350) + failure + "乙".repeat(350) + "日志已整理";
+  const h = harness({ now: () => now, reply: [{ text: body, messageId: "delivery" }] });
+  const { session } = await h.service.startCore({ prompt: "汇总结果", requestId: "leader" });
+  const fromCore = sessionCaller(session!.sessionId, session!.workspacePath);
+  const a = kind === "项目" ? ref("research", "/a") : addWorker(join(root, "research"), "research");
+  const b = kind === "项目" ? ref("writing", "/b") : addWorker(join(root, "writing"), "writing");
+  const readSession = vi.fn(async (_ctx: unknown, { session }: { session: AppSessionRef }) => {
+    const message =
+      session.sessionId === a.sessionId
+        ? { id: "note", text: "验收需要启动检查" }
+        : { id: "delivery", text: body };
+    return { view: "messages", session, messages: [{ ...message, role: "assistant" }] };
+  });
+  const errors = vi.fn();
+  const observed = observeZbotCommands(
+    { control: { ...h.control, readSession } } as unknown as AppControlService,
+    () => h.service,
+    errors,
+  ).control;
+  const source = await observed.readSession(fromCore, { session: a, view: "messages" });
+  if (source.view !== "messages") throw new Error("expected messages");
+  const prompt = source.messages[0]!.text;
+  const request = { session: b, prompt, requestId: "transfer" };
+  if (kind === "小 bot")
+    await expect(
+      observed.sendToSession(sessionCaller(a.sessionId, a.workspacePath), request),
+    ).rejects.toMatchObject({ code: "forbidden" });
+  expect(h.control.sendToSession).not.toHaveBeenCalled();
+  const result = await observed.sendToSession(fromCore, request);
+  expect(errors).not.toHaveBeenCalled();
+  expect(h.control.sendToSession).toHaveBeenCalledWith(fromCore, request);
+  expect(store.openDelegations()).toMatchObject([
+    {
+      assistantId: "core",
+      title: prompt,
+      commandId: result.operation.commandId,
+      target: { sessionId: b.sessionId, workspacePath: b.workspacePath },
+    },
+  ]);
+  h.waitResults.push([
+    {
+      ...snapshot(b.sessionId, result.operation.commandId, "completed"),
+      operation: result.operation,
+    },
+  ]);
+  await vi.waitFor(() => expect(store.openDelegations()).toHaveLength(0));
+  now += 60_000;
+  await h.service.resume();
+  await vi.waitFor(() => expect(h.control.sendToSession).toHaveBeenCalledTimes(2));
+  const report = h.control.sendToSession.mock.calls[1]![1] as {
+    session: AppSessionRef;
+    prompt: string;
+  };
+  expect(report.session.sessionId).toBe(session!.sessionId);
+  expect(report.prompt).toContain("ReadSession");
+  expect(report.prompt).not.toContain(failure);
+  const events = JSON.parse(report.prompt.split("\n").at(-1)!);
+  expect(events).toMatchObject([
+    {
+      commandId: result.operation.commandId,
+      sessionId: b.sessionId,
+      reply: "excerpt",
+      firstMessageId: "delivery",
+      lastMessageId: "delivery",
+    },
+  ]);
+  // 按回流给出的线索执行一次受控回查；模型是否主动选择回查需单独验收。
+  const original = await observed.readSession(fromCore, { session: b, view: "messages" });
+  if (original.view !== "messages") throw new Error("expected original messages");
+  expect(original.messages.find((item) => item.id === events[0].firstMessageId)?.text).toContain(
+    failure,
+  );
+  expect(h.control.sendToSession).toHaveBeenCalledTimes(2);
+  expect(store.recentSettled(5)).toMatchObject([{ preview: expect.stringContaining(failure) }]);
+  expect(h.control.createSession).toHaveBeenCalledTimes(1);
 });
 
 it("ZB-27 核心向小 bot 发送时归核心跟进，其他工作区的同 ID 会话不记录", async () => {

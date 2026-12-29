@@ -2310,3 +2310,35 @@ patches:
     refs:
       - apps/zcode-cli/docs/design/v2/memory/extraction-openzwork.md
     retire: 上游在首发、续办、引用和冷恢复时均保留来源边界，后台只依据本人的发言更新个人约定。
+
+  - id: OW-P118
+    title: 用户移除排队输入后，运行中的 CLI 仍返回旧接纳回执
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 排队输入尚未执行时由本人删除或清空，随后按原命令查询或重试。
+    impact: 当前会话的命令查询不能识别撤回，跟进方可能重复尝试提交。
+    cause: V4 网关解除排队命令的缓存保护时未传取消终态，旧接纳回执优先于持久取消记录。
+    evidence: 上游 4.2.0 的移除分支未传终态。ZB-42 在修复前查到 accepted，重启后同一命令却是 inputCancelled。
+    fix: 仅在 user_removed 时将原命令结算为 inputCancelled，保留立即发送与正常消费路径。
+    files:
+      - apps/zcode-cli/packages/bootstrap/src/zcode-protocol-v4/v4-gateway.ts
+    regression:
+      - apps/zcode-cli/packages/bootstrap/tests/v4-gateway.test.ts
+    retire: 上游移除排队消息后实时查询与重启查询均返回取消，且同 ID 重试不执行。
+
+  - id: OW-P119
+    title: 冷恢复将 sendText 准入拒绝误报为执行前取消
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 模型不可用、恢复告警、暂停队列未裁决或 Core 拒绝输入，原命令回执尚未确认，随后从持久记录恢复。
+    impact: Zbot 将未送达的跟进当成本人已撤回，条件恢复后无法重投。
+    cause: 准入拒绝和本人移除都以 cancelled 记录，持久命令查询只保留带 fault.、proto. 或 guard. 前缀的原因码。
+    evidence: 上游 4.2.0 有相同的前缀判断。ZB-42 在临时 SQLite 库写入四种拒绝后，修复前查询均得到 fault.command.inputCancelled。
+    fix: 恢复 sendText 的四种准入拒绝码，保留本人撤回、重启丢弃和其他命令的既有判定。
+    files:
+      - apps/zcode-cli/packages/bootstrap/src/zcode-protocol-v4/persistent-command-facts.ts
+    regression:
+      - apps/zcode-cli/packages/bootstrap/tests/v4-gateway.test.ts
+    retire: 上游持久命令恢复能区分 sendText 准入拒绝和本人撤回，与热态查询一致。

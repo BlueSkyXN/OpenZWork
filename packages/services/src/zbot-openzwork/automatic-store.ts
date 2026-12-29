@@ -110,6 +110,8 @@ export interface ClaimedReport extends ReportPayload {
   commandId?: string;
 }
 
+export type ReportOutcome = "accepted" | "rejected" | "dropped" | "cancelled" | "unknown";
+
 const activeReports = "state IN ('collecting','pending')";
 
 /** 与委托共用一个连接。批次的认领、额度预占和回执均由 SQLite 写事务仲裁。 */
@@ -323,24 +325,20 @@ export class ZbotAutomaticStore {
     });
   }
 
-  finish(
-    report: ClaimedReport,
-    outcome: "accepted" | "rejected" | "dropped" | "unknown",
-    time: number,
-    commandId?: string,
-  ): void {
+  finish(report: ClaimedReport, outcome: ReportOutcome, time: number, commandId?: string): void {
     inZbotTransaction(this.db, () => {
       const row = this.db
         .prepare("SELECT state FROM zbot_reports WHERE id=? AND owner=?")
         .get(report.id, report.owner);
       if (!row) return;
-      // 首次发送前被拒时退还预占；接手时已有扣费或命令回执，须保留原扣费日的额度。
+      // 执行前明确取消也要退还原日预占。仅失权或丢失回执时仍可能已经执行。
       if (
         outcome === "rejected" ||
+        outcome === "cancelled" ||
         (outcome === "dropped" && !report.previouslyReserved && !report.commandId)
       )
         this.db.prepare("DELETE FROM zbot_automatic_turns WHERE id=?").run(report.id);
-      if (row.state === "cancelled" || outcome === "dropped") {
+      if (row.state === "cancelled" || outcome === "dropped" || outcome === "cancelled") {
         this.db.prepare("DELETE FROM zbot_reports WHERE id=?").run(report.id);
       } else if (outcome === "accepted") {
         this.db

@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { dirname } from "node:path";
 import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
 import { sqliteMigrations } from "@zcode/shared/sqlite-migrations";
-import type { ModelSelection } from "@zcode/shared";
+import { resolveWorkspaceKey, type ModelSelection } from "@zcode/shared";
 import type {
   ZbotAttention,
   ZbotDelegation,
@@ -36,6 +36,9 @@ export const PREVIEW_LIMIT = 4000;
 export function clipReplyPreview(text: string): string {
   return text.slice(0, PREVIEW_LIMIT).replace(/[\uD800-\uDBFF]$/u, "");
 }
+
+const DETACH_REPORTS_SQL =
+  "ALTER TABLE zbot_delegations ADD COLUMN report_detached INTEGER NOT NULL DEFAULT 0;";
 
 const CORE_SQL = `
 CREATE TABLE zbot_assistants (
@@ -102,6 +105,8 @@ export interface ZbotAssistantRow {
 
 export interface NewDelegation {
   assistantId: string;
+  /** 跨异步提交时固定原收件人。null 表示提交时未绑定会话。 */
+  reportTo?: ZbotSessionRef | null;
   target: ZbotSessionRef;
   commandId: string;
   kind: "create" | "send";
@@ -277,6 +282,27 @@ export class ZbotStore {
             touchedTables: ["zbot_discussions"],
             sql: DISCUSSION_SQL,
           },
+          {
+            id: "0008_zbot_detach_reports",
+            appVersion: "4.2.0-openzwork",
+            touchedTables: ["zbot_delegations"],
+            sql: DETACH_REPORTS_SQL,
+            apply(db) {
+              // 表级恢复会保留新列并撤销迁移记账，重入时不能重复加列。
+              if (
+                !db
+                  .prepare("PRAGMA table_info(zbot_delegations)")
+                  .all()
+                  .some((column) => column.name === "report_detached")
+              )
+                db.exec(DETACH_REPORTS_SQL);
+              // 旧版可能已解绑，升级后不会再次触发 releaseSession。仅回填名册明确无绑定的核心。
+              db.exec(`UPDATE zbot_delegations SET report_detached=1
+                WHERE settled_at IS NULL AND assistant_id IN (
+                  SELECT id FROM zbot_assistants WHERE kind='core' AND session_id IS NULL
+                )`);
+            },
+          },
         ],
         { database: "zbot", backupDirectories: [backupDirectory] },
       );
@@ -382,25 +408,51 @@ export class ZbotStore {
 
   /** 原会话确认已删除后清除绑定，下一条会话重新成为核心会话。 */
   releaseSession(assistantId: string, sessionId: string, now: number): void {
-    this.db
-      .prepare(
-        `UPDATE zbot_assistants SET source_server_id = NULL, session_workspace_path = NULL,
-           session_workspace_identity = NULL, session_id = NULL, chat_model_applied = NULL, updated_at = ?
-         WHERE id = ? AND session_id = ?`,
-      )
-      .run(now, assistantId, sessionId);
+    inZbotTransaction(this.db, () => {
+      const released = this.db
+        .prepare(
+          `UPDATE zbot_assistants SET source_server_id = NULL, session_workspace_path = NULL,
+             session_workspace_identity = NULL, session_id = NULL, chat_model_applied = NULL, updated_at = ?
+           WHERE id = ? AND session_id = ?`,
+        )
+        .run(now, assistantId, sessionId);
+      // 换核心后旧委托仍更新工作台，但不能把后来产生的事件投给新核心。
+      // 仅真正解除绑定的窗口处理，避免迟到的重复解绑切断新会话的委托。
+      if (released.changes === 1)
+        this.db
+          .prepare(
+            "UPDATE zbot_delegations SET report_detached=1 WHERE assistant_id=? AND settled_at IS NULL",
+          )
+          .run(assistantId);
+    });
   }
 
   /** 已存在同一命令的委托时不重复写入，返回 false。 */
   insertDelegation(input: NewDelegation): { id: string; inserted: boolean } {
+    return inZbotTransaction(this.db, () => {
+      // 提交与回执之间也可能换绑。与解绑在同一个写锁下复核，不能只在 await 前检查。
+      const source = input.reportTo;
+      const current = this.getAssistant(input.assistantId)?.session;
+      const detached =
+        source !== undefined &&
+        (!source ||
+          !current ||
+          source.sourceServerId !== current.sourceServerId ||
+          source.sessionId !== current.sessionId ||
+          resolveWorkspaceKey(source) !== resolveWorkspaceKey(current));
+      return this.writeNewDelegation(input, detached);
+    });
+  }
+
+  private writeNewDelegation(input: NewDelegation, detached: boolean) {
     const id = delegationId(input.target, input.commandId);
     const result = this.db
       .prepare(
         `INSERT OR IGNORE INTO zbot_delegations
            (id, assistant_id, source_server_id, workspace_path, workspace_identity, session_id,
-            command_id, kind, title, status, revision_of, created_at)
+            command_id, kind, title, status, revision_of, created_at, report_detached)
          VALUES (@id, @assistant, @source, @workspace, @identity, @session, @command, @kind, @title,
-                 'pending', @revision, @created)`,
+                 'pending', @revision, @created, @detached)`,
       )
       .run({
         id,
@@ -413,6 +465,7 @@ export class ZbotStore {
         kind: input.kind,
         title: input.title,
         revision: input.revisionOf ?? null,
+        detached: Number(detached),
         created: input.createdAt,
       });
     return { id, inserted: result.changes === 1 };
@@ -491,7 +544,7 @@ export class ZbotStore {
         epoch: version?.epoch ?? row.observed_epoch ?? null,
         revision: version?.revision ?? row.observed_revision ?? null,
       });
-    if (result.changes === 1 && reportable) {
+    if (result.changes === 1 && reportable && !row.report_detached) {
       const recipient = this.getAssistant(current.assistantId)?.session;
       if (recipient) {
         const completion =

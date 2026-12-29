@@ -286,9 +286,10 @@ it("打开旧库后首次复核推进旧委托，重复打开保留已确认的�
   const db = new DatabaseSync(file);
   try {
     db.exec(
-      "ALTER TABLE zbot_delegations DROP COLUMN observed_epoch; ALTER TABLE zbot_delegations DROP COLUMN observed_revision",
+      "ALTER TABLE zbot_delegations DROP COLUMN observed_epoch; ALTER TABLE zbot_delegations DROP COLUMN observed_revision; ALTER TABLE zbot_delegations DROP COLUMN report_detached",
     );
     db.prepare("DELETE FROM schema_migration WHERE id=?").run("0006_zbot_observation_version");
+    db.prepare("DELETE FROM schema_migration WHERE id=?").run("0008_zbot_detach_reports");
   } finally {
     db.close();
   }
@@ -301,6 +302,7 @@ it("打开旧库后首次复核推进旧委托，重复打开保留已确认的�
     previousEpoch: string | null,
   ) => store.updateDelegation(id, { status }, 2, { previousEpoch, epoch: "e", revision });
   expect(apply("needs_attention", 8, null)).toBe(true);
+  expect(store.automatic.nextDue()).toBe(2);
   store.close();
   store = await ZbotStore.open(file, root);
   expect(apply("running", 7, "e")).toBe(false);
