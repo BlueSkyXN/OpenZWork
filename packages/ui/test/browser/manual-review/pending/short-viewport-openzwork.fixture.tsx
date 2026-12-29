@@ -30,9 +30,10 @@ function Fixture() {
   const [open, setOpen] = useState(true);
   const [saved, setSaved] = useState<string[]>([]);
   if (location.pathname === "/metrics") {
+    const top = params.has("rotate") ? 458 : params.has("lower") ? 300 : 245;
     return (
       <ZCodeIntlProvider initialLocale={locale}>
-        <main style={{ position: "absolute", top: params.has("lower") ? 300 : 245, right: 16 }}>
+        <main style={{ position: "absolute", top, right: 16 }}>
           <TurnMetricsAction
             header={{
               rowId: 1,
@@ -45,7 +46,18 @@ function Fixture() {
               startedAt: 1,
               toolCallCount: 1,
               toolErrorCount: 0,
-              metrics: { requestCount: 1, failureCount: 0, unknownUsageCount: 0 },
+              metrics: {
+                requestCount: 1,
+                failureCount: 0,
+                unknownUsageCount: 0,
+                usage: { inputTokens: 100, outputTokens: 20 },
+                latest: {
+                  status: "completed",
+                  outputTokens: 20,
+                  durationMs: 2200,
+                  timeToFirstContentMs: 200,
+                },
+              },
             }}
           />
         </main>

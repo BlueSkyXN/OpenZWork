@@ -73,37 +73,83 @@ async function inView(locator) {
   );
 }
 
-for (const [query, name, scale] of [
+// 等本次键盘滚动结束，避免在 End 的最后一帧发出 Home 而被前一次滚动覆盖。
+async function scrollMetrics(page, dialog, key) {
+  const scroll = await dialog.evaluateHandle((el) => {
+    const state = { done: false };
+    el.addEventListener("scrollend", () => (state.done = true), { once: true });
+    return state;
+  });
+  await page.keyboard.press(key);
+  await page.waitForFunction((state) => state.done, scroll, { timeout: 3000 });
+}
+
+test("NCM07 本轮统计打开时旋转屏幕，按钮移出视口后仍能读到工具统计", async (t) => {
+  const page = await browser.newPage({ viewport: { width: 320, height: 568 } });
+  t.after(() => page.close());
+  await page.goto(origin + "/metrics?en&rotate");
+  const trigger = page.getByRole("button", { name: "Turn statistics" });
+  await trigger.click();
+  const dialog = page.getByRole("dialog");
+  await dialog.waitFor();
+  await inView(trigger);
+  await page.setViewportSize({ width: 568, height: 320 });
+  await page.screenshot({ path: join(artifacts, "metrics-rotate.png"), animations: "disabled" });
+  assert.ok(await trigger.evaluate((el) => el.getBoundingClientRect().top > innerHeight));
+  await inView(dialog);
+  await scrollMetrics(page, dialog, "End");
+  await inView(dialog.getByText("Tool calls", { exact: true }));
+  await inView(dialog.getByText("Tool errors", { exact: true }));
+  await inView(dialog.locator("p").last());
+  await scrollMetrics(page, dialog, "Home");
+  await inView(dialog.locator("dt").first());
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.waitForFunction(
+    () => document.activeElement.getBoundingClientRect().right <= innerWidth,
+    undefined,
+    { timeout: 3000 },
+  );
+  await inView(dialog);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  assert.ok(await trigger.evaluate((el) => el === document.activeElement));
+});
+
+for (const [query, name, scale, font] of [
   ["en&lower", "Turn statistics", 2],
   ["dark", "本轮统计", 1.5],
+  ["en", "Turn statistics", 2, 18],
+  ["en", "Turn statistics", 2, 20],
+  ["dark", "本轮统计", 2, 20],
 ]) {
-  test("NCM07 短视口内用键盘查看本轮统计首尾并关闭 " + name, async (t) => {
+  const label = name + (font ? " " + font + "px" : "");
+  test("NCM07 短视口内用键盘查看本轮统计首尾并关闭 " + label, async (t) => {
     const page = await browser.newPage({ viewport: { width: 320, height: 568 } });
     t.after(() => page.close());
     await page.goto(origin + "/metrics?" + query);
     const trigger = page.getByRole("button", { name });
     await trigger.waitFor();
+    if (font) {
+      await page.evaluate((size) => {
+        document.documentElement.style.setProperty("--ui-font-size", size + "px");
+      }, font);
+    }
     await page.keyboard.press("Tab");
     assert.ok(await trigger.evaluate((el) => el === document.activeElement));
     await page.keyboard.press("Enter");
     const dialog = page.getByRole("dialog");
     await dialog.waitFor();
     await page.screenshot({
-      path: join(artifacts, "metrics-" + query + ".png"),
+      path: join(artifacts, "metrics-" + query + "-" + (font ?? "default") + ".png"),
       animations: "disabled",
     });
     await inView(dialog);
     assert.ok(await dialog.evaluate((el) => el === document.activeElement));
     const first = dialog.locator("dt").first();
     await inView(first);
-    await page.keyboard.press("End");
-    await page.waitForFunction(() => {
-      const el = document.activeElement;
-      return el.scrollHeight - el.clientHeight - el.scrollTop <= 1;
-    });
+    await scrollMetrics(page, dialog, "End");
     await inView(dialog.locator("p").last());
-    await page.keyboard.press("Home");
-    await page.waitForFunction(() => document.activeElement.scrollTop === 0);
+    await scrollMetrics(page, dialog, "Home");
     await inView(first);
     // 放大后按钮可能移出可视区域，弹层里的数值仍应完整可见。
     const cdp = await page.context().newCDPSession(page);
@@ -113,11 +159,18 @@ for (const [query, name, scale] of [
       return view.scale === scale && document.activeElement.clientWidth <= view.width;
     }, scale);
     await page.screenshot({
-      path: join(artifacts, "metrics-zoom-" + scale + ".png"),
+      path: join(artifacts, "metrics-zoom-" + query + "-" + (font ?? "default") + ".png"),
       animations: "disabled",
     });
     await inView(dialog);
-    assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth));
+    const widths = await dialog.evaluate((el) => [el.scrollWidth, el.clientWidth]);
+    assert.equal(widths[0], widths[1]);
+    const speed = dialog.getByText("10 tok/s", { exact: true });
+    if (font) {
+      assert.equal(await speed.evaluate((el) => getComputedStyle(el).fontSize), font - 2 + "px");
+      await scrollMetrics(page, dialog, "ArrowDown");
+    }
+    await inView(speed);
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
     assert.ok(await trigger.evaluate((el) => el === document.activeElement));

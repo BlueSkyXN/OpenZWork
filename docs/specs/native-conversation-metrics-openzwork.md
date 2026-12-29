@@ -22,7 +22,7 @@
 
 更多明细在窄容器使用单列、数值不换行，展开区限制高度并可滚动。更多默认收起，只在浏览器本地记住一个版本化展开偏好，不持久化统计副本。展开才挂载本机/子任务查询；会话终态和用户刷新时更新，无秒级 RPC。子任务汇总不递归，后台跨轮任务计入会话直接子任务，不能归到当前轮。
 
-历史轮次的“本轮统计”弹层按按钮上方或下方的可用空间展示。窄屏或放大后，首项和末尾说明都能在弹层内滚动查看。键盘可打开弹层并滚动，按 Esc 关闭后焦点回到原轮次的按钮。
+历史轮次的“本轮统计”弹层按按钮上方或下方的可用空间展示。打开期间旋转屏幕、调整窗口或放大页面，弹层随可视区域更新，首项和末尾说明都能在弹层内滚动查看。大字号下同一行放不下标签和值时，值可另起一行完整显示，保留用户字号，不要求横向滚动。键盘可打开弹层并滚动，按 Esc 关闭后焦点回到原轮次的按钮。
 
 ## 状态与恢复
 
@@ -162,7 +162,7 @@ accepted：NCM01–NCM11。pruned：额度/费用/壁纸/云遥测；递归后�
 | 偏好 key / 窗口 URL 与 session            | 旧偏好恢复、同存储域同步、独立域隔离，事件不回写         | conversationMetricsPreferences.test.ts + 产品多窗口 E2E  |
 | 请求结算 / usage 归一化                   | 重试失败、旁路与重复终态口径保持                         | Core native-metrics 定向测试                             |
 | 历史轮次 / 已停止                         | 无助手内容时也能打开本轮统计，显示该轮请求与失败数       | conversationMetrics.test.ts + 浏览器验收                 |
-| 历史轮次 / 本轮统计                       | 弹层不超出视口，键盘能滚动到首尾，关闭后还焦             | short-viewport-openzwork.test.mjs（NCM07）               |
+| 历史轮次 / 本轮统计                       | 旋转后首尾可达，大字号放大后数值完整，关闭后还焦         | short-viewport-openzwork.test.mjs（NCM07）               |
 | part JSON / ProductProjection / hydration | 可选字段保留、live/cold 一致、累计不双计                 | bootstrap native-conversation-metrics + 冷恢复 E2E       |
 | 子任务 includeMetrics / scope             | opt-in 兼容，查询只读，主链和子任务分开                  | subagent-session-query 定向测试                          |
 
