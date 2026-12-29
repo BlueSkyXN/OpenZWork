@@ -66,26 +66,45 @@ function assignment(part: string, scope: Set<string>) {
   if (field && !/^(?:还|仍|依旧|(?:原|旧)值)$/u.test(field)) return { field, value: match[2]! };
 }
 
-function statements(text: string) {
+// 跨窗口没有可复用的章节编号。项目名或模块名有一个相同还不够，须逐一核对完整对象和字段。
+function factKey(scope: Set<string>, field: string) {
+  return JSON.stringify([...scope, field]);
+}
+
+function statements(text: string, forRecall = false) {
+  const quotedBlock = forRecall && /```|~~~|^\s*>|[:：][ \t]*\r?\n/mu.test(text);
   // 并列分句有自己明确的对象就按各自对象判断，省略主语时仍保留本句范围。
   const sentences = text.match(/[^。！？；;\n]+[。！？；;]?|[。！？；;\n]/gu) ?? [];
   return sentences.flatMap((raw) => {
     const sentenceScope = subjects(raw);
-    return (raw.match(/[^，,]+[，,]?|[，,]/gu) ?? []).map((part) => {
+    return (raw.match(/[^，,]+[，,]?|[，,]/gu) ?? []).map((part, index) => {
       const local = subjects(part);
       const scope = local.size ? local : sentenceScope;
+      const clause = part.replace(/[，,]$/u, "");
+      const fact = assignment(clause, scope);
+      // 回读只采信独立、明确的更正。后接说明不能让改向词扩散到其他字段，
+      // 也不能把逗号后的转述、疑问、引文或含有“更正”的字段值当成改向。
+      const corrects = forRecall
+        ? index === 0 &&
+          !quotedBlock &&
+          !/[?？“”"‘’']|[吗么吧][。！；;]?$/u.test(raw) &&
+          /^(?:更正|纠正|修正|仅改|只改)|(?:更正为|修正为|改为|改成|更新为)\s*\S+$/u.test(
+            clause.trim(),
+          )
+        : correction.test(raw);
       return {
         raw: part,
         scope,
-        ...assignment(part.replace(/[，,]$/u, ""), scope),
+        ...fact,
+        key: forRecall && local.size && fact ? factKey(local, fact.field) : undefined,
         stop: stopsAction(part),
-        corrects: correction.test(raw),
+        corrects,
       };
     });
   });
 }
 
-type RetiredFact = { scope: Set<string>; field: string; value: string };
+type RetiredFact = { scope: Set<string>; field: string; value: string; key?: string };
 type Fields = Map<string, Set<string>>;
 export interface Revision {
   user: string;
@@ -108,6 +127,7 @@ export function independentReply(text: string, revision?: Revision) {
     .filter(
       ({ raw, scope, field, value }) =>
         !revision.retired.some((old) => {
+          if (old.key && scope.size && factKey(scope, old.field) !== old.key) return false;
           if (distinct(scope, old.scope)) return false;
           // 独立的字段赋值比孤立词项更可靠：不同字段可以恰好取同一值。
           if (field) return old.field === field && old.value === value;
@@ -120,24 +140,35 @@ export function independentReply(text: string, revision?: Revision) {
 }
 
 // 从新到旧逐条消费。活动窗口和回读共用此判定；回读按原始问答定位，展示前另行剔除许可。
-export function createRevisionFilter() {
+export function createRevisionFilter(recall?: { current: readonly string[] }) {
+  // 回读只有已核实的本人原句。按时间倒序处理，同一事实最近一次明确更正优先。
+  const updates = new Map<string, string>();
+  function remember({ key, corrects, value }: ReturnType<typeof statements>[number]) {
+    if (corrects && key && value && !updates.has(key)) updates.set(key, value);
+  }
+  for (const text of recall?.current.toReversed() ?? []) {
+    if (correction.test(text)) statements(text, true).reverse().forEach(remember);
+  }
   const stops = new Set<string>();
   let generalStop = false;
   const edits = new Map<string, Set<string>>();
   function apply(text: string, wholeReplacement = false, explicit?: Fields): Revision {
     const retired: RetiredFact[] = [];
-    const sentences = statements(text);
+    const sentences = statements(text, !!recall);
     let changed = false;
     const kept: string[] = [];
     for (const sentence of sentences.reverse()) {
-      const { scope, field, stop, corrects, raw } = sentence;
+      const { scope, field, stop, corrects, raw, key } = sentence;
       const stopped = generalStop || (stops.size > 0 && !distinct(scope, stops));
       const replacement = field && explicit?.get(field);
       const targets = field && edits.get(field);
+      const updated = key && updates.get(key);
       const stale =
+        (updated !== undefined && updated !== sentence.value) ||
         (replacement && !distinct(scope, replacement)) ||
         (targets && scope.size > 0 && !distinct(scope, targets));
-      if (stale && field && sentence.value) retired.push({ scope, field, value: sentence.value });
+      if (stale && field && sentence.value)
+        retired.push({ scope, field, value: sentence.value, key });
       const remaining = stale ? "" : stopped ? passiveFacts(raw) : raw;
       if (remaining !== raw) changed = true;
       if (remaining) kept.push(remaining);
@@ -146,7 +177,8 @@ export function createRevisionFilter() {
         if (!scope.size) generalStop = true;
         for (const id of scope) stops.add(id);
       }
-      if (corrects && scope.size && field) {
+      if (recall) remember(sentence);
+      else if (corrects && scope.size && field) {
         const targets = edits.get(field) ?? new Set<string>();
         for (const id of scope) targets.add(id);
         edits.set(field, targets);
@@ -166,12 +198,8 @@ export function* revisionCandidates(
 ) {
   const first = new Map<string, number>();
   for (const i of hits) {
-    for (const { scope, field } of statements(rows[i]!.user)) {
-      if (!field) continue;
-      for (const id of scope) {
-        const key = id + "\n" + field;
-        first.set(key, Math.min(i, first.get(key) ?? i));
-      }
+    for (const { key } of statements(rows[i]!.user, true)) {
+      if (key) first.set(key, Math.min(i, first.get(key) ?? i));
     }
   }
   if (!first.size) return;
@@ -180,11 +208,8 @@ export function* revisionCandidates(
     const text = rows[i]!.user;
     const pinned = pins.has(text);
     if (!pinned && !correction.test(text)) continue;
-    const matches = statements(text).some(
-      ({ scope, field, corrects }) =>
-        field &&
-        (corrects || pinned) &&
-        [...scope].some((id) => (first.get(id + "\n" + field) ?? i) < i),
+    const matches = statements(text, true).some(
+      ({ key, corrects }) => key && (corrects || pinned) && (first.get(key) ?? i) < i,
     );
     if (matches) yield i;
   }

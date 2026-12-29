@@ -21,7 +21,7 @@ function visibleText(entry: RuntimeMessageEntry): string | undefined {
   return content.map((part) => (part.type === "text" ? part.text : "")).join("");
 }
 
-function userText(entry: RuntimeMessageEntry): string | undefined {
+export function userText(entry: RuntimeMessageEntry): string | undefined {
   if (
     entry.kind === "attachment" ||
     entry.message.role !== "user" ||

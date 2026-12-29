@@ -1,6 +1,7 @@
 // OpenZWork(OZ-F019) 压缩后按需从同会话回读，存储与活动分支仍由原运行时管理。
 import { getConversationMessageProjectionPolicy } from "@zcode/shared";
 import {
+  compactActiveSessionMessages,
   compactBoundaryFromMessage,
   isActiveCompactionBoundaryPart,
 } from "../../../agent/compact-session.js";
@@ -12,11 +13,14 @@ import {
   type MessageId,
 } from "../../../runtime/deps.js";
 import type { AgentRuntimeInternal } from "../../../runtime/internal.js";
-import { priorQuotes } from "../module.js";
+import { priorQuotes, userText } from "../module.js";
 import { storedReconstructionInput } from "../origin.js";
 import { settingsFor } from "../segments.js";
 
-function visiblePairs(messages: readonly MessageWithParts[]) {
+function visiblePairs(
+  messages: readonly MessageWithParts[],
+  windowInputs?: ReadonlyMap<string, string>,
+) {
   const pairs = new Map<string, HistoricalPair>();
   for (const message of messages) {
     const { info, parts } = message;
@@ -30,12 +34,18 @@ function visiblePairs(messages: readonly MessageWithParts[]) {
     if (policy !== "realUserInput" && policy !== "visibleAssistant") continue;
     const text = parts
       .flatMap((p) => (p.type === "text" && !p.ignored && !p.synthetic ? [p.text] : []))
-      .join("\n")
-      .trim();
-    if (!text) continue;
+      .join("\n");
+    if (!text.trim()) continue;
     if (info.role === "user" && policy === "realUserInput") {
-      const user = storedReconstructionInput(text, info.metadata);
-      if (user.trim()) pairs.set(info.id, { userId: info.id, user });
+      const stored = storedReconstructionInput(text, info.metadata);
+      const own = windowInputs ? windowInputs.get(stored.trim()) : stored;
+      if (!own) continue;
+      // 引擎尾注与用户输入保存在同一文本 part，按原始偏移截取，不能先 trim 再认定归属。
+      const end = info.metadata?.epilogueStart;
+      const user = (
+        typeof end === "number" && Number.isInteger(end) && end >= 0 ? own.slice(0, end) : own
+      ).trim();
+      if (user) pairs.set(info.id, { userId: info.id, user });
     } else if (
       info.role === "assistant" &&
       policy === "visibleAssistant" &&
@@ -44,7 +54,7 @@ function visiblePairs(messages: readonly MessageWithParts[]) {
     ) {
       const pair = pairs.get(info.parentID);
       if (pair) {
-        pair.reply = text;
+        pair.reply = text.trim();
         pair.replyId = info.id;
       }
     }
@@ -66,8 +76,9 @@ export async function maybeRecallChapters(
   const generation = runtime.branchGeneration;
   const stale = () =>
     signal.aborted || runtime.shutdownSignal.aborted || generation !== runtime.branchGeneration;
-  const live = runtime.messageHistory.borrowReadOnlyRuntimeEntries();
-  const summary = live.findLast((e) => e.metadata?.compactBoundary);
+  const live = [...runtime.messageHistory.borrowReadOnlyRuntimeEntries()];
+  const boundaryIndex = live.findLastIndex((e) => e.metadata?.compactBoundary);
+  const summary = live[boundaryIndex];
   const boundary = summary?.metadata?.compactBoundary;
   if (!boundary) return;
 
@@ -108,6 +119,7 @@ export async function maybeRecallChapters(
         ? priorQuotes(summary.message.content)
         : [];
     const { ids, eligible } = recallPlan(query, visiblePairs(active.slice(0, end)), quotes);
+    if (!ids.size) return;
     const full: MessageWithParts[] = [];
     for (const id of ids) {
       if (stale()) return;
@@ -118,14 +130,23 @@ export async function maybeRecallChapters(
       if (stale()) return;
       if (m?.info.id === id && m.info.sessionID === runtime.sessionId) full.push(m);
     }
-    if (
-      runtime.messageHistory
-        .borrowReadOnlyRuntimeEntries()
-        .findLast((e) => e.metadata?.compactBoundary)?.metadata?.compactBoundary?.boundaryId !==
-      boundary.boundaryId
-    )
-      return;
-    const body = historyExcerpt(query, visiblePairs(full), bodies, quotes, eligible);
+    const now = runtime.messageHistory.borrowReadOnlyRuntimeEntries();
+    if (now.length !== live.length || live.some((entry, i) => entry !== now[i])) return;
+    // 压缩后的更正不一定命中旧回单。原文只取当前窗口，按活动分支中可见消息的顺序核对，
+    // 避免隐藏副本改变最近一次更正。保留段和新输入都只用于核对，不作为历史命中。
+    const windowInputs = new Map<string, string>();
+    for (const entry of live.slice(boundaryIndex + 1)) {
+      const text = userText(entry);
+      if (text?.trim()) windowInputs.set(text.trim(), text);
+    }
+    const current = visiblePairs(
+      compactActiveSessionMessages(active, at, true).filter((m) => m.info.role === "user"),
+      windowInputs,
+    ).map(({ user }) => user);
+    const body = historyExcerpt(query, visiblePairs(full), bodies, quotes, eligible, {
+      current,
+      input,
+    });
     if (!body || stale()) return;
     // 只投影到这一条请求。写成隐藏消息再检查取消，会让已取消的内容在冷恢复后重新出现。
     return systemReminderAttachmentEntry("resume_referenced_session_context", body);

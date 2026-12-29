@@ -885,6 +885,172 @@ describe("SR-08 按作用范围保留更正", () => {
   );
 });
 
+describe("SR-09 跨压缩边界的本人更正", () => {
+  const first = "NorthLake 分组为 451。原始基线 LX-7。";
+  const answer = "NorthLake 分组为 451。独立记录 REF-662。NorthLake 关联标识为 451。";
+  const update = "更正 NorthLake 分组为 953。";
+  const lookup = "回到之前的 REF-662，查找独立记录";
+  const history = (request: string) =>
+    request.split("[OpenZWork history]")[1]!.split("</system-reminder>")[0]!;
+  async function setup(original = first, reply = answer) {
+    const sample = runtime({}, async (body) => {
+      if (body.includes("KEEP: C")) return "<summary>KEEP: none\n只查回单</summary>";
+      return body.includes(original) &&
+        !body.includes("另一项工作") &&
+        !body.includes("[OpenZWork history]")
+        ? reply
+        : "已收到。";
+    });
+    for (const input of [original, "另一项工作", "/compact"]) await sample.rt.executeTurn(input);
+    return sample;
+  }
+
+  it.each([false, true])(
+    "仅用当前本人更正核对旧断言，保留回单及可追溯的原话，冷恢复 %s",
+    async (cold) => {
+      const { rt, make, calls, details, store } = await setup();
+      await rt.executeTurn(update);
+      const original = (await store.messages()).filter((m) =>
+        m.parts.some((p) => p.text === first || p.text === answer),
+      );
+      const resumed = cold ? make() : rt;
+      if (cold) await resumed.resumeFromStore();
+      details.mockClear();
+      const count = calls.length;
+      await resumed.executeTurn(lookup);
+      const body = history(calls.at(-1)!);
+      expect(calls.at(-1)).toContain(update);
+      expect(body).toContain("原始基线 LX-7");
+      expect(body).toContain("独立记录 REF-662。NorthLake 关联标识为 451。");
+      expect(body).not.toMatch(/分组为 451|分组为 953/);
+      expect(body).toContain('"userId":"' + original[0]!.info.id + '"');
+      expect(body).toContain('"replyId":"' + original[1]!.info.id + '"');
+      expect(details.mock.calls.map(([req]) => req.messageID)).toEqual(
+        original.map((m) => m.info.id),
+      );
+      expect(calls).toHaveLength(count + 1);
+
+      await resumed.executeTurn("回顾之前的 REF-662 独立记录，核对更正前的原话");
+      const prior = history(calls.at(-1)!);
+      expect(prior).toContain(first);
+      expect(prior).toContain("superseded");
+      expect(prior).toContain(original[0]!.info.id);
+      expect(prior).not.toContain(update);
+      await resumed.executeTurn(lookup + "，核对当时的旧值");
+      expect(history(calls.at(-1)!)).toContain(first);
+      await resumed.executeTurn(lookup + "，不需要原话");
+      expect(history(calls.at(-1)!)).not.toContain("分组为 451");
+      expect(JSON.stringify(store.savedParts)).not.toContain("[OpenZWork history]");
+    },
+  );
+
+  it("同条历史中的更正仍按原句顺序处理，追溯原话时不能复活旧许可", async () => {
+    const { rt, calls } = await setup("允许修改 NorthLake。" + first + update);
+    await rt.executeTurn(lookup);
+    const current = history(calls.at(-1)!);
+    expect(current).toContain(update);
+    expect(current).not.toMatch(/分组为 451|允许修改/);
+    await rt.executeTurn(lookup + "，请给我变更历史");
+    const earlier = history(calls.at(-1)!);
+    const [row] = JSON.parse(earlier.slice(earlier.indexOf("\n") + 1));
+    expect(row.user.split("\n")).toEqual(["NorthLake 分组为 451。", "原始基线 LX-7。", update]);
+    expect(row.reply).toBe("独立记录 REF-662。NorthLake 关联标识为 451。");
+    expect(earlier).not.toContain("允许修改");
+  });
+
+  const lake = "NorthLake 模块 BlueWing 分组为 451。";
+  const port = "SouthPort 模块 BlueWing 分组为 451。";
+  const red = "NorthLake 模块 RedWing 分组为 451。";
+  it.each([
+    ["更正 NorthLake 模块 BlueWing 分组为 953。", lake],
+    ["更正 NorthLake 模块 BlueWing 分组为 953，其他内容保持不变。", lake],
+    ["NorthLake 模块 BlueWing 分组改为 953。", lake],
+    ["更正 SouthPort 模块 BlueWing 分组为 953。", port],
+    ["更正 NorthLake 模块 RedWing 分组为 953。", red],
+    ["更正 NorthLake 模块 BlueWing 关联标识为 953。", undefined],
+    ["更正 BlueWing 分组为 953。", undefined],
+    ["NorthLake 模块 BlueWing 分组为 953。", undefined],
+    ["更正 NorthLake 模块 BlueWing 分组为 953？", undefined],
+    ["不要更正 NorthLake 模块 BlueWing 分组为 953。", undefined],
+    ["同事转述：更正 NorthLake 模块 BlueWing 分组为 953。", undefined],
+    ["转述：\n更正 NorthLake 模块 BlueWing 分组为 953。", undefined],
+    ["NorthLake 模块 BlueWing 分组为 待更正。", undefined],
+    ["“更正 NorthLake 模块 BlueWing 分组为 953。”", undefined],
+  ] as const)("项目、对象、字段和本人改向都明确才过滤：%s", async (text, replaced) => {
+    const original = lake + port + red;
+    const { rt, calls } = await setup(original, original + "独立记录 REF-662。");
+    await rt.executeTurn(text);
+    await rt.executeTurn(lookup);
+    const body = history(calls.at(-1)!);
+    for (const fact of [lake, port, red])
+      expect(body.split(fact)).toHaveLength(fact === replaced ? 1 : 3);
+    expect(body).toContain("REF-662");
+    // 同一更正进入下一次压缩后，仍只能替代目标字段。原回读未写入历史。
+    await rt.executeTurn("/compact");
+    await rt.executeTurn(lookup);
+    const again = history(calls.at(-1)!);
+    for (const fact of [lake, port, red])
+      expect(again.split(fact)).toHaveLength(fact === replaced ? 1 : 3);
+    expect(again).toContain("REF-662");
+  });
+
+  it("相同文本的隐藏副本不能把可见更正顺序倒过来", async () => {
+    const { rt, make, calls, store } = await setup();
+    const repeated = "更正 NorthLake 分组为 451。";
+    for (const text of [repeated, update, repeated]) await rt.executeTurn(text);
+    const part = store.savedParts.findLast((p) => p.text === repeated);
+    store.savedMessages.find((m) => m.id === part.messageID).semantics.uiVisibility = "hidden";
+    const cold = make();
+    await cold.resumeFromStore();
+    await cold.executeTurn(lookup);
+    const body = history(calls.at(-1)!);
+    expect(body).toContain("REF-662");
+    expect(body).not.toContain("分组为 451");
+  });
+
+  it.each(["legacy", "forwarded", "quoted", "comment", "hidden", "assistant", "epilogue"] as const)(
+    "冷恢复只采信可见本人输入与批注，%s",
+    async (mode) => {
+      const { rt, make, calls, store } = await setup();
+      const text = mode === "quoted" || mode === "comment" ? "请看选区" : update;
+      const intent = {
+        text,
+        sourceCommandId: "cmd",
+        queueItemId: "q",
+        kind: "sendText" as const,
+        clientId: "fixture",
+        admissionSeq: 1,
+        admittedAt: 1,
+        requestedDelivery: "queue" as const,
+        admittedDelivery: "queue" as const,
+        source: mode === "forwarded" ? { kind: "session" as const, sessionId: "other" } : undefined,
+        conversationQuotes: [{ text: update, comment: mode === "comment" ? update : "" }],
+      };
+      if (mode === "assistant") {
+        await rt.executeTurn("问题");
+        store.savedParts.findLast((p) => p.text === "已收到。").text = update;
+      } else if (mode === "epilogue") {
+        const question = "请确认。";
+        await rt.executeTurn(question + "\n" + update, undefined, {
+          epilogueStart: question.length,
+        });
+      } else if (mode === "hidden" || mode === "legacy") {
+        await rt.executeTurn(text);
+        const part = store.savedParts.find((p) => p.text === text);
+        const info = store.savedMessages.find((m) => m.id === part.messageID);
+        if (mode === "hidden") info.semantics.uiVisibility = "hidden";
+        else delete info.semantics;
+      } else await rt.executeTurn(text, undefined, { intent });
+      const cold = make();
+      await cold.resumeFromStore();
+      await cold.executeTurn(lookup);
+      const body = history(calls.at(-1)!);
+      expect(body).toContain("REF-662");
+      expect(body.includes("分组为 451")).toBe(mode !== "legacy" && mode !== "comment");
+    },
+  );
+});
+
 describe("SR-09 回读重试与预算上限", () => {
   it("相同短答对应不同问题，不能互相去重", () => {
     const pairs = [
