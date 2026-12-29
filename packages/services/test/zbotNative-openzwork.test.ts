@@ -703,6 +703,40 @@ it("ZB-05 不看列表状态，最近的会话按实时摘要判断：在等你�
   expect(probed).toEqual(Array.from({ length: 20 }, (_, index) => `again-${index}`));
 });
 
+it("ZB-45 跨项目刷新只读本机摘要，不因等待审批或读取失败而代发", async () => {
+  const { service, control } = harness();
+  const sessions = ["approval", "busy", "offline"].map((id) => ({
+    session: ref(id, "/projects/" + id),
+    title: id,
+    status: "unknown" as const,
+    availableActions: [],
+  }));
+  control.listSessions.mockResolvedValue({
+    sessions,
+    searchScope: { scopes: [], unavailableSources: [] },
+  });
+  control.readSession.mockImplementation(
+    async (_ctx: unknown, input: { session: AppSessionRef }) => {
+      if (input.session.sessionId === "offline")
+        throw new SessionControlError("unavailable", "offline");
+      return {
+        view: "summary",
+        summary: { status: input.session.sessionId === "busy" ? "running" : "needs_attention" },
+      } as never;
+    },
+  );
+  const overview = await service.getOverview();
+  expect(overview.attention.map((item) => item.session.sessionId)).toEqual(["approval"]);
+  expect(overview.delegations).toEqual([]);
+  for (const { session } of sessions)
+    expect(control.readSession).toHaveBeenCalledWith(expect.anything(), {
+      session,
+      view: "summary",
+    });
+  expect(control.sendToSession).not.toHaveBeenCalled();
+  expect(control.createSession).not.toHaveBeenCalled();
+});
+
 it("ZB-05 Zbot 自己的会话等你审批时也列入待处理", async () => {
   const { service, control } = harness();
   const core = await service.openCore();
@@ -1075,12 +1109,12 @@ it("ZB-26 继承核心的已打开小 bot 随核心切换，单独指定模型�
 });
 
 /** 在名册中登记一位已建好会话的小 bot。 */
-function addWorker(path: string): AppSessionRef {
-  const worker = ref("sess_worker", path);
+function addWorker(path: string, id = "worker"): AppSessionRef {
+  const worker = ref("sess_" + id, path);
   store.companions.reserve(
-    "worker",
+    id,
     {
-      requestId: "worker",
+      requestId: id,
       name: "资料",
       role: "整理",
       directories: [],
@@ -1092,7 +1126,7 @@ function addWorker(path: string): AppSessionRef {
     1,
   );
   store.companions.activate(
-    "worker",
+    id,
     { sourceServerId: HOST, workspacePath: path, sessionId: worker.sessionId },
     1,
   );
@@ -1279,6 +1313,86 @@ it("ZB-30 拒绝自身、跨来源、归档及重复目标，收件不全不触�
   );
   expect(control.createSession).not.toHaveBeenCalled();
   expect(control.sendToSession).toHaveBeenCalledTimes(1);
+});
+
+it.each(["项目", "小 bot"])("ZB-45 核心读取 A 后向 B 续办，结果只回到核心（%s）", async (kind) => {
+  let now = 1000;
+  const failure = "安装后启动失败";
+  const body = "已推送并构建" + "甲".repeat(350) + failure + "乙".repeat(350) + "日志已整理";
+  const h = harness({ now: () => now, reply: [{ text: body, messageId: "delivery" }] });
+  const { session } = await h.service.startCore({ prompt: "汇总结果", requestId: "leader" });
+  const fromCore = sessionCaller(session!.sessionId, session!.workspacePath);
+  const a = kind === "项目" ? ref("research", "/a") : addWorker(join(root, "research"), "research");
+  const b = kind === "项目" ? ref("writing", "/b") : addWorker(join(root, "writing"), "writing");
+  const readSession = vi.fn(async (_ctx: unknown, { session }: { session: AppSessionRef }) => {
+    const message =
+      session.sessionId === a.sessionId
+        ? { id: "note", text: "验收需要启动检查" }
+        : { id: "delivery", text: body };
+    return { view: "messages", session, messages: [{ ...message, role: "assistant" }] };
+  });
+  const errors = vi.fn();
+  const observed = observeZbotCommands(
+    { control: { ...h.control, readSession } } as unknown as AppControlService,
+    () => h.service,
+    errors,
+  ).control;
+  const source = await observed.readSession(fromCore, { session: a, view: "messages" });
+  if (source.view !== "messages") throw new Error("expected messages");
+  const prompt = source.messages[0]!.text;
+  const request = { session: b, prompt, requestId: "transfer" };
+  if (kind === "小 bot")
+    await expect(
+      observed.sendToSession(sessionCaller(a.sessionId, a.workspacePath), request),
+    ).rejects.toMatchObject({ code: "forbidden" });
+  expect(h.control.sendToSession).not.toHaveBeenCalled();
+  const result = await observed.sendToSession(fromCore, request);
+  expect(errors).not.toHaveBeenCalled();
+  expect(h.control.sendToSession).toHaveBeenCalledWith(fromCore, request);
+  expect(store.openDelegations()).toMatchObject([
+    {
+      assistantId: "core",
+      title: prompt,
+      commandId: result.operation.commandId,
+      target: { sessionId: b.sessionId, workspacePath: b.workspacePath },
+    },
+  ]);
+  h.waitResults.push([
+    {
+      ...snapshot(b.sessionId, result.operation.commandId, "completed"),
+      operation: result.operation,
+    },
+  ]);
+  await vi.waitFor(() => expect(store.openDelegations()).toHaveLength(0));
+  now += 60_000;
+  await h.service.resume();
+  await vi.waitFor(() => expect(h.control.sendToSession).toHaveBeenCalledTimes(2));
+  const report = h.control.sendToSession.mock.calls[1]![1] as {
+    session: AppSessionRef;
+    prompt: string;
+  };
+  expect(report.session.sessionId).toBe(session!.sessionId);
+  expect(report.prompt).toContain("ReadSession");
+  expect(report.prompt).not.toContain(failure);
+  const events = JSON.parse(report.prompt.split("\n").at(-1)!);
+  expect(events).toMatchObject([
+    {
+      commandId: result.operation.commandId,
+      sessionId: b.sessionId,
+      reply: "excerpt",
+      firstMessageId: "delivery",
+      lastMessageId: "delivery",
+    },
+  ]);
+  // 按回流给出的线索执行一次受控回查；模型是否主动选择回查需单独验收。
+  const original = await observed.readSession(fromCore, { session: b, view: "messages" });
+  if (original.view !== "messages") throw new Error("expected original messages");
+  expect(original.messages.find((item) => item.id === events[0].firstMessageId)?.text).toContain(
+    failure,
+  );
+  expect(h.control.sendToSession).toHaveBeenCalledTimes(2);
+  expect(store.recentSettled(5)).toMatchObject([{ preview: expect.stringContaining(failure) }]);
+  expect(h.control.createSession).toHaveBeenCalledTimes(1);
 });
 
 it("ZB-27 核心向小 bot 发送时归核心跟进，其他工作区的同 ID 会话不记录", async () => {

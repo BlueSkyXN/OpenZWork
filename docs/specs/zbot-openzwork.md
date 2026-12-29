@@ -515,6 +515,7 @@ sequenceDiagram
 - ZB-42　删除排队中的自动跟进消息，运行中和重启后都能查到原命令已取消。同批不再投递，退还未执行的额度，其他批次照常送达。对照重启丢失、回执未知和立即发送。见 `v4-gateway.test.ts`、`zbotReports-openzwork.test.ts` 和 `zbotNative-openzwork.test.ts`。
 - ZB-43　原核心派工后删除并建立新核心。旧事件、后到状态和在途返工回执均不唤醒新核心，工作台仍显示结果。新核心自己的委托和本人重新发起的返工可正常回流。见 `zbotReports-openzwork.test.ts`、`zbotNative-openzwork.test.ts`。
 - ZB-44　工作台返工区分已接纳、接纳未知和明确拒绝。核对提示、草稿、刷新、原命令跟踪与单次提交。见 `zbotDelegations-openzwork.test.ts`、`zbotNative-openzwork.test.ts`。
+- ZB-45　个人助理工作流按[五组场景](../testing/zbot-e2e-openzwork.md#zb-45-个人助理工作流)验收。核对只读查询、授权续办、两位小 bot 协作、交付回查、本人撤回。Host 和 CLI 用合成命令验证路由、权限与回查依据。助理最终结论单独验收。
 
 ## 跨窗口和恢复验收
 
