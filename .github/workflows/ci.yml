@@ -263,7 +263,7 @@ jobs:
         run: |
           pnpm --filter @zcode/adapters exec vitest run tests/runner-stream-timing-wire.test.ts --pool=threads --no-file-parallelism --maxWorkers=1
           pnpm --filter @zcode/bootstrap exec vitest run tests/native-conversation-metrics.test.ts --pool=threads --no-file-parallelism --maxWorkers=1
-          pnpm --filter @zcode/core exec vitest run tests/session-history-rewind.test.ts tests/runtime-stream-recovery.test.ts --pool=threads --no-file-parallelism --maxWorkers=1
+          pnpm --filter @zcode/core exec vitest run tests/native-metrics.test.ts tests/session-history-rewind.test.ts tests/runtime-stream-recovery.test.ts --pool=threads --no-file-parallelism --maxWorkers=1
 
       - name: Office panel manual refresh regression
         if: matrix.lane == 'cli'

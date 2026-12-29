@@ -645,7 +645,13 @@ function ConversationWorkSegmentFlow({
         );
       })}
       {shouldShowHistoryStatus && firstAssistantFlowItemIndex < 0 ? (
-        <AssistantHistoryStatus segment={segment} sourceCommandIds={sourceCommandIds} open={open} />
+        // OpenZWork(OZ-F005): 首次输出前取消也有结算摘要，只有用户输入时仍需传入本轮统计。
+        <AssistantHistoryStatus
+          metricsHeader={metricsHeader}
+          segment={segment}
+          sourceCommandIds={sourceCommandIds}
+          open={open}
+        />
       ) : null}
     </Collapsible>
   );

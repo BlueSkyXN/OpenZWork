@@ -137,6 +137,8 @@ entries:
       - conversation-metrics-ui
     paths:
       - apps/zcode-cli/docs/design/v2/native-conversation-metrics.md
+    hooks:
+      - packages/ui/src/v4/ConversationTurnGroup.tsx
     tests:
       - apps/zcode-cli/packages/bootstrap/tests/native-conversation-metrics.test.ts
       - apps/zcode-cli/packages/core/src/runtime/metrics/contract.test.ts

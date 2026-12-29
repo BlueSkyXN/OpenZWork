@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createElement } from "react";
+import { createElement, Fragment, type ReactNode } from "react";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConversationSnapshot } from "@zcode/shared/zcode-protocol-v4";
@@ -11,6 +11,10 @@ import {
 import { conversationMetricsPreferences } from "@/store/conversationMetricsPreferencesStore.js";
 import { METRICS_PREFERENCES_STORAGE_KEY } from "@/conversation-metrics/contract.js";
 import { ZCodeIntlProvider } from "@/i18n/IntlProvider.js";
+import { TooltipProvider } from "@/components/ui/tooltip.js";
+import { DEFAULT_CODE_PREVIEW_SETTINGS } from "@/lib/codePreviewSettings.js";
+import { ConversationTurnGroup } from "@/v4/ConversationTurnGroup.js";
+import { buildConversationTurnRenderUnits } from "@/v4/conversationTurnRenderUnits.js";
 
 const mocks = vi.hoisted(() => ({ app: vi.fn(), child: vi.fn(), refresh: vi.fn() }));
 vi.mock("@/hooks/useAppUsageStats.js", () => ({ useAppUsageStats: mocks.app }));
@@ -75,10 +79,14 @@ function snapshot(sessionId = "a"): ConversationSnapshot {
     },
   } as unknown as ConversationSnapshot;
 }
+function withIntl(...children: ReactNode[]) {
+  return createElement(ZCodeIntlProvider, {
+    initialLocale: "en-US",
+    children: createElement(Fragment, null, ...children),
+  });
+}
 function ui(value: ConversationSnapshot) {
-  return createElement(
-    ZCodeIntlProvider,
-    { initialLocale: "en-US" },
+  return withIntl(
     createElement(ConversationMetricsBar, {
       snapshot: value,
       workspacePath: "/project",
@@ -98,6 +106,42 @@ function ConnectedMetrics() {
     : null;
 }
 describe("原生指标交互", () => {
+  it.each([0, 1])("取消时只有用户输入，历史本轮统计显示 %i 次实际请求", (count) => {
+    const row = { turnId: "cancelled", createdAt: 1000, createdAtSeq: 1 };
+    const [unit] = buildConversationTurnRenderUnits([
+      {
+        ...row,
+        rowId: 1,
+        kind: "turnHeader",
+        origin: "userInput",
+        executionKind: "agent",
+        state: "completedInterrupted",
+        startedAt: 1000,
+        activeMs: 100,
+        metrics: { requestCount: count, failureCount: count, unknownUsageCount: count },
+      },
+      { ...row, rowId: 2, kind: "userInput", origin: "realUser", text: "cancel" },
+    ]);
+    render(
+      withIntl(
+        createElement(ConversationTurnGroup, {
+          unit: unit!,
+          context: {
+            workspacePath: "/project",
+            theme: "light",
+            codePreviewSettings: DEFAULT_CODE_PREVIEW_SETTINGS,
+          },
+        }),
+      ),
+      { wrapper: TooltipProvider },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Turn statistics" }));
+    const details = within(screen.getByTestId("conversation-metrics-details"));
+    for (const field of ["Requests", "Failed attempts"]) {
+      expect(details.getByText(field).nextElementSibling?.textContent).toBe(String(count));
+    }
+  });
+
   it("累计不完整显示已知下界；完全未知与明确的零值分开", () => {
     const value = snapshot();
     value.usage.cumulativeIncompleteFields = ["inputTokens", "outputTokens"];
@@ -117,14 +161,7 @@ describe("原生指标交互", () => {
   });
 
   it("设置与主栏即时同步，预览不查询，全部取消或外部关闭后隐藏", () => {
-    render(
-      createElement(
-        ZCodeIntlProvider,
-        { initialLocale: "en-US" },
-        createElement(MetricsDisplaySettings),
-        createElement(ConnectedMetrics),
-      ),
-    );
+    render(withIntl(createElement(MetricsDisplaySettings), createElement(ConnectedMetrics)));
     expect(mocks.app).not.toHaveBeenCalled();
     expect(mocks.child).not.toHaveBeenCalled();
     for (const id of ["statusDuration", "firstText", "cache"]) {

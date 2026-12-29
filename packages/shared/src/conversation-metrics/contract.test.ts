@@ -60,6 +60,17 @@ describe("原生指标合同", () => {
       }).success,
     ).toBe(false);
   });
+  it("排队取消的零请求摘要不覆盖最近请求，实际请求缺少计时时仍显示未知", () => {
+    const previous = {
+      requestCount: 1,
+      failureCount: 0,
+      unknownUsageCount: 0,
+      latest: { status: "completed" as const, durationMs: 1000, timeToFirstTextMs: 300 },
+    };
+    const empty = { requestCount: 0, failureCount: 0, unknownUsageCount: 0 };
+    expect(mergeMetrics(previous, empty)).toEqual(previous);
+    expect(mergeMetrics(previous, { ...empty, requestCount: 1 }).latest).toBeUndefined();
+  });
   it("速度只使用同一请求的有效生成区间，失败和未知不取墙钟兜底", () => {
     expect(
       tokensPerSecond({
