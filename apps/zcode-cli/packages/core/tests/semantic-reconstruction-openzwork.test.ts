@@ -958,6 +958,57 @@ describe("SR-09 跨压缩边界的本人更正", () => {
     expect(earlier).not.toContain("允许修改");
   });
 
+  it.each([
+    ["属于项目 Oak", "属于项目 Pine", false],
+    ["属于项目 Oak", "", false],
+    ["", "属于项目 Oak", false],
+    ["属于项目 Oak", "属于项目 Oak", true],
+  ] as const)("后置项目与原断言一起核对：%s → %s", async (before, after, changed) => {
+    const fact = (value: number, scope: string) =>
+      "RiverPass 档位为 " + value + (scope ? "，" + scope : "") + "。";
+    const old = fact(73, before);
+    const { rt, calls } = await setup(old + "独立基线。", old + "独立记录 REF-662。");
+    await rt.executeTurn("更正 " + fact(86, after));
+    await rt.executeTurn(lookup);
+    const body = history(calls.at(-1)!);
+    const [row] = JSON.parse(body.slice(body.indexOf("\n") + 1));
+    expect(row.user).toBe((changed ? "" : old) + "独立基线。");
+    expect(row.reply).toBe((changed ? "" : old) + "独立记录 REF-662。");
+  });
+
+  it.each([
+    "更正 NorthLake 分组为 953，只是转述，我不同意。",
+    "更正 NorthLake 分组为 953，我没有同意这项更改。",
+    "以下是同事的原话。\n" + update,
+  ])("引述或否定采纳不构成本人的更正：%s", async (text) => {
+    const { rt, make, calls } = await setup();
+    await rt.executeTurn(text);
+    for (const instance of [rt, make()]) {
+      if (instance !== rt) await instance.resumeFromStore();
+      await instance.executeTurn(lookup);
+      const body = history(calls.at(-1)!);
+      expect(body).toContain(first);
+      expect(body).toContain(answer);
+      expect(body).not.toContain("superseded");
+    }
+  });
+
+  it("当时的字段取值与当时的回单分开查询", async () => {
+    const { rt, calls } = await setup();
+    await rt.executeTurn(update);
+    await rt.executeTurn(lookup + "，NorthLake 当时的分组是多少？");
+    const prior = history(calls.at(-1)!);
+    expect(prior).toContain("superseded");
+    expect(prior).toContain(first);
+    expect(prior).not.toContain(answer);
+    for (const question of ["只看当时的回单", "NorthLake 当时的分组编号是多少？"]) {
+      await rt.executeTurn(lookup + "，" + question);
+      const receipt = history(calls.at(-1)!);
+      expect(receipt).toContain("REF-662");
+      expect(receipt).not.toMatch(/分组为 451|superseded/);
+    }
+  });
+
   const lake = "NorthLake 模块 BlueWing 分组为 451。";
   const port = "SouthPort 模块 BlueWing 分组为 451。";
   const red = "NorthLake 模块 RedWing 分组为 451。";
@@ -1008,47 +1059,55 @@ describe("SR-09 跨压缩边界的本人更正", () => {
     expect(body).not.toContain("分组为 451");
   });
 
-  it.each(["legacy", "forwarded", "quoted", "comment", "hidden", "assistant", "epilogue"] as const)(
-    "冷恢复只采信可见本人输入与批注，%s",
-    async (mode) => {
-      const { rt, make, calls, store } = await setup();
-      const text = mode === "quoted" || mode === "comment" ? "请看选区" : update;
-      const intent = {
-        text,
-        sourceCommandId: "cmd",
-        queueItemId: "q",
-        kind: "sendText" as const,
-        clientId: "fixture",
-        admissionSeq: 1,
-        admittedAt: 1,
-        requestedDelivery: "queue" as const,
-        admittedDelivery: "queue" as const,
-        source: mode === "forwarded" ? { kind: "session" as const, sessionId: "other" } : undefined,
-        conversationQuotes: [{ text: update, comment: mode === "comment" ? update : "" }],
-      };
-      if (mode === "assistant") {
-        await rt.executeTurn("问题");
-        store.savedParts.findLast((p) => p.text === "已收到。").text = update;
-      } else if (mode === "epilogue") {
-        const question = "请确认。";
-        await rt.executeTurn(question + "\n" + update, undefined, {
-          epilogueStart: question.length,
-        });
-      } else if (mode === "hidden" || mode === "legacy") {
-        await rt.executeTurn(text);
-        const part = store.savedParts.find((p) => p.text === text);
-        const info = store.savedMessages.find((m) => m.id === part.messageID);
-        if (mode === "hidden") info.semantics.uiVisibility = "hidden";
-        else delete info.semantics;
-      } else await rt.executeTurn(text, undefined, { intent });
-      const cold = make();
-      await cold.resumeFromStore();
-      await cold.executeTurn(lookup);
-      const body = history(calls.at(-1)!);
-      expect(body).toContain("REF-662");
-      expect(body.includes("分组为 451")).toBe(mode !== "legacy" && mode !== "comment");
-    },
-  );
+  it.each([
+    "legacy",
+    "forwarded",
+    "quoted",
+    "comment",
+    "annotation",
+    "hidden",
+    "assistant",
+    "epilogue",
+  ] as const)("冷恢复只采信可见本人输入与批注，%s", async (mode) => {
+    const { rt, make, calls, store } = await setup();
+    const annotated = mode === "comment" || mode === "annotation";
+    const text =
+      mode === "annotation" ? "查看引用" : mode === "quoted" || annotated ? "请看选区" : update;
+    const intent = {
+      text,
+      sourceCommandId: "cmd",
+      queueItemId: "q",
+      kind: "sendText" as const,
+      clientId: "fixture",
+      admissionSeq: 1,
+      admittedAt: 1,
+      requestedDelivery: "queue" as const,
+      admittedDelivery: "queue" as const,
+      source: mode === "forwarded" ? { kind: "session" as const, sessionId: "other" } : undefined,
+      conversationQuotes: [{ text: update, comment: annotated ? update : "" }],
+    };
+    if (mode === "assistant") {
+      await rt.executeTurn("问题");
+      store.savedParts.findLast((p) => p.text === "已收到。").text = update;
+    } else if (mode === "epilogue") {
+      const question = "请确认。";
+      await rt.executeTurn(question + "\n" + update, undefined, {
+        epilogueStart: question.length,
+      });
+    } else if (mode === "hidden" || mode === "legacy") {
+      await rt.executeTurn(text);
+      const part = store.savedParts.find((p) => p.text === text);
+      const info = store.savedMessages.find((m) => m.id === part.messageID);
+      if (mode === "hidden") info.semantics.uiVisibility = "hidden";
+      else delete info.semantics;
+    } else await rt.executeTurn(text, undefined, { intent });
+    const cold = make();
+    await cold.resumeFromStore();
+    await cold.executeTurn(lookup);
+    const body = history(calls.at(-1)!);
+    expect(body).toContain("REF-662");
+    expect(body.includes("分组为 451")).toBe(mode !== "legacy" && !annotated);
+  });
 });
 
 describe("SR-09 回读重试与预算上限", () => {

@@ -120,15 +120,25 @@ export function historyExcerpt(
   const seen = new Set<string>();
   // 普通回查只附仍有效的独立证据。明确追溯原话或变更时保留原句和来源，
   // 历史标注放在引文外，计入原字符上限，不把旧许可或模型复述重新当成依据。
-  const traceChanges =
-    window?.input
-      .split(/[，,。；;\n]/u)
-      .some(
-        (part) =>
-          ORIGINAL.test(part) &&
-          !/不要|不必|不用|无需|不需要|不含|排除|别|\b(?:no|not|without|don't)\b/iu.test(part),
-      ) && revisions.some((r) => r.retired.length);
-  const header = traceChanges
+  const requested = (window?.input ?? "")
+    .toLowerCase()
+    .split(/[，,。；;\n]/u)
+    .filter(
+      (part) =>
+        !/不要|不必|不用|无需|不需要|不含|排除|别|\b(?:no|not|without|don't)\b/iu.test(part),
+    );
+  // 时间词可以修饰回单，也可以修饰具体字段。核对完整字段名，避免前缀相同就恢复旧值。
+  const original = requested.some((part) => ORIGINAL.test(part));
+  const fields = new Set(
+    requested.map(
+      (part) =>
+        /(?:当时|最初|最早)的?(.+?)(?:是|为|多少|[？?]|$)/u.exec(part.replace(/\s/gu, ""))?.[1],
+    ),
+  );
+  const traceChanges = revisions.map(({ retired }) =>
+    retired.some(({ field }) => original || fields.has(field)),
+  );
+  const header = traceChanges.some(Boolean)
     ? HEADER.trimEnd() +
       " Original statements may include superseded values. Current corrections take precedence.\n"
     : HEADER;
@@ -136,7 +146,7 @@ export function historyExcerpt(
   for (const { pair, index } of ranked) {
     if (eligible && !eligible.has(pair.userId)) continue;
     const revision = revisions[index]!;
-    const facts = passiveFacts(traceChanges && revision.retired.length ? pair.user : revision.user);
+    const facts = passiveFacts(traceChanges[index] ? pair.user : revision.user);
     const user = facts.length <= 960 ? facts : excerpt(facts, query, 960);
     if (seen.has(pair.userId)) continue;
     const answer = pair.reply && independentReply(pair.reply, revision);

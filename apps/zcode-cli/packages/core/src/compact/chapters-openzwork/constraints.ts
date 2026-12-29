@@ -71,21 +71,39 @@ function factKey(scope: Set<string>, field: string) {
   return JSON.stringify([...scope, field]);
 }
 
+// 后置归属限定前一个事实，不能切成两条各自删留。原句保持原样，归属只参与匹配。
+const trailingScope =
+  /^([^，,]+)[，,]\s*(?:(?:归属|隶属|属)于?\s*)?((?:项目|工程|模块|任务)\s*[:：]?\s*[\p{L}\p{N}_-]{1,63})[。！；;]?$/u;
+// 只把引出下文的说明视为转述。正文提到“引用”时，后面仍可能是本人的选区批注。
+const quoteHeading =
+  /^(?:(?:以下|下面|下文|这是).*(?:原话|原文|转述|引述|引用)|.+的(?:原话|原文)|(?:转述|引述|引用)(?:如下)?)[。：:；;]?$/u;
+
 function statements(text: string, forRecall = false) {
-  const quotedBlock = forRecall && /```|~~~|^\s*>|[:：][ \t]*\r?\n/mu.test(text);
+  let quotedBlock = forRecall && /```|~~~|^\s*>|[:：][ \t]*\r?\n/mu.test(text);
   // 并列分句有自己明确的对象就按各自对象判断，省略主语时仍保留本句范围。
   const sentences = text.match(/[^。！？；;\n]+[。！？；;]?|[。！？；;\n]/gu) ?? [];
   return sentences.flatMap((raw) => {
+    if (forRecall && quoteHeading.test(raw.trim())) quotedBlock = true;
     const sentenceScope = subjects(raw);
-    return (raw.match(/[^，,]+[，,]?|[，,]/gu) ?? []).map((part, index) => {
-      const local = subjects(part);
+    const qualifier = forRecall ? trailingScope.exec(raw) : null;
+    const parts = qualifier ? [raw] : (raw.match(/[^，,]+[，,]?|[，,]/gu) ?? []);
+    // 先看完后文再采信句首的更正。附带的归属或“其余不变”不改变表态，
+    // 其他尾句可能是在转述、否认或附加条件，不能用前半句覆盖旧证据。
+    const direct =
+      parts.length === 1 ||
+      (parts.length === 2 &&
+        /^(?:其余|其他)[^，,]*?(?:不变|照旧)[。！；;]?$/u.test(parts[1]!.trim()));
+    return parts.map((part, index) => {
+      const clause = qualifier?.[1] ?? part.replace(/[，,]$/u, "");
+      const local = subjects(clause);
+      if (qualifier && local.size) local.add(qualifier[2]!.replace(/[\s:：]/gu, "").toLowerCase());
       const scope = local.size ? local : sentenceScope;
-      const clause = part.replace(/[，,]$/u, "");
       const fact = assignment(clause, scope);
       // 回读只采信独立、明确的更正。后接说明不能让改向词扩散到其他字段，
       // 也不能把逗号后的转述、疑问、引文或含有“更正”的字段值当成改向。
       const corrects = forRecall
         ? index === 0 &&
+          direct &&
           !quotedBlock &&
           !/[?？“”"‘’']|[吗么吧][。！；;]?$/u.test(raw) &&
           /^(?:更正|纠正|修正|仅改|只改)|(?:更正为|修正为|改为|改成|更新为)\s*\S+$/u.test(
@@ -123,7 +141,10 @@ function echoes(raw: string, value: string) {
 export function independentReply(text: string, revision?: Revision) {
   const passive = passiveFacts(text);
   if (!revision?.retired.length) return passive;
-  return statements(passive)
+  return statements(
+    passive,
+    revision.retired.some((fact) => fact.key !== undefined),
+  )
     .filter(
       ({ raw, scope, field, value }) =>
         !revision.retired.some((old) => {
