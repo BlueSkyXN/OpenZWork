@@ -22,3 +22,33 @@ export const appRuntimePreferencesChangedBroadcastPayloadSchema = z
 export type AppRuntimePreferencesChangedBroadcastPayload = z.infer<
   typeof appRuntimePreferencesChangedBroadcastPayloadSchema
 >;
+
+// OpenZWork(OZ-F019)：设备设置、协议与独立 Runtime 使用相同的限额。未授权额外调用时保持零预算。
+export const compactionStrategySchema = z.enum(["standard", "semantic-reconstruction"]);
+export const reconstructionOptionsSchema = z
+  .object({
+    retention: z.enum(["compact", "balanced", "high", "adaptive"]).optional(),
+    recall: z.enum(["off", "explicit", "auto"]).optional(),
+    tools: z.enum(["minimal", "smart", "detailed", "full"]).optional(),
+    review: z.enum(["off", "auto", "always"]).optional(),
+    maxTokens: z.number().int().min(0).max(10_000_000).optional(),
+    extraRequests: z.number().int().min(0).max(8).optional(),
+    background: z.boolean().optional(),
+    startPercent: z.union([z.literal(0), z.number().int().min(40).max(90)]).optional(),
+    parallel: z.boolean().optional(),
+    concurrency: z.number().int().min(1).max(8).optional(),
+  })
+  .strict();
+export type ReconstructionOptions = z.infer<typeof reconstructionOptionsSchema>;
+export const DEFAULT_RECONSTRUCTION_OPTIONS: Readonly<Required<ReconstructionOptions>> = {
+  retention: "adaptive",
+  recall: "explicit",
+  tools: "smart",
+  review: "auto",
+  maxTokens: 0,
+  extraRequests: 0,
+  background: false,
+  startPercent: 0,
+  parallel: false,
+  concurrency: 2,
+};

@@ -14,6 +14,7 @@ import {
   stageSessionStartContext,
 } from "./hooks.js";
 import { refreshWorkspaceTrustAdmission } from "./mcp.js";
+import { ownReconstructionInput } from "../../compact/chapters-openzwork/index.js"; // OpenZWork(OZ-F019)
 import { withConversationQuotes } from "../helpers/conversation-quotes.js";
 import {
   ensureGroupTaskPermissionScope,
@@ -589,6 +590,9 @@ export async function executeTurnCommand(
           }
         }
         await this.persistPendingModelChangeTimeline(turnTraceContext);
+        // OpenZWork(OZ-F019)：主轮仍接收引用和代发材料，选材与回读触发只读本人正文和批注。
+        const reconstructionInput = this.config.compact?.strategy === "semantic-reconstruction"
+          ? ownReconstructionInput(displayInput, options?.intent) : undefined;
         if (options?.skipInputRecord !== true && options?.inputVisibility === "model-only") {
           const inputSource = options.inputSource ?? "goal-continuation";
           const userContent = buildUserContentFromTurn(input, resolvedAttachments);
@@ -625,6 +629,7 @@ export async function executeTurnCommand(
               ),
               resolvedAttachments,
               {
+                reconstructionInput,
                 browserAmbientContext: options?.browserAmbientContext,
                 genUiContext: options?.intent?.genUiContext,
                 // 设计模式能力信号只认 Host 在 v4 命令里可信注入的 intent.inputOrigin，不用 trace 属性兜底：
@@ -727,6 +732,10 @@ export async function executeTurnCommand(
           completedRealToolResultBatch: false,
           normalInputPreparationPending: "turn_input",
           // 只解析真实持久化输入一次，不把命令展开或 model-only 续跑当作用户引用。
+          // OpenZWork(OZ-F019)：历史回读只跟随本轮真实输入，不进入持久化历史。
+          ...(this.config.compact?.strategy === "semantic-reconstruction" && input === displayInput &&
+            options?.skipInputRecord !== true && options?.inputVisibility !== "model-only" && !options?.inputSource &&
+            (!options?.inputPresentation || options.inputPresentation === "user_steer") ? { reconstructionInput } : {}),
           pluginReferenceInput:
             options?.inputVisibility === "model-only" ? undefined : displayInput,
           ...(userPromptHookContext ? { userPromptHookContext } : {}),

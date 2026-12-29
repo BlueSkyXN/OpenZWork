@@ -107,6 +107,8 @@ export interface RuntimeMessageMetadata {
   toolSearchHiddenNames?: readonly string[];
   toolSearchMcpDelta?: ToolSearchMcpDelta;
   source: RuntimeMessageSource;
+  /** OpenZWork(OZ-F019)：仅供选材的真实正文，排除模型环境与展开后的命令。 */
+  reconstructionInput?: string;
   agentListingDelta?: AgentListingDelta;
   /** skills_listing 公告列出的 skill 与整行指纹；之后的请求据此只追加增量。 */
   skillsListingDelta?: SkillsListingDelta;
@@ -121,6 +123,8 @@ export interface RuntimeMessageMetadata {
 }
 
 export interface RuntimeMessageMessageEntry {
+  /** OpenZWork(OZ-F019)：内部完整度标记，不进入模型消息或工具调用协议。 */
+  toolOutputTruncated?: true;
   /** 实际交付定义的内部记录，仅随有效 assistant 提交，不进入 provider 消息。 */
   toolSearchDelivery?: ToolSearchDelivery;
   kind?: "message";
@@ -641,17 +645,12 @@ export function createRuntimeToolResultEntry(
   content: ModelMessageContent,
   isError: boolean,
   modelCallWrapper?: ModelCallWrapper,
+  toolOutputTruncated?: boolean,
 ): RuntimeMessageMessageEntry {
-  return {
-    message: {
-      role: "tool",
-      content,
-      toolCallId,
-      toolName,
-      ...(modelCallWrapper ? { modelCallWrapper } : {}),
-      isError,
-    },
-  };
+  const message: ModelInputMessage = { role: "tool", content, toolCallId, toolName };
+  if (modelCallWrapper) message.modelCallWrapper = modelCallWrapper;
+  message.isError = isError;
+  return toolOutputTruncated ? { message, toolOutputTruncated: true } : { message };
 }
 
 export function isKnownSystemReminderSource(value: unknown): value is SystemReminderSource {
@@ -679,6 +678,7 @@ export function cloneRuntimeMessageEntry(entry: RuntimeMessageEntry): RuntimeMes
   }
   return {
     message: cloneModelInputMessage(entry.message),
+    ...(entry.toolOutputTruncated ? { toolOutputTruncated: true as const } : {}),
     metadata: cloneRuntimeMessageMetadata(entry.metadata),
     ...(entry.tokens ? { tokens: cloneTokenUsageInfo(entry.tokens) } : {}),
     ...(entry.toolSearchDelivery

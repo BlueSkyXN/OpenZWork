@@ -1,4 +1,5 @@
 /* eslint-disable max-lines -- rewind message primitive 与 cascade 封装共享 conversation/workspace 语义，避免拆分时误改原 /rewind 行为。 */
+import { invalidateAnalysis } from "../../compact/chapters-openzwork/adapters/analysis.js"; // OpenZWork(OZ-F019)
 import { mainSessionIncludesSkillsListing, mainSessionPromptSettings } from "../../context/prompt-settings/contract.js";
 import {
   RewindScope,
@@ -652,6 +653,7 @@ async function applyConversationRewindPlan(
   } else {
     await this.sessionStore!.setRevert({ sessionID: this.sessionId, revert });
   }
+  invalidateAnalysis(this); // OpenZWork(OZ-F019)：切断分支时同时作废未提交的候选。
   this.branchGeneration = branchGeneration;
   this.runtimeTaskRegistry.setActiveBranchGeneration?.(branchGeneration);
 

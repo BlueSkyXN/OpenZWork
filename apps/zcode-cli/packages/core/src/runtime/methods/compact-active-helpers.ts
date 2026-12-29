@@ -1,5 +1,6 @@
 import {
   COMPACT_PROMPT_TOO_LONG_USER_MESSAGE,
+  SessionEventType,
   CoreErrorType,
   createCoreError,
   formatCompactSummary,
@@ -11,7 +12,6 @@ import type {
   CompactTimelinePayload,
   CompactTrigger,
   SessionEvent,
-  SessionEventType,
   TraceContext,
 } from "../deps.js";
 import {
@@ -96,6 +96,42 @@ export function warnCompactSummaryOutputLimit(
     textLength: result.text.length,
     trigger: context.trigger,
   });
+}
+
+// OW-P114：消息组已落库后，事件失败不能让外层重试压缩或继续使用旧历史。
+// 两项通知分别尝试，只返回写入已确认的事件。无存储时仍按原来的事件失败路径处理。
+export async function publishCommittedCompact(
+  runtime: AgentRuntimeInternal,
+  boundary: SessionEvent,
+  completed: CompactTimelinePayload,
+  trace: TraceContext,
+  events: SessionEvent[],
+): Promise<boolean> {
+  const publish = async (type: SessionEventType, write: () => Promise<void>) => {
+    try {
+      await write();
+      return true;
+    } catch (error) {
+      if (!runtime.sessionStore) throw error;
+      runtime.logger?.warn("Compact saved but timeline delivery was not confirmed", {
+        ...traceContextToLogContext(trace),
+        event: "compact.committed.event_failed",
+        module: "core.runtime",
+        sessionEventType: type,
+        boundaryId: completed.boundaryId,
+        errorType: error instanceof Error ? error.name : "unknown",
+      });
+      return false;
+    }
+  };
+  const boundarySaved = await publish(boundary.type, async () => {
+    await runtime.appendEvent(boundary, trace);
+    events.push(boundary);
+  });
+  const completionSaved = await publish(SessionEventType.CompactCompleted, () =>
+    persistCompactTimelineEvent(runtime, SessionEventType.CompactCompleted, completed, trace, events),
+  );
+  return boundarySaved && completionSaved;
 }
 
 export async function persistCompactTimelineEvent(

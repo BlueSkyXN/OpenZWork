@@ -21,6 +21,22 @@ rules:
     - invariant-only
     - evidence-only
 nodes:
+  - id: capability.semantic-reconstruction
+    kind: capability
+    label: 异步并行语义分片与上下文重构引擎
+    aliases: [语义重构, 上下文压缩, semantic-reconstruction]
+    docs: [apps/zcode-cli/docs/design/v2/compact/chapters-openzwork.md]
+    codeSeeds:
+      - file: apps/zcode-cli/packages/core/src/runtime/methods/compact-active.ts
+        symbol: compactActiveConversation
+    invariants:
+      - 额外分析默认关闭。只有主运行时能提交压缩窗口。候选不属于持久化会话或队列。
+  - id: surface.semantic-reconstruction
+    kind: ui-surface
+    label: 记忆设置中的上下文重构策略
+    codeSeeds:
+      - file: packages/ui/src/auxiliary-models-openzwork/ReconstructionSettings.tsx
+        symbol: ReconstructionSettings
   - id: capability.otel-export
     kind: capability
     label: 用户指定 OpenTelemetry 接收端
@@ -4762,6 +4778,14 @@ nodes:
         file: "apps/zcode-cli/packages/adapters/src/storage/session-store/sqlite-session-store.ts"
 
 edges:
+  - from: capability.semantic-reconstruction
+    to: surface.semantic-reconstruction
+    type: renders-in
+    rank: must-inspect
+  - from: capability.semantic-reconstruction
+    to: capability.agent-core-runtime
+    type: commits-to
+    rank: must-inspect
   - from: capability.otel-export
     to: surface.otel-settings
     type: renders-in

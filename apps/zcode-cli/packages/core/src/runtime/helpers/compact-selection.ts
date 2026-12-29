@@ -31,12 +31,25 @@ export interface CompactEntrySelection {
 export function selectCompactEntries(input: {
   entries: readonly RuntimeMessageEntry[];
   minimumGroupsToPreserve?: number;
+  chapterTailBudget?: number; // OpenZWork(OZ-F019)：只扩展连续原生尾段。
   trigger: CompactTrigger;
 }): CompactEntrySelection {
   const split = splitRuntimeEntriesForCompactSelection(input.entries, input.trigger);
   const baseGroupsToPreserve = split.shouldPreserveRecent && split.groups.length > 1 ? 1 : 0;
+  // OpenZWork(OZ-F019)：同一 compactGroupKey 的 assistant 与工具一起移动。
+  // 至少留两组给摘要，超窗重选原有的强制保留量仍优先。
+  let chapterGroups = 0;
+  if (split.shouldPreserveRecent && input.chapterTailBudget && input.chapterTailBudget > 0) {
+    let left = input.chapterTailBudget;
+    for (let i = split.groups.length - 1; i >= 2; i--) {
+      left -= estimateRuntimeEntryTokens(split.groups[i]!);
+      if (left < 0) break;
+      chapterGroups++;
+    }
+  }
   const requestedGroupsToPreserve = Math.max(
     baseGroupsToPreserve,
+    chapterGroups,
     positiveInt(input.minimumGroupsToPreserve) ?? 0,
   );
   const maxGroupsToPreserve = Math.max(0, split.groups.length - 1);

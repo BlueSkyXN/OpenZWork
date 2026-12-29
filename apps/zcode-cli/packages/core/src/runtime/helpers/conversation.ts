@@ -123,6 +123,7 @@ export function buildRuntimeUserEntriesFromTurn(
   options: {
     browserAmbientContext?: { tabCount: number; currentUrl?: string };
     genUiContext?: GenUiModelContext;
+    reconstructionInput?: string; // OpenZWork(OZ-F019)
     /** Host 可信注入的输入来源（clientMode 派生），决定 ambient 块里是否声明设计模式。 */
     inputOrigin?: "desktop" | "mobile";
     /** 提交端 clientId（Host 写进命令信封）；Bot 输入是 `bot:` 前缀，Host 也记为 desktop。 */
@@ -139,6 +140,10 @@ export function buildRuntimeUserEntriesFromTurn(
       : input,
     attachments,
   );
+  // OpenZWork(OZ-F019)：在生成原始 entry 时附加身份投影，后续展示与记忆元数据可独立合并。
+  if (options.reconstructionInput !== undefined && userEntry.metadata?.source === "real_user") {
+    userEntry.metadata.reconstructionInput = options.reconstructionInput;
+  }
   return [attachGenUiContext(userEntry, options.genUiContext), ...attachmentEntries];
 }
 

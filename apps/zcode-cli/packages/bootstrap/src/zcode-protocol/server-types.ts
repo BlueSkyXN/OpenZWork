@@ -93,6 +93,9 @@ export interface ZCodeProtocolSessionRecord {
   appControlEnabled?: boolean;
   subagentRuntimeConfigEnabled?: boolean;
   memoryEnabled: boolean;
+  // OpenZWork(OZ-F019)：继承父会话的重构选项。
+  compactionStrategy?: ZCodeSessionRuntimePreferencesResult["compactionStrategy"];
+  reconstructionOptions?: ZCodeSessionRuntimePreferencesResult["reconstructionOptions"];
   /** OpenZWork(OZ-F016)：创建或冷恢复时从 Host 读一次；fork 与旁路会话沿用父记录。 */
   auxiliaryModels?: ZCodeSessionRuntimePreferencesResult["auxiliaryModels"];
   /** OpenZWork(OZ-F015)：Host 要交给这条会话的模型，冷恢复后切换一次即清除。 */

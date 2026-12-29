@@ -3,6 +3,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
+import { appSettingsPatchSchema, appSettingsSchema } from "@zcode/shared";
 import { AuxiliaryModelSettings } from "@/auxiliary-models-openzwork/index.js";
 import { encodeCustomModelValue } from "@/lib/zcodeCustomModelValue.js";
 
@@ -152,6 +153,66 @@ it("改思考强度与改回继承分别保存", async () => {
   await waitFor(() =>
     expect(state.update).toHaveBeenLastCalledWith(
       expect.objectContaining({ patch: { compactionModelSelection: null } }),
+    ),
+  );
+});
+
+it("CH-01 章节策略默认关闭，独立保存并可以切回标准压缩", async () => {
+  const view = render(createElement(AuxiliaryModelSettings, { services }));
+  const toggle = () => screen.getByRole("switch", { name: "auxiliaryModels.chapters" });
+  expect(toggle().getAttribute("aria-checked")).toBe("false");
+  fireEvent.click(toggle());
+  await waitFor(() => expect(state.refresh).toHaveBeenCalledTimes(1));
+  expect(state.update).toHaveBeenCalledWith({
+    settingService: {},
+    patch: { compactionStrategy: "semantic-reconstruction" },
+  });
+  state.settings = { compactionStrategy: "semantic-reconstruction", memoryEnabled: false };
+  view.rerender(createElement(AuxiliaryModelSettings, { services }));
+  expect(toggle().getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(toggle());
+  await waitFor(() => expect(state.refresh).toHaveBeenCalledTimes(2));
+  expect(state.update).toHaveBeenLastCalledWith({
+    settingService: {},
+    patch: { compactionStrategy: "standard" },
+  });
+});
+
+it("CH-01 旧配置兼容，非法存量回退，新增无效值拒绝写入", () => {
+  for (const compactionStrategy of ["standard", "semantic-reconstruction"]) {
+    expect(appSettingsPatchSchema.parse({ compactionStrategy })).toEqual({ compactionStrategy });
+    expect(appSettingsSchema.parse({ compactionStrategy }).compactionStrategy).toBe(
+      compactionStrategy,
+    );
+  }
+  expect(
+    appSettingsSchema.parse({ compactionStrategy: "other" }).compactionStrategy,
+  ).toBeUndefined();
+  expect(appSettingsPatchSchema.safeParse({ compactionStrategy: "other" }).success).toBe(false);
+});
+
+it("SR-01 新策略在明确设置预算前不开额外请求，独立保存设置", async () => {
+  state.settings = { compactionStrategy: "semantic-reconstruction" };
+  const ui = render(createElement(AuxiliaryModelSettings, { services }));
+  const background = () => screen.getByRole("switch", { name: "reconstruction.background" });
+  expect((background() as HTMLButtonElement).disabled).toBe(true);
+  expect(
+    appSettingsPatchSchema.safeParse({ reconstructionOptions: { extraRequests: 9 } }).success,
+  ).toBe(false);
+  expect(
+    appSettingsSchema.parse({ reconstructionOptions: { extraRequests: 9 } }).reconstructionOptions,
+  ).toBeUndefined();
+  state.settings.reconstructionOptions = { extraRequests: 4 };
+  ui.rerender(createElement(AuxiliaryModelSettings, { services }));
+  expect((background() as HTMLButtonElement).disabled).toBe(false);
+  fireEvent.click(background());
+  await waitFor(() =>
+    expect(state.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        patch: {
+          reconstructionOptions: expect.objectContaining({ extraRequests: 4, background: true }),
+        },
+      }),
     ),
   );
 });

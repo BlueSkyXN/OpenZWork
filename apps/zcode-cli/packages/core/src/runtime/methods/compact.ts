@@ -23,6 +23,7 @@ import {
 } from "../helpers/index.js";
 import type { TurnResult, RunModelTextRequestOptions } from "../types.js";
 import type { AgentRuntimeInternal } from "../internal.js";
+import { startPreparation } from "../../compact/chapters-openzwork/adapters/analysis.js"; // OpenZWork(OZ-F019)
 import { autoCompactDecisionLogContext } from "./compact-log-context.js";
 import { resolveAutoCompactPolicyConfig } from "./model-token-limits.js";
 import type {
@@ -202,6 +203,10 @@ export async function autoCompactIfNeeded(
   });
 
   if (!decision.shouldCompact) {
+    // OpenZWork(OZ-F019)：与正常请求共用实际触发线和 usage。后台只读，绝不提前换窗。
+    if (decision.reason === "below_threshold" && config.strategy === "semantic-reconstruction" && config.reconstructionOptions?.background) {
+      startPreparation(this, activeEntries, context.model, decision.tokenCount, decision.threshold, turnTraceContext, abortSignal);
+    }
     this.logger?.debug("Auto compact skipped", {
       ...traceContextToLogContext(turnTraceContext),
       event: "compact.auto.skipped",

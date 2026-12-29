@@ -870,6 +870,55 @@ entries:
       - packages/ui/test/settingsLocaleCoverage.test.ts
       - packages/ui/test/browser/manual-review/pending/otel-export.test.mjs
     source: docs/specs/otel-export-openzwork.md
+  - id: OZ-F019
+    kind: feature
+    status: active
+    title: 异步并行语义分片与上下文重构引擎
+    summary: 按设备选择任务相关的原文、摘要与证据，可选异步并行分析和回读，默认标准策略且不额外调用。
+    spec:
+      - apps/zcode-cli/docs/design/v2/compact/chapters-openzwork.md
+    modules: [cli-chapter-compaction, auxiliary-models-ui]
+    paths:
+      - apps/zcode-cli/docs/design/v2/compact/chapters-openzwork.md
+    hooks:
+      - apps/zcode-cli/packages/core/src/runtime/methods/turn.ts
+      - apps/zcode-cli/packages/core/src/runtime/methods/compact.ts
+      - apps/zcode-cli/packages/core/src/runtime/methods/turn-loop.ts
+      - apps/zcode-cli/packages/core/src/runtime/methods/rewind-message.ts
+      - apps/zcode-cli/packages/core/src/runtime/methods/turn-loop-state.ts
+      - apps/zcode-cli/packages/core/src/runtime/agent-runtime.ts
+      - apps/zcode-cli/packages/core/src/agent/message-history.ts
+      - apps/zcode-cli/packages/core/src/agent/session-history-hydrator.ts
+      - apps/zcode-cli/packages/core/src/runtime/helpers/conversation.ts
+      - apps/zcode-cli/packages/core/src/runtime/helpers/tool-result.ts
+      - apps/zcode-cli/packages/core/src/runtime/methods/steering.ts
+      - packages/shared/src/app-runtime-preferences.ts
+      - apps/zcode-cli/packages/core/src/compact/policy.ts
+      - apps/zcode-cli/packages/core/src/runtime/helpers/compact-selection.ts
+      - apps/zcode-cli/packages/core/src/runtime/methods/compact-active.ts
+      - apps/zcode-cli/packages/bootstrap/src/zcode-protocol/server-types.ts
+      - apps/zcode-cli/packages/bootstrap/src/zcode-protocol/server-operations.ts
+      - packages/shared/src/protocol.ts
+      - packages/shared/src/validationAppSettings.ts
+      - packages/shared/src/zcode-protocol/index.ts
+      - packages/services/src/node.ts
+      - packages/ui/src/i18n/locales/en-US.ts
+      - packages/ui/src/i18n/locales/es-ES.ts
+      - packages/ui/src/i18n/locales/hi-IN.ts
+      - packages/ui/src/i18n/locales/id-ID.ts
+      - packages/ui/src/i18n/locales/ja-JP.ts
+      - packages/ui/src/i18n/locales/ko-KR.ts
+      - packages/ui/src/i18n/locales/pt-BR.ts
+      - packages/ui/src/i18n/locales/ru-RU.ts
+      - packages/ui/src/i18n/locales/tr-TR.ts
+      - packages/ui/src/i18n/locales/zh-CN.ts
+    tests:
+      - apps/zcode-cli/packages/core/tests/chapter-compaction-openzwork.test.ts
+      - apps/zcode-cli/packages/core/tests/semantic-reconstruction-openzwork.test.ts
+      - apps/zcode-cli/packages/bootstrap/tests/auxiliary-models-protocol-openzwork.test.ts
+      - packages/ui/test/auxiliaryModelSettings-openzwork.test.ts
+      - packages/desktop/test/e2e/conversation-session/context/conversation-session-memory.test.ts
+    source: apps/zcode-cli/docs/design/v2/compact/chapters-openzwork.md
   - id: OZ-C001
     kind: change
     status: active
@@ -1455,6 +1504,9 @@ entries:
     hooks:
       - .agents/skills/feature-boundary-planner/references/zcode-feature-graph-openzwork.yaml
       - packages/shared/src/conversation-telemetry/eventShapes.ts
+    tests:
+      - apps/zcode-cli/packages/core/tests/runtime-compact-telemetry.test.ts
+      - packages/desktop/test/e2e/conversation-session/context/conversation-session-memory.test.ts
     paths:
       - packages/desktop/test/e2e/auth-config/login/manual-review/pending/login-result-telemetry-deep-link.test.ts
       - packages/desktop/test/e2e/auth-config/login/manual-review/pending/login-result-telemetry.test.ts

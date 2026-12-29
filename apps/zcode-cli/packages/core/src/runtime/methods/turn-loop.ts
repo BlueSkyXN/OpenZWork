@@ -61,6 +61,7 @@ import {
   commitTurnRequestEntries,
 } from "./turn-output-token-continuation.js";
 import { recordSessionFeatureFromToolSearchExposure } from "../session-features/contract.js";
+import { maybeRecallChapters } from "../../compact/chapters-openzwork/adapters/recall-adapter.js"; // OpenZWork(OZ-F019)
 import { recordPromptSnapshot } from "../helpers/prompt-snapshot.js";
 
 export async function runRegularTurnLoop(
@@ -204,11 +205,18 @@ export async function runRegularTurnLoop(
       state.turnAbortSignal,
     );
     const requestEntries = [...state.turnRequestState.entries];
+    // OpenZWork(OZ-F019)：不把临时回读写回 canonical history、快照、超窗重试或工具续步。
+    // 超窗重试仍可能是第 0 步。在第一次读取前消费机会，恢复时优先让出这部分空间。
+    const recallInput = state.reconstructionInput;
+    state.reconstructionInput = undefined;
+    const recalled = state.modelStepCount === 0 && recallInput
+      ? await maybeRecallChapters(this, recallInput, state.turnAbortSignal) : undefined;
+    throwIfTurnAborted(state.turnAbortSignal);
     const prepared = prepareRuntimeProviderRequest(this, {
       model: state.model,
       tools,
       registry: this.getToolRegistry(),
-      entries: requestEntries,
+      entries: recalled ? [...requestEntries, recalled] : requestEntries,
       applyCacheControl: true,
     });
     // 主会话没有可用的 prompt 快照时，按本次请求的前缀记录 system。

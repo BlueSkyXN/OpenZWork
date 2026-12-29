@@ -1207,6 +1207,10 @@ export function createLocalServices(options: {
               totalTokensReminderEnabled: settings.totalTokensReminderEnabled === true,
               agentAlwaysBackgroundEnabled: settings.agentAlwaysBackgroundEnabled !== false,
               memoryEnabled: settings.memoryEnabled === true,
+              // OpenZWork(OZ-F019)：只在物化会话时把非默认压缩策略交给 CLI。
+              ...(scope === "runtime-materialization" && settings.compactionStrategy === "semantic-reconstruction"
+                ? { compactionStrategy: settings.compactionStrategy, reconstructionOptions: settings.reconstructionOptions }
+                : {}),
               // OpenZWork(OZ-F016)：后台记忆与上下文压缩的全局模型，未设置时为 null（用会话模型）。
               ...(scope === "runtime-materialization" ? { auxiliaryModels: { memory: settings.memoryModelSelection ?? null, compaction: settings.compactionModelSelection ?? null } } : {}),
               ...(scope === "runtime-materialization" && target && zbot ? await zbot.service.runtimePreferences(target, { memory: settings.memoryModelSelection ?? null, compaction: settings.compactionModelSelection ?? null }) : {}), // OpenZWork(OZ-F015)：Zbot 助理的后台模型与待交出的对话模型。

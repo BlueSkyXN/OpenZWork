@@ -4261,7 +4261,7 @@ Pending E2E `conversation-session-create-telemetry.test.ts` 验证真实预热�
 续发与历史重开不重复；2026-09-15 macOS Electron 回放 1/1 通过（含三种来源），
 173 条相关单测通过；手机/远端实机未验收，尚未人工 review 或晋升 formal。
 
-Memory MEM08 埋点补充（2026-09-17）：现有 Desktop Memory 用例同时断言默认关闭会话和新建开启会话的 `send_btn`、`message_completion`、`agent_step` 均携带同值 `memory_enabled`；开关中途变更、旧协议兼容及子 Agent 归属由 telemetry/gateway 单测补充。新增断言验证结果以本次执行记录为准。
+MEM08（OZ-D001）：从默认关闭、开启后新建会话到再次关闭，按各轮实际模型请求、写入的记忆文件和会话状态验证开关效果。整个场景中，Electron 主进程不得通过 `net.fetch` 调用上游 `/api/v1/event/report`。
 
 ## MFH：Composer Host 文件搜索（2026-09-16）
 
