@@ -393,6 +393,38 @@ describe("Upstream replay server", () => {
     });
   });
 
+  // OpenZWork(OZ-F015)：旧轮即使保存了完整委托，本轮只剩标记、正文或授权限制时也不能给出成功回复。
+  it.each([
+    ["zb45-forward", "zb45-deliver", "E2E_ZB45_DELIVER", "根据 E2E_CONTINUED_IN_PROJECT 核验启动", "禁止发布。"],
+    ["zb45-handoff", "zb45-notes", "E2E_ZB45_NOTES", "整理研究结论", "不作发布。"],
+  ] as const)("ZB-45 %s 只响应目标本轮收到的完整委托", async (sender, target, marker, body, limit) => {
+    const { fixtures } = JSON.parse(
+      await readFile(
+        join(import.meta.dirname, "e2e/fixtures/upstream/conversation-session/conversation-session-zbot-assistant-models.json"),
+        "utf8",
+      ),
+    ) as { fixtures: UpstreamReplayFixture[] };
+    const prompt = marker + " " + body + "，" + limit;
+    expect(fixtures.find((item) => item.id === sender)?.response.toolUse?.input.prompt).toBe(prompt);
+    const match = (text: string) => {
+      const request = {
+        messages: [
+          { role: "user", content: prompt },
+          { role: "assistant", content: "上一轮已结束" },
+          { role: "user", content: [{ type: "text", text }] },
+        ],
+      };
+      const index = findFixtureIndex(
+        fixtures, { method: "POST", path: "/messages" }, JSON.stringify(request), request, new Map(),
+      );
+      return fixtures[index]?.id;
+    };
+    expect(match(prompt)).toBe(target);
+    expect(match(marker)).toBeUndefined();
+    expect(match(marker + " " + body)).toBeUndefined();
+    expect(match(marker + " " + limit)).toBeUndefined();
+  });
+
   it("MCP 多轮回放按 fixture 消费次数和新输入推进，不被历史工具结果截获", async () => {
     const { fixtures } = JSON.parse(
       await readFile(

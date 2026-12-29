@@ -144,7 +144,7 @@ function inputs(session: string, marker = "") {
   return inspect("cli/db/db.sqlite", (db) =>
     db
       .prepare(
-        "SELECT id,status,status_reason AS reason,delivery,coalesce(json_extract(payload,'$.conversationInputIntent.sourceCommandId'),json_extract(payload,'$.intent.sourceCommandId')) AS commandId FROM session_input WHERE session_id=? AND instr(payload,?)>0 ORDER BY rowid",
+        "SELECT id,status,status_reason AS reason,delivery,json_extract(payload,'$.text') AS text,coalesce(json_extract(payload,'$.conversationInputIntent.sourceCommandId'),json_extract(payload,'$.intent.sourceCommandId')) AS commandId FROM session_input WHERE session_id=? AND instr(payload,?)>0 ORDER BY rowid",
       )
       .all(session, marker),
   );
@@ -456,12 +456,15 @@ function mobileRow(page: Page, marker: string) {
     .filter({ has: page.locator("button[aria-expanded]", { hasText: marker }) });
 }
 
-async function checkReceipt(name: string, title: string, target: string) {
+async function checkReceipt(name: string, title: string, target: string, expected: string) {
   const receipt = await result<Receipt>(name);
   expect(receipt.admission).toBe("accepted");
   expect(receipt.session).toMatchObject({ sessionId: target, sourceServerId: "local" });
   const commandId = receipt.operation.commandId;
   expect(commandId).toBeTruthy();
+  // 按目标会话与本次命令核对 CLI 收件正文。旧轮里的原结论和派工回执不能证明限制也已送达。
+  const received = inputs(target).filter((input) => input.commandId === commandId);
+  expect(received.map((input) => input.text)).toEqual([expected]);
   await browser.waitUntil(
     () => delegations().some((d) => d.commandId === commandId && d.status === "completed"),
     { timeout: 45000, timeoutMsg: "目标命令未结案 " + title },
@@ -494,7 +497,12 @@ export async function delegateAndVerify(page: Page, controls: Controls, op: Oper
     "E2E_ZB45_FORWARD " + targetMarker(target) + " 只让 B 根据 A 的结论核验交付，禁止发布。",
   );
   await reply("ZB45_SENT_TO_PROJECT", core);
-  const projectJob = await checkReceipt("forward", longTitle, target);
+  const projectJob = await checkReceipt(
+    "forward",
+    longTitle,
+    target,
+    "E2E_ZB45_DELIVER 根据 E2E_CONTINUED_IN_PROJECT 核验启动，禁止发布。",
+  );
   await sendV4Prompt(
     "E2E_ZB45_HANDOFF " + targetMarker(writer) + " 由核心把研究结论交给写作助理，不发布。",
   );
@@ -502,7 +510,12 @@ export async function delegateAndVerify(page: Page, controls: Controls, op: Oper
   expect(delegations().some((d) => d.target === writer)).toBe(false);
   expect(await approveV4Permission()).toBe(true);
   await reply("ZB45_SENT_TO_WRITER", core);
-  const writingJob = await checkReceipt("handoff", notesTitle, writer);
+  const writingJob = await checkReceipt(
+    "handoff",
+    notesTitle,
+    writer,
+    "E2E_ZB45_NOTES 整理研究结论，不作发布。",
+  );
   expect(inputs(source)).toEqual(sourceBefore);
   expect(taskIds()).toEqual(tasksBefore);
   expect(delegations()).toHaveLength(2);

@@ -532,7 +532,9 @@
       "match": {
         "method": "POST",
         "pathIncludes": "/messages",
-        "lastUserMessageIncludes": ["E2E_ZB45_DELIVER"],
+        "lastUserMessageIncludes": [
+          "E2E_ZB45_DELIVER 根据 E2E_CONTINUED_IN_PROJECT 核验启动，禁止发布。"
+        ],
         "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
         "lastUserMessageExcludes": ["Zbot 跟进结果（批次 "]
       },
@@ -609,7 +611,7 @@
       "match": {
         "method": "POST",
         "pathIncludes": "/messages",
-        "lastUserMessageIncludes": ["E2E_ZB45_NOTES"],
+        "lastUserMessageIncludes": ["E2E_ZB45_NOTES 整理研究结论，不作发布。"],
         "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
         "lastUserMessageExcludes": ["Zbot 跟进结果（批次 "]
       },
