@@ -306,11 +306,12 @@ async function resolvePackageJsonPath(requireFrom, packageName) {
   }
 }
 
-async function copyRuntimePackageTree({ packageName, packageRoot, requireFrom, seen }) {
-  if (seen.has(packageName)) {
+async function copyRuntimePackageTree({
+  packageName, packageRoot, requireFrom, seen, isolateDependencies = false, parentRoot,
+}) {
+  if (!parentRoot && seen.has(packageName)) {
     return;
   }
-  seen.add(packageName);
 
   let packageJsonPath;
   try {
@@ -321,6 +322,14 @@ async function copyRuntimePackageTree({ packageName, packageRoot, requireFrom, s
     });
   }
 
+  // OW-P101：SDK 子树里同名依赖也可能有多个版本（如 hasown）。冲突版本放到引用方下，
+  // 只在该分支覆盖解析结果，避免影响同级依赖。
+  if (seen.has(packageName)) {
+    if (seen.get(packageName) === packageJsonPath) return;
+    packageRoot = parentRoot;
+    seen = new Map(seen);
+  }
+  seen.set(packageName, packageJsonPath);
   const packageDirectory = dirname(packageJsonPath);
   const destination = resolve(packageRoot, "node_modules", ...packageName.split("/"));
   await mkdir(dirname(destination), {
@@ -344,9 +353,10 @@ async function copyRuntimePackageTree({ packageName, packageRoot, requireFrom, s
     try {
       await copyRuntimePackageTree({
         packageName: dependencyName,
-        packageRoot,
+        packageRoot: isolateDependencies ? destination : packageRoot,
         requireFrom: requireFromPackage,
         seen,
+        parentRoot: isolateDependencies || parentRoot ? destination : undefined,
       });
     } catch (error) {
       if (!Object.hasOwn(packageJson.optionalDependencies ?? {}, dependencyName)) {
@@ -359,13 +369,13 @@ async function copyRuntimePackageTree({ packageName, packageRoot, requireFrom, s
 
 export async function copyRuntimeNodeModules(packageRoot, runtimeTarget) {
   const requireFromServer = createRequire(resolve(root, "packages", "server", "package.json"));
-  const seen = new Set();
+  const seen = new Map();
   for (const packageName of runtimePackageNames) {
     // OpenZWork(OZ-F011)：平台附件只复制本平台 PTY 的运行文件。
     if (runtimeTarget && packageName === "node-pty") {
       const source = dirname(await resolvePackageJsonPath(requireFromServer, packageName));
       await stagePlatformPty(source, resolve(packageRoot, "node_modules/node-pty"), runtimeTarget);
-      seen.add(packageName);
+      seen.set(packageName, resolve(source, "package.json"));
       continue;
     }
     await copyRuntimePackageTree({
@@ -375,12 +385,21 @@ export async function copyRuntimeNodeModules(packageRoot, runtimeTarget) {
       seen,
     });
   }
+  // OW-P101：从声明 SDK 的 services 解析，依赖放在 SDK 自己的 node_modules，
+  // 否则扁平复制会让 SDK 复用 HTTP Server 较旧的 Axios。
+  await copyRuntimePackageTree({
+    packageName: "@larksuiteoapi/node-sdk",
+    packageRoot,
+    requireFrom: createRequire(resolve(root, "packages", "services", "package.json")),
+    seen: new Map(),
+    isolateDependencies: true,
+  });
   // CLI 的浏览器运行时同样是外部依赖，不能依赖开发仓库的 hoisted node_modules。
   await copyRuntimePackageTree({
     packageName: "playwright-core",
     packageRoot: resolve(packageRoot, "agent"),
     requireFrom: createRequire(resolve(root, "apps/zcode-cli/packages/cli/package.json")),
-    seen: new Set(),
+    seen: new Map(),
   });
   // OpenZWork(OZ-F011)：CLI/TUI 与独立 Server 均将 @napi-rs/keyring 设为外部依赖，必须随包携带平台原生绑定。
   const keyringPlatformKey = runtimeTarget ?? `${process.platform}-${process.arch}`;
