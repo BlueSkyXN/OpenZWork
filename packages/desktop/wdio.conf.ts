@@ -3142,6 +3142,14 @@ function resolveMochaTimeout(specs: string[]): number {
       120000,
       ...[
         {
+          // OpenZWork(OZ-F015)：ZB-42/45 依次等待热态和重启后的合批、退款与下一批回流。
+          // WDIO 在 this.timeout 前启动外层计时，必须沿用该场景原有的 12 分钟预算。
+          matched: specs.some((spec) =>
+            spec.endsWith("conversation-session-zbot-assistant-models.test.ts"),
+          ),
+          ms: 12 * 60_000,
+        },
+        {
           // 独立 SSH 用例要等真实首装；WDIO 外层不能先于用例声明的预算截断。
           matched: specs.some((spec) => spec.endsWith("settings-ui-polish-ssh.test.ts")),
           ms: 10 * 60_000,
