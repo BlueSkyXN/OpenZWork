@@ -290,9 +290,10 @@ sequenceDiagram
     participant T as 目标会话
     U->>B: 交办
     B->>A: CreateSession / SendToSession
+    A->>Z: 提交前按来源、工作区身份和会话核对名册，固定本次派工的助理
     A->>T: 按目标权限提交
     T-->>A: 接纳回执与命令 ID
-    A-->>Z: 记录委托（调用方、目标、命令 ID）
+    A-->>Z: 按原助理、目标和命令 ID 记录委托，已换绑时只跟踪工作台
     A-->>B: 工具结果
     Z->>A: 分批读取目标命令快照
     A-->>Z: 命令状态、epoch 与 revision
@@ -304,7 +305,7 @@ sequenceDiagram
 ```
 
 - 提交前，Zbot 启用时，名册中小 bot 会话发起的 `createSession`、`forkSession`，以及目标不是它自己会话的 `sendToSession`、`interruptSession`、`renameSession`、`setSessionArchived`、`setSessionPinned` 以 `forbidden` 拒绝，命令不执行。
-- 委托在 AppControl 用例层收到回执时记录：调用方是名册中的会话，命令是 `createSession` 或 `sendToSession`，回执为已接纳或接纳未知且带有命令 ID。被拒绝的命令不记录。Zbot 不扫描对话历史。
+- AppControl 在提交 `createSession` 或 `sendToSession` 前，按可信调用方的来源、工作区身份和会话 ID 核实名册。收到已接纳或接纳未知且带命令 ID 的回执后，按本次提交时的助理登记委托。回执前原核心已解绑或更换，仍跟踪目标并在工作台显示结果。提交时未匹配名册的会话不能靠后来绑定补记。被拒绝的命令不记录。Zbot 不扫描对话历史。
 - 委托按目标来源、目标会话和命令 ID 唯一，同一命令的重复回执只记一次。重启后，未结束的委托按命令 ID 重新等待。
 - 委托的完成、失败和中断以该命令的操作快照为准；会话空闲、归档或暂时查不到都不单独结案。待处理的委托附带审批或提问的说明。
 - 跟进每轮分批读取全部未结束委托，每次最多 100 条。单个目标失权、目录离线或会话读取出错时单独保留该项，其余目标和批次继续跟进。后台等待已观测到的在途命令，遇到持续未知的状态按轮询间隔复查。待处理事项解除时重新订阅运行集合。
@@ -521,7 +522,7 @@ sequenceDiagram
 - ZB-40　已有助理读取自定义角色资料时收到决策提醒。资料和岗位文件保持原样，普通项目和未绑定的小 bot 会话不附加。
 - ZB-41　同一命令的多段回复跨页时，回流保留前段的限制和末段的结论。长回复保留首尾和省略标记，标明回查范围，短回复保持原文，缺少回复时提示回查。核对原会话、重试正文、额度和工作台预览。分别以运行中、待处理、失败和中断作为唯一事件，核对首次提交和跨 Host 重试都要求遵循本人最新决定、核验、停止已取消事项、仅在已有授权内继续且不代批。
 - ZB-42　删除排队中的自动跟进消息，运行中和重启后都能查到原命令已取消。同批不再投递，退还未执行的额度，其他批次照常送达。对照重启丢失、回执未知和立即发送。见 `v4-gateway.test.ts`、`zbotReports-openzwork.test.ts` 和 `zbotNative-openzwork.test.ts`。
-- ZB-43　原核心派工后删除并建立新核心。旧事件、后到状态和在途返工回执均不唤醒新核心，工作台仍显示结果。新核心自己的委托和本人重新发起的返工可正常回流。见 `zbotReports-openzwork.test.ts`、`zbotNative-openzwork.test.ts`。
+- ZB-43　原核心派工后删除并建立新核心。旧事件、后到状态、在途新建、续办和返工的回执均不唤醒新核心，工作台仍显示结果。新核心自己的委托和本人重新发起的返工可正常回流。见 `zbotReports-openzwork.test.ts`、`zbotNative-openzwork.test.ts`。
 - ZB-44　工作台返工区分已接纳、接纳未知和明确拒绝。核对提示、草稿、刷新、原命令跟踪与单次提交。见 `zbotDelegations-openzwork.test.ts`、`zbotNative-openzwork.test.ts`。
 - ZB-45　个人助理工作流按[五组场景](../testing/zbot-e2e-openzwork.md#zb-45-个人助理工作流)验收。核对只读查询、授权续办、两位小 bot 协作、交付回查、本人撤回。Host 和 CLI 用合成命令验证路由、权限与回查依据。助理最终结论单独验收。
 

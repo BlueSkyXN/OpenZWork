@@ -824,6 +824,105 @@ it("ZB-44 返工接纳未知时按原命令跟踪到完成，不补发", async (
   expect(h.control.sendToSession).toHaveBeenCalledTimes(1);
 });
 
+it.each(["create", "send"] as const)(
+  "ZB-43 %s 首个回执前另一窗口解绑，重启后仍跟踪原命令且不唤醒新核心",
+  async (kind) => {
+    const h = harness();
+    const { session } = await h.service.startCore({ prompt: "开始", requestId: "old" });
+    const caller = sessionCaller(session!.sessionId, session!.workspacePath);
+    const peer = await ZbotStore.open(join(root, "zbot.sqlite"), join(root, "backup"));
+    const target = ref("project");
+    const operation = { session: target, sessionId: target.sessionId, commandId: "late" };
+    const input = { prompt: "核对交付", requestId: "dispatch" };
+    const replacement = { ...session!, sessionId: "new" };
+    const errors = vi.fn();
+    const observed = observeZbotCommands(
+      {
+        control: {
+          async createSession() {
+            peer.releaseSession("core", session!.sessionId, 1);
+            return { creation: "created", firstInput: "accepted", session: target, operation };
+          },
+          async sendToSession() {
+            peer.releaseSession("core", session!.sessionId, 1);
+            peer.adoptSession("core", replacement, 2);
+            return { admission: "unknown", session: target, operation };
+          },
+        },
+      } as unknown as AppControlService,
+      () => h.service,
+      errors,
+    ).control;
+    try {
+      if (kind === "create")
+        await observed.createSession(caller, {
+          ...input,
+          project: { kind: "app", sourceServerId: HOST, projectId: "project" },
+        });
+      else await observed.sendToSession(caller, { ...input, session: target });
+      expect(errors).not.toHaveBeenCalled();
+      expect(peer.openDelegations()).toMatchObject([
+        { kind, title: input.prompt, commandId: "late", assistantId: "core", status: "pending" },
+      ]);
+      if (kind === "create") peer.adoptSession("core", replacement, 2);
+    } finally {
+      h.service.dispose();
+      peer.close();
+    }
+    store.close();
+    store = await ZbotStore.open(join(root, "zbot.sqlite"), join(root, "backup"));
+    const restarted = harness();
+    restarted.waitResults.push([snapshot("project", "late", "completed")]);
+    await restarted.service.resume();
+    await vi.waitFor(() =>
+      expect(store.recentSettled(5)).toMatchObject([
+        { commandId: "late", preview: "交付：已修复" },
+      ]),
+    );
+    expect(store.automatic.nextDue()).toBeUndefined();
+    expect(restarted.control.sendToSession).not.toHaveBeenCalled();
+  },
+);
+
+it.each(["后来绑定", "错误工作区", "停用重开", "明确拒绝"] as const)(
+  "ZB-43 不按回执时的名册补记派工（%s）",
+  async (scenario) => {
+    const h = harness();
+    const { session } = await h.service.startCore({ prompt: "开始", requestId: "old" });
+    if (scenario === "后来绑定") store.releaseSession("core", session!.sessionId, 1);
+    const caller = sessionCaller(
+      session!.sessionId,
+      scenario === "错误工作区" ? "/other" : session!.workspacePath,
+    );
+    const send = h.control.sendToSession.getMockImplementation()!;
+    h.control.sendToSession.mockImplementationOnce(async (...args) => {
+      if (scenario === "后来绑定") store.adoptSession("core", session!, 2);
+      if (scenario === "停用重开") {
+        await h.service.setEnabled(false);
+        await h.service.setEnabled(true);
+      }
+      const result = await send(...args);
+      return scenario === "明确拒绝"
+        ? { ...result, admission: "rejected", delivery: "none" }
+        : result;
+    });
+    const errors = vi.fn();
+    const observed = observeZbotCommands(
+      { control: h.control } as unknown as AppControlService,
+      () => h.service,
+      errors,
+    ).control;
+    await observed.sendToSession(caller, {
+      session: ref("project"),
+      prompt: "任务",
+      requestId: "r",
+    });
+    expect(errors).not.toHaveBeenCalled();
+    expect(h.control.sendToSession).toHaveBeenCalledTimes(1);
+    expect(store.openDelegations()).toEqual([]);
+  },
+);
+
 it("ZB-43 返工提交期间更换核心，迟到回执只更新工作台，本人再次返工可回流", async () => {
   const h = harness({ now: () => 1 });
   const { session } = await h.service.startCore({ prompt: "初次派工", requestId: "old" });
