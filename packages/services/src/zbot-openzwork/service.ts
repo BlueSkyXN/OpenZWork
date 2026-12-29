@@ -1,12 +1,8 @@
 import type { ModelSelectionView } from "@zcode/provider";
 import { dirname } from "node:path";
 import { lockAssistant } from "#src/zbot-openzwork/companion-workspace.js";
-import {
-  needsCommandQuery,
-  targetsOwnSession,
-  toAppRef,
-  toRef,
-} from "#src/zbot-openzwork/session-refs.js";
+import { targetsOwnSession, toAppRef, toRef } from "#src/zbot-openzwork/session-refs.js";
+import { createZbotRevisions } from "./revision.js";
 import { commandSource, type ZbotCommandObserver } from "./observer.js";
 import { CORE_SOUL, soulRevision } from "#src/zbot-openzwork/soul.js";
 import { Emitter, type Event } from "@zcode/rpc";
@@ -326,6 +322,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     });
 
   let tracker = createTracker();
+  const revisions = createZbotRevisions({ client, now, titleOf });
 
   const storedOverview = () =>
     buildStoredOverview(
@@ -340,6 +337,15 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     // 总览只核对会话，目录准备由显式打开和写操作负责，避免后台探测在停用后继续写文件。
     await verifyCore(store, gen);
     assertCurrent(gen);
+    // 本人可能已收起返工表单。刷新只补登记已返回的命令，锁仍在时保留回执供下次刷新。
+    try {
+      revisions.recover(store);
+    } catch (error) {
+      deps.logger.debug(
+        undefined,
+        `zbot revision registration deferred (${(error as Error).name})`,
+      );
+    }
     await tracker.refreshAttention(store);
     assertCurrent(gen);
     const open = store.openDelegations();
@@ -681,34 +687,12 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       const gen = generation;
       const store = await activeStore(gen);
       assertCurrent(gen);
-      const original = store.getDelegation(input.delegationId);
-      if (!original) throw new SessionControlError("invalid_input", "Delegation not found");
-      const reportTo = store.getAssistant(original.assistantId)?.session ?? null;
-      const { handle, context } = await client(true);
-      assertCurrent(gen);
-      const result = await handle.service.control.sendToSession(context, {
-        session: toAppRef(original.target),
-        prompt: input.text,
-        requestId: input.requestId,
-      });
-      assertCurrent(gen);
-      // AppControl 也把查询失败和同号冲突映射为 rejected，此时只能按原命令跟踪。
-      const admission = needsCommandQuery(result.reason) ? "unknown" : result.admission;
-      if (admission === "rejected")
-        return { admission: "rejected", ...(result.reason ? { reason: result.reason } : {}) };
-      const { id } = store.insertDelegation({
-        assistantId: original.assistantId,
-        reportTo,
-        target: toRef(result.operation.session, handle.sourceServerId),
-        commandId: result.operation.commandId,
-        kind: "send",
-        title: titleOf(input.text),
-        revisionOf: original.id,
-        createdAt: now(),
-      });
-      changed.fire();
-      tracker.ensure(true);
-      return { admission, delegationId: id };
+      const result = await revisions.submit(store, input, () => assertCurrent(gen));
+      if (result.delegationId && gen === generation) {
+        changed.fire();
+        tracker.ensure(true);
+      }
+      return result;
     },
 
     async admitCommand(context, target) {

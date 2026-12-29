@@ -8730,6 +8730,10 @@ const ruRU: Record<string, string> = {
   "zbot.delegation.revisionSent": "Запрос на правки отправлен.",
   "zbot.delegation.revisionUnknown": "Проверяем, получил ли исходный сеанс запрос на правки. Не отправляйте его повторно.",
   "zbot.delegation.revisionRejected": "Исходная сессия не приняла запрос на правки: {reason}",
+  // OpenZWork(OZ-F015)：核对原命令时保留未送达的修改稿。
+  "zbot.delegation.checkPrevious": "Черновик сохранён в форме. Обновите рабочую область и проверьте предыдущий запрос перед отправкой нового.",
+  "zbot.delegation.draftKept": "Предыдущий запрос зарегистрирован. Этот черновик можно отправить отдельным запросом.",
+  "zbot.delegation.submitNew": "Отправить как новый запрос",
   "zbot.delegation.revisionOf": "Доработка",
   "zbot.error.unavailable": "Zbot сейчас недоступен. Повторите попытку позже.",
   "zbot.tabs.models": "Модели",

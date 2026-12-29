@@ -1,6 +1,7 @@
 // OZ-F015：Host 内 Zbot 服务的委托记录、跟进、核心会话与返工（docs/specs/zbot-openzwork.md）。
 import { link, mkdtemp, mkdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
 import { buildServerRemoteWorkspaceIdentity, ZBOT_DISCUSSION_PREFIX } from "@zcode/shared";
 import { getAppConfigDir, getZCodeDataRootDir, setDataBaseDir } from "../src/paths.js";
 import { join } from "node:path";
@@ -857,6 +858,10 @@ it.each(["fault.command.queryUnavailable", "proto.commandConflict"])(
       text: "复核",
     });
     expect(result.admission).toBe("unknown");
+    if (reason === "proto.commandConflict") {
+      expect(result.reason).toBe(reason);
+      expect(store.getDelegation(result.delegationId!)?.title).toBe("初版");
+    } else expect(store.getDelegation(result.delegationId!)?.title).toBe("复核");
     await vi.waitFor(() =>
       expect(store.getDelegation(result.delegationId!)).toMatchObject({
         revisionOf: id,
@@ -871,6 +876,81 @@ it.each(["fault.command.queryUnavailable", "proto.commandConflict"])(
     expect(h.control.sendToSession).toHaveBeenCalledTimes(1);
   },
 );
+
+it("ZB-44 返工接纳后登记失败，同号改稿只补记原稿，不把结果交给新核心", async () => {
+  const h = harness();
+  const { session } = await h.service.startCore({ prompt: "开始", requestId: "old" });
+  const { id } = store.insertDelegation({
+    assistantId: "core",
+    reportTo: null,
+    target: { ...ref("project"), sourceServerId: HOST },
+    commandId: "first",
+    kind: "send",
+    title: "初版",
+    createdAt: 1,
+  });
+  store.updateDelegation(id, { status: "completed", settledAt: 2 });
+  const submit = (text: string) =>
+    h.service.requestRevision({ delegationId: id, requestId: "once", text });
+  const write = vi.spyOn(store, "insertDelegation").mockImplementationOnce(() => {
+    throw new Error("database is locked");
+  });
+  await expect(submit("要求 A")).rejects.toThrow("database is locked");
+  write.mockRestore();
+  expect(store.openDelegations()).toEqual([]);
+  store.releaseSession("core", session!.sessionId, 3);
+  store.adoptSession("core", { ...session!, sessionId: "new" }, 4);
+  const reply = await submit("要求 B");
+  expect(reply.reason).toBe("duplicate");
+  expect(h.control.sendToSession).toHaveBeenCalledTimes(1);
+  expect(store.openDelegations()).toMatchObject([
+    { title: "要求 A", revisionOf: id, commandId: "cmd-revision" },
+  ]);
+  h.waitResults.push([snapshot("project", "cmd-revision", "completed")]);
+  await vi.waitFor(() =>
+    expect(store.getDelegation(reply.delegationId!)).toMatchObject({
+      title: "要求 A",
+      status: "completed",
+    }),
+  );
+  expect(store.automatic.nextDue()).toBeUndefined();
+});
+
+it("ZB-44 工作台刷新时补记写入失败的回执，写锁未释放时仍可读，不补发输入", async () => {
+  const h = harness();
+  await h.service.startCore({ prompt: "开始", requestId: "core" });
+  const { id } = store.insertDelegation({
+    assistantId: "core",
+    reportTo: null,
+    target: { ...ref("project"), sourceServerId: HOST },
+    commandId: "first",
+    kind: "send",
+    title: "初版",
+    createdAt: 1,
+  });
+  store.updateDelegation(id, { status: "completed", settledAt: 2 });
+  const peer = new DatabaseSync(join(root, "zbot.sqlite"));
+  const write = vi.spyOn(store, "insertDelegation").mockImplementationOnce(() => {
+    throw new Error("database is locked");
+  });
+  try {
+    await expect(
+      h.service.requestRevision({ delegationId: id, requestId: "a", text: "要求 A" }),
+    ).rejects.toThrow("database is locked");
+    write.mockRestore();
+    peer.exec("BEGIN IMMEDIATE");
+    expect((await h.service.getOverview()).delegations.map((d) => d.title)).toEqual(["初版"]);
+    peer.exec("ROLLBACK");
+    expect((await h.service.getOverview()).delegations.map((d) => d.title)).toEqual([
+      "要求 A",
+      "初版",
+    ]);
+    expect(h.control.sendToSession).toHaveBeenCalledTimes(1);
+  } finally {
+    write.mockRestore();
+    peer.close();
+  }
+});
 
 it.each(["create", "send"] as const)(
   "ZB-43 %s 首个回执前另一窗口解绑，重启后仍跟踪原命令且不唤醒新核心",

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // OZ-F015：工作台返工回执与草稿（ZB-44）。
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { toast } from "@/components/ui/toast.js";
@@ -127,3 +127,74 @@ it.each(["回执丢失", "本人撤回"])("ZB-44 %s 时不换号重投", async (
   await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
   expect(requestRevision.mock.calls[1]).toEqual(requestRevision.mock.calls[0]);
 });
+
+it.each(["冲突", "原回执重放", "提交时编辑"] as const)(
+  "ZB-44 %s 时保留 B，核实 A 后由本人单独提交新稿",
+  async (scenario) => {
+    const first = Promise.withResolvers<Awaited<ReturnType<IZbotService["requestRevision"]>>>();
+    const requestRevision = vi
+      .fn<IZbotService["requestRevision"]>()
+      .mockReturnValueOnce(first.promise);
+    if (scenario !== "提交时编辑")
+      requestRevision.mockResolvedValueOnce({
+        admission: scenario === "冲突" ? "unknown" : "accepted",
+        reason: scenario === "冲突" ? "proto.commandConflict" : "duplicate",
+        delegationId: "old",
+      });
+    requestRevision.mockResolvedValue({ admission: "accepted", delegationId: "new" });
+    const onChanged = vi.fn(async () => {});
+    const service = { requestRevision } as unknown as IZbotService;
+    const view = (status: ZbotDelegation["status"]) =>
+      createElement(ZCodeIntlProvider, {
+        initialLocale: "zh-CN",
+        children: createElement(ZbotDelegations, {
+          service,
+          delegations: [
+            delivery,
+            { ...delivery, id: "old", revisionOf: delivery.id, title: "已送达", status },
+          ],
+          onOpenSession: vi.fn(),
+          onChanged,
+        }),
+      });
+    const { rerender } = render(view("pending"));
+    fireEvent.click(screen.getByText("初版"));
+    const edit = (value: string) =>
+      fireEvent.change(screen.getByRole("textbox"), { target: { value } });
+    const submit = () => fireEvent.click(screen.getByRole("button", { name: "要求修改" }));
+    edit("核对文件\n要求 A");
+    submit();
+    if (scenario === "提交时编辑") {
+      edit("核对文件\n要求 B");
+      await act(async () => first.resolve({ admission: "accepted", delegationId: "old" }));
+    } else {
+      await act(async () => first.reject(new Error("reply lost")));
+      edit("核对文件\n要求 B");
+      submit();
+    }
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("textbox")).toHaveProperty("value", "核对文件\n要求 B");
+    const before = scenario === "提交时编辑" ? 1 : 2;
+    expect(requestRevision).toHaveBeenCalledTimes(before);
+    const originalId = requestRevision.mock.calls[0]![0].requestId;
+    expect(requestRevision.mock.calls[before - 1]![0].requestId).toBe(originalId);
+    if (scenario === "冲突") {
+      fireEvent.click(screen.getByRole("button", { name: "刷新工作台" }));
+      await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(2));
+      expect(requestRevision).toHaveBeenCalledTimes(before);
+      expect(screen.queryByRole("button", { name: "单独提交新稿" })).toBeNull();
+      rerender(view("completed"));
+    }
+    const sendNew = screen.getByRole("button", { name: "单独提交新稿" });
+    expect(requestRevision).toHaveBeenCalledTimes(before);
+    fireEvent.click(sendNew);
+    await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+    expect(requestRevision).toHaveBeenCalledTimes(before + 1);
+    expect(requestRevision.mock.calls[before]![0]).toEqual({
+      delegationId: delivery.id,
+      text: "核对文件\n要求 B",
+      requestId: expect.any(String),
+    });
+    expect(requestRevision.mock.calls[before]![0].requestId).not.toBe(originalId);
+  },
+);

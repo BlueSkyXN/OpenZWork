@@ -444,6 +444,17 @@ export class ZbotStore {
     });
   }
 
+  /** 总览补登记不能阻塞在另一窗口的写锁上。只在本连接的同步事务期间关闭等待。 */
+  insertDelegationWithoutWaiting(input: NewDelegation): void {
+    const timeout = Number(this.db.prepare("PRAGMA busy_timeout").get()!.timeout);
+    this.db.exec("PRAGMA busy_timeout = 0");
+    try {
+      this.insertDelegation(input);
+    } finally {
+      this.db.exec(`PRAGMA busy_timeout = ${timeout}`);
+    }
+  }
+
   private writeNewDelegation(input: NewDelegation, detached: boolean) {
     const id = delegationId(input.target, input.commandId);
     const result = this.db
