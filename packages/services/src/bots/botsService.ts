@@ -981,9 +981,9 @@ export function createBotsService(
     load: (key: string) => loadBotRuntimeCredential(deps.credentialService, key),
   };
   // OW-P112：就绪凭据只由接收循环发布。旧连接结束时不能撤销后来接管的连接。
-  const receivers = new Map<string, { bot: BotConfig; nonce: string; signal: AbortSignal }>();
-  const onBindingReady: BindingReady = (bot, nonce, signal) => {
-    const receiver = { bot, nonce, signal };
+  const receivers = new Map<string, { bot: BotConfig; nonce: string; signal: AbortSignal; isOpen?: () => boolean }>();
+  const onBindingReady: BindingReady = (bot, nonce, signal, isOpen) => {
+    const receiver = { bot, nonce, signal, isOpen };
     receivers.set(bot.id, receiver);
     return () => {
       if (receivers.get(bot.id) === receiver) receivers.delete(bot.id);
@@ -9401,12 +9401,13 @@ export function createBotsService(
 
   async function issueBinding(query: BindingQuery, signal: AbortSignal) {
     const receiver = receivers.get(query.botId);
-    if (!receiver || receiver.nonce !== query.nonce ||
+    if (!receiver || receiver.nonce !== query.nonce || receiver.isOpen?.() === false ||
         !await isBotConnectionCurrent(receiver.bot, () => settingsStorage(() => repo.readConfig(), signal), receiver.signal)) {
       throw bindingUnavailable();
     }
     const grant = await currentBinding(query, signal, process.pid);
-    const ready = () => !receiver.signal.aborted && !signal.aborted &&
+    // OW-P112：锁内激活前仍要核对原连接，避免在关闭握手中或重连后沿用旧申请。
+    const ready = () => !receiver.signal.aborted && !signal.aborted && receiver.isOpen?.() !== false &&
       receivers.get(query.botId) === receiver && !shutdownPromise && !storageRecoveryPromise;
     if (!ready()) throw bindingUnavailable();
     const issued = mintBinding(query.botId, grant, query.ttlMs);

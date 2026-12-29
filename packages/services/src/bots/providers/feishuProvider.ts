@@ -42,6 +42,8 @@ interface FeishuProviderDeps {
 
 export interface FeishuWebSocketClient {
   close(): void;
+  /** OW-P112：签发时同步核对实际连接，不能依赖上一次探测的结果。 */
+  isOpen?(): boolean;
   /** SDK 自动重连耗尽后的终态；旧测试替身可不提供。 */
   terminated?: Promise<void>;
 }
@@ -53,6 +55,7 @@ const FEISHU_WEBSOCKET_READY_POLL_MS = 100;
 // 状态行和服务端计数差异，避免长任务在更新阶段被 11310 拒绝后整轮熔断。
 export const FEISHU_STREAMING_CARD_TAGGED_ELEMENT_BUDGET = 180;
 const WEBSOCKET_OPEN_READY_STATE = 1;
+const WEBSOCKET_CLOSING_READY_STATE = 2;
 
 interface FeishuAccessTokenResponse {
   code?: number;
@@ -2009,30 +2012,40 @@ export async function startFeishuBotWebSocket(params: {
       finishLifecycle();
       wsClient.close();
     }
+    // OW-P112：短暂断线和恢复可能落在两次探测之间。通知和探测共用同一状态，
+    // 每次断线只注销一次，关闭后迟到的通知不再影响接管方。
+    const setUnavailable = (unavailable: boolean) => {
+      if (!startupSettled || clientClosed || signal?.aborted || connectionUnavailable === unavailable) return;
+      connectionUnavailable = unavailable;
+      onConnectionStateChange?.(unavailable ? "reconnecting" : "connected");
+    };
     const wsClient = new Lark.WSClient({
       appId,
       appSecret,
       domain: getFeishuDomainProvider(bot) === "lark" ? Lark.Domain.Lark : Lark.Domain.Feishu,
       loggerLevel: Lark.LoggerLevel.info,
+      onReconnecting: () => setUnavailable(true),
+      onReconnected: () => {
+        if (isOpen()) setUnavailable(false);
+      },
     });
-    // 修复原因：当前飞书 SDK 不支持 onReady 回调，start() 也会在连接完成前返回。
-    // 必须观察 SDK 持有的真实 WebSocket，避免连接已经 OPEN 后仍触发 20 秒超时并被主动关闭。
-    connectionPoll = setInterval(() => {
-      const sdkClient = wsClient as unknown as {
-        isConnecting?: boolean;
-        wsConfig?: {
-          getWSInstance?(): { readyState?: number } | null;
-        };
+    // SDK 1.74.0 提供 onReady，但 start() 可早于握手完成。首次就绪和重连恢复都以实际 OPEN 为准。
+    const sdkClient = wsClient as unknown as {
+      isConnecting?: boolean;
+      wsConfig?: {
+        getWSInstance?(): { readyState?: number } | null;
       };
-      const connected =
-        sdkClient.wsConfig?.getWSInstance?.()?.readyState === WEBSOCKET_OPEN_READY_STATE;
-      if (!connected) {
-        if (!startupSettled || clientClosed) return;
-        if (!connectionUnavailable) {
-          connectionUnavailable = true;
-          onConnectionStateChange?.("reconnecting");
-        }
-        if (sdkClient.isConnecting === false) {
+    };
+    const readyState = () => sdkClient.wsConfig?.getWSInstance?.()?.readyState;
+    const isOpen = () => !clientClosed && !signal?.aborted && readyState() === WEBSOCKET_OPEN_READY_STATE;
+    connectionPoll = setInterval(() => {
+      if (clientClosed || signal?.aborted) return;
+      const state = readyState();
+      if (state !== WEBSOCKET_OPEN_READY_STATE) {
+        if (!startupSettled) return;
+        setUnavailable(true);
+        // 关闭握手完成后 SDK 才开始重连，期间 isConnecting 仍为 false。
+        if (state !== WEBSOCKET_CLOSING_READY_STATE && sdkClient.isConnecting === false) {
           const error = new Error("Feishu WebSocket reconnect exhausted.");
           finishLifecycle(error);
           closeClient();
@@ -2040,16 +2053,13 @@ export async function startFeishuBotWebSocket(params: {
         return;
       }
       if (startupSettled) {
-        if (connectionUnavailable) {
-          connectionUnavailable = false;
-          onConnectionStateChange?.("connected");
-        }
+        setUnavailable(false);
         return;
       }
       startupSettled = true;
       if (startupTimer) clearTimeout(startupTimer);
       signal?.removeEventListener("abort", handleAbort);
-      resolve({ close: closeClient, terminated });
+      resolve({ close: closeClient, isOpen, terminated });
     }, FEISHU_WEBSOCKET_READY_POLL_MS);
     startupTimer = setTimeout(() => {
       fail(

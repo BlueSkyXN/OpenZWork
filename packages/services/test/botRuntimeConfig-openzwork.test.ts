@@ -47,7 +47,10 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 });
 
 // OW-P106：各 Host 共用临时文件和真实账号锁，只替换渠道传输，按实际请求和关闭事件计数。
-const connections = vi.hoisted(() => [] as { provider: string; closed: boolean }[]);
+type SocketOptions = { domain: string; onReconnecting?(): void; onReconnected?(): void };
+const connections = vi.hoisted(
+  () => [] as { provider: string; closed: boolean; closing?: boolean; options?: SocketOptions }[],
+);
 const incoming = vi.hoisted(() => new Map<string, (data: unknown) => void | Promise<void>>());
 // OW-P110：只在恢复周期测试里模拟丢失目录通知，其他用例继续走真实文件监听。
 const watcher = vi.hoisted(() => ({
@@ -86,11 +89,15 @@ vi.mock("@larksuiteoapi/node-sdk", () => ({
   },
   WSClient: class {
     closed = false;
+    closing = false;
     provider: string;
-    constructor(options: { domain: string }) {
+    constructor(readonly options: SocketOptions) {
       this.provider = options.domain;
     }
-    wsConfig = { getWSInstance: () => ({ readyState: this.closed ? 3 : 1 }) };
+    get isConnecting() {
+      return this.closed;
+    }
+    wsConfig = { getWSInstance: () => ({ readyState: this.closed ? 3 : this.closing ? 2 : 1 }) };
     async start() {
       connections.push(this);
     }
@@ -473,6 +480,115 @@ it("OW-P112：飞书重连期间拒绝签发，接管后只有新持有方能签
   expect(Boolean((await repo.readConfig()).bots[0]?.providerUserId)).toBe(true);
   source.dispose();
 });
+
+it.each(["feishu", "lark"] as const)(
+  "OW-P112：%s 快速重连只注销一次，提前、重复和交接后的通知不能误报就绪",
+  async (provider) => {
+    const target = bot(provider);
+    const retire = vi.fn();
+    const ready = vi.fn(() => retire);
+    const invalidate = vi.fn();
+    const status = vi.fn();
+    const runtime = createFeishuChannelRuntime({
+      credentialService: { load: async (key) => key },
+      logger: { debug: vi.fn(), warn: vi.fn(), info: vi.fn() },
+      statusSink: { getRuntimeStatus: () => undefined, setRuntimeStatus: status },
+      ensureBotStorageMigrated: async () => {},
+      readConfig: async () => ({ version: 3, bots: [target] }),
+      acquireWebSocketLock: async () => ({ nonce: "lease", release: async () => {} }),
+      summarizeCallbackPayload: () => "",
+      processProviderCallback: vi.fn(),
+      onBindingReady: ready,
+      onConnectionInvalidated: invalidate,
+    });
+    try {
+      await runtime.refresh();
+      await wait(() => expect(ready).toHaveBeenCalledOnce());
+      const socket = active(provider)[0]!;
+      // OW-P112：同一轮事件里完成断开和恢复，不能靠缩短探测间隔通过。
+      socket.closed = true;
+      socket.options!.onReconnecting?.();
+      socket.options!.onReconnecting?.();
+      socket.options!.onReconnected?.();
+      expect(retire).toHaveBeenCalledOnce();
+      expect(invalidate).toHaveBeenCalledTimes(2);
+      expect(ready).toHaveBeenCalledOnce();
+      expect(status.mock.lastCall?.[0].messageId).toBe("bots.runtime.feishuWebSocketConnecting");
+      socket.closed = false;
+      socket.options!.onReconnected?.();
+      socket.options!.onReconnected?.();
+      expect(ready).toHaveBeenCalledTimes(2);
+      expect(status.mock.lastCall?.[0].messageId).toBe("bots.runtime.feishuWebSocketRunning");
+      await runtime.stopWebSocket(target.id);
+      await runtime.refresh();
+      await wait(() => expect(ready).toHaveBeenCalledTimes(3));
+      status.mockClear();
+      socket.options!.onReconnecting?.();
+      socket.options!.onReconnected?.();
+      expect(status).not.toHaveBeenCalled();
+      expect(invalidate).toHaveBeenCalledTimes(3);
+      expect(ready).toHaveBeenCalledTimes(3);
+      expect(retire).toHaveBeenCalledTimes(2);
+    } finally {
+      await runtime.dispose();
+    }
+    expect(retire).toHaveBeenCalledTimes(3);
+  },
+);
+
+it.each(["断开再恢复", "签发前关闭", "激活前关闭"] as const)(
+  "OW-P112：跨窗口申请遇到%s，不能沿用旧连接的就绪状态",
+  async (phase) => {
+    const target = { ...bot("lark"), providerUserId: undefined };
+    await repo.writeConfig({ version: 3, bots: [target] });
+    const w = windows();
+    const owner = host(true, w.owner.bridge, repo);
+    await wait(async () =>
+      expect((await status(owner, target.id)).messageId).toBe(
+        "bots.runtime.feishuWebSocketRunning",
+      ),
+    );
+    const source = w.requester.bridge.attach(host(true, w.requester.bridge));
+    const ask = () => source.service.createBindCode({ botId: target.id });
+    const socket = active(target.provider)[0]!;
+    const prepare = repo.prepareBindCode.bind(repo);
+    let reads = 0;
+    // 只数持有方的复核。第二次是在申请方确认之后、持有方锁内激活之前。
+    vi.spyOn(repo, "prepareBindCode").mockImplementation(async (...args) => {
+      const grant = await prepare(...args);
+      if (++reads === (phase === "激活前关闭" ? 2 : 1)) {
+        if (phase === "断开再恢复") {
+          socket.closed = true;
+          socket.options!.onReconnecting?.();
+          socket.closed = false;
+          socket.options!.onReconnected?.();
+        } else socket.closing = true;
+      }
+      return grant;
+    });
+    try {
+      const outcome = await ask().then(
+        () => "issued",
+        (error: Error) => error.message,
+      );
+      expect(outcome).toBe("bot-binding-unavailable");
+      expect(reads).toBe(phase === "激活前关闭" ? 2 : 1);
+      if (socket.closing) {
+        await wait(async () =>
+          expect((await status(owner, target.id)).messageId).toBe(
+            "bots.runtime.feishuWebSocketConnecting",
+          ),
+        );
+        socket.closing = false;
+        socket.options!.onReconnected?.();
+      }
+      expect(await ask().then(() => true)).toBe(true);
+      expect(active(target.provider)).toEqual([socket]);
+    } finally {
+      source.dispose();
+    }
+  },
+);
 
 it.each([2, 3, 4])(
   "OW-P112：第 %i 次授权读取后撤销再恢复仍拒绝迟到回包，重新申请保留范围限制",
