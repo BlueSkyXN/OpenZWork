@@ -982,9 +982,9 @@ export class ConversationV4Gateway {
 
   private ingestNormalizedEvent(sessionId: string, event: SessionEvent): void {
     const publisher = this.ensurePublisher(sessionId);
-    const promotedQueueRemoval =
-      event.type === SessionEventType.TurnSteerDiscarded &&
-      (event.payload as { reason?: string }).reason === "promoted";
+    const discardReason = event.type === SessionEventType.TurnSteerDiscarded
+      ? (event.payload as { reason?: string }).reason
+      : undefined;
     const removedQueueItems =
       event.type === SessionEventType.TurnSteerDrained ||
       event.type === SessionEventType.TurnSteerDiscarded
@@ -1068,7 +1068,7 @@ export class ConversationV4Gateway {
         : undefined;
       if (item) this.inbox.pinLiveInput(sessionId, item);
     }
-    if (!promotedQueueRemoval) {
+    if (discardReason !== "promoted") {
       if (removedQueueItems.length > 0) {
         // delete/clear 已先把 durable session_input 写成 cancelled，但本 session
         // 的 persistent command index 可能缓存过旧空结果。必须先失效再解除 live pin，
@@ -1076,10 +1076,18 @@ export class ConversationV4Gateway {
         this.host.invalidatePersistentCommandFacts?.(sessionId);
       }
       for (const item of removedQueueItems) {
-        this.inbox.releaseLiveInput({
-          sessionId,
-          commandId: item.sourceCommandId,
-        });
+        // OW-P118：用户删除后用取消终态替换排队 ACK，避免热态查询仍显示已接纳。
+        // 正常消费由回合接续，不能把所有移出队列的输入都标为取消。
+        const commandId = item.sourceCommandId;
+        this.inbox.releaseLiveInput(
+          { sessionId, commandId },
+          discardReason === "user_removed" ? {
+            commandId,
+            status: "failed",
+            reasonCode: "fault.command.inputCancelled",
+            revisionAtDecision: publisher.getSnapshot().revision,
+          } : undefined,
+        );
       }
     }
     if (event.type === SessionEventType.SessionInputPromoted) {

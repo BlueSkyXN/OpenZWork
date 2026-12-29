@@ -4931,6 +4931,38 @@ describe("v4/command 收口", () => {
     });
   });
 
+  // OW-P118：热态与重启后的取消事实必须一致，否则跟进消息会被再次投递。
+  it("OZ-F015 ZB-42 用户移除排队输入后，实时查询和同 ID 重试都返回取消", async () => {
+    const host = makeHost();
+    const gateway = makeGateway(host);
+    const log = new EventLog();
+    const sessionId = "session-1";
+    const commandId = "app-control-queued-report";
+    const command = commandParams({
+      commandId,
+      payload: { text: "report", requestedDelivery: "queue" },
+    });
+    gateway.ingest(sessionId, sessionCreated(log));
+    const execute = vi.fn(async () => {
+      gateway.ingest(sessionId, log.push(SessionEventType.TurnSteerQueued, {
+        pendingInputId: "queue_report", inputId: commandId, input: "report", delivery: "queue",
+        targetTurnId: "turn-1", queueLength: 1,
+        intent: { sourceCommandId: commandId, clientId: "client-1", kind: "sendText" },
+      }, { turnId: "turn-1" }));
+      return undefined;
+    });
+    host.executeImpl = execute;
+    expect((await gateway.handleCommand(command)).status).toBe("accepted");
+    gateway.ingest(sessionId, log.push(SessionEventType.TurnSteerDiscarded, {
+      pendingInputIds: ["queue_report"], reason: "user_removed", targetTurnId: "turn-1",
+    }, { turnId: "turn-1" }));
+    const cancelled = { status: "failed", reasonCode: "fault.command.inputCancelled" };
+    const query = await gateway.queryCommands({ commands: [{ sessionId, commandId }] });
+    expect(query.results[0]?.result).toMatchObject(cancelled);
+    expect(await gateway.handleCommand(command)).toMatchObject(cancelled);
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
   it("send-now remove 不提前解 pin；只在 session_input 原子 promotion 后释放", async () => {
     const host = makeHost();
     const gateway = makeGateway(host);

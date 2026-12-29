@@ -219,6 +219,58 @@ it("明确拒绝退回预占，已拒绝的传输请求可换号重试；达到�
   expect(first.automatic.nextDue()).toBeUndefined();
 });
 
+it.each(["queued", "lost-ack"])(
+  "ZB-42 撤回排队中的跟进，另一窗口恢复后不重投或占用额度（%s）",
+  async (receipt) => {
+    const one = delegate("one");
+    const two = delegate("two");
+    first.updateDelegation(one, { status: "running" }, start);
+    first.updateDelegation(two, { status: "needs_attention" }, start);
+    const original = claim(first, start);
+    expect(original.events).toHaveLength(2);
+    expect(first.automatic.usage(start).used).toBe(1);
+    first.automatic.finish(original, "unknown", start, receipt === "queued" ? "cmd" : undefined);
+    first.close();
+    first = await open();
+    const retry = claim(second, start + minute);
+    expect(retry.requestId).toBe(original.requestId);
+    const reason = "fault.command.inputCancelled";
+    const operation = { session: core, sessionId: core.sessionId, commandId: "cmd" };
+    const sendToSession = vi.fn(async () => ({ admission: "rejected", reason, operation }));
+    const waitSessions = vi.fn(async () => ({
+      operations: [{ operation, status: "failed", reason }],
+    }));
+    const send = bindZbotReportSender(
+      { sourceServerId: "local", service: { control: { sendToSession, waitSessions } } } as never,
+      {} as never,
+    );
+    const result = await send(retry, core, async () =>
+      second.automatic.beginSubmission(retry, start + minute),
+    );
+    second.automatic.finish(retry, result.outcome, start + minute, result.commandId);
+    expect(sendToSession).toHaveBeenCalledTimes(receipt === "queued" ? 0 : 1);
+    if (receipt === "lost-ack")
+      expect(sendToSession).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ requestId: original.requestId }),
+      );
+    expect(first.automatic.usage(start).used).toBe(0);
+    expect(first.automatic.usage(start + minute).used).toBe(0);
+    expect(first.automatic.nextDue()).toBeUndefined();
+    expect(first.automatic.claim(start + 3 * minute)).toBeUndefined();
+    expect(first.getDelegation(one)?.status).toBe("running");
+    expect(first.getDelegation(two)?.status).toBe("needs_attention");
+    first.updateDelegation(
+      one,
+      { status: "completed", settledAt: start + 4 * minute },
+      start + 4 * minute,
+    );
+    expect(claim(second, start + 5 * minute).events.map((event) => event.commandId)).toEqual([
+      "one",
+    ]);
+  },
+);
+
 it("更换已删除的助理会话后，不把旧事件发给新会话", () => {
   first.updateDelegation(delegate("stale"), { status: "needs_attention" }, start);
   second.releaseSession("core", core.sessionId, start);

@@ -1,10 +1,14 @@
 import { SessionControlError, type AppTrustedContext } from "@zcode/session-control/contracts";
 import type { AppControlServiceHandle } from "#src/app-control/contract.js";
 import type { ZbotSessionRef } from "#src/zbot-openzwork/contract.js";
-import { REPORT_WINDOW_MS, type ClaimedReport } from "#src/zbot-openzwork/automatic-store.js";
+import {
+  REPORT_WINDOW_MS,
+  type ClaimedReport,
+  type ReportOutcome,
+} from "#src/zbot-openzwork/automatic-store.js";
 import type { ZbotStore } from "#src/zbot-openzwork/store.js";
 
-type Delivery = { outcome: "accepted" | "rejected" | "dropped" | "unknown"; commandId?: string };
+type Delivery = { outcome: ReportOutcome; commandId?: string };
 type Submit = (
   report: ClaimedReport,
   session: ZbotSessionRef,
@@ -53,12 +57,14 @@ export function bindZbotReportSender(
       if (observed && observed.status !== "unknown" && observed.status !== "idle") {
         if (observed.status === "queued" || observed.status === "accepted")
           return { outcome: "unknown" };
+        // 用户撤回时原命令已终结。按拒绝换号会绕过 CLI 对原命令的去重。
+        if (observed.status === "failed" && observed.reason === "fault.command.inputCancelled")
+          return { outcome: "cancelled" };
         // CLI 重启会丢弃尚未进入回合的排队输入：换传输请求，同一逻辑批次可再次送达。
         if (
           observed.status === "failed" &&
           [
             "fault.command.inputDiscardedOnRestart",
-            "fault.command.inputCancelled",
             "fault.command.inputRejected",
             "modelUnavailable",
             "restoreWarning",
@@ -75,6 +81,9 @@ export function bindZbotReportSender(
       requestId: batch.requestId,
       prompt: reportPrompt(batch),
     });
+    // 首次回执丢失时，同 ID 重试也可能直接拿到已取消的终态。
+    if (result.admission === "rejected" && result.reason === "fault.command.inputCancelled")
+      return { outcome: "cancelled" };
     return {
       outcome:
         result.admission === "accepted" && result.delivery === "queued"
