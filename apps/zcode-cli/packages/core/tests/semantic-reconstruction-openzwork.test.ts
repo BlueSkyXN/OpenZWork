@@ -766,7 +766,14 @@ describe("SR-08 按作用范围保留更正", () => {
       expect(history).toContain("REF-662");
       expect(history).toContain("关联标识为 451");
       expect(history.includes("分组为 451")).toBe(mode === "unverified" || mode === "missing");
-      expect(history).not.toMatch(/允许修改|953|NOT-HISTORY-909/);
+      // 消息 ID 的随机段也可能含有相同数字，分别校验来源和每条回读正文。
+      const rows = JSON.parse(history.slice(history.indexOf("\n") + 1));
+      const sources = details.mock.calls.map(([req]) => req.messageID);
+      for (const row of rows) {
+        expect(sources).toContain(row.userId);
+        if (row.replyId) expect(sources).toContain(row.replyId);
+        expect([row.user, row.reply].join("\n")).not.toMatch(/允许修改|953|NOT-HISTORY-909/);
+      }
       expect(details.mock.calls.length).toBeLessThanOrEqual(3);
       if (mode !== "unverified") expect(details).toHaveBeenCalledTimes(3);
     },
@@ -893,13 +900,11 @@ describe("SR-09 跨压缩边界的本人更正", () => {
   const history = (request: string) =>
     request.split("[OpenZWork history]")[1]!.split("</system-reminder>")[0]!;
   async function setup(original = first, reply = answer) {
+    // 后续引用可能逐字包含原问题，只有首轮生成这份回单。
+    let turns = 0;
     const sample = runtime({}, async (body) => {
       if (body.includes("KEEP: C")) return "<summary>KEEP: none\n只查回单</summary>";
-      return body.includes(original) &&
-        !body.includes("另一项工作") &&
-        !body.includes("[OpenZWork history]")
-        ? reply
-        : "已收到。";
+      return turns++ === 0 ? reply : "已收到。";
     });
     for (const input of [original, "另一项工作", "/compact"]) await sample.rt.executeTurn(input);
     return sample;
@@ -1007,6 +1012,77 @@ describe("SR-09 跨压缩边界的本人更正", () => {
       expect(receipt).toContain("REF-662");
       expect(receipt).not.toMatch(/分组为 451|superseded/);
     }
+  });
+
+  it.each(["正文", "本人批注", "多条批注", "代发批注", "批注引述"] as const)(
+    "转述说明仅约束所在的正文或批注：%s",
+    async (mode) => {
+      const { rt, make, calls } = await setup();
+      const heading = "以下是同事的原话。";
+      const text = mode === "正文" ? heading + "\n" + update : heading;
+      const comments =
+        mode === "多条批注"
+          ? [heading, update]
+          : mode === "批注引述"
+            ? [heading + "\n" + update]
+            : mode === "正文"
+              ? []
+              : [update];
+      await rt.executeTurn(text, undefined, {
+        intent: {
+          text,
+          sourceCommandId: "cmd",
+          queueItemId: "q",
+          kind: "sendText",
+          clientId: "fixture",
+          admissionSeq: 1,
+          admittedAt: 1,
+          requestedDelivery: "queue",
+          admittedDelivery: "queue",
+          source: mode === "代发批注" ? { kind: "session", sessionId: "other" } : undefined,
+          conversationQuotes: [
+            { text: update },
+            ...comments.map((comment) => ({ text: first, comment })),
+          ],
+        },
+      });
+      const changed = mode === "本人批注" || mode === "多条批注";
+      for (const instance of [rt, make()]) {
+        if (instance !== rt) await instance.resumeFromStore();
+        await instance.executeTurn(lookup);
+        const body = history(calls.at(-1)!);
+        expect(body).toContain("独立记录 REF-662。NorthLake 关联标识为 451。");
+        expect(body.includes("分组为 451")).toBe(!changed);
+      }
+      const next = make();
+      await next.resumeFromStore();
+      await next.executeTurn("/compact");
+      await next.executeTurn(lookup);
+      const repeated = history(calls.at(-1)!);
+      expect(repeated).toContain("独立记录 REF-662。NorthLake 关联标识为 451。");
+      expect(repeated.includes("分组为 451")).toBe(!changed);
+    },
+  );
+
+  it.each([
+    ["更正 NorthLake 分组为 953，", false],
+    ["NorthLake 分组改为 953,", false],
+    ["更正 NorthLake 分组为 953。", false],
+    ["更正 NorthLake 分组为 953吗，", true],
+    ["更正 NorthLake 分组为 953，我不同意，", true],
+    ["更正 NorthLake 分组为 953，核对后再定。", true],
+    ["以下是同事的原话。\n更正 NorthLake 分组为 953，", true],
+    ["更正 NorthLake 分组为 953，属于项目 Pine，", true],
+  ] as const)("同轮先更正再回查：%s", async (prefix, keep) => {
+    const { rt, calls, details } = await setup();
+    const count = calls.length;
+    details.mockClear();
+    await rt.executeTurn(prefix + lookup);
+    const body = history(calls.at(-1)!);
+    expect(body.includes("分组为 451")).toBe(keep);
+    expect(body).toContain("独立记录 REF-662。NorthLake 关联标识为 451。");
+    expect(calls).toHaveLength(count + 1);
+    expect(details).toHaveBeenCalledTimes(2);
   });
 
   const lake = "NorthLake 模块 BlueWing 分组为 451。";

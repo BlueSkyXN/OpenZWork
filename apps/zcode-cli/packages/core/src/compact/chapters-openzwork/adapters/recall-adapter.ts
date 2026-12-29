@@ -14,7 +14,7 @@ import {
 } from "../../../runtime/deps.js";
 import type { AgentRuntimeInternal } from "../../../runtime/internal.js";
 import { priorQuotes, userText } from "../module.js";
-import { storedReconstructionInput } from "../origin.js";
+import { storedReconstructionParts } from "../origin.js";
 import { settingsFor } from "../segments.js";
 
 function visiblePairs(
@@ -37,15 +37,23 @@ function visiblePairs(
       .join("\n");
     if (!text.trim()) continue;
     if (info.role === "user" && policy === "realUserInput") {
-      const stored = storedReconstructionInput(text, info.metadata);
+      const sections = storedReconstructionParts(text, info.metadata);
+      const stored = sections.filter(Boolean).join("\n");
       const own = windowInputs ? windowInputs.get(stored.trim()) : stored;
       if (!own) continue;
-      // 引擎尾注与用户输入保存在同一文本 part，按原始偏移截取，不能先 trim 再认定归属。
+      // 先核实完整投影，再按结构区分正文和每条本人批注。尾注偏移只属于正文。
+      const inputs = own === stored ? sections : [own];
       const end = info.metadata?.epilogueStart;
-      const user = (
-        typeof end === "number" && Number.isInteger(end) && end >= 0 ? own.slice(0, end) : own
-      ).trim();
-      if (user) pairs.set(info.id, { userId: info.id, user });
+      if (typeof end === "number" && Number.isInteger(end) && end >= 0)
+        inputs[0] = inputs[0]!.slice(0, end);
+      const userParts = inputs.filter(Boolean);
+      const user = userParts.join("\n").trim();
+      if (user)
+        pairs.set(info.id, {
+          userId: info.id,
+          user,
+          userParts: userParts.length > 1 ? userParts : undefined,
+        });
     } else if (
       info.role === "assistant" &&
       policy === "visibleAssistant" &&
@@ -142,7 +150,7 @@ export async function maybeRecallChapters(
     const current = visiblePairs(
       compactActiveSessionMessages(active, at, true).filter((m) => m.info.role === "user"),
       windowInputs,
-    ).map(({ user }) => user);
+    ).flatMap(({ user, userParts }) => userParts ?? [user]);
     const body = historyExcerpt(query, visiblePairs(full), bodies, quotes, eligible, {
       current,
       input,

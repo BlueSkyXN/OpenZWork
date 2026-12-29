@@ -73,16 +73,26 @@ function factKey(scope: Set<string>, field: string) {
 
 // 后置归属限定前一个事实，不能切成两条各自删留。原句保持原样，归属只参与匹配。
 const trailingScope =
-  /^([^，,]+)[，,]\s*(?:(?:归属|隶属|属)于?\s*)?((?:项目|工程|模块|任务)\s*[:：]?\s*[\p{L}\p{N}_-]{1,63})[。！；;]?$/u;
+  /^([^，,]+)[，,]\s*(?:(?:归属|隶属|属)于?\s*)?((?:项目|工程|模块|任务)\s*[:：]?\s*[\p{L}\p{N}_-]{1,63})[，,。！；;]?$/u;
 // 只把引出下文的说明视为转述。正文提到“引用”时，后面仍可能是本人的选区批注。
 const quoteHeading =
   /^(?:(?:以下|下面|下文|这是).*(?:原话|原文|转述|引述|引用)|.+的(?:原话|原文)|(?:转述|引述|引用)(?:如下)?)[。：:；;]?$/u;
+
+// 只在核对更正时识别并列的回查请求。保留分隔符和前半句的全部限定，不能按任意逗号截断。
+function splitLookup(sentence: string) {
+  if (!correction.test(sentence)) return [sentence];
+  const cut = sentence.search(/[，,]\s*(?:(?:然后|接着|请|再)\s*){0,2}(?:回到|回顾|回想)/u);
+  if (cut < 0 || /转述|引述|引用|不同意|不采纳|不认可|没有同意|并非/u.test(sentence.slice(cut)))
+    return [sentence];
+  return [sentence.slice(0, cut + 1), sentence.slice(cut + 1)];
+}
 
 function statements(text: string, forRecall = false) {
   let quotedBlock = forRecall && /```|~~~|^\s*>|[:：][ \t]*\r?\n/mu.test(text);
   // 并列分句有自己明确的对象就按各自对象判断，省略主语时仍保留本句范围。
   const sentences = text.match(/[^。！？；;\n]+[。！？；;]?|[。！？；;\n]/gu) ?? [];
-  return sentences.flatMap((raw) => {
+  const clauses = forRecall ? sentences.flatMap(splitLookup) : sentences;
+  return clauses.flatMap((raw) => {
     if (forRecall && quoteHeading.test(raw.trim())) quotedBlock = true;
     const sentenceScope = subjects(raw);
     const qualifier = forRecall ? trailingScope.exec(raw) : null;
@@ -105,7 +115,7 @@ function statements(text: string, forRecall = false) {
         ? index === 0 &&
           direct &&
           !quotedBlock &&
-          !/[?？“”"‘’']|[吗么吧][。！；;]?$/u.test(raw) &&
+          !/[?？“”"‘’']|[吗么吧][，,。！；;]?$/u.test(raw) &&
           /^(?:更正|纠正|修正|仅改|只改)|(?:更正为|修正为|改为|改成|更新为)\s*\S+$/u.test(
             clause.trim(),
           )
@@ -120,6 +130,13 @@ function statements(text: string, forRecall = false) {
       };
     });
   });
+}
+
+// 转述状态只在同一段来源内延续。换行仍属于原文，不能按换行猜测是否有独立批注。
+function recallStatements(user: string, parts?: readonly string[]) {
+  return parts && parts.length > 1
+    ? parts.flatMap((part, i) => statements(i ? "\n" + part : part, true))
+    : statements(user, true);
 }
 
 type RetiredFact = { scope: Set<string>; field: string; value: string; key?: string };
@@ -173,9 +190,14 @@ export function createRevisionFilter(recall?: { current: readonly string[] }) {
   const stops = new Set<string>();
   let generalStop = false;
   const edits = new Map<string, Set<string>>();
-  function apply(text: string, wholeReplacement = false, explicit?: Fields): Revision {
+  function apply(
+    text: string,
+    wholeReplacement = false,
+    explicit?: Fields,
+    parts?: readonly string[],
+  ): Revision {
     const retired: RetiredFact[] = [];
-    const sentences = statements(text, !!recall);
+    const sentences = recall ? recallStatements(text, parts) : statements(text);
     let changed = false;
     const kept: string[] = [];
     for (const sentence of sentences.reverse()) {
@@ -213,13 +235,13 @@ export function createRevisionFilter(recall?: { current: readonly string[] }) {
 
 // 查询词可能只命中最初的答复。索引只给出后续修订的候选位置，实际判定仍须读取并核对原文。
 export function* revisionCandidates(
-  rows: readonly { user: string }[],
+  rows: readonly { user: string; userParts?: readonly string[] }[],
   hits: readonly number[],
   quotes: readonly { user: string; pinned?: boolean; excerpt?: boolean }[],
 ) {
   const first = new Map<string, number>();
   for (const i of hits) {
-    for (const { key } of statements(rows[i]!.user, true)) {
+    for (const { key } of recallStatements(rows[i]!.user, rows[i]!.userParts)) {
       if (key) first.set(key, Math.min(i, first.get(key) ?? i));
     }
   }
@@ -229,7 +251,7 @@ export function* revisionCandidates(
     const text = rows[i]!.user;
     const pinned = pins.has(text);
     if (!pinned && !correction.test(text)) continue;
-    const matches = statements(text, true).some(
+    const matches = recallStatements(text, rows[i]!.userParts).some(
       ({ key, corrects }) => key && (corrects || pinned) && (first.get(key) ?? i) < i,
     );
     if (matches) yield i;

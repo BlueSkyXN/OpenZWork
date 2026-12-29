@@ -11,6 +11,8 @@ import { excerpt, json, overlap, terms } from "./content.js";
 export interface HistoricalPair {
   userId: string;
   user: string;
+  /** 仅用于核对转述边界，不增加回读结果字段。 */
+  userParts?: readonly string[];
   replyId?: string;
   reply?: string;
 }
@@ -113,7 +115,8 @@ export function historyExcerpt(
   const confirmed = confirmedUpdates(pairs, quotes);
   const revisions: Revision[] = [];
   for (let i = pairs.length - 1; i >= 0; i--) {
-    revisions[i] = filter(pairs[i]!.user, false, confirmed.get(i));
+    const pair = pairs[i]!;
+    revisions[i] = filter(pair.user, false, confirmed.get(i), pair.userParts);
   }
   const ranked = rankPairs(query, pairs);
   const selected: { index: number; encoded: string }[] = [];

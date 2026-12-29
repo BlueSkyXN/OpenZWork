@@ -9,8 +9,8 @@ function record(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-// 即时输入和落库 intent 的投递字段位置不同。明确的空串禁止退回模型可见正文。
-export function ownReconstructionInput(text: string, intent: unknown): string {
+// 即时输入和落库 intent 的投递字段位置不同。代发输入返回空列表，不退回模型可见正文。
+function ownInputParts(text: string, intent: unknown): string[] {
   const data = record(intent);
   if (data?.source !== undefined) {
     const source = record(data.source);
@@ -22,7 +22,7 @@ export function ownReconstructionInput(text: string, intent: unknown): string {
       source.textOnly === true ||
       delivery !== "startNow"
     )
-      return "";
+      return [];
   }
   const comments = Array.isArray(data?.conversationQuotes)
     ? data.conversationQuotes.flatMap((q) => {
@@ -30,13 +30,17 @@ export function ownReconstructionInput(text: string, intent: unknown): string {
         return typeof value === "string" && value.trim() ? [value] : [];
       })
     : [];
-  return [text, ...comments].filter(Boolean).join("\n");
+  return [text, ...comments];
 }
 
-export function storedReconstructionInput(text: string, metadata: unknown) {
+export function ownReconstructionInput(text: string, intent: unknown): string {
+  return ownInputParts(text, intent).filter(Boolean).join("\n");
+}
+
+export function storedReconstructionParts(text: string, metadata: unknown) {
   const meta = record(metadata);
   const intent = meta?.conversationInputIntent ?? meta?.inputIntent;
-  return ownReconstructionInput(requestBody(text), intent);
+  return ownInputParts(requestBody(text), intent);
 }
 
 // 旧记录保留投影兼容性；带有 intent 的记录只能从真实文本 part 和批注恢复本人输入。
