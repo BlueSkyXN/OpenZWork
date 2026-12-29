@@ -752,6 +752,43 @@ it("返工以 Zbot 客户端身份提交到原会话，新委托带原委托出�
   });
 });
 
+it("ZB-43 返工提交期间更换核心，迟到回执只更新工作台，本人再次返工可回流", async () => {
+  const h = harness({ now: () => 1 });
+  const { session } = await h.service.startCore({ prompt: "初次派工", requestId: "old" });
+  const { id } = store.insertDelegation({
+    assistantId: "core",
+    target: { ...session!, sessionId: "project", workspacePath: "/work/project" },
+    commandId: "initial",
+    kind: "send",
+    title: "初版",
+    createdAt: 1,
+  });
+  const replacement = { ...session!, sessionId: "new" };
+  h.control.sendToSession.mockImplementationOnce(async (_ctx, input) => {
+    store.releaseSession("core", session!.sessionId, 1);
+    store.adoptSession("core", replacement, 1);
+    return {
+      requestId: input.requestId,
+      session: input.session,
+      operation: { session: input.session, sessionId: input.session.sessionId, commandId: "late" },
+      admission: "accepted",
+      delivery: "start_now",
+    };
+  });
+  const revise = (requestId: string) =>
+    h.service.requestRevision({ delegationId: id, text: "修改", requestId });
+  const late = await revise("a");
+  store.updateDelegation(late.delegationId!, { status: "completed", settledAt: 2 }, 2);
+  expect(store.getDelegation(late.delegationId!)?.status).toBe("completed");
+  expect(store.automatic.nextDue()).toBeUndefined();
+  const fresh = await revise("b");
+  store.updateDelegation(fresh.delegationId!, { status: "completed", settledAt: 3 }, 3);
+  expect(store.automatic.claim(60_004)).toMatchObject({
+    targetSession: "new",
+    events: [{ commandId: "cmd-revision" }],
+  });
+});
+
 it("原核心会话确认删除后释放，下一条消息重新创建；查询失败不释放", async () => {
   const { service, control } = harness();
   await service.startCore({ prompt: "开始", requestId: "first" });

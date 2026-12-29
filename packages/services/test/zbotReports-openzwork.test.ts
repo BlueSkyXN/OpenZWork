@@ -279,6 +279,51 @@ it("更换已删除的助理会话后，不把旧事件发给新会话", () => {
   expect(second.automatic.usage(start).used).toBe(0);
 });
 
+it("ZB-43 先更换核心再收到旧委托的进展，重开后只给新核心回流自己的任务", async () => {
+  const old = delegate("old");
+  second.releaseSession("core", core.sessionId, start);
+  const replacement = { ...core, sessionId: "replacement" };
+  second.adoptSession("core", replacement, start);
+  const fresh = delegate("fresh");
+  first.releaseSession("core", core.sessionId, start);
+  first.close();
+  first = await open();
+  first.updateDelegation(old, { status: "running" }, start);
+  first.updateDelegation(old, { status: "needs_attention" }, start);
+  expect(second.openDelegations()).toContainEqual(
+    expect.objectContaining({ id: old, status: "needs_attention" }),
+  );
+  first.updateDelegation(
+    old,
+    { status: "completed", preview: "原任务结果", settledAt: start },
+    start,
+  );
+  expect(second.getDelegation(old)).toMatchObject({ status: "completed", preview: "原任务结果" });
+  expect(second.automatic.nextDue()).toBeUndefined();
+  second.updateDelegation(fresh, { status: "needs_attention" }, start);
+  const batch = claim(first, start);
+  expect(batch.targetSession).toBe(replacement.sessionId);
+  expect(batch.events.map((event) => event.commandId)).toEqual(["fresh"]);
+});
+
+it.each([{ sourceServerId: "other-host" }, { workspaceIdentity: "another-workspace" }])(
+  "ZB-43 迟到的同名来源只更新委托，不跨来源回流（%j）",
+  (other) => {
+    const { id } = first.insertDelegation({
+      assistantId: "core",
+      reportTo: { ...core, ...other },
+      target: { ...core, workspacePath: "/project", sessionId: "task" },
+      commandId: "late",
+      kind: "send",
+      title: "late",
+      createdAt: start,
+    });
+    second.updateDelegation(id, { status: "needs_attention" }, start);
+    expect(first.getDelegation(id)?.status).toBe("needs_attention");
+    expect(first.automatic.nextDue()).toBeUndefined();
+  },
+);
+
 it("两个窗口各认领一批时只有最后一个名额，迟到的拒绝退回额度", () => {
   first.automatic.configure({ dailyLimit: 1 }, start);
   first.updateDelegation(delegate("a"), { status: "needs_attention" }, start);

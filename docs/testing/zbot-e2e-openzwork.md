@@ -39,3 +39,7 @@ ZB-40 由 `apps/zcode-cli/packages/zbot-plugin/tests/hook.test.ts` 通过独立�
 在隔离会话中让核心保持忙碌，令两个委托产生同批跟进。在桌面或配对网页删除这条排队消息，核对另一端队列同步消失。分别在不退出和重新打开客户端后推进两次回流检查，核对原命令已取消、没有新的请求 ID、额度退回、两个委托仍可查看。让另一个委托产生新批次，应正常送达。另测立即发送、重启意外丢弃和暂时没有回执。
 
 CLI 的 `v4-gateway.test.ts` 检查实时取消和同 ID 重试，`persistent-command-facts.test.ts` 检查恢复记录。Host 的 `zbotReports-openzwork.test.ts` 和 `zbotNative-openzwork.test.ts` 检查批次和额度。跨端界面需另行回放。
+
+## ZB-43 更换核心后保留原委托
+
+在两个 Host 连接之间交错执行派工、解绑、重新创建和状态更新。原命令的运行、待审批和完成都要更新工作台，但不产生发给新核心的批次。对照解绑前已生成的事件、解绑途中返回的返工回执、不同 Host 或工作区的同名会话、新核心下的返工与重复解绑。覆盖 `zbotReports-openzwork.test.ts`、`zbotNative-openzwork.test.ts`，旧库升级由 `zbotTracking-openzwork.test.ts` 核对。
