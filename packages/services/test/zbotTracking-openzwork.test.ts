@@ -426,7 +426,14 @@ it.each([
   expect(store.getDelegation(id)?.preview).toBe(prefix + kept);
 });
 
-it("ZB-41 同命令跨页交付不丢前段限制，工作台仍展示末段，长文可回查", async () => {
+it.each([
+  { name: "普通正文", last: "已提交" },
+  { name: "结构化正文", last: "    files:\n      - report.md  \n" },
+  ...[599, 600, 601].map((length) => ({
+    name: `${length} 码元`,
+    last: "    " + "文".repeat(length - "尚未验收\n\n    ".length),
+  })),
+])("ZB-41 同命令跨页交付保留前段限制，工作台仍展示末段，长文可回查（$name）", async ({ last }) => {
   const { readCommandReply } = await import("../src/zbot-openzwork/command-reply.js");
   const a = delegate("segments");
   const b = delegate("long");
@@ -469,7 +476,7 @@ it("ZB-41 同命令跨页交付不丢前段限制，工作台仍展示末段，�
                 row(2, "segments", "尚未验收"),
                 row(3, "segments", "未完成", "streaming"),
               ]
-            : [row(4, "segments", " "), row(5, "segments", "已提交"), row(6, "other", "别的回合")],
+            : [row(4, "segments", " \t\n"), row(5, "segments", last), row(6, "other", "别的回合")],
       };
     },
   };
@@ -484,8 +491,6 @@ it("ZB-41 同命令跨页交付不丢前段限制，工作台仍展示末段，�
       now: () => 1,
     },
   ).refresh();
-  expect(store.getDelegation(a)?.preview).toBe("已提交");
-  expect(store.getDelegation(b)?.preview).toBe(long);
   const batch = store.automatic.claim(60_001);
   if (!batch || batch === "skipped") throw new Error("missing report");
   const sendToSession = vi.fn(async (_ctx: unknown, _input: { prompt: string }) => ({
@@ -499,8 +504,9 @@ it("ZB-41 同命令跨页交付不丢前段限制，工作台仍展示末段，�
   await send(batch, recipient, async () => store.automatic.beginSubmission(batch, 60_001));
   const prompt = sendToSession.mock.calls[0]![1].prompt;
   expect(prompt).toContain("ReadSession");
-  expect(JSON.parse(prompt.split("\n").at(-1)!)).toMatchObject([
-    { commandId: "segments", reply: "full", detail: "尚未验收\n\n已提交" },
+  const events = JSON.parse(prompt.split("\n").at(-1)!);
+  expect(events).toMatchObject([
+    { commandId: "segments", sessionId: "sess_segments" },
     {
       commandId: "long",
       sessionId: "sess_long",
@@ -512,4 +518,20 @@ it("ZB-41 同命令跨页交付不丢前段限制，工作台仍展示末段，�
       detail: expect.stringContaining("中间已省略"),
     },
   ]);
+  const full = "尚未验收\n\n" + last;
+  if (full.length <= 600) {
+    expect(events[0]).toMatchObject({ reply: "full", detail: full });
+  } else {
+    expect(events[0]).toMatchObject({
+      reply: "excerpt",
+      originalLength: 601,
+      segmentCount: 2,
+      firstMessageId: "msg_2",
+      lastMessageId: "msg_5",
+      detail: expect.stringMatching(/^尚未验收\n\n    文+\n…（中间已省略）…\n文+$/),
+    });
+    expect(events[0].detail).toHaveLength(600);
+  }
+  expect(store.getDelegation(a)?.preview).toBe(last);
+  expect(store.getDelegation(b)?.preview).toBe(long);
 });

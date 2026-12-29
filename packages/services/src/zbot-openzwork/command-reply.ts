@@ -49,12 +49,12 @@ export async function readCommandReply(
         }
         replies.delete(row.turnId);
       } else if (row.kind === "assistantText" && row.state === "complete") {
-        const body = row.text.trim();
-        if (!body) continue;
+        // 只用 trim 判断空段，裁掉正文缩进会改变原文，也会让超限回复误标为全文。
+        if (!row.text.trim()) continue;
         const parts = replies.get(row.turnId);
         // assistantResponseId 来自 transcriptMessageId；普通 entityId 可能只是兼容行标识。
         const segment = {
-          text: body,
+          text: row.text,
           ...(row.assistantResponseId ? { messageId: row.assistantResponseId } : {}),
         };
         if (parts) parts.push(segment);
