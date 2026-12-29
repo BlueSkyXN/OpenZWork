@@ -366,6 +366,47 @@ it("更换已删除的助理会话后，不把旧事件发给新会话", () => {
   expect(second.automatic.usage(start).used).toBe(0);
 });
 
+it.each([
+  { released: true, restored: false },
+  { released: false, restored: false },
+  { released: true, restored: true },
+])(
+  "ZB-43 旧库升级时只停止明确无绑定的旧委托回流（解绑 $released，表级恢复 $restored）",
+  async ({ released, restored }) => {
+    const old = delegate("previous");
+    if (released) first.releaseSession("core", core.sessionId, start);
+    // 用临时库还原 0007：只保留名册中的实际绑定，不保留 0008 的隔离标记。
+    const db = new DatabaseSync(join(root, "zbot.sqlite"));
+    try {
+      // 表级恢复保留新增的列，旧版数据使用默认值。
+      if (restored) db.exec("UPDATE zbot_delegations SET report_detached=0");
+      else db.exec("ALTER TABLE zbot_delegations DROP COLUMN report_detached");
+      db.prepare("DELETE FROM schema_migration WHERE id=?").run("0008_zbot_detach_reports");
+    } finally {
+      db.close();
+    }
+    const upgraded = await open();
+    upgraded.close();
+    const recipient = released ? { ...core, sessionId: "new" } : core;
+    if (released) second.adoptSession("core", recipient, start);
+    const fresh = delegate("fresh");
+    const reopened = await open();
+    reopened.close();
+    second.updateDelegation(
+      old,
+      { status: "completed", settledAt: start, preview: "原交付" },
+      start,
+    );
+    first.updateDelegation(fresh, { status: "completed", settledAt: start }, start);
+    expect(first.getDelegation(old)).toMatchObject({ status: "completed", preview: "原交付" });
+    const report = claim(second, start + minute);
+    expect(report.targetSession).toBe(recipient.sessionId);
+    expect(report.events.map((e) => e.commandId)).toEqual(
+      released ? ["fresh"] : ["previous", "fresh"],
+    );
+  },
+);
+
 it("ZB-43 先更换核心再收到旧委托的进展，重开后只给新核心回流自己的任务", async () => {
   const old = delegate("old");
   second.releaseSession("core", core.sessionId, start);

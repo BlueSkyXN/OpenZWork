@@ -37,6 +37,9 @@ export function clipReplyPreview(text: string): string {
   return text.slice(0, PREVIEW_LIMIT).replace(/[\uD800-\uDBFF]$/u, "");
 }
 
+const DETACH_REPORTS_SQL =
+  "ALTER TABLE zbot_delegations ADD COLUMN report_detached INTEGER NOT NULL DEFAULT 0;";
+
 const CORE_SQL = `
 CREATE TABLE zbot_assistants (
   id TEXT PRIMARY KEY,
@@ -283,7 +286,22 @@ export class ZbotStore {
             id: "0008_zbot_detach_reports",
             appVersion: "4.2.0-openzwork",
             touchedTables: ["zbot_delegations"],
-            sql: "ALTER TABLE zbot_delegations ADD COLUMN report_detached INTEGER NOT NULL DEFAULT 0;",
+            sql: DETACH_REPORTS_SQL,
+            apply(db) {
+              // 表级恢复会保留新列并撤销迁移记账，重入时不能重复加列。
+              if (
+                !db
+                  .prepare("PRAGMA table_info(zbot_delegations)")
+                  .all()
+                  .some((column) => column.name === "report_detached")
+              )
+                db.exec(DETACH_REPORTS_SQL);
+              // 旧版可能已解绑，升级后不会再次触发 releaseSession。仅回填名册明确无绑定的核心。
+              db.exec(`UPDATE zbot_delegations SET report_detached=1
+                WHERE settled_at IS NULL AND assistant_id IN (
+                  SELECT id FROM zbot_assistants WHERE kind='core' AND session_id IS NULL
+                )`);
+            },
           },
         ],
         { database: "zbot", backupDirectories: [backupDirectory] },
