@@ -51,6 +51,21 @@ it("OCC05：旧顺序保持手动，新增筛选与自动模式保存后可以�
   expect(next.result.current.sort(projects).map((p) => p.id)).toEqual(["two", "one"]);
 });
 
+it("OCC03：按未读暂停普通筛选，重载后切回仍能恢复原条件", () => {
+  const first = renderHook(() => useProjectSidebarPreferences(projects, false));
+  const filters = { unreadOnly: true, status: "running" } as const;
+  act(() => first.result.current.setFilters(filters));
+  act(() => first.result.current.setView("unread"));
+  expect(first.result.current.filters).toBeUndefined();
+  first.unmount();
+
+  const { result } = renderHook(() => useProjectSidebarPreferences(projects, false));
+  expect(result.current.view).toBe("unread");
+  expect(result.current.filters).toBeUndefined();
+  act(() => result.current.setView("projects"));
+  expect(result.current.filters).toEqual(filters);
+});
+
 it("OCC05：storage 广播更新新字段，不形成回写循环；清除不改视图和顺序", () => {
   const result = renderHook(() => useProjectSidebarPreferences(projects, false));
   expect(result.result.current.projectSort).toBe("activity");

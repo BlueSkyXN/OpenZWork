@@ -743,9 +743,17 @@ describe("Zbot 助理模型 E2E", () => {
       { width: 480, theme: "zai-light", locale: "zh-CN" },
       { width: 480, theme: "zai-dark", locale: "en-US" },
     ] as const;
-    for (const view of presentations) {
+    for (const [index, view] of presentations.entries()) {
       const label = `${view.width}-${view.theme}-${view.locale}`;
       await setPluginPresentation({ ...view, height: 800 });
+      // ZB-09：缩窗后侧栏会延迟收起，可能在按下和松开鼠标之间移走入口。
+      // 只在从宽窗切到窄窗时等收起完成，再由 openZbotModels 通过真实按钮展开。
+      if (view.width === 480 && presentations[index - 1]?.width === 900) {
+        await browser.waitUntil(async () => (await readSidebarState()) === "collapsed", {
+          timeout: 10_000,
+          timeoutMsg: "窗口缩至 480px 后项目侧栏未完成自动收起",
+        });
+      }
       await browser.saveScreenshot(join(artifacts, `zb09-before-${label}.png`));
       await openZbotModels();
       await assertDialogFits(label);

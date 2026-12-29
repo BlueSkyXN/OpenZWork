@@ -227,6 +227,8 @@ entries:
       - packages/ui/src/model-discovery/contract.test.ts
       - packages/ui/src/project-usage/contract.test.ts
       - packages/ui/test/providerModelDiscoveryHook.test.ts
+      - packages/ui/test/browser/manual-review/pending/short-viewport-openzwork.fixture.tsx
+      - packages/ui/test/browser/manual-review/pending/short-viewport-openzwork.test.mjs
     source: "PR #57、PR #67"
     hooks:
       - apps/zcode-cli/packages/adapters/src/storage/session-store/repositories/usage.ts
@@ -298,6 +300,7 @@ entries:
       - packages/shared/test/webRemoteControlConnection.test.ts
       - packages/ui/test/remoteControlSettingsSection.test.ts
       - packages/web/test/webRemoteControlScanPage.test.ts
+      - packages/ui/test/browser/manual-review/pending/short-viewport-openzwork.test.mjs
       - packages/ui/test/remoteBridgeLifetime-openzwork.test.ts
       - packages/shared/test/browserCrypto.test.ts
       - packages/desktop/test/localPairingRelay.test.ts

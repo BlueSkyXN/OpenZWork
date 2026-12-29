@@ -221,7 +221,8 @@ export function useProjectSidebarPreferences(
   return useMemo(
     () => ({
       order: preferences.order,
-      filters,
+      // OpenZWork(OZ-F006)：按未读使用独立列表，暂停普通筛选和空态，切回时沿用保存的条件。
+      filters: preferences.view === "unread" ? undefined : filters,
       setFilters,
       projectSort: preferences.projectSort,
       setProjectSort,
