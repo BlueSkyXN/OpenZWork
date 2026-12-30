@@ -24,6 +24,7 @@ import {
   clearAppData,
   clickTestIdByDom,
   pinE2ELocale,
+  readSettings,
   setInputValueByTestIdDom,
   waitForTestIdByDom,
   waitForWorkspaceApp,
@@ -1284,6 +1285,17 @@ describe("Zbot 助理模型 E2E", () => {
     close: closeZbotDialog,
     toggle: toggleZbotInSettings,
     expand: expandSidebarIfNeeded,
+    async openWorkspaceForRestart(workspacePath: string) {
+      await startDraftFromProject(workspacePath);
+      // 草稿先显示，useTabPersistence 稍后才写入活动目录。过早退出会让冷启动恢复上一个 Zbot 工作区。
+      await browser.waitUntil(
+        async () => {
+          const active = (await readSettings()).lastActiveWorkspace;
+          return active?.kind === "local" && active.workspacePath === workspacePath;
+        },
+        { timeoutMsg: `重启前尚未保存本机活动工作区：${workspacePath}` },
+      );
+    },
   };
   function pairedPage() {
     const page = mobile?.contexts()[0]?.pages()[0];

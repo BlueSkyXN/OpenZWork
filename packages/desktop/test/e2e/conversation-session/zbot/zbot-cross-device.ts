@@ -66,6 +66,7 @@ type Controls = {
   close: () => Promise<void>;
   toggle: () => Promise<void>;
   expand: () => Promise<boolean>;
+  openWorkspaceForRestart: (workspacePath: string) => Promise<void>;
 };
 
 const paths = getE2EAppDataPaths();
@@ -774,7 +775,7 @@ export async function withdrawAndRecover(page: Page, controls: Controls, op: Ope
   const context = page.context();
   await page.close();
   await controls.close();
-  await startDraftFromProject(DEFAULT_WORKSPACE);
+  await controls.openWorkspaceForRestart(DEFAULT_WORKSPACE);
   await restartIntoWorkspacePreservingProfile(DEFAULT_WORKSPACE, {
     afterElectronProcessExit: () => {
       // 必须由下一任 Host 读取已取消命令；先退款再启动不能证明恢复路径。
