@@ -1,5 +1,16 @@
 // OZ-F015：Host 内 Zbot 服务的委托记录、跟进、核心会话与返工（docs/specs/zbot-openzwork.md）。
-import { link, mkdtemp, mkdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import {
+  link,
+  mkdtemp,
+  mkdir,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
+import * as privateFiles from "@zcode/shared/node";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { buildServerRemoteWorkspaceIdentity, ZBOT_DISCUSSION_PREFIX } from "@zcode/shared";
@@ -23,6 +34,7 @@ import {
   ZBOT_PLUGIN_ID,
   ZbotStore,
   type ZbotModelSettings,
+  type ZbotSessionRef,
   createHostZbot,
   createZbotService,
   createZbotWorkspace,
@@ -178,6 +190,7 @@ function harness(
   const setPluginEnabled = vi.fn(async (enabled: boolean) => {
     state.enabled = enabled;
   });
+  const ensureSessionReady = vi.fn<(target: ZbotSessionRef) => Promise<void>>().mockResolvedValue();
   service = createZbotService({
     store: options.openStore ?? (async () => store),
     plugin:
@@ -188,6 +201,7 @@ function harness(
       }),
     setPluginEnabled,
     appControl: () => handle,
+    ensureSessionReady,
     workspace: createZbotWorkspace(root),
     projects,
     readCommandReply: async () => options.reply ?? "交付：已修复",
@@ -204,6 +218,7 @@ function harness(
     projects,
     state,
     setPluginEnabled,
+    ensureSessionReady,
     bindings,
     waitResults,
     plugin,
@@ -787,6 +802,220 @@ it("返工以 Zbot 客户端身份提交到原会话，新委托带原委托出�
   });
 });
 
+it("ZB-42/44 冷重启后本人直接返工，核对原目标并等实例就绪后只发一次", async () => {
+  const h = harness();
+  const target = { sourceServerId: HOST, workspacePath: join(root, "notes"), sessionId: "notes" };
+  const { id } = store.insertDelegation({
+    assistantId: "core",
+    target,
+    commandId: "old",
+    kind: "send",
+    title: "初版",
+    createdAt: 1,
+  });
+  store.updateDelegation(id, { status: "completed", settledAt: 2 });
+  await h.service.resume();
+  await h.service.setEnabled(false);
+  await h.service.setEnabled(true);
+  expect(h.ensureSessionReady).not.toHaveBeenCalled();
+  const ready = Promise.withResolvers<void>();
+  h.ensureSessionReady.mockReturnValueOnce(ready.promise);
+  const submission = h.service.requestRevision({
+    delegationId: id,
+    text: "再改一版",
+    requestId: "r",
+  });
+  try {
+    await vi.waitFor(() => expect(h.ensureSessionReady).toHaveBeenCalledWith(target));
+    expect(h.control.readSession).toHaveBeenCalledWith(expect.anything(), {
+      session: { kind: "app", ...target },
+      view: "summary",
+    });
+    expect(h.control.sendToSession).not.toHaveBeenCalled();
+  } finally {
+    ready.resolve();
+  }
+  const result = await submission;
+  expect(result.admission).toBe("accepted");
+  expect(h.control.sendToSession).toHaveBeenCalledTimes(1);
+  expect(h.control.sendToSession).toHaveBeenCalledWith(expect.anything(), {
+    session: { kind: "app", ...target },
+    prompt: "再改一版",
+    requestId: "r",
+  });
+  expect(store.getDelegation(result.delegationId!)).toMatchObject({ revisionOf: id, target });
+  expect(h.control.createSession).not.toHaveBeenCalled();
+});
+
+it.each([
+  "目标失权",
+  "核对时另一窗口停用",
+  "恢复失败",
+  "停用再开启",
+  "恢复时另一窗口停用",
+] as const)("ZB-44 返工准备期间%s，不发命令或创建会话", async (fault) => {
+  const h = harness();
+  const { id } = store.insertDelegation({
+    assistantId: "core",
+    target: { ...ref("notes"), sourceServerId: HOST },
+    commandId: "old",
+    kind: "send",
+    title: "初版",
+    createdAt: 1,
+  });
+  store.updateDelegation(id, { status: "completed", settledAt: 2 });
+  if (fault === "目标失权")
+    h.control.readSession.mockRejectedValueOnce(new SessionControlError("forbidden", "removed"));
+  else if (fault === "核对时另一窗口停用") {
+    const read = h.control.readSession.getMockImplementation()!;
+    h.control.readSession.mockImplementationOnce(async () => {
+      h.state.enabled = false;
+      return read();
+    });
+  } else if (fault === "恢复失败")
+    h.ensureSessionReady.mockRejectedValueOnce(new Error("session runtime unavailable"));
+  else
+    h.ensureSessionReady.mockImplementationOnce(async () => {
+      if (fault === "恢复时另一窗口停用") h.state.enabled = false;
+      else {
+        await h.service.setEnabled(false);
+        await h.service.setEnabled(true);
+      }
+    });
+  await expect(
+    h.service.requestRevision({ delegationId: id, text: "再改一版", requestId: "r" }),
+  ).rejects.toThrow();
+  const beforeActivation = fault === "目标失权" || fault === "核对时另一窗口停用";
+  expect(h.ensureSessionReady).toHaveBeenCalledTimes(beforeActivation ? 0 : 1);
+  expect(h.control.sendToSession).not.toHaveBeenCalled();
+  expect(h.control.createSession).not.toHaveBeenCalled();
+  expect(store.openDelegations()).toEqual([]);
+});
+
+it.each([
+  "读取开关",
+  "已停用时开始",
+  "重新开启前状态不可查",
+  "打开存储",
+  "恢复会话",
+  "标识丢失",
+  "标识损坏",
+  "重复开启",
+  "已接纳",
+] as const)("ZB-44 返工跨窗口停用再开启与准备时序：%s", async (phase) => {
+  const marker = join(root, ".locks", "revision-generation");
+  let changed = false;
+  let reopened = false;
+  const change = async (at: string) => {
+    if (phase !== at || changed) return;
+    changed = true;
+    await peer.service.setEnabled(false);
+    await peer.service.setEnabled(true);
+  };
+  const owner = harness({
+    beforePluginRead: async () => {
+      if (phase === "已停用时开始" && !changed) {
+        changed = true;
+        expect(owner.state.enabled).toBe(false);
+        reopened = (await peer.service.setEnabled(true)).enabled;
+      }
+      await change("读取开关");
+    },
+    openStore: async () => {
+      await change("打开存储");
+      return store;
+    },
+  });
+  const read = vi.fn(async () => ({ enabled: owner.state.enabled }));
+  const peer = harness({ pluginState: owner.state, readPlugin: read });
+  const { id } = store.insertDelegation({
+    assistantId: "core",
+    target: { ...ref("notes"), sourceServerId: HOST },
+    commandId: "old",
+    kind: "send",
+    title: "初版",
+    createdAt: 1,
+  });
+  store.updateDelegation(id, { status: "completed", settledAt: 2 });
+  owner.ensureSessionReady.mockImplementationOnce(async () => {
+    await change("恢复会话");
+    if (phase === "标识丢失") await rm(marker, { force: true });
+    if (phase === "标识损坏") {
+      await mkdir(join(root, ".locks"), { recursive: true });
+      await writeFile(marker, "坏".repeat(12));
+    }
+    if (phase === "重复开启") await peer.service.setEnabled(true);
+    if (phase === "重新开启前状态不可查") {
+      read.mockRejectedValueOnce(new Error("plugin unavailable"));
+      reopened = (await peer.service.setEnabled(true)).enabled;
+    }
+  });
+  const send = owner.control.sendToSession.getMockImplementation()!;
+  owner.control.sendToSession.mockImplementationOnce(async (...args) => {
+    const result = await send(...args);
+    await change("已接纳");
+    return result;
+  });
+  const submit = () =>
+    owner.service.requestRevision({ delegationId: id, requestId: "r", text: "本人返工" });
+  try {
+    if (phase === "已停用时开始")
+      expect((await peer.service.setEnabled(false)).enabled).toBe(false);
+    if (phase === "已接纳" || phase === "重复开启") {
+      expect((await submit()).admission).toBe("accepted");
+    } else {
+      await expect(submit()).rejects.toThrow(SessionControlError);
+      if (phase === "已停用时开始" || phase === "重新开启前状态不可查") expect(reopened).toBe(true);
+      expect(owner.control.sendToSession).not.toHaveBeenCalled();
+      expect(store.openDelegations()).toHaveLength(0);
+      if (["读取开关", "打开存储", "已停用时开始"].includes(phase))
+        expect(owner.ensureSessionReady).not.toHaveBeenCalled();
+      if (phase === "标识损坏") {
+        await expect(submit()).rejects.toThrow(SessionControlError);
+        await peer.service.setEnabled(true);
+      }
+      expect((await submit()).admission).toBe("accepted");
+    }
+    expect(owner.control.sendToSession).toHaveBeenCalledOnce();
+    expect(owner.control.createSession).not.toHaveBeenCalled();
+    expect(owner.state.enabled).toBe(true);
+  } finally {
+    owner.service.dispose();
+  }
+});
+
+it("ZB-44 标识写失败时不写插件，旧库可初始化，丢失后重新开启用新标识", async () => {
+  const h = harness();
+  const marker = join(root, ".locks", "revision-generation");
+  const write = vi.spyOn(privateFiles, "atomicWritePrivateTextFile");
+  try {
+    const fail = () => write.mockRejectedValueOnce(new Error("read-only"));
+    fail();
+    await expect(h.service.setEnabled(false)).rejects.toThrow();
+    expect(h.setPluginEnabled).not.toHaveBeenCalled();
+    expect(h.state.enabled).toBe(true);
+    expect((await h.service.setEnabled(false)).enabled).toBe(false);
+    const first = await readFile(marker, "utf8");
+    expect(first).toHaveLength(36);
+    if (process.platform !== "win32") expect((await stat(marker)).mode & 0o777).toBe(0o600);
+    await rm(marker);
+    fail();
+    await expect(h.service.setEnabled(true)).rejects.toThrow();
+    expect(h.setPluginEnabled).toHaveBeenCalledTimes(1);
+    expect(h.state.enabled).toBe(false);
+    expect((await h.service.setEnabled(true)).enabled).toBe(true);
+    const newGeneration = await readFile(marker, "utf8");
+    expect(newGeneration).not.toBe(first);
+    fail();
+    await expect(h.service.setEnabled(false)).rejects.toThrow();
+    expect(await readFile(marker, "utf8")).toBe(newGeneration);
+    expect(h.state.enabled).toBe(true);
+    expect(h.setPluginEnabled).toHaveBeenCalledTimes(2);
+  } finally {
+    write.mockRestore();
+  }
+});
+
 it("ZB-44 返工接纳未知时按原命令跟踪到完成，不补发", async () => {
   const h = harness();
   await h.service.startCore({ prompt: "开始", requestId: "first" });
@@ -876,6 +1105,92 @@ it.each(["fault.command.queryUnavailable", "proto.commandConflict"])(
     expect(h.control.sendToSession).toHaveBeenCalledTimes(1);
   },
 );
+
+it.each([
+  "已接纳",
+  "接纳未知",
+  "仍停用",
+  "已重开",
+  "已拒绝",
+  "已换绑",
+  "已关闭",
+  "登记失败",
+] as const)("ZB-44 返工派发后本窗口观察到停用：%s", async (phase) => {
+  const owner = harness();
+  const peer = harness({ pluginState: owner.state });
+  const core = { ...ref("core-before", join(root, "core")), sourceServerId: HOST };
+  store.saveCore({ workspacePath: core.workspacePath, now: 1 });
+  store.adoptSession("core", core, 1);
+  const target = { ...ref("project"), sourceServerId: HOST };
+  const { id } = store.insertDelegation({
+    assistantId: "core",
+    target,
+    commandId: "first",
+    kind: "send",
+    title: "初版",
+    createdAt: 1,
+  });
+  store.updateDelegation(id, { status: "completed", settledAt: 2 }, 2);
+  const send = owner.control.sendToSession.getMockImplementation()!;
+  let observedOff = false;
+  owner.control.sendToSession.mockImplementationOnce(async (...args) => {
+    const receipt = await send(...args);
+    await peer.service.setEnabled(false);
+    observedOff = !(await owner.service.getOverview()).enabled;
+    if (phase === "已关闭") owner.service.dispose();
+    if (phase === "已换绑") {
+      store.releaseSession("core", core.sessionId, 3);
+      store.adoptSession("core", { ...core, sessionId: "new-core" }, 4);
+    }
+    if (phase !== "仍停用") await peer.service.setEnabled(true);
+    if (phase === "已重开") await owner.service.getOverview();
+    if (phase === "登记失败")
+      vi.spyOn(store, "insertDelegation").mockImplementationOnce(() => {
+        throw new Error("write failed");
+      });
+    if (phase === "已拒绝") return { ...receipt, admission: "rejected", delivery: "none" };
+    if (phase === "接纳未知") return { ...receipt, admission: "unknown", delivery: "unknown" };
+    return receipt;
+  });
+  const submit = () =>
+    owner.service.requestRevision({ delegationId: id, requestId: "once", text: "返工原稿" });
+  try {
+    if (phase === "已关闭") {
+      await expect(submit()).rejects.toMatchObject({ code: "cancelled" });
+      expect(store.openDelegations()).toHaveLength(0);
+    } else if (phase === "已拒绝") {
+      expect((await submit()).admission).toBe("rejected");
+      expect(store.openDelegations()).toHaveLength(0);
+    } else {
+      if (phase === "登记失败") await expect(submit()).rejects.toThrow("write failed");
+      const result = await submit();
+      expect(result.admission).toBe(phase === "接纳未知" ? "unknown" : "accepted");
+      if (phase === "登记失败") expect(result.reason).toBe("duplicate");
+      expect(store.getDelegation(result.delegationId!)).toMatchObject({
+        revisionOf: id,
+        commandId: "cmd-revision",
+        target: { sessionId: "project" },
+        title: "返工原稿",
+      });
+      if (phase === "仍停用") {
+        expect(owner.control.waitSessions).not.toHaveBeenCalled();
+        await peer.service.setEnabled(true);
+      }
+      owner.waitResults.push([snapshot("project", "cmd-revision", "completed")]);
+      if (phase !== "已重开") await owner.service.getOverview();
+      await vi.waitFor(() =>
+        expect(store.getDelegation(result.delegationId!)?.status).toBe("completed"),
+      );
+      if (phase === "已换绑") expect(store.automatic.nextDue()).toBeUndefined();
+    }
+    expect(observedOff).toBe(true);
+    expect(owner.control.sendToSession).toHaveBeenCalledOnce();
+    expect(owner.control.createSession).not.toHaveBeenCalled();
+  } finally {
+    owner.service.dispose();
+    vi.restoreAllMocks();
+  }
+});
 
 it("ZB-44 返工接纳后登记失败，同号改稿只补记原稿，不把结果交给新核心", async () => {
   const h = harness();
@@ -2084,12 +2399,14 @@ it("ZB-01 冷启动或停用重开读取开关与存储超过 300ms 预算时，
 
   let pluginGate: Promise<void> | undefined;
   let storeGate: Promise<void> | undefined;
+  const storeEntered = Promise.withResolvers<void>();
   const liveGate = Promise.withResolvers<void>();
   const cold = harness({
     beforePluginRead: async () => {
       await pluginGate;
     },
     openStore: async () => {
+      if (storeGate) storeEntered.resolve();
       await storeGate;
       return store;
     },
@@ -2122,8 +2439,15 @@ it("ZB-01 冷启动或停用重开读取开关与存储超过 300ms 预算时，
     expect((await cold.service.setEnabled(false)).enabled).toBe(false);
     const unblockStore = Promise.withResolvers<void>();
     storeGate = unblockStore.promise;
-    const enableCall = cold.service.setEnabled(true);
+    let enabledSettled = false;
+    const enableCall = cold.service.setEnabled(true).then((result) => {
+      enabledSettled = true;
+      return result;
+    });
+    // 等开关文件写完、确实开始读存储再推进虚拟时间，避免把文件 IO 当成存储等待。
+    await storeEntered.promise;
     await vi.advanceTimersByTimeAsync(350);
+    expect(enabledSettled).toBe(false);
     storeGate = undefined;
     unblockStore.resolve();
     await vi.advanceTimersByTimeAsync(301);

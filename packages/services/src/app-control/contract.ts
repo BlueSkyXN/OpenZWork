@@ -37,6 +37,8 @@ export interface AppControlBinding extends ZCodeAgentWorkspaceTarget, AppControl
  */
 export interface AppControlClientBinding extends AppControlCallerConnection {
   kind: "client";
+  /** OpenZWork(OZ-F015)：仅可信进程内客户端可限定本次命令的派发时机。 */
+  dispatchWithPermit?: import("#src/zcode-agent/zcodeAgent.js").HostCommandDispatch;
   /** 跨连接代际不变（例如 `extension:<pluginId>`），是幂等键的一部分。 */
   clientId: string;
   /**

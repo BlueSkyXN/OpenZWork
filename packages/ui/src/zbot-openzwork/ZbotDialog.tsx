@@ -197,7 +197,10 @@ export function ZbotDialog({ state }: { state: ZbotWorkspaceState }) {
               data-testid="zbot-preferences"
               title={t("work.settings")}
               aria-label={t("work.settings")}
-              onClick={() => showSettings(true)}
+              onClick={() => {
+                state.revision.setState(null, true);
+                showSettings(true);
+              }}
             >
               <Settings2 />
             </Button>
@@ -225,7 +228,11 @@ export function ZbotDialog({ state }: { state: ZbotWorkspaceState }) {
           />
         ) : (
           <>
-            <Tabs defaultValue="overview" className="min-w-0 gap-4">
+            <Tabs
+              defaultValue="overview"
+              className="min-w-0 gap-4"
+              onValueChange={() => state.revision.setState(null, true)}
+            >
               <TabsList
                 className={
                   "grid h-auto w-full bg-secondary group-data-horizontal/tabs:h-auto " +
@@ -370,6 +377,8 @@ export function ZbotDialog({ state }: { state: ZbotWorkspaceState }) {
                     <ZbotDelegations
                       service={service}
                       delegations={results}
+                      editor={state.revision}
+                      core={overview.core?.session}
                       history={overview.delegations}
                       onOpenSession={open}
                       onChanged={onRefresh}

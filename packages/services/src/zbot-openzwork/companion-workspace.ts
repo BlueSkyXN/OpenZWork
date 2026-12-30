@@ -19,6 +19,12 @@ export async function ensureAssistantRoot(root: string, create = true) {
 
 export async function lockAssistant<T>(root: string, id: string, fn: () => Promise<T>): Promise<T> {
   if (id !== "core") companionWorkspaceId(id);
+  return lockWorkspace(root, id, fn);
+}
+export function lockZbotDispatch<T>(root: string, fn: () => Promise<T>): Promise<T> {
+  return lockWorkspace(root, "revision-dispatch", fn);
+}
+async function lockWorkspace<T>(root: string, id: string, fn: () => Promise<T>): Promise<T> {
   await ensureAssistantRoot(root);
   await ensureAssistantDirectory(join(root, ".locks"));
   return withFileLock(join(root, ".locks", id), fn);

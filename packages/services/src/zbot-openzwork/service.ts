@@ -2,7 +2,7 @@ import type { ModelSelectionView } from "@zcode/provider";
 import { dirname } from "node:path";
 import { lockAssistant } from "#src/zbot-openzwork/companion-workspace.js";
 import { targetsOwnSession, toAppRef, toRef } from "#src/zbot-openzwork/session-refs.js";
-import { createZbotRevisions } from "./revision.js";
+import { createZbotRevisions, revisionDispatch, setZbotEnabled } from "./revision.js";
 import { commandSource, type ZbotCommandObserver } from "./observer.js";
 import { CORE_SOUL, soulRevision } from "#src/zbot-openzwork/soul.js";
 import { Emitter, type Event } from "@zcode/rpc";
@@ -69,6 +69,7 @@ export interface ZbotServiceDeps {
   /** 写入随包插件的用户级启用状态；完成后 plugin() 读到新状态。 */
   setPluginEnabled: (enabled: boolean) => Promise<void>;
   appControl: () => AppControlServiceHandle | undefined;
+  ensureSessionReady: (target: ZbotSessionRef) => Promise<void>;
   workspace: ZbotWorkspacePort;
   projects: ZbotProjectPort;
   /** 仅返回对应命令回合内已完成的助理正文。 */
@@ -139,18 +140,28 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       throw new SessionControlError("cancelled", "Zbot service generation changed");
   };
 
-  async function client(write: boolean, signal: AbortSignal = lifetime.signal) {
+  async function client(
+    write: boolean,
+    signal: AbortSignal = lifetime.signal,
+    checkDispatch?: () => Promise<void>,
+    onPreparation?: (pending: boolean) => void,
+  ) {
     const handle = deps.appControl();
     if (!handle) throw new SessionControlError("unavailable", "Session control is unavailable");
     const gen = generation;
+    const current = () => assertCurrent(gen);
+    const dispatchWithPermit =
+      checkDispatch &&
+      Object.assign(revisionDispatch(assistantRoot, checkDispatch, current), { onPreparation });
     const context = await handle.service.bindClient({
       kind: "client",
       clientId: `extension:${ZBOT_PLUGIN_ID}`,
       connectionId: `zbot:${gen}`,
       sourceServerId: handle.sourceServerId,
       ...(write ? { inputSource: { kind: "extension" as const, pluginId: ZBOT_PLUGIN_ID } } : {}),
+      ...(dispatchWithPermit ? { dispatchWithPermit } : {}),
       signal,
-      assertCurrent: () => assertCurrent(gen),
+      assertCurrent: current,
     });
     assertCurrent(gen);
     return { handle, context };
@@ -322,7 +333,15 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     });
 
   let tracker = createTracker();
-  const revisions = createZbotRevisions({ client, now, titleOf });
+  const revisions = createZbotRevisions({
+    root: assistantRoot,
+    assertOpen,
+    client: (check, onPreparation) => client(true, lifetime.signal, check, onPreparation),
+    enabled,
+    ensureSessionReady: deps.ensureSessionReady,
+    now,
+    titleOf,
+  });
 
   const storedOverview = () =>
     buildStoredOverview(
@@ -525,7 +544,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     },
 
     async setEnabled(value: boolean): Promise<ZbotOverview> {
-      await deps.setPluginEnabled(value);
+      await setZbotEnabled(assistantRoot, value, deps);
       assertOpen();
       const order = ++pluginRead;
       pluginReads.invalidate();
@@ -684,13 +703,16 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     },
 
     async requestRevision(input: ZbotRevisionInput): Promise<ZbotRevisionResult> {
+      assertOpen();
       const gen = generation;
-      const store = await activeStore(gen);
-      assertCurrent(gen);
-      const result = await revisions.submit(store, input, () => assertCurrent(gen));
-      if (result.delegationId && gen === generation) {
+      const result = await revisions.submit(
+        () => activeStore(gen),
+        input,
+        () => assertCurrent(gen),
+      );
+      if (result.delegationId && !lifetime.signal.aborted) {
         changed.fire();
-        tracker.ensure(true);
+        if (knownEnabled) tracker.ensure(true);
       }
       return result;
     },

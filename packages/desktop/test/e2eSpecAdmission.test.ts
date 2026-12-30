@@ -156,6 +156,22 @@ describe("desktop E2E environment-gated formal spec admission", () => {
     }
   });
 
+  // OpenZWork(OZ-F015)：ZB-42/45 要走两次真实合批、退款和冷恢复，WDIO 包装早于用例的 this.timeout。
+  it("preserves the Zbot cross-device budget on the launcher and glob worker", async () => {
+    const { readBudget, applyWorkerBudget } = await loadMochaTimeoutConfig();
+    const spec = "test/e2e/conversation-session/zbot/conversation-session-zbot-assistant-models.test.ts";
+    const glob = readBudget(["./test/e2e/conversation-session/**/*.test.ts"]);
+    expect(glob).toBe(120_000);
+    expect(readBudget(["./" + spec])).toBe(720_000);
+    for (const path of [resolve("packages/desktop", spec), spec.replaceAll("/", "\\")]) {
+      const worker = { mochaOpts: { timeout: glob } };
+      applyWorkerBudget(worker, [path]);
+      expect(worker.mochaOpts.timeout).toBe(720_000);
+    }
+    expect(readBudget([spec, "conversation-session-r3-mobile.test.ts"])).toBe(40 * 60_000);
+    expect(readBudget(["conversation-session-zbot-other.test.ts"])).toBe(120_000);
+  });
+
   it("preserves the local runtime scenario budget for explicit files and glob workers", async () => {
     const { readBudget, applyWorkerBudget } = await loadMochaTimeoutConfig();
     const relative =

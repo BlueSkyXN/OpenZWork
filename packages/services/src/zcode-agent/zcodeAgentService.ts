@@ -322,7 +322,7 @@ import type {
   ZCodeAgentSessionsIndexSubscribeParams,
   ZCodeAgentWorkspaceConfigSubscribeParams,
 } from "./zcodeAgent.js";
-import { HOST_WORKTREE_COMMAND } from "./zcodeAgent.js";
+import { HOST_WORKTREE_COMMAND, hostCommandDispatch } from "./zcodeAgent.js";
 import {
   backgroundBashOutputResultSchema,
   v4BackgroundBashOutputParamsSchema,
@@ -6231,6 +6231,9 @@ const pluginUiToolResultEmitter = new Emitter<
     },
 
     async sendConversationCommandV4(params: ZCodeAgentConversationCommandParams) {
+      // OpenZWork(OZ-F015)：连接执行端或刷新配置失败时，命令仍未发出。
+      const dispatch = hostCommandDispatch.get(params);
+      if (!runSessionOperation) dispatch?.onPreparation?.(true);
       const ttft =
         !params.workspaceIdentity?.trim() &&
         !params.remoteSessionId &&
@@ -6386,9 +6389,14 @@ const pluginUiToolResultEmitter = new Emitter<
       }
       envelope = { ...envelope, ...coldResumeWorkspace(params) };
       // ACK 往返可与执行重叠，诊断单列，不能与六个 TTFT 主阶段相加。
-      const ack: CommandAck = await measure("host.cli_ack", () =>
-        client.request(V4_METHODS.command, envelope, commandAckSchema),
-      );
+      // OpenZWork(OZ-F015)：刷新 provider 和收集浏览器上下文时授权可能已变化，最后一次复核紧邻请求。
+      const send = () => {
+        if (!dispatch) return client.request(V4_METHODS.command, envelope, commandAckSchema);
+        // 未接入本机准备信号的客户端可能已经提交，只有协议客户端自己能确认传输尚未开始。
+        dispatch.onPreparation?.(false);
+        return client.request(V4_METHODS.command, envelope, commandAckSchema, { hostDispatch: dispatch });
+      };
+      const ack: CommandAck = await measure("host.cli_ack", () => dispatch ? dispatch(send) : send());
       if (
         envelope.type === "forkAssistant" &&
         envelope.sessionId &&
@@ -7153,6 +7161,8 @@ const pluginUiToolResultEmitter = new Emitter<
   if (runSessionOperation) {
     const send = service.sendConversationCommandV4.bind(service);
     service.sendConversationCommandV4 = (params) => {
+      // OpenZWork(OZ-F015)：工作区检查同样可能在进入 Agent 准备流程之前失败。
+      hostCommandDispatch.get(params)?.onPreparation?.(true);
       const sessionId = params.envelope.sessionId;
       return sessionId
         ? runSessionOperation(sessionTargetOf(params, sessionId), () => send(params))

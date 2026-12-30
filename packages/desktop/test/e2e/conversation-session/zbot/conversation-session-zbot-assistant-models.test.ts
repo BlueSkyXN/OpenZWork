@@ -24,6 +24,7 @@ import {
   clearAppData,
   clickTestIdByDom,
   pinE2ELocale,
+  readSettings,
   setInputValueByTestIdDom,
   waitForTestIdByDom,
   waitForWorkspaceApp,
@@ -57,6 +58,8 @@ import {
   waitForV4ConversationState,
   waitForV4UserMessageContaining,
 } from "#e2e/helpers/v4-conversation";
+
+import { queryProjects, delegateAndVerify, withdrawAndRecover } from "./zbot-cross-device.js";
 
 const ZBOT_PLUGIN_ID = "zbot@zcode-plugins-official";
 const FIRST_MARKER = "E2E_ZBOT_MODEL_FIRST";
@@ -1275,5 +1278,44 @@ describe("Zbot 助理模型 E2E", () => {
     await browser.saveScreenshot(join(artifacts, "zb33-incoming.png"));
     await $(css("zbot-back-source")).click();
     await waitForV4AssistantMessageContaining("E2E_CONTINUED_IN_PROJECT");
+  });
+
+  const controls = {
+    open: openZbotDialog,
+    close: closeZbotDialog,
+    toggle: toggleZbotInSettings,
+    expand: expandSidebarIfNeeded,
+    async openWorkspaceForRestart(workspacePath: string) {
+      await startDraftFromProject(workspacePath);
+      // 草稿先显示，useTabPersistence 稍后才写入活动目录。过早退出会让冷启动恢复上一个 Zbot 工作区。
+      await browser.waitUntil(
+        async () => {
+          const active = (await readSettings()).lastActiveWorkspace;
+          return active?.kind === "local" && active.workspacePath === workspacePath;
+        },
+        { timeoutMsg: `重启前尚未保存本机活动工作区：${workspacePath}` },
+      );
+    },
+  };
+  function pairedPage() {
+    const page = mobile?.contexts()[0]?.pages()[0];
+    if (!page) throw new Error("缺少 ZB-08 中连接本机 Host 的配对网页");
+    return page;
+  }
+  let workflow: Awaited<ReturnType<typeof queryProjects>>;
+
+  it("ZB-45：两位小 bot 的派工边界与跨项目只读查询，网页只列本人待处理", async function () {
+    this.timeout(240_000);
+    workflow = await queryProjects(pairedPage(), controls);
+  });
+
+  it("ZB-45：限定授权续办、核心转交与长文回查，两端打开同一交付来源", async function () {
+    this.timeout(300_000);
+    await delegateAndVerify(pairedPage(), controls, workflow);
+  });
+
+  it("ZB-42/45：网页和桌面分别撤回合批跟进，冷重启后退款且其他批次继续", async function () {
+    this.timeout(720_000);
+    await withdrawAndRecover(pairedPage(), controls, workflow);
   });
 });

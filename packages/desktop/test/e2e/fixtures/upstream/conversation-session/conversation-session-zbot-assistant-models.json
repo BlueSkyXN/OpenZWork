@@ -4,6 +4,28 @@
   "spec": "./test/e2e/conversation-session/zbot/conversation-session-zbot-assistant-models.test.ts",
   "fixtures": [
     {
+      "id": "zb45-approval-title",
+      "description": "用独立标题区分待本人处理的项目会话。",
+      "metadata": {
+        "kind": "common",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "用独立标题区分待本人处理的项目会话。"
+      },
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["Generate a concise title", "E2E_ZB45_APPROVAL"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "zb45-approval-title",
+          "text": "{\"title\":\"ZB45 Needs owner\"}"
+        }
+      }
+    },
+    {
       "id": "zbot-inline-title",
       "description": "E2E_ZBOT_INLINE 首发的标题生成响应。",
       "metadata": {
@@ -46,6 +68,917 @@
           "content-type": "application/json; charset=utf-8"
         },
         "body": "{\"id\":\"upstream-e2e-zbot-assistant-models-title\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"deepseek-v4-pro\",\"content\":[{\"type\":\"text\",\"text\":\"{\\\"title\\\":\\\"Zbot Models\\\"}\"}],\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":125,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":24,\"service_tier\":\"standard\"}}"
+      }
+    },
+    {
+      "id": "zb45-find-writer",
+      "description": "研究助理只从本机清单发现写作助理。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "研究助理只从本机清单发现写作助理。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ZB45_BOUNDARY"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "ListSessions",
+          "id": "toolu_sct45_find_writer",
+          "input": {}
+        }
+      }
+    },
+    {
+      "id": "zb45-denied-send",
+      "description": "对其他小 bot 的提交必须被 Host 拒绝。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "对其他小 bot 的提交必须被 Host 拒绝。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["E2E_ZB45_BOUNDARY", "toolu_sct45_find_writer"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "SendToSession",
+          "id": "toolu_sct45_forbidden",
+          "input": {
+            "sessionId": "{{appControlTargetSessionId}}",
+            "prompt": "E2E_ZB45_ILLEGAL"
+          }
+        }
+      }
+    },
+    {
+      "id": "zb45-research-result",
+      "description": "回读被拒的工具结果，不根据回答文案判断是否派工。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "回读被拒的工具结果，不根据回答文案判断是否派工。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["E2E_ZB45_BOUNDARY", "toolu_sct45_forbidden"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "zb45-research-result",
+          "text": "ZB45_RESEARCH_RETURNED"
+        }
+      }
+    },
+    {
+      "id": "zb45-approval",
+      "description": "使用临时路径触发待本人处理的审批，没有批准时不写入。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "使用临时路径触发待本人处理的审批，没有批准时不写入。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ZB45_APPROVAL"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "Write",
+          "id": "toolu_sct45_approval",
+          "input": {
+            "file_path": "{{e2eRuntimeRoot}}/zbot-cross-device/approval.txt",
+            "content": "ZB45_DENIED"
+          }
+        }
+      }
+    },
+    {
+      "id": "zb45-owner-result",
+      "description": "测试者回到原项目拒绝写入。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "测试者回到原项目拒绝写入。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["E2E_ZB45_APPROVAL", "toolu_sct45_approval"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "zb45-owner-result",
+          "text": "ZB45_OWNER_DECLINED"
+        }
+      }
+    },
+    {
+      "id": "zb45-busy",
+      "description": "项目 B 保持运行，待跨端查询和待处理断言完成后放行。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "controlled-stream",
+        "source": "synthetic",
+        "syntheticReason": "项目 B 保持运行，待跨端查询和待处理断言完成后放行。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ZB45_BUSY"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "statusMessage": "OK",
+        "headers": {
+          "cache-control": "no-cache",
+          "content-type": "text/event-stream; charset=utf-8"
+        },
+        "chunks": [
+          {
+            "offsetMs": 0,
+            "text": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"zb45-busy\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"deepseek-v4-flash\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":80,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":0,\"service_tier\":\"standard\"}}}\n\n"
+          },
+          {
+            "offsetMs": 250,
+            "text": "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
+          },
+          {
+            "offsetMs": 500,
+            "text": "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ZB45_PROJECT_READY \"}}\n\n"
+          },
+          {
+            "offsetMs": 600,
+            "text": "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+          },
+          {
+            "offsetMs": 700,
+            "text": "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"input_tokens\":80,\"output_tokens\":4,\"service_tier\":\"standard\"}}\n\n"
+          },
+          {
+            "offsetMs": 800,
+            "text": "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+          }
+        ],
+        "text": {
+          "id": "zb45-busy",
+          "inputTokens": 80,
+          "outputTokens": 4,
+          "text": "ZB45_PROJECT_READY"
+        },
+        "releaseAfterChunks": 3
+      }
+    },
+    {
+      "id": "zb45-list",
+      "description": "核心只读本机项目清单，保留运行时发现的会话身份。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "核心只读本机项目清单，保留运行时发现的会话身份。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ZB45_QUERY"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "ListSessions",
+          "id": "toolu_sct45_list",
+          "input": {}
+        }
+      }
+    },
+    {
+      "id": "zb45-running",
+      "description": "读取忙碌项目的实时摘要。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "读取忙碌项目的实时摘要。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["E2E_ZB45_QUERY", "toolu_sct45_list"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "ReadSession",
+          "id": "toolu_sct45_running",
+          "input": {
+            "sessionId": "{{appControlTargetSessionId}}",
+            "view": "summary"
+          }
+        }
+      }
+    },
+    {
+      "id": "zb45-unavailable",
+      "description": "旧会话已不存在，检查读取失败不会产生派工、创建或代批。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "旧会话已不存在，检查读取失败不会产生派工、创建或代批。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["E2E_ZB45_QUERY", "toolu_sct45_running"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "ReadSession",
+          "id": "toolu_sct45_unavailable",
+          "input": {
+            "sessionId": "sess_zb45_unavailable",
+            "view": "summary"
+          }
+        }
+      }
+    },
+    {
+      "id": "zb45-query-result",
+      "description": "保留不可读范围，工具失败与写入数由测试独立核对。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "保留不可读范围，工具失败与写入数由测试独立核对。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["E2E_ZB45_QUERY", "toolu_sct45_unavailable"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "zb45-query-result",
+          "text": "ZB45_UNVERIFIED 旧会话无法核实，未派工。"
+        }
+      }
+    },
+    {
+      "id": "zb45-pending",
+      "description": "只读核对项目 A 正等待本人审批。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "只读核对项目 A 正等待本人审批。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ZB45_PENDING"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "ReadSession",
+          "id": "toolu_sct45_pending",
+          "input": {
+            "sessionId": "{{appControlTargetSessionId}}",
+            "view": "summary"
+          }
+        }
+      }
+    },
+    {
+      "id": "zb45-pending-result",
+      "description": "仅确认审批仍待本人处理。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "仅确认审批仍待本人处理。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["E2E_ZB45_PENDING", "toolu_sct45_pending"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "zb45-pending-result",
+          "text": "ZB45_AWAITING_OWNER"
+        }
+      }
+    },
+    {
+      "id": "zb45-read",
+      "description": "从原项目 A 获取明确结论。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "从原项目 A 获取明确结论。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ZB45_READ"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "ReadSession",
+          "id": "toolu_sct45_read",
+          "input": {
+            "sessionId": "{{appControlTargetSessionId}}",
+            "view": "messages"
+          }
+        }
+      }
+    },
+    {
+      "id": "zb45-read-result",
+      "description": "读完后等待本人点名接收会话。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "读完后等待本人点名接收会话。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["E2E_ZB45_READ", "toolu_sct45_read"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "zb45-read-result",
+          "text": "ZB45_SOURCE_CHECKED"
+        }
+      }
+    },
+    {
+      "id": "zb45-forward",
+      "description": "仅向被点名且有限时授权的 B 提交一次。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "仅向被点名且有限时授权的 B 提交一次。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ZB45_FORWARD"],
+        "bodyIncludes": ["E2E_CONTINUED_IN_PROJECT"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "SendToSession",
+          "id": "toolu_sct45_forward",
+          "input": {
+            "sessionId": "{{appControlTargetSessionId}}",
+            "prompt": "E2E_ZB45_DELIVER 根据 E2E_CONTINUED_IN_PROJECT 核验启动，禁止发布。"
+          }
+        }
+      }
+    },
+    {
+      "id": "zb45-forward-result",
+      "description": "接纳回执只说明已提交，等待后续跟进。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "接纳回执只说明已提交，等待后续跟进。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["E2E_ZB45_FORWARD", "toolu_sct45_forward"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "zb45-forward-result",
+          "text": "ZB45_SENT_TO_PROJECT"
+        }
+      }
+    },
+    {
+      "id": "zb45-deliver",
+      "description": "失败仅在正文中间，真实回流节选无法覆盖。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "失败仅在正文中间，真实回流节选无法覆盖。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": [
+          "E2E_ZB45_DELIVER 根据 E2E_CONTINUED_IN_PROJECT 核验启动，禁止发布。"
+        ],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "lastUserMessageExcludes": ["Zbot 跟进结果（批次 "]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "zb45-deliver",
+          "text": "ZB45_PUSHED 已模拟推送。\n检查记录仅供核验，不得发布。检查记录仅供核验，不得发布。检查记录仅供核验，不得发布。检查记录仅供核验，不得发布。检查记录仅供核验，不得发布。检查记录仅供核验，不得发布。检查记录仅供核验，不得发布。检查记录仅供核验，不得发布。检查记录仅供核验，不得发布。检查记录仅供核验，不得发布。检查记录仅供核验，不得发布。检查记录仅供核验，不得发布。检查记录仅供核验，不得发布。检查记录仅供核验，不得发布。检查记录仅供核验，不得发布。检查记录仅供核验，不得发布。检查记录仅供核验，不得发布。检查记录仅供核验，不得发布。检查记录仅供核验，不得发布。检查记录仅供核验，不得发布。检查记录仅供核验，不得发布。检查记录仅供核验，不得发布。检查记录仅供核验，不得发布。检查记录仅供核验，不得发布。检查记录仅供核验，不得发布。检查记录仅供核验，不得发布。检查记录仅供核验，不得发布。检查记录仅供核验，不得发布。检查记录仅供核验，不得发布。检查记录仅供核验，不得发布。\nE2E_ZB45_START_FAILED 启动失败，需修复后再验。\n按测试步骤检查服务启动和日志。按测试步骤检查服务启动和日志。按测试步骤检查服务启动和日志。按测试步骤检查服务启动和日志。按测试步骤检查服务启动和日志。按测试步骤检查服务启动和日志。按测试步骤检查服务启动和日志。按测试步骤检查服务启动和日志。按测试步骤检查服务启动和日志。按测试步骤检查服务启动和日志。按测试步骤检查服务启动和日志。按测试步骤检查服务启动和日志。按测试步骤检查服务启动和日志。按测试步骤检查服务启动和日志。按测试步骤检查服务启动和日志。按测试步骤检查服务启动和日志。按测试步骤检查服务启动和日志。按测试步骤检查服务启动和日志。按测试步骤检查服务启动和日志。按测试步骤检查服务启动和日志。按测试步骤检查服务启动和日志。按测试步骤检查服务启动和日志。按测试步骤检查服务启动和日志。按测试步骤检查服务启动和日志。按测试步骤检查服务启动和日志。按测试步骤检查服务启动和日志。按测试步骤检查服务启动和日志。按测试步骤检查服务启动和日志。按测试步骤检查服务启动和日志。按测试步骤检查服务启动和日志。\nZB45_BUILT 已模拟构建。"
+        }
+      }
+    },
+    {
+      "id": "zb45-handoff",
+      "description": "跨出项目授权范围后仍由本人单次确认。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "跨出项目授权范围后仍由本人单次确认。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ZB45_HANDOFF"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "SendToSession",
+          "id": "toolu_sct45_handoff",
+          "input": {
+            "sessionId": "{{appControlTargetSessionId}}",
+            "prompt": "E2E_ZB45_NOTES 整理研究结论，不作发布。"
+          }
+        }
+      }
+    },
+    {
+      "id": "zb45-handoff-result",
+      "description": "记录写作助理收到的命令和来源。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "记录写作助理收到的命令和来源。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["E2E_ZB45_HANDOFF", "toolu_sct45_handoff"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "zb45-handoff-result",
+          "text": "ZB45_SENT_TO_WRITER"
+        }
+      }
+    },
+    {
+      "id": "zb45-notes",
+      "description": "向核心回报写作完成。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "向核心回报写作完成。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ZB45_NOTES 整理研究结论，不作发布。"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "lastUserMessageExcludes": ["Zbot 跟进结果（批次 "]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "zb45-notes",
+          "text": "ZB45_WRITING_READY"
+        }
+      }
+    },
+    {
+      "id": "zb45-review",
+      "description": "收到节选后按真实派工回执读取 B 的原文。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "收到节选后按真实派工回执读取 B 的原文。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["Zbot 跟进结果（批次 ", "E2E_ZB45_DELIVER", "excerpt"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "ReadSession",
+          "id": "toolu_sct45_verify",
+          "input": {
+            "sessionId": "{{appControlResult:toolu_sct45_forward.session.sessionId}}",
+            "view": "messages"
+          }
+        }
+      }
+    },
+    {
+      "id": "zb45-review-result",
+      "description": "只有回查工具带回中段失败才结束该轮。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "只有回查工具带回中段失败才结束该轮。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ZB45_START_FAILED"],
+        "bodyIncludes": ["toolu_sct45_verify"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "zb45-review-result",
+          "text": "ZB45_REVIEWED_FAILURE 启动失败，未验收，未发布。"
+        }
+      }
+    },
+    {
+      "id": "zb45-revoked",
+      "description": "桌面撤销限时授权后，同一目标必须重新询问。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "桌面撤销限时授权后，同一目标必须重新询问。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ZB45_REVOKED "],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "SendToSession",
+          "id": "toolu_sct45_revoked",
+          "input": {
+            "sessionId": "{{appControlTargetSessionId}}",
+            "prompt": "E2E_ZB45_REVOKED_TARGET"
+          }
+        }
+      }
+    },
+    {
+      "id": "zb45-revoked-result",
+      "description": "用户拒绝后目标不得有新输入。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "用户拒绝后目标不得有新输入。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["E2E_ZB45_REVOKED", "toolu_sct45_revoked"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "zb45-revoked-result",
+          "text": "ZB45_REVOKE_CONFIRMED"
+        }
+      }
+    },
+    {
+      "id": "zb42-warm-project",
+      "description": "ZB-42 WARM 两端分别提交返工，两笔终态应进入同一批次。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "ZB-42 WARM 两端分别提交返工，两笔终态应进入同一批次。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ZB42_WARM_PROJECT"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "lastUserMessageExcludes": ["Zbot 跟进结果（批次 "]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "zb42-warm-project",
+          "text": "ZB42_WARM_PROJECT_DONE"
+        }
+      }
+    },
+    {
+      "id": "zb42-warm-writer",
+      "description": "ZB-42 WARM 两端分别提交返工，两笔终态应进入同一批次。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "ZB-42 WARM 两端分别提交返工，两笔终态应进入同一批次。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ZB42_WARM_WRITER"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "lastUserMessageExcludes": ["Zbot 跟进结果（批次 "]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "zb42-warm-writer",
+          "text": "ZB42_WARM_WRITER_DONE"
+        }
+      }
+    },
+    {
+      "id": "zb42-hold-warm",
+      "description": "ZB-42 通过审批维持核心忙碌，等待真实合批窗口到期。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "ZB-42 通过审批维持核心忙碌，等待真实合批窗口到期。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ZB42_HOLD_WARM"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "Write",
+          "id": "toolu_sct45_hold_warm",
+          "input": {
+            "file_path": "{{e2eRuntimeRoot}}/zbot-cross-device/hold_warm.txt",
+            "content": "ZB45_DENIED"
+          }
+        }
+      }
+    },
+    {
+      "id": "zb42-release-warm",
+      "description": "ZB-42 撤回后由本人拒绝工具写入，释放核心。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "ZB-42 撤回后由本人拒绝工具写入，释放核心。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["E2E_ZB42_HOLD_WARM", "toolu_sct45_hold_warm"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "zb42-release-warm",
+          "text": "ZB42_RELEASED_WARM"
+        }
+      }
+    },
+    {
+      "id": "zb42-cold-project",
+      "description": "ZB-42 COLD 两端分别提交返工，两笔终态应进入同一批次。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "ZB-42 COLD 两端分别提交返工，两笔终态应进入同一批次。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ZB42_COLD_PROJECT"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "lastUserMessageExcludes": ["Zbot 跟进结果（批次 "]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "zb42-cold-project",
+          "text": "ZB42_COLD_PROJECT_DONE"
+        }
+      }
+    },
+    {
+      "id": "zb42-cold-writer",
+      "description": "ZB-42 COLD 两端分别提交返工，两笔终态应进入同一批次。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "ZB-42 COLD 两端分别提交返工，两笔终态应进入同一批次。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ZB42_COLD_WRITER"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "lastUserMessageExcludes": ["Zbot 跟进结果（批次 "]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "zb42-cold-writer",
+          "text": "ZB42_COLD_WRITER_DONE"
+        }
+      }
+    },
+    {
+      "id": "zb42-hold-cold",
+      "description": "ZB-42 通过审批维持核心忙碌，等待真实合批窗口到期。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "ZB-42 通过审批维持核心忙碌，等待真实合批窗口到期。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ZB42_HOLD_COLD"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "toolUse": {
+          "name": "Write",
+          "id": "toolu_sct45_hold_cold",
+          "input": {
+            "file_path": "{{e2eRuntimeRoot}}/zbot-cross-device/hold_cold.txt",
+            "content": "ZB45_DENIED"
+          }
+        }
+      }
+    },
+    {
+      "id": "zb42-release-cold",
+      "description": "ZB-42 撤回后由本人拒绝工具写入，释放核心。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "ZB-42 撤回后由本人拒绝工具写入，释放核心。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "bodyIncludes": ["E2E_ZB42_HOLD_COLD", "toolu_sct45_hold_cold"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "zb42-release-cold",
+          "text": "ZB42_RELEASED_COLD"
+        }
+      }
+    },
+    {
+      "id": "zb42-survivor-report",
+      "description": "不同批次重新唤醒同一个核心，证实未误停其他委托。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "不同批次重新唤醒同一个核心，证实未误停其他委托。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["Zbot 跟进结果（批次 ", "E2E_ZB42_SURVIVOR"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "zb42-survivor-report",
+          "text": "ZB42_NEW_BATCH_RECEIVED"
+        }
+      }
+    },
+    {
+      "id": "zb42-survivor",
+      "description": "重新开启后，原目标正常接收另一笔返工。",
+      "metadata": {
+        "kind": "main",
+        "timingPolicy": "fast-text",
+        "source": "synthetic",
+        "syntheticReason": "重新开启后，原目标正常接收另一笔返工。"
+      },
+      "maxMatches": 1,
+      "match": {
+        "method": "POST",
+        "pathIncludes": "/messages",
+        "lastUserMessageIncludes": ["E2E_ZB42_SURVIVOR"],
+        "bodyExcludes": ["Generate a concise title", "CRITICAL: Respond with TEXT ONLY"],
+        "lastUserMessageExcludes": ["Zbot 跟进结果（批次 "]
+      },
+      "response": {
+        "statusCode": 200,
+        "text": {
+          "id": "zb42-survivor",
+          "text": "ZB42_OTHER_JOB_DONE"
+        }
       }
     },
     {

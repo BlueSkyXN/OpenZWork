@@ -4,6 +4,7 @@ import { toast } from "@/components/ui/toast.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import type { ZbotEntryProps, ZbotSessionRef, ZbotTaskNavigation } from "./contract.js";
 import { useZbot } from "./useZbot.js";
+import { createRevisionDraft, revisionKey } from "./revisionDraft.js";
 
 type Target = ZbotEntryProps & {
   activeTaskId?: string | null;
@@ -23,7 +24,15 @@ export function useZbotWorkspace(target: Target) {
   const nav = useRef<ZbotTaskNavigation | null>(null);
   const enterMobileChat = useRef<(() => void) | null>(null);
   const [first, setFirst] = useState(false);
-  const [requested, request] = useState<boolean | null>(null);
+  const [requested, setRequested] = useState<boolean | null>(null);
+  const [revision] = useState(createRevisionDraft);
+  const request = useCallback(
+    (open: boolean | null) => {
+      if (open === false) revision.setState(null, true);
+      setRequested(open);
+    },
+    [revision],
+  );
   const [wide, setWide] = useState(false);
   // 首发不借用当前项目草稿。输入时只刷新 Welcome，切换工作台时仍保留同一份内容。
   const draft = useRef({ text: "", id: "" });
@@ -45,24 +54,48 @@ export function useZbotWorkspace(target: Target) {
   const name = primary ? "Zbot" : overview?.companions?.find((a) => active(a.session))?.name;
   const docked = wide && !target.mobile && target.inChat !== false;
   const visible = enabled && (requested ?? (primary && docked && !empty));
-  const dismiss = useCallback(() => {
+  const hide = useCallback(() => {
     visit.current = Symbol();
     setFirst(false);
-    request(null);
+    setRequested(null);
   }, []);
+  const dismiss = useCallback(() => {
+    revision.setState(null, true);
+    hide();
+  }, [hide, revision]);
   useLayoutEffect(() => {
     dismiss();
-  }, [currentKey, target.activeTaskId, target.draftFocusVersion, service, dismiss]);
+  }, [
+    currentKey,
+    target.activeTaskId,
+    target.draftFocusVersion,
+    target.workspaceRemoteSessionId,
+    target.isWebRemoteControl,
+    service,
+    dismiss,
+  ]);
   useLayoutEffect(() => {
-    if (target.inChat === false || !enabled) dismiss();
-  }, [target.inChat, enabled, dismiss]);
+    if (target.inChat === false) dismiss();
+    else if (!enabled) hide();
+  }, [target.inChat, enabled, dismiss, hide]);
+  useLayoutEffect(() => {
+    // 停用返回空总览，不能按它推断原交付已删除。重新启用时再核对原核心、命令与目标。
+    const form = revision.getState();
+    if (
+      form &&
+      overview?.enabled &&
+      !overview.delegations.some((row) => revisionKey(row, core) === form.key)
+    )
+      revision.setState(null, true);
+  }, [core, overview, revision]);
   useLayoutEffect(() => {
     draft.current = { text: "", id: "" };
     setExisting(undefined);
     return () => {
       visit.current = Symbol();
+      revision.setState(null, true);
     };
-  }, [service]);
+  }, [service, revision]);
   const open = async (ref: ZbotSessionRef, onOpened?: () => void) => {
     try {
       const result = await nav.current?.(ref.workspacePath, ref.sessionId, ref.workspaceIdentity);
@@ -145,6 +178,7 @@ export function useZbotWorkspace(target: Target) {
     open,
     docked,
     visible,
+    revision,
     setWide,
     dismiss,
     request,

@@ -21,6 +21,7 @@ import type {
 import type { V4Method } from "@zcode/shared/zcode-protocol-v4";
 import type { z } from "zod";
 import type { ZCodeProtocolTransport } from "./zcodeProtocolTransport.js";
+import type { HostCommandDispatch } from "./zcodeAgent.js"; // OpenZWork(OZ-F015)
 
 /** 客户端可发的方法名：旧 zcodeProtocolMethods + v4/*（M3 起并存，M5 波次 2 收敛为 v4）。 */
 export type ZCodeProtocolClientMethod = ZCodeProtocolMethod | V4Method;
@@ -50,6 +51,8 @@ interface PendingRequest<T> {
 }
 
 interface ZCodeProtocolClientRequestOptions {
+  /** OpenZWork(OZ-F015)：本机派发检查只在客户端内消费，不进入传输帧。 */
+  hostDispatch?: HostCommandDispatch;
   /** 单 session 操作超时不能擅自回收整个 workspace；后端仍持有操作，可另行查询。 */
   invalidateConnectionOnTimeout?: boolean;
   /** 观测不得参与 runtime 健康判定或业务空闲续期；默认保持业务请求语义。 */
@@ -230,9 +233,25 @@ export class ZCodeProtocolClient implements IDisposable {
     resultSchema?: z.ZodType<T>,
     options?: ZCodeProtocolClientRequestOptions,
   ): Promise<T> {
+    // OpenZWork(OZ-F015)：即使已进入 request，旧连接仍可能在创建待响应记录前被回收。
+    const dispatch = options?.hostDispatch;
+    dispatch?.onPreparation?.(true);
     this.assertNotDisposed();
     // 不先创建请求/启动 watchdog；只在真实 COMMIT 后进入原有协议请求生命周期。
-    if (this.storageStartup.isWaiting) await this.storageStartup.wait(options?.signal);
+    if (this.storageStartup.isWaiting) {
+      await this.storageStartup.wait(options?.signal);
+      // OpenZWork(OZ-F015)：等待期间已经释放开关锁。就绪后重新核对，再创建 pending 并交给传输层。
+      if (dispatch) return dispatch(() => this.sendPreparedRequest(method, params, resultSchema, options));
+    }
+    return this.sendPreparedRequest(method, params, resultSchema, options);
+  }
+
+  private async sendPreparedRequest<T>(
+    method: ZCodeProtocolClientMethod,
+    params?: unknown,
+    resultSchema?: z.ZodType<T>,
+    options?: ZCodeProtocolClientRequestOptions,
+  ): Promise<T> {
     this.assertNotDisposed();
     options?.signal?.throwIfAborted();
     const id = this.nextRequestId++;
@@ -306,6 +325,8 @@ export class ZCodeProtocolClient implements IDisposable {
     }
 
     try {
+      // OpenZWork(OZ-F015)：从此刻起，写入失败也不能证明执行端未收到命令。
+      options?.hostDispatch?.onPreparation?.(false);
       await this.transport.send({
         id,
         method,

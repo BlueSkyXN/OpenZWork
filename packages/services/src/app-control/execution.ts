@@ -25,6 +25,7 @@ import type { AppControlServiceDependencies } from "#src/app-control/contract.js
 import { getAppControlBinding } from "#src/app-control/context.js";
 import { observeAppConversation } from "#src/app-control/observation.js";
 import { withTrustedZCodeAgentV4Connection } from "#src/zcode-agent/zcodeAgentConnectionScope.js";
+import { hostCommandDispatch } from "#src/zcode-agent/zcodeAgent.js"; // OpenZWork(OZ-F015)
 
 export function appControlCommandId(context: AppTrustedContext, requestId: string): string {
   return `app-control-${createHash("sha256")
@@ -267,12 +268,16 @@ export function createAppExecutionPorts(
       await binding.assertDispatchPermit(); // OpenZWork(OZ-F015)：异步准备期间本人可能已撤销授权。
       binding.assertCurrent();
     }
-    return deps.agent.sendConversationCommandV4(
-      withTrustedZCodeAgentV4Connection(
-        { ...target, ...(projectId !== undefined ? { projectId } : {}), envelope },
-        { connectionId: binding.connectionId, clientMode: "desktop-continuous" },
-      ),
+    const params = withTrustedZCodeAgentV4Connection(
+      { ...target, ...(projectId !== undefined ? { projectId } : {}), envelope },
+      { connectionId: binding.connectionId, clientMode: "desktop-continuous" },
     );
+    // OpenZWork(OZ-F015)：目标和输入能力核对后先复验，Agent 准备完成时还要在实际发出前复验。
+    if ("dispatchWithPermit" in binding && binding.dispatchWithPermit) {
+      hostCommandDispatch.set(params, binding.dispatchWithPermit);
+      return binding.dispatchWithPermit(() => deps.agent.sendConversationCommandV4(params));
+    }
+    return deps.agent.sendConversationCommandV4(params);
   }
   function envelope(
     context: AppTrustedContext,

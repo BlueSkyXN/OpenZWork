@@ -519,7 +519,7 @@ entries:
     kind: feature
     status: active
     title: Zbot 个人工作助理
-    summary: Zbot 是原生的个人 agent，默认开启，开关在「设置 → Zbot」；查资料、整理、写文档自己做，改项目代码交给项目里的会话。Host 按运行 ID 保护排队和执行中的手动认领，依据执行结果补齐丢失的派发回执，管理核心与小 bot 的普通会话、模型、SOUL.md、委托、派工授权、定时放行和结果回流（按命令收齐各段正文，长回复保留首尾和回查依据，唤醒发起的助理核对交付），两类自动运行共用每日上限。桌面与配对远控共用主区对话和工作台，可以直接预览专属目录和完成委托引用的文件，工作台在右栏和抽屉间切换时保留编辑内容。跨窗口同时首发只创建一条主会话。项目会话可请教、汇总或引用，收件人随草稿恢复，跨窗口按命令合并答复，仅由原请求汇总。随包插件携带岗位模板和资料 Hook，附加资料时提醒区分本人决定与讨论，不进插件市场。
+    summary: Zbot 是原生的个人 agent，默认开启，开关在「设置 → Zbot」；查资料、整理、写文档自己做，改项目代码交给项目里的会话。Host 按运行 ID 保护排队和执行中的手动认领，依据执行结果补齐丢失的派发回执，管理核心与小 bot 的普通会话、模型、SOUL.md、委托、派工授权、定时放行和结果回流（按命令收齐各段正文，长回复保留首尾和回查依据，唤醒发起的助理核对交付），两类自动运行共用每日上限。桌面与配对远控共用主区对话和工作台，可以直接预览专属目录和完成委托引用的文件，工作台在右栏和抽屉间切换时保留编辑内容。跨窗口同时首发只创建一条主会话。另一窗口停用后，即使马上重开，仍在准备的本人返工须由本人重新提交。项目会话可请教、汇总或引用，收件人随草稿恢复，跨窗口按命令合并答复，仅由原请求汇总。随包插件携带岗位模板和资料 Hook，附加资料时提醒区分本人决定与讨论，不进插件市场。
     spec:
       - docs/specs/zbot-openzwork.md
       - docs/specs/zbot-workspace-openzwork.md
@@ -536,11 +536,13 @@ entries:
       - apps/zcode-cli/packages/adapters/src/plugins/zbot-hooks-openzwork.ts
       - apps/zcode-cli/packages/bootstrap/src/zcode-protocol/assigned-session-model-openzwork.ts
       - packages/ui/src/v4/composer/sessionModelFollow-openzwork.ts
+      - packages/desktop/test/e2e/conversation-session/zbot/zbot-cross-device.ts
       - packages/desktop/test/e2e/fixtures/cases/conversation-session/conversation-session-zbot-assistant-models.json
       - packages/desktop/test/e2e/fixtures/upstream/conversation-session/conversation-session-zbot-assistant-models.json
       - apps/zcode-cli/docs/design/v2/zbot-openzwork.md
       - docs/testing/zbot-e2e-openzwork.md
     hooks:
+      - packages/desktop/test/e2e/helpers/upstream-replay-server.ts
       - apps/zcode-cli/packages/bootstrap/src/zcode-protocol-v4/v4-gateway.ts
       - packages/ui/src/App.tsx
       - apps/zcode-cli/packages/bootstrap/src/session-control/contract.ts
@@ -596,7 +598,9 @@ entries:
       - packages/services/src/session/automationService.ts
       - packages/services/src/index.ts
       - packages/services/src/node.ts
+      - packages/services/src/zcode-agent/zcodeAgent.ts
       - packages/services/src/zcode-agent/zcodeAgentService.ts
+      - packages/services/src/zcode-agent/zcodeProtocolClient.ts
       - packages/session-control/src/contract/app.ts
       - packages/shared/src/validation.ts
       - packages/ui/src/settings/AutomationEditView.tsx
@@ -646,6 +650,7 @@ entries:
       - packages/services/test/zbotGrants-openzwork.test.ts
       - apps/zcode-cli/packages/core/tests/zbot-dispatch-permission-openzwork.test.ts
       - packages/services/test/zbotNative-openzwork.test.ts
+      - packages/services/test/zcodeAgentService.providerRefreshBarrier.test.ts
       - packages/services/test/zbotTracking-openzwork.test.ts
       - packages/services/test/zbotReports-openzwork.test.ts
       - packages/services/test/zbotSchedules-openzwork.test.ts
@@ -660,6 +665,8 @@ entries:
       - packages/ui/test/zbotDelegations-openzwork.test.ts
       - packages/ui/test/zbotModelForm-openzwork.test.ts
       - packages/ui/test/sessionModelFollow-openzwork.test.ts
+      - packages/desktop/test/upstreamReplayServer.test.ts
+      - packages/desktop/test/e2eSpecAdmission.test.ts
       - packages/desktop/test/e2e/conversation-session/zbot/conversation-session-zbot-assistant-models.test.ts
       - apps/zcode-cli/packages/zbot-plugin/tests/hook.test.ts
       - apps/zcode-cli/packages/core/tests/zbot-text-only-openzwork.test.ts

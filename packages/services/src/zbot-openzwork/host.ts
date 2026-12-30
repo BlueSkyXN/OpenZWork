@@ -41,6 +41,7 @@ export interface HostZbotDeps {
     | "listPlugins"
     | "setPluginEnabled"
     | "conversationRowsRangeV4"
+    | "ensureSessionReady"
     | "sendConversationCommandV4"
     | "listAutomations"
     | "setAutomationEnabled"
@@ -115,18 +116,21 @@ export function createHostZbot(deps: HostZbotDeps): HostZbot {
       }
       return cached.value;
     },
-    // 设置 → Zbot 的开关只改用户级启用状态；写完清掉缓存，下一次读取拿到新状态。
+    // 插件写入可能已生效但回执丢失。成功和失败后都要重新读取用户级开关。
     setPluginEnabled: async (enabled) => {
-      await mkdir(dataRoot, { recursive: true });
-      await deps.agent.setPluginEnabled({
-        workspacePath: dataRoot,
-        pluginId: ZBOT_PLUGIN_ID,
-        enabled,
-        scope: "user",
-      });
-      cached = undefined;
+      try {
+        await deps.agent.setPluginEnabled({
+          workspacePath: dataRoot,
+          pluginId: ZBOT_PLUGIN_ID,
+          enabled,
+          scope: "user",
+        });
+      } finally {
+        cached = undefined;
+      }
     },
     appControl: () => handle,
+    ensureSessionReady: (target) => deps.agent.ensureSessionReady(target),
     workspace,
     projects,
     readCommandReply: (target, commandId, epoch, signal) =>

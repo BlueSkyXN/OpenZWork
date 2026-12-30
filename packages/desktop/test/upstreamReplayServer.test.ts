@@ -138,6 +138,13 @@ describe("Upstream replay server", () => {
   });
   it.each([
     {
+      // OpenZWork(OZ-F015)：新一轮目标取自真实清单，不沿用同一助理上一轮的选择。
+      marker: "E2E_ZB45",
+      tool: "ReadSession",
+      field: "sessionId",
+      token: "appControlTargetSessionId",
+    },
+    {
       marker: "E2E_SCT03",
       tool: "OpenSession",
       field: "session",
@@ -190,6 +197,7 @@ describe("Upstream replay server", () => {
           body: JSON.stringify({
             stream: true,
             messages: [
+              ...(field === "sessionId" ? [{ role: "user", content: "E2E_ZB45_TARGET_SESSION_ID:previous" }] : []),
               { role: "user", content: `${marker}_TARGET_SESSION_ID:target` },
               { role: "user", content },
             ],
@@ -199,16 +207,16 @@ describe("Upstream replay server", () => {
         {
           type: "tool_result",
           tool_use_id: "list",
-          content: JSON.stringify({ sessions: [{ session: ref }] }),
+          content: JSON.stringify({ sessions: [{ session: ref, title: "E2E_ZB45_TARGET_SESSION_ID:previous" }] }),
         },
       ]);
       expect(response.status).toBe(200);
       const body = await response.text();
-      expect(body).toContain("projectId");
+      if (field !== "sessionId") expect(body).toContain("projectId");
       expect(body).not.toContain(`{{${token}}}`);
       const inputEvent = body.split("\n").find((line) => line.includes('"partial_json"'));
       const input = JSON.parse(JSON.parse(inputEvent!.slice("data: ".length)).delta.partial_json);
-      expect(input).toEqual({ [field]: field === "project" ? ref.project : ref });
+      expect(input).toEqual({ [field]: field === "project" ? ref.project : field === "sessionId" ? ref.sessionId : ref });
       const untrusted = await request([
         { type: "text", text: JSON.stringify({ sessions: [{ session: ref }] }) },
       ]);
@@ -383,6 +391,38 @@ describe("Upstream replay server", () => {
       content: [{ type: "tool_use", id: "toolu_format_tool", name: "Read", input: { value: 1 } }],
       stop_reason: "tool_use",
     });
+  });
+
+  // OpenZWork(OZ-F015)：旧轮即使保存了完整委托，本轮只剩标记、正文或授权限制时也不能给出成功回复。
+  it.each([
+    ["zb45-forward", "zb45-deliver", "E2E_ZB45_DELIVER", "根据 E2E_CONTINUED_IN_PROJECT 核验启动", "禁止发布。"],
+    ["zb45-handoff", "zb45-notes", "E2E_ZB45_NOTES", "整理研究结论", "不作发布。"],
+  ] as const)("ZB-45 %s 只响应目标本轮收到的完整委托", async (sender, target, marker, body, limit) => {
+    const { fixtures } = JSON.parse(
+      await readFile(
+        join(import.meta.dirname, "e2e/fixtures/upstream/conversation-session/conversation-session-zbot-assistant-models.json"),
+        "utf8",
+      ),
+    ) as { fixtures: UpstreamReplayFixture[] };
+    const prompt = marker + " " + body + "，" + limit;
+    expect(fixtures.find((item) => item.id === sender)?.response.toolUse?.input.prompt).toBe(prompt);
+    const match = (text: string) => {
+      const request = {
+        messages: [
+          { role: "user", content: prompt },
+          { role: "assistant", content: "上一轮已结束" },
+          { role: "user", content: [{ type: "text", text }] },
+        ],
+      };
+      const index = findFixtureIndex(
+        fixtures, { method: "POST", path: "/messages" }, JSON.stringify(request), request, new Map(),
+      );
+      return fixtures[index]?.id;
+    };
+    expect(match(prompt)).toBe(target);
+    expect(match(marker)).toBeUndefined();
+    expect(match(marker + " " + body)).toBeUndefined();
+    expect(match(marker + " " + limit)).toBeUndefined();
   });
 
   it("MCP 多轮回放按 fixture 消费次数和新输入推进，不被历史工具结果截获", async () => {
