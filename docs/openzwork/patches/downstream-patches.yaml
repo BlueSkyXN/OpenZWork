@@ -2342,3 +2342,21 @@ patches:
     regression:
       - apps/zcode-cli/packages/bootstrap/tests/v4-gateway.test.ts
     retire: 上游持久命令恢复能区分 sendText 准入拒绝和本人撤回，与热态查询一致。
+
+  - id: OW-P120
+    title: 远端附件暂存和清理可能使用未读完的家目录
+    kind: product
+    status: fixed
+    upstream: { since: 4.0.0, checked: 4.2.0 }
+    trigger: Host 查询远端 HOME 时，命令成功退出的通知先于 stdout 的部分或全部数据到达。
+    impact: 暂存可能误报家目录不是绝对路径，或在截断的路径下创建目录。清理可能漏掉实际的暂存文件。
+    cause: SSH 后端在 exit 时即可通知 onClose，附件读取器收到成功退出码就返回当前文本，且逐段解码可能拆开 UTF-8 字符。
+    evidence: 在合成通道中延后输出，修复前暂存将空串判为非法路径，分段时提前建目录，清理跳过目标。修复后同一组输入只使用完整路径。
+    fix: Host 同时等待退出成功和 stdout 读端正常结束，合并字节后解码。非零退出、流错误、提前关闭或暂存取消均停止本次读取。
+    files:
+      - packages/desktop/src/host/remotePromptAttachments.ts
+    regression:
+      - packages/desktop/test/remoteAttachmentHome-openzwork.test.ts
+    refs:
+      - docs/openzwork/patches/remote-attachment-home.md
+    retire: 上游附件暂存和清理在两种事件顺序下都只使用完整输出，且取消或读流失败时不会使用前缀。
