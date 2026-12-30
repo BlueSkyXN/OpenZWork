@@ -2320,14 +2320,14 @@ patches:
     impact: 同版本可能被误判为版本变化，触发主包和 Agent 强制刷新。不同版本的后缀晚到时也可能漏掉必要更新。
     cause: SSH 通道收到 exit 就可通知 onClose，版本收集器随即返回空串或前缀。
     evidence: 使用真实 SSHBackend.exec 和模拟通道调用 deployServer，同一版本在输出晚到、缓冲未读和分段时均请求写入强刷标记。修复后这三种情况均跳过主包更新，后缀不同的版本恢复强刷。
-    fix: 只在命令退出和 stdout 正常读完后比较完整文本，读流错误沿用检查失败分支。保留功能标记、制品 SHA、强制部署和锁内复查规则。
+    fix: 只在命令退出和 stdout 正常读完后比较完整文本，读流错误沿用检查失败分支。调用方取消时停止读取并上抛，已持有的锁由原事务释放，迟到结果不能触发更新。保留功能标记、制品 SHA、强制部署和锁内复查规则。
     files:
       - packages/server/src/remote/deploy.ts
     regression:
       - packages/server/test/remoteDeployVersion-openzwork.test.ts
     refs:
       - docs/openzwork/patches/remote-deploy-version.md
-    retire: 上游在两种事件顺序和预先缓冲时均使用完整版本，流中断时不接受残缺版本。
+    retire: 上游在两种事件顺序和预先缓冲时均使用完整版本，流中断时不接受残缺版本，取消读取时释放已持有的锁且不更新。
 
   - id: OW-P118
     title: 用户移除排队输入后，运行中的 CLI 仍返回旧接纳回执

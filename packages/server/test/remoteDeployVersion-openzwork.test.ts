@@ -1,4 +1,4 @@
-import { errorMonitor } from "node:events";
+import { errorMonitor, getEventListeners } from "node:events";
 import { PassThrough } from "node:stream";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { ZCODE_VERSION } from "@zcode/shared";
@@ -85,7 +85,7 @@ function fixture(options: { markerMissing?: boolean; shaMismatch?: boolean } = {
     );
     expect(agent.mock.calls[0]?.[2].force).toBe(decision === "refresh");
   };
-  return { stdout, stderr, exit, commands, run, check };
+  return { stdout, stderr, exit, commands, run, check, backend, env };
 }
 
 it.each([
@@ -186,4 +186,163 @@ it.each(["stdout", "stderr"] as const)("%s 已销毁但错误尚未派发时仍�
   await check(run(), "repair");
   expect(reported).toHaveBeenCalledOnce();
   expect(output.listenerCount("error")).toBe(0);
+});
+
+const phases = ["锁前", "锁内", "调用方串行"] as const;
+
+function controlledRead(phase: (typeof phases)[number], releaseCode = 0) {
+  const f = fixture();
+  const controller = new AbortController();
+  const locks: string[] = [];
+  const unsubscribe = vi.fn();
+  const exec = f.backend.exec;
+  let probes = 0;
+  f.backend.exec = async (command) => {
+    // 由真实的 acquireRemoteDeployLock 申请和释放，内存流只扮演锁持有进程。
+    const holder = command.match(/\.deploy\.lock\.holder-([\da-f-]+)\.sh/);
+    if (holder) {
+      const stdin = new PassThrough();
+      const stdout = new PassThrough();
+      const stderr = new PassThrough();
+      const done = createCloseEventController();
+      locks.push("lock");
+      stdout.write(`zcode-deploy-lock-acquired:${holder[1]}\n`);
+      stdin.on("data", (chunk) => {
+        expect(chunk.toString()).toBe(`zcode-deploy-lock-release:${holder[1]}\n`);
+        locks.push("unlock");
+        stdout.end();
+        stderr.end();
+        done.fire(releaseCode);
+      });
+      return { stdin, stdout, stderr, onClose: done.event };
+    }
+    if (!command.endsWith(" --version")) return exec(command);
+    if (++probes !== (phase === "锁内" ? 2 : 1)) {
+      const stdout = new PassThrough();
+      stdout.end(ZCODE_VERSION);
+      const done = createCloseEventController();
+      done.fire(0);
+      return { stdin: stdout, stdout, stderr: new PassThrough().end(), onClose: done.event };
+    }
+    const stream = await exec(command);
+    return {
+      ...stream,
+      onClose(listener) {
+        const sub = stream.onClose(listener);
+        return {
+          dispose() {
+            sub.dispose();
+            unsubscribe();
+          },
+        };
+      },
+    };
+  };
+  const run = () =>
+    deployServer(f.backend, f.env, {
+      signal: controller.signal,
+      deployLockMode: phase === "调用方串行" ? "caller-serialized" : "remote",
+    });
+  const checkReleased = () => {
+    expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
+    expect(unsubscribe).toHaveBeenCalledOnce();
+    for (const event of ["data", "end", "finish"]) expect(f.stdout.listenerCount(event)).toBe(0);
+  };
+  return { ...f, run, locks, controller, checkReleased };
+}
+
+// OW-P121：先观察取消是否已结算和解锁，再补发版本后缀，防止靠迟到的 EOF 才结束。
+it.each(phases)("%s等待版本时取消，迟到的版本差异不能触发更新", async (phase) => {
+  const { stdout, stderr, exit, run, locks, controller, commands, checkReleased } =
+    controlledRead(phase);
+  const canceled = vi.fn();
+  const pending = run().catch(canceled);
+  await nextTurn();
+  stdout.push(ZCODE_VERSION);
+  exit.fire(0);
+  await nextTurn();
+  expect(getEventListeners(controller.signal, "abort")).toHaveLength(1);
+  const before = commands.slice();
+  const reason = new Error("stop version check");
+  controller.abort(reason);
+  await nextTurn();
+  expect(canceled.mock.calls[0]?.[0]).toBe(reason);
+  expect(locks).toEqual(phase === "锁内" ? ["lock", "unlock"] : []);
+  checkReleased();
+  stdout.push("-other");
+  stdout.push(null);
+  stderr.destroy(new Error("late error"));
+  stdout.destroy();
+  await pending;
+  await nextTurn();
+  expect(commands).toEqual(before);
+  expect(install).not.toHaveBeenCalled();
+  expect(agent).not.toHaveBeenCalled();
+  for (const output of [stdout, stderr]) {
+    expect(output.listenerCount("error")).toBe(0);
+    expect(output.listenerCount("close")).toBe(0);
+  }
+});
+
+it.each(phases)("%s先读完版本但未退出时也可取消", async (phase) => {
+  const { stdout, exit, run, locks, controller, checkReleased } = controlledRead(phase);
+  const canceled = vi.fn();
+  const pending = run().catch(canceled);
+  await nextTurn();
+  stdout.end(ZCODE_VERSION);
+  await nextTurn();
+  controller.abort();
+  await nextTurn();
+  expect(canceled.mock.calls[0]?.[0]).toMatchObject({ name: "AbortError" });
+  expect(locks).toEqual(phase === "锁内" ? ["lock", "unlock"] : []);
+  checkReleased();
+  exit.fire(0);
+  await pending;
+  expect(agent).not.toHaveBeenCalled();
+});
+
+it.each(phases)("%s未取消时仍按完整版本跳过主包并解除订阅", async (phase) => {
+  const { stdout, exit, run, locks, check, checkReleased } = controlledRead(phase);
+  const pending = run();
+  await nextTurn();
+  exit.fire(0);
+  await nextTurn();
+  stdout.end(ZCODE_VERSION);
+  await check(pending, "skip");
+  expect(locks).toEqual(phase === "调用方串行" ? [] : ["lock", "unlock"]);
+  checkReleased();
+});
+
+it("锁内已判定版本不同，读取待刷新状态时取消仍不写标记", async () => {
+  const { backend, controller, commands, exit, stdout, run, locks } = controlledRead("锁内");
+  const read = backend.readFile;
+  backend.readFile = async (path) => {
+    if (path.endsWith("/glm.json")) controller.abort("stop");
+    return read(path);
+  };
+  stdout.end(`${ZCODE_VERSION}-other`);
+  exit.fire(0);
+  await expect(run()).rejects.toMatchObject({ name: "AbortError" });
+  expect(locks).toEqual(["lock", "unlock"]);
+  expect(commands.some((cmd) => cmd.includes("pendingRefreshAppVersion"))).toBe(false);
+  expect(install).not.toHaveBeenCalled();
+  expect(agent).not.toHaveBeenCalled();
+});
+
+it("锁内取消和解锁同时失败时保留两个错误", async () => {
+  const { controller, run, exit, locks, checkReleased } = controlledRead("锁内", 1);
+  const pending = run();
+  await nextTurn();
+  exit.fire(0);
+  const reason = new Error("stop version check");
+  controller.abort(reason);
+  await expect(pending).rejects.toMatchObject({
+    name: "AggregateError",
+    errors: [
+      reason,
+      expect.objectContaining({ message: expect.stringContaining("release failed") }),
+    ],
+  });
+  expect(locks).toEqual(["lock", "unlock"]);
+  checkReleased();
 });
