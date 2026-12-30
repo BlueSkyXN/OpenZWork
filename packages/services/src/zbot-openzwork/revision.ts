@@ -1,5 +1,5 @@
 import { SessionControlError } from "@zcode/session-control/contracts";
-import type { ZbotRevisionInput, ZbotRevisionResult } from "./contract.js";
+import type { ZbotRevisionInput, ZbotRevisionResult, ZbotSessionRef } from "./contract.js";
 import { needsCommandQuery, toAppRef, toRef } from "./session-refs.js";
 import type { NewDelegation, ZbotStore } from "./store.js";
 import type { ZbotTrackerPorts } from "./tracking.js";
@@ -11,7 +11,10 @@ interface RevisionReceipt {
 }
 
 export function createZbotRevisions(
-  ports: Pick<ZbotTrackerPorts, "client" | "now"> & { titleOf(text: string): string },
+  ports: Pick<ZbotTrackerPorts, "client" | "enabled" | "now"> & {
+    ensureSessionReady(target: ZbotSessionRef): Promise<void>;
+    titleOf(text: string): string;
+  },
 ) {
   // CLI 已返回命令 ID 后 SQLite 仍可能写失败。只保留补登记所需的回执，不保存或重放待执行的输入。
   const unwritten = new Map<string, RevisionReceipt>();
@@ -45,8 +48,21 @@ export function createZbotRevisions(
       const reportTo = store.getAssistant(original.assistantId)?.session ?? null;
       const { handle, context } = await ports.client(true);
       current();
+      // 重启后工作台仍有交付记录，但 sendText 会拒绝未加载的会话。先只读核对原目标，
+      // 再让 CLI 复用或恢复已有实例。另一窗口停用时本机代次尚未变化，恢复和发送前都要查开关。
+      const checkEnabled = async () => {
+        current();
+        if (!(await ports.enabled(true)))
+          throw new SessionControlError("unavailable", "Zbot is not enabled");
+        current();
+      };
+      const session = toAppRef(original.target);
+      await handle.service.control.readSession(context, { session, view: "summary" });
+      await checkEnabled();
+      await ports.ensureSessionReady(original.target);
+      await checkEnabled();
       const result = await handle.service.control.sendToSession(context, {
-        session: toAppRef(original.target),
+        session,
         prompt: input.text,
         requestId: input.requestId,
       });

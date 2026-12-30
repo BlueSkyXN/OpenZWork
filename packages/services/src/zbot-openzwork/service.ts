@@ -69,6 +69,7 @@ export interface ZbotServiceDeps {
   /** 写入随包插件的用户级启用状态；完成后 plugin() 读到新状态。 */
   setPluginEnabled: (enabled: boolean) => Promise<void>;
   appControl: () => AppControlServiceHandle | undefined;
+  ensureSessionReady: (target: ZbotSessionRef) => Promise<void>;
   workspace: ZbotWorkspacePort;
   projects: ZbotProjectPort;
   /** 仅返回对应命令回合内已完成的助理正文。 */
@@ -322,7 +323,13 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     });
 
   let tracker = createTracker();
-  const revisions = createZbotRevisions({ client, now, titleOf });
+  const revisions = createZbotRevisions({
+    client,
+    enabled,
+    ensureSessionReady: deps.ensureSessionReady,
+    now,
+    titleOf,
+  });
 
   const storedOverview = () =>
     buildStoredOverview(

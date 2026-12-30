@@ -23,6 +23,7 @@ import {
   ZBOT_PLUGIN_ID,
   ZbotStore,
   type ZbotModelSettings,
+  type ZbotSessionRef,
   createHostZbot,
   createZbotService,
   createZbotWorkspace,
@@ -178,6 +179,7 @@ function harness(
   const setPluginEnabled = vi.fn(async (enabled: boolean) => {
     state.enabled = enabled;
   });
+  const ensureSessionReady = vi.fn<(target: ZbotSessionRef) => Promise<void>>().mockResolvedValue();
   service = createZbotService({
     store: options.openStore ?? (async () => store),
     plugin:
@@ -188,6 +190,7 @@ function harness(
       }),
     setPluginEnabled,
     appControl: () => handle,
+    ensureSessionReady,
     workspace: createZbotWorkspace(root),
     projects,
     readCommandReply: async () => options.reply ?? "交付：已修复",
@@ -204,6 +207,7 @@ function harness(
     projects,
     state,
     setPluginEnabled,
+    ensureSessionReady,
     bindings,
     waitResults,
     plugin,
@@ -785,6 +789,96 @@ it("返工以 Zbot 客户端身份提交到原会话，新委托带原委托出�
     revisionOf: id,
     commandId: "cmd-revision",
   });
+});
+
+it("ZB-42/44 冷重启后本人直接返工，核对原目标并等实例就绪后只发一次", async () => {
+  const h = harness();
+  const target = { sourceServerId: HOST, workspacePath: join(root, "notes"), sessionId: "notes" };
+  const { id } = store.insertDelegation({
+    assistantId: "core",
+    target,
+    commandId: "old",
+    kind: "send",
+    title: "初版",
+    createdAt: 1,
+  });
+  store.updateDelegation(id, { status: "completed", settledAt: 2 });
+  await h.service.resume();
+  await h.service.setEnabled(false);
+  await h.service.setEnabled(true);
+  expect(h.ensureSessionReady).not.toHaveBeenCalled();
+  const ready = Promise.withResolvers<void>();
+  h.ensureSessionReady.mockReturnValueOnce(ready.promise);
+  const submission = h.service.requestRevision({
+    delegationId: id,
+    text: "再改一版",
+    requestId: "r",
+  });
+  try {
+    await vi.waitFor(() => expect(h.ensureSessionReady).toHaveBeenCalledWith(target));
+    expect(h.control.readSession).toHaveBeenCalledWith(expect.anything(), {
+      session: { kind: "app", ...target },
+      view: "summary",
+    });
+    expect(h.control.sendToSession).not.toHaveBeenCalled();
+  } finally {
+    ready.resolve();
+  }
+  const result = await submission;
+  expect(result.admission).toBe("accepted");
+  expect(h.control.sendToSession).toHaveBeenCalledTimes(1);
+  expect(h.control.sendToSession).toHaveBeenCalledWith(expect.anything(), {
+    session: { kind: "app", ...target },
+    prompt: "再改一版",
+    requestId: "r",
+  });
+  expect(store.getDelegation(result.delegationId!)).toMatchObject({ revisionOf: id, target });
+  expect(h.control.createSession).not.toHaveBeenCalled();
+});
+
+it.each([
+  "目标失权",
+  "核对时另一窗口停用",
+  "恢复失败",
+  "停用再开启",
+  "恢复时另一窗口停用",
+] as const)("ZB-44 返工准备期间%s，不发命令或创建会话", async (fault) => {
+  const h = harness();
+  const { id } = store.insertDelegation({
+    assistantId: "core",
+    target: { ...ref("notes"), sourceServerId: HOST },
+    commandId: "old",
+    kind: "send",
+    title: "初版",
+    createdAt: 1,
+  });
+  store.updateDelegation(id, { status: "completed", settledAt: 2 });
+  if (fault === "目标失权")
+    h.control.readSession.mockRejectedValueOnce(new SessionControlError("forbidden", "removed"));
+  else if (fault === "核对时另一窗口停用") {
+    const read = h.control.readSession.getMockImplementation()!;
+    h.control.readSession.mockImplementationOnce(async () => {
+      h.state.enabled = false;
+      return read();
+    });
+  } else if (fault === "恢复失败")
+    h.ensureSessionReady.mockRejectedValueOnce(new Error("session runtime unavailable"));
+  else
+    h.ensureSessionReady.mockImplementationOnce(async () => {
+      if (fault === "恢复时另一窗口停用") h.state.enabled = false;
+      else {
+        await h.service.setEnabled(false);
+        await h.service.setEnabled(true);
+      }
+    });
+  await expect(
+    h.service.requestRevision({ delegationId: id, text: "再改一版", requestId: "r" }),
+  ).rejects.toThrow();
+  const beforeActivation = fault === "目标失权" || fault === "核对时另一窗口停用";
+  expect(h.ensureSessionReady).toHaveBeenCalledTimes(beforeActivation ? 0 : 1);
+  expect(h.control.sendToSession).not.toHaveBeenCalled();
+  expect(h.control.createSession).not.toHaveBeenCalled();
+  expect(store.openDelegations()).toEqual([]);
 });
 
 it("ZB-44 返工接纳未知时按原命令跟踪到完成，不补发", async () => {

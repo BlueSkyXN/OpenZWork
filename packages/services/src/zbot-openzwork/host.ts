@@ -41,6 +41,7 @@ export interface HostZbotDeps {
     | "listPlugins"
     | "setPluginEnabled"
     | "conversationRowsRangeV4"
+    | "ensureSessionReady"
     | "sendConversationCommandV4"
     | "listAutomations"
     | "setAutomationEnabled"
@@ -127,6 +128,7 @@ export function createHostZbot(deps: HostZbotDeps): HostZbot {
       cached = undefined;
     },
     appControl: () => handle,
+    ensureSessionReady: (target) => deps.agent.ensureSessionReady(target),
     workspace,
     projects,
     readCommandReply: (target, commandId, epoch, signal) =>

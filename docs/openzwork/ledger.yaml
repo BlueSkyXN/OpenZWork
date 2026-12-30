@@ -598,7 +598,9 @@ entries:
       - packages/services/src/session/automationService.ts
       - packages/services/src/index.ts
       - packages/services/src/node.ts
+      - packages/services/src/zcode-agent/zcodeAgent.ts
       - packages/services/src/zcode-agent/zcodeAgentService.ts
+      - packages/services/src/zcode-agent/zcodeProtocolClient.ts
       - packages/session-control/src/contract/app.ts
       - packages/shared/src/validation.ts
       - packages/ui/src/settings/AutomationEditView.tsx
