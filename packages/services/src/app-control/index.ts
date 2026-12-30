@@ -140,6 +140,9 @@ export function createAppControlService(deps: AppControlServiceDependencies): Ap
     access: {
       async authorize(context, request) {
         const binding = getAppControlBinding(context);
+        // OpenZWork(OZ-F015)：复核目标和输入能力时还没有发出命令。
+        if (request.action === "sendToSession" && "dispatchWithPermit" in binding)
+          binding.dispatchWithPermit?.onPreparation?.(true);
         if (request.action === "listSessions" || request.action === "listProjects") {
           if (
             !binding.discovery?.sources.some((source) =>

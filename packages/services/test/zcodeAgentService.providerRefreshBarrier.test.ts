@@ -8,8 +8,14 @@ import { zcodeProtocolMethods, type ZCodeProtocolMessage } from "@zcode/shared";
 import { V4_METHODS, type CommandEnvelope } from "@zcode/shared/zcode-protocol-v4";
 import { getAppConfigDir, setDataBaseDir } from "../src/paths.js";
 import { createAppControlService } from "../src/app-control/index.js";
-import { createHostZbot, ZBOT_PLUGIN_ID, ZbotStore } from "../src/zbot-openzwork/index.js";
+import {
+  createHostZbot,
+  createZbotService,
+  ZBOT_PLUGIN_ID,
+  ZbotStore,
+} from "../src/zbot-openzwork/index.js";
 import { createZCodeAgentConnectionScope } from "../src/zcode-agent/zcodeAgentConnectionScope.js";
+import { hostCommandDispatch, type HostCommandDispatch } from "../src/zcode-agent/zcodeAgent.js";
 import { createZCodeAgentService } from "../src/zcode-agent/zcodeAgentService.js";
 import { ZCodeProtocolClient } from "../src/zcode-agent/zcodeProtocolClient.js";
 
@@ -46,6 +52,13 @@ const READY_VIEW = {
   revision: 1,
   providers: [{ providerId: "personal", config: {}, models: [{ modelId: "model", config: {} }] }],
 } as ModelSelectionView;
+const STORAGE_STARTUP = {
+  schemaVersion: 1,
+  attemptId: "test",
+  databaseKind: "session",
+  databaseId: "fixture",
+  elapsedMs: 0,
+};
 
 let root: string;
 let service: ReturnType<typeof createZCodeAgentService>;
@@ -354,6 +367,391 @@ it.each([
     protocol.dispose();
     incoming.dispose();
     store.close();
+  }
+});
+
+const REPORT_LIFECYCLE_PHASES = [
+  "协商能力时停用",
+  "恢复等待存储时停用",
+  "已发出恢复请求后停用",
+  "刷新配置时停用",
+  "正常",
+] as const;
+it.each(REPORT_LIFECYCLE_PHASES)(
+  "OZ-F015 ZB-03/42 结果唤醒的生命周期和派发边界：%s",
+  async (phase) => {
+    const store = await ZbotStore.open(
+      join(getAppConfigDir(), "zbot.sqlite"),
+      join(root, "backup"),
+    );
+    const target = { workspacePath: root, sourceServerId: "local", sessionId: "sess_core" };
+    const start = Date.now() - 61_000;
+    store.saveCore({ workspacePath: root, now: start });
+    store.adoptSession("core", target, start);
+    const { id } = store.insertDelegation({
+      assistantId: "core",
+      target: { ...target, sessionId: "sess_worker" },
+      kind: "send",
+      commandId: "worker",
+      title: "交付",
+      createdAt: start,
+    });
+    store.updateDelegation(id, { status: "completed", settledAt: start }, start);
+    let enabled = true;
+    let activationCount = 0;
+    let confirmed = false;
+    const ensure = vi.fn((p: typeof target) => service.ensureSessionReady(p));
+    const deps = {
+      agent: {
+        listPlugins: async () => ({ plugins: [{ id: ZBOT_PLUGIN_ID, enabled }] }),
+        setPluginEnabled: async (input: { enabled: boolean }) => {
+          enabled = input.enabled;
+        },
+        ensureSessionReady: ensure,
+      },
+      models: { onDidChange: () => ({ dispose() {} }) },
+    } as never;
+    const owner = createHostZbot(deps);
+    const peer = createHostZbot(deps);
+    const disable = async () => {
+      confirmed = !(await peer.service.setEnabled(false)).enabled;
+    };
+    const incoming = new Emitter<ZCodeProtocolMessage>();
+    const protocol = new ZCodeProtocolClient({
+      kind: "memory",
+      onMessage: incoming.event,
+      onClose: () => ({ dispose() {} }),
+      dispose() {},
+      async send(message) {
+        if (!("method" in message) || !("id" in message))
+          throw new Error("expected lifecycle request");
+        if (message.method === zcodeProtocolMethods.runtimeCapabilities) {
+          if (phase === "协商能力时停用" && !confirmed) await disable();
+          incoming.fire({ id: message.id, result: { sessionLifecycleWorkspace: true } });
+          if (phase === "恢复等待存储时停用")
+            protocol.storageStartup.accept({ ...STORAGE_STARTUP, phase: "checking", sequence: 1 });
+        } else if (message.method === zcodeProtocolMethods.sessionLifecycleEnsureReady) {
+          activationCount++;
+          if (phase === "已发出恢复请求后停用") await disable();
+          incoming.fire({ id: message.id, result: { completed: true } });
+        } else throw new Error("unexpected lifecycle method");
+      },
+    });
+    const wait = vi.spyOn(protocol.storageStartup, "wait");
+    Object.assign(client, { sessionLifecycle: protocol.sessionLifecycle });
+    vi.spyOn(service, "supportsExtensionInputSource").mockResolvedValue(true);
+    vi.spyOn(service, "readSession").mockResolvedValue({
+      runtime: {},
+      projection: { pendingPermissions: [], status: "completed" },
+    } as never);
+    refresh = async () => {
+      if (phase === "刷新配置时停用") await disable();
+      return { refreshed: true };
+    };
+    const task = {
+      taskId: target.sessionId,
+      hostId: "local",
+      workspacePath: root,
+      title: "助理",
+      archived: false,
+      pinned: false,
+    };
+    const control = createAppControlService({
+      sourceServerId: "local",
+      projects: { readTree: async () => ({ projects: [], tasks: [task] }) },
+      agent: service,
+    } as never);
+    try {
+      owner.attach({ sourceServerId: "local", service: owner.observe(control) });
+      await vi.waitFor(() => expect(ensure).toHaveBeenCalledOnce());
+      if (phase === "恢复等待存储时停用") {
+        await vi.waitFor(() => expect(wait).toHaveBeenCalledOnce());
+        expect(protocol.pendingRequestCount).toBe(0);
+        await disable();
+        protocol.storageStartup.accept({ ...STORAGE_STARTUP, phase: "ready", sequence: 2 });
+      }
+      await Promise.allSettled([ensure.mock.results[0]!.value]);
+      const commands = () => request.mock.calls.filter(([m]) => m === V4_METHODS.command);
+      await vi.waitFor(() => {
+        if (phase === "正常") expect(commands()).toHaveLength(1);
+        else expect(confirmed).toBe(true);
+        expect(store.automatic.usage(Date.now()).used).toBe(phase === "正常" ? 1 : 0);
+      });
+      expect(activationCount).toBe(
+        ["协商能力时停用", "恢复等待存储时停用"].includes(phase) ? 0 : 1,
+      );
+      expect(commands()).toHaveLength(phase === "正常" ? 1 : 0);
+      if (phase === "协商能力时停用") {
+        // 同一工作区的普通调用没有关联本批授权，停用 Zbot 后仍可恢复自己的会话。
+        await service.ensureSessionReady({ ...target, sessionId: "sess_other" });
+        expect(activationCount).toBe(1);
+        expect(commands()).toHaveLength(0);
+      }
+    } finally {
+      owner.dispose();
+      peer.dispose();
+      protocol.dispose();
+      incoming.dispose();
+      store.close();
+    }
+  },
+);
+
+it.each([
+  "目标复核失败",
+  "输入能力检查失败",
+  "工作区检查失败",
+  "连接失败",
+  "刷新失败",
+  "刷新失败且有下一批",
+  "已有预占时刷新失败",
+] as const)("OZ-F015 ZB-18/19 跟进在 V4 请求前失败：%s", async (phase) => {
+  const store = await ZbotStore.open(join(root, "reports.sqlite"), join(root, "backup"));
+  const target = { workspacePath: root, sourceServerId: "local", sessionId: "sess_core" };
+  let now = new Date(2026, 9, 20, 12).getTime();
+  const originalDay = now;
+  const prior = phase === "已有预占时刷新失败";
+  const two = phase === "刷新失败且有下一批";
+  store.saveCore({ workspacePath: root, now });
+  store.adoptSession("core", target, now);
+  store.automatic.configure({ dailyLimit: 1 }, now);
+  const enqueue = (commandId: string, time: number) => {
+    const { id } = store.insertDelegation({
+      assistantId: "core",
+      target: { ...target, sessionId: "sess_writer" },
+      kind: "send",
+      commandId,
+      title: commandId,
+      createdAt: time,
+    });
+    store.updateDelegation(id, { status: "completed", settledAt: time }, time);
+  };
+  enqueue("first", now - 130_000);
+  if (two) enqueue("second", now - 61_000);
+  if (prior) {
+    const batch = store.automatic.claim(now);
+    if (!batch || batch === "skipped") throw new Error("missing first report");
+    store.automatic.beginSubmission(batch, now);
+    store.automatic.finish(batch, "unknown", now);
+    now += 24 * 60 * 60_000;
+  }
+  let fail = true;
+  let prepared = false;
+  const agent = createZCodeAgentService({
+    modelSelectionReadinessSource: { getView: async () => READY_VIEW },
+    runSessionOperation: async (_target, operation) => {
+      if (fail && phase === "工作区检查失败") throw new Error("unavailable");
+      return operation();
+    },
+  });
+  const capability = vi.spyOn(agent, "supportsExtensionInputSource").mockResolvedValue(true);
+  if (phase === "输入能力检查失败") capability.mockRejectedValueOnce(new Error("unavailable"));
+  vi.spyOn(agent, "readSession").mockResolvedValue({
+    runtime: {},
+    projection: { pendingPermissions: [], status: "completed" },
+  } as never);
+  if (phase === "连接失败") getClient.mockRejectedValueOnce(new Error("unavailable"));
+  refresh = async () => {
+    if (fail) {
+      fail = false;
+      throw new Error("unavailable");
+    }
+    return { refreshed: true };
+  };
+  const task = {
+    taskId: target.sessionId,
+    hostId: "local",
+    workspacePath: root,
+    title: "助理",
+    archived: false,
+    pinned: false,
+  };
+  const control = createAppControlService({
+    sourceServerId: "local",
+    projects: {
+      readTree: async () => {
+        if (fail && prepared && phase === "目标复核失败") throw new Error("unavailable");
+        return { projects: [], tasks: [task] };
+      },
+    },
+    agent,
+  } as never);
+  const sent = vi.spyOn(control.control, "sendToSession");
+  const finish = vi.spyOn(store.automatic, "finish");
+  const host = createZbotService({
+    store: async () => store,
+    coreWorkspacePath: join(root, "core"),
+    appControl: () => ({ sourceServerId: "local", service: control }),
+    plugin: async () => ({ enabled: true }),
+    ensureSessionReady: async () => {
+      prepared = true;
+    },
+    models: { onDidChange: () => ({ dispose() {} }) },
+    now: () => now,
+    logger: { warn: vi.fn(), debug: vi.fn() },
+  } as never);
+  const commands = () => request.mock.calls.filter(([method]) => method === V4_METHODS.command);
+  try {
+    await host.resume();
+    await vi.waitFor(() => expect(finish).toHaveBeenCalledTimes(two ? 2 : 1));
+    expect(finish.mock.calls[0]![1]).toBe("deferred");
+    expect(finish.mock.calls[0]![3]).toBeUndefined();
+    expect(store.automatic.usage(now)).toMatchObject({ used: two ? 1 : 0, skipped: [] });
+    if (prior) expect(store.automatic.usage(originalDay).used).toBe(1);
+    if (!two) {
+      expect(commands()).toHaveLength(0);
+      fail = false;
+      now += 60_000;
+      await host.resume();
+      await vi.waitFor(() => expect(finish).toHaveBeenCalledTimes(2));
+      expect(sent.mock.calls[1]![1].requestId).toBe(sent.mock.calls[0]![1].requestId);
+      expect(finish.mock.calls[1]![0].previouslyReserved).toBe(prior);
+      expect(finish.mock.calls[1]![0]).not.toHaveProperty("commandId");
+    }
+    expect(commands()).toHaveLength(1);
+    expect(commands()[0]![1].payload.text).toContain(two ? "second" : "first");
+    expect(store.automatic.usage(now)).toMatchObject({ used: prior ? 0 : 1, skipped: [] });
+    expect(store.automatic.usage(originalDay).used).toBe(1);
+  } finally {
+    host.dispose();
+    agent.disposeAll();
+    store.close();
+  }
+});
+
+it.each([
+  "请求前回收",
+  "等待期间回收",
+  "就绪后回收",
+  "等待期间停用",
+  "等待后正常提交",
+  "传输报错",
+  "无准备信号",
+] as const)("OZ-F015 ZB-18/19 以传输层接手跟进请求为界：%s", async (phase) => {
+  const incoming = new Emitter<ZCodeProtocolMessage>();
+  let sent = 0;
+  let pending = false;
+  const protocol = new ZCodeProtocolClient({
+    kind: "memory",
+    onMessage: incoming.event,
+    onClose: () => ({ dispose() {} }),
+    dispose() {},
+    async send(message) {
+      if (!("method" in message) || !("id" in message)) throw new Error("expected request");
+      if (message.method === V4_METHODS.command) {
+        sent++;
+        expect(pending).toBe(false);
+        if (phase === "传输报错") throw new Error("unavailable");
+        incoming.fire({
+          id: message.id,
+          result: { commandId: "command-sendText", status: "accepted", revisionAtDecision: 1 },
+        });
+      } else if (message.method === zcodeProtocolMethods.runtimeCapabilities) {
+        incoming.fire({ id: message.id, result: {} });
+      } else if (message.method === zcodeProtocolMethods.providerRefreshRegistry) {
+        incoming.fire({ id: message.id, result: { refreshed: true } });
+      } else throw new Error("unexpected method");
+    },
+  });
+  const agent = createZCodeAgentService({
+    modelSelectionReadinessSource: { getView: async () => READY_VIEW },
+  });
+  getClient.mockResolvedValue(protocol);
+  if (phase === "无准备信号") {
+    const original = protocol.request.bind(protocol);
+    vi.spyOn(protocol, "request").mockImplementation((method, ...args) =>
+      method === V4_METHODS.command
+        ? Promise.reject(new Error("unavailable"))
+        : original(method, ...args),
+    );
+  }
+  const params = { workspacePath: root, envelope: command("sendText") };
+  const wait = phase.includes("等待") || phase === "就绪后回收";
+  let checks = 0;
+  let pendingDuringWait: number | undefined;
+  const dispatch: HostCommandDispatch = async (send) => {
+    checks++;
+    if (checks > 1 && phase === "等待期间停用") throw new Error("disabled");
+    if (phase === "请求前回收") protocol.dispose();
+    if (wait && checks === 1)
+      protocol.storageStartup.accept({ ...STORAGE_STARTUP, phase: "checking", sequence: 1 });
+    const response = send();
+    if (wait && checks === 1) {
+      pendingDuringWait = protocol.pendingRequestCount;
+      if (phase !== "等待期间回收")
+        protocol.storageStartup.accept({ ...STORAGE_STARTUP, phase: "ready", sequence: 2 });
+      if (phase === "等待期间回收" || phase === "就绪后回收") protocol.dispose();
+    }
+    return response;
+  };
+  dispatch.onPreparation = (value) => {
+    pending = value;
+  };
+  hostCommandDispatch.set(params, dispatch);
+  try {
+    const result = agent.sendConversationCommandV4(params);
+    if (phase === "等待后正常提交")
+      await expect(result).resolves.toMatchObject({ status: "accepted" });
+    else await expect(result).rejects.toThrow();
+    if (wait) expect(pendingDuringWait).toBe(0);
+    if (phase === "等待后正常提交" || phase === "等待期间停用") expect(checks).toBe(2);
+    const reachedTransport = phase === "传输报错" || phase === "等待后正常提交";
+    expect(sent).toBe(reachedTransport ? 1 : 0);
+    expect(pending).toBe(!reachedTransport && phase !== "无准备信号");
+    expect(protocol.pendingRequestCount).toBe(0);
+    expect(protocol.pendingOperationRequestCount).toBe(0);
+  } finally {
+    hostCommandDispatch.delete(params);
+    agent.disposeAll();
+    protocol.dispose();
+    incoming.dispose();
+  }
+});
+
+it("无回流检查的协议请求在存储等待和传输后均可取消，超时只结算一次", async () => {
+  vi.useFakeTimers();
+  const send = vi.fn(async () => {});
+  const protocol = new ZCodeProtocolClient(
+    {
+      kind: "memory",
+      send,
+      onMessage: () => ({ dispose() {} }),
+      onClose: () => ({ dispose() {} }),
+      dispose() {},
+    },
+    { requireStorageStartup: true, requestTimeoutMs: 100 },
+  );
+  const timeout = vi.fn();
+  protocol.onRequestTimeout(timeout);
+  const capabilities = (signal?: AbortSignal) =>
+    protocol.request(zcodeProtocolMethods.runtimeCapabilities, {}, undefined, { signal });
+  try {
+    const before = new AbortController();
+    const waiting = capabilities(before.signal);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(protocol.pendingRequestCount).toBe(0);
+    expect(send).not.toHaveBeenCalled();
+    before.abort();
+    await expect(waiting).rejects.toMatchObject({ name: "AbortError" });
+    protocol.storageStartup.accept({ ...STORAGE_STARTUP, phase: "ready", sequence: 1 });
+    const after = new AbortController();
+    const submitted = capabilities(after.signal);
+    expect(protocol.pendingOperationRequestCount).toBe(1);
+    after.abort();
+    await expect(submitted).rejects.toMatchObject({ name: "AbortError" });
+    expect(protocol.pendingRequestCount).toBe(0);
+    const expired = expect(capabilities()).rejects.toMatchObject({
+      name: "ZCodeProtocolRequestTimeoutError",
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    await expired;
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(timeout).toHaveBeenCalledOnce();
+    expect(protocol.pendingRequestCount).toBe(0);
+    expect(protocol.pendingOperationRequestCount).toBe(0);
+  } finally {
+    protocol.dispose();
+    vi.useRealTimers();
   }
 });
 

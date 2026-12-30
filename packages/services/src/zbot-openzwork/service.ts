@@ -2,7 +2,7 @@ import type { ModelSelectionView } from "@zcode/provider";
 import { dirname } from "node:path";
 import { lockAssistant } from "#src/zbot-openzwork/companion-workspace.js";
 import { targetsOwnSession, toAppRef, toRef } from "#src/zbot-openzwork/session-refs.js";
-import { createZbotRevisions, revisionDispatch, setZbotEnabled } from "./revision.js";
+import { checkedZbotDispatch, createZbotRevisions, setZbotEnabled } from "./revision.js";
 import { commandSource, type ZbotCommandObserver } from "./observer.js";
 import { CORE_SOUL, soulRevision } from "#src/zbot-openzwork/soul.js";
 import { Emitter, type Event } from "@zcode/rpc";
@@ -39,7 +39,11 @@ import {
   createCausalPluginReader,
   createOverviewProbeQueue,
 } from "#src/zbot-openzwork/overview-probe.js";
-import { bindZbotReportSender, ZbotReportDelivery } from "#src/zbot-openzwork/report-delivery.js";
+import {
+  bindZbotReportSender,
+  createReportPreparation,
+  ZbotReportDelivery,
+} from "#src/zbot-openzwork/report-delivery.js";
 import {
   createZbotDelegationTracker,
   type ZbotTrackerPorts,
@@ -152,7 +156,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     const current = () => assertCurrent(gen);
     const dispatchWithPermit =
       checkDispatch &&
-      Object.assign(revisionDispatch(assistantRoot, checkDispatch, current), { onPreparation });
+      Object.assign(checkedZbotDispatch(assistantRoot, checkDispatch, current), { onPreparation });
     const context = await handle.service.bindClient({
       kind: "client",
       clientId: `extension:${ZBOT_PLUGIN_ID}`,
@@ -237,8 +241,9 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       changed: () => changed.fire(),
       warn: (error) =>
         deps.logger.warn(undefined, `zbot report deferred (${(error as Error).name})`),
-      sender: async (signal) => {
-        const { handle, context } = await client(true, signal);
+      prepare: createReportPreparation(assistantRoot, deps.ensureSessionReady),
+      sender: async (signal, check, onPreparation) => {
+        const { handle, context } = await client(true, signal, check, onPreparation);
         return bindZbotReportSender(handle, context);
       },
     });
@@ -703,13 +708,9 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     },
 
     async requestRevision(input: ZbotRevisionInput): Promise<ZbotRevisionResult> {
-      assertOpen();
       const gen = generation;
-      const result = await revisions.submit(
-        () => activeStore(gen),
-        input,
-        () => assertCurrent(gen),
-      );
+      const current = () => assertCurrent(gen);
+      const result = await revisions.submit(() => activeStore(gen), input, current);
       if (result.delegationId && !lifetime.signal.aborted) {
         changed.fire();
         if (knownEnabled) tracker.ensure(true);
