@@ -32,6 +32,7 @@ vi.mock("../src/bots/telegramChannelRuntime.js", { spy: true });
 vi.mock("../src/bots/weixinChannelRuntime.js", { spy: true });
 vi.mock("../src/bots/feishuChannelRuntime.js", { spy: true });
 const services: ReturnType<typeof createBotsService>[] = [];
+let disposeQueuePoll: (() => Promise<void>) | undefined;
 const selection = { providerId: "demo", modelId: "model" };
 const workspacePath = "/fixture";
 const owner = "owner";
@@ -237,6 +238,9 @@ beforeEach(async () => {
   });
 });
 afterEach(async () => {
+  // OW-P115：用例超时不会退出等待请求的函数，恢复 fetch 和清理数据前先停掉独立轮询器。
+  await disposeQueuePoll?.();
+  disposeQueuePoll = undefined;
   await Promise.all(services.splice(0).map((s) => s.disposeAllAndWait()));
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -2885,11 +2889,18 @@ it.each(["help", "notice", "accepted", "binding", "same-token", "same-number-new
       firstUpdate: number,
     ) => {
       const poll = await pollBatch(owner, config, ids, { texts, firstUpdate });
+      let stopping: Promise<void> | undefined;
+      const stop = () => (stopping ??= dispose());
+      disposeQueuePoll = stop;
       try {
         // OW-P115：逐条写入游标后才发起下一次轮询，直接等请求，避免一秒内未写完就中断批次。
         await poll.secondRequest;
         expect(poll.requests()).toBe(2);
       } finally {
+        await stop();
+        disposeQueuePoll = undefined;
+      }
+      async function dispose() {
         await poll.runtime.dispose();
       }
     };
