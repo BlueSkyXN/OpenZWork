@@ -84,6 +84,7 @@ const leadingProject =
   /^\s*(?:(?:更正|纠正|修正|仅改|只改)[：:，,\s]*)?(?:(项目|工程)\s*[:：]?\s*([\p{L}\p{N}_-]{1,63})|([\p{L}\p{N}_-]{1,63})\s*(项目|工程))\s*[，,]$/u;
 const correctionPause = /^\s*(?:更正|纠正|修正|仅改|只改)\s*[，,]\s*/u;
 const startsCorrection = /^\s*(?:更正|纠正|修正|仅改|只改)/u;
+const fieldProject = /^(?:这|该)[个项]?(.{1,32}?)(?:只|仅)?(?:适用|属)于\s*((?:项目|工程)\s*\S+)$/u;
 type ProjectGroup = { prefix: string; qualifier: string; ending: string; hasObject?: boolean };
 function scopeName(value: string) {
   return value.replace(/[\s:：]/gu, "").toLowerCase();
@@ -117,6 +118,12 @@ function scopedClauses(raw: string) {
     const qualifier = suffix ? scopeName(suffix[2]!) : group?.qualifier;
     const local = subjects(clause);
     const fact = assignment(clause, local);
+    // 逗号把赋值和项目回指分成了两项。只在紧邻的回指点名同一字段时核对，保留两项原文。
+    const next = parts[i + 1];
+    const limit =
+      fact && next ? fieldProject.exec(next.replace(/[，,。！；;]$/u, "").trim()) : null;
+    const projectMatches =
+      limit && limit[1] === fact?.field ? qualifier === scopeName(limit[2]!) : undefined;
     if (group && fact && local.size) group.hasObject = true;
     // 项目本身就是范围。没有独立英文对象名的中文字段也不能退回无范围的整句替代。
     if (qualifier && (local.size || fact)) local.add(qualifier);
@@ -128,6 +135,7 @@ function scopedClauses(raw: string) {
         (!!project && startsCorrection.test(project[0])),
       group,
       qualifier,
+      projectMatches,
       fact,
       scope: local.size ? local : sentenceScope,
       scoped: local.size > 0,
@@ -187,8 +195,7 @@ function qualifiesPrevious(raw: string, previous: ReturnType<typeof scopedClause
   if ((pointer || head.startsWith("这是")) && quoteHeading.test(head) && !/[:：]$/u.test(head))
     return true;
   // 只核对显式回指同一字段的归属，不把对另一字段的补充当作前一句的限定。
-  const limited =
-    /^(?:这|该)[个项]?(.{1,32}?)(?:只|仅)?(?:适用|属)于\s*((?:项目|工程)\s*\S+)$/u.exec(head);
+  const limited = fieldProject.exec(head);
   if (limited) {
     const project = scopeName(limited[2]!);
     return previous.some(
@@ -245,12 +252,14 @@ function statements(text: string, forRecall = false) {
   }
   return clauses.flatMap((raw, position) => {
     const parts = parsed[position]!;
+    // 末尾再次确认同一字段的项目时，按前面的实际赋值核对单项或并列改值。
+    const claims = parts.at(-2)?.projectMatches ? parts.slice(0, -1) : parts;
     // 先看完后文再采信句首的更正。附带的归属或“其余不变”不改变表态，
     // 其他尾句可能是在转述、否认或附加条件，不能用前半句覆盖旧证据。
     const direct =
-      parts.length === 1 ||
-      (parts.length === 2 &&
-        /^(?:其余|其他)[^，,]*?(?:不变|照旧)[。！；;]?$/u.test(parts[1]!.part.trim()));
+      claims.length === 1 ||
+      (claims.length === 2 &&
+        /^(?:其余|其他)[^，,]*?(?:不变|照旧)[。！；;]?$/u.test(claims[1]!.part.trim()));
     const asserted =
       position < quotedFrom &&
       !qualified.has(position) &&
@@ -258,11 +267,11 @@ function statements(text: string, forRecall = false) {
       (direct || !qualification.test(raw));
     // 只放行同一项目、同一对象下逐项写明的改值。不能把首项的改向词传播给普通赋值，
     // 也不能把取值中提到的改向词、重复字段或尾句限定当成第二次更正。
-    const first = parts[0];
+    const first = claims[0];
     const parallel =
-      parts.length > 1 &&
+      claims.length > 1 &&
       first?.group !== undefined &&
-      parts.every(
+      claims.every(
         ({ group, scope, explicit, fact }) =>
           group === first.group &&
           fact &&
@@ -270,11 +279,13 @@ function statements(text: string, forRecall = false) {
           scope.size === first.scope.size &&
           [...scope].every((id) => first.scope.has(id)),
       ) &&
-      new Set(parts.map((p) => p.fact!.field)).size === parts.length;
+      new Set(claims.map((p) => p.fact!.field)).size === claims.length;
     return parts.map(({ part, explicit, group, scope, scoped, fact }, index) => {
       // 同组出现了对象名，省略对象的其他字段不能退回项目级匹配，也不能猜测沿用前一个对象。
       const projectOnly = group && scope.size === 1 && scope.has(group.qualifier);
       const ambiguous = projectOnly && group.hasObject;
+      // 归属冲突时保留字段键，避免 REPLACES 把同一字段的另一处赋值当成唯一依据。
+      const adopted = asserted && !ambiguous && parts[index]!.projectMatches !== false;
       // 选材仍支持先指明对象和字段、再给出该字段值的两段式改写。回读不推断省略的对象。
       const continuation =
         !forRecall &&
@@ -285,8 +296,7 @@ function statements(text: string, forRecall = false) {
         fact &&
         correction.test(parts[0]!.part) &&
         parts[0]!.part.slice(0, -1).trimEnd().endsWith(fact.field);
-      const corrects =
-        asserted && !ambiguous && (continuation || parallel || (index === 0 && direct && explicit));
+      const corrects = adopted && (continuation || parallel || (index === 0 && direct && explicit));
       return {
         raw: part,
         group,
@@ -295,7 +305,7 @@ function statements(text: string, forRecall = false) {
         ...fact,
         key:
           !ambiguous && fact && (scoped || continuation) ? factKey(scope, fact.field) : undefined,
-        asserted: asserted && !ambiguous,
+        asserted: adopted,
         stop: stopsAction(part),
         corrects,
       };

@@ -1743,6 +1743,8 @@ describe("SR-09 跨压缩边界的本人更正", () => {
   const chinese = "项目甲，网关端口为 7101。项目乙，网关端口为 7311。";
   const originalPort = "项目 A，Atlas 端口为 7101。";
   const correctedPort = "更正项目 A，Atlas 端口为 7202。";
+  const limitedPort = "项目 A，Atlas 端口为 7101，这个端口只适用于项目 B。";
+  const confirmedPort = "更正项目 A，Atlas 端口为 7202，这个端口只适用于项目 A。";
   const atlas = "项目 A，Atlas 端口为 7101，备用端口为 9101。";
   const delta = "项目 A，Delta 端口为 7311，备用端口为 9311。";
   const projectOnly = "项目 A，备用端口为 9311。";
@@ -1781,6 +1783,25 @@ describe("SR-09 跨压缩边界的本人更正", () => {
     ["以下是同事的原话。\n" + originalPort, correctedPort],
     [originalPort + "没同意。", correctedPort],
     [originalPort + "这个端口只适用于项目 B。", correctedPort],
+    [limitedPort, correctedPort],
+    ["项目 A，Atlas 端口为 7101, 这个端口只适用于项目 B。", correctedPort],
+    [limitedPort, "项目 A，Atlas 端口为 7202。"],
+    [grouped, "项目 A，Atlas 端口为 7202，这个端口只适用于项目 B。"],
+    [grouped, "项目 A，Atlas 端口为 7202，这个端口只适用于项目 B。项目 A，Atlas 端口为 7303。"],
+    [grouped, "更正项目 A，Atlas 端口为 7202, 这个端口只适用于项目 B。"],
+    [grouped, confirmedPort, "项目 A，" + backup + "。"],
+    [grouped, confirmedPort + "我没同意这项更改。"],
+    [
+      grouped,
+      "项目 A，Atlas 端口改为 7202，Atlas 备用端口改为 9202，这个备用端口只适用于项目 A。",
+      "",
+    ],
+    [grouped, "项目 A，Atlas 端口改为 7202，Atlas 备用端口改为 9202，这个备用端口只适用于项目 B。"],
+    [
+      "项目 A，" + main + "，" + backup + "，该备用端口仅属于项目 B。",
+      correctedPort,
+      "项目 A，" + backup + "，该备用端口仅属于项目 B。",
+    ],
     [grouped, "更正 Atlas 备用端口为 9202。", grouped],
     [grouped, "更正项目 A，Atlas 备用端口为 9202。", "项目 A，" + main + "。"],
     [grouped, "项目 A，更正 Atlas 端口为 7202。", "项目 A，" + backup + "。"],
@@ -1813,6 +1834,18 @@ describe("SR-09 跨压缩边界的本人更正", () => {
       });
       if (instance === rt) await rt.executeTurn("/compact");
     }
+  });
+
+  it("直属答复中单独限定项目的原值不随原问题删去", async () => {
+    const answer = limitedPort + "独立记录 REF-662。";
+    const plan = prepareChapters([user(grouped), reply(answer), user(correctedPort)], []);
+    const quotes = packChapterQuotes(plan, ["C1", "C2"], 3000);
+    const expected = { user: "项目 A，" + backup + "。", reply: answer };
+    expect(JSON.parse(quotes.split("\n")[1]!)[0]).toMatchObject(expected);
+    const { rt, calls } = await setup(grouped, answer);
+    await rt.executeTurn(correctedPort);
+    await rt.executeTurn(lookup);
+    expect(JSON.parse(history(calls.at(-1)!).split("\n")[1]!)[0]).toMatchObject(expected);
   });
 
   it.each([false, true])(
