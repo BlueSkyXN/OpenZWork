@@ -107,8 +107,8 @@ export function createFeishuChannelRuntime(deps: FeishuChannelRuntimeDeps) {
       let retire: (() => void) | undefined;
       let stopped = false;
       const ready = () => {
-        if (!stopped && !signal.aborted && lock.nonce)
-          retire ??= deps.onBindingReady?.(bot, lock.nonce, signal);
+        if (!stopped && !signal.aborted && lock.nonce && client?.isOpen?.())
+          retire ??= deps.onBindingReady?.(bot, lock.nonce, signal, client.isOpen);
       };
       try {
         // OW-P106：等待方可能先拿锁、后收到停用通知。先复核配置，失效时由 finally 释放锁。
@@ -125,6 +125,7 @@ export function createFeishuChannelRuntime(deps: FeishuChannelRuntimeDeps) {
           bot,
           signal,
           onConnectionStateChange: (state) => {
+            if (stopped || signal.aborted) return;
             if (state === "reconnecting") {
               retire?.();
               retire = undefined;
@@ -166,6 +167,7 @@ export function createFeishuChannelRuntime(deps: FeishuChannelRuntimeDeps) {
             return callbackResult.replies[0];
           },
         });
+        if (signal.aborted) return;
         ready();
         deps.statusSink.setRuntimeStatus({
           botId: bot.id,
