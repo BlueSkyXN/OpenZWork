@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ModelSelectionView } from "@zcode/provider";
 import { zcodeProtocolMethods } from "@zcode/shared";
 import { V4_METHODS, type CommandEnvelope } from "@zcode/shared/zcode-protocol-v4";
-import { setDataBaseDir } from "../src/paths.js";
+import { getAppConfigDir, setDataBaseDir } from "../src/paths.js";
+import { createAppControlService } from "../src/app-control/index.js";
+import { createHostZbot, ZBOT_PLUGIN_ID, ZbotStore } from "../src/zbot-openzwork/index.js";
 import { createZCodeAgentConnectionScope } from "../src/zcode-agent/zcodeAgentConnectionScope.js";
 import { createZCodeAgentService } from "../src/zcode-agent/zcodeAgentService.js";
 
@@ -115,6 +117,159 @@ function command(type: CommandEnvelope["type"]): CommandEnvelope {
     issuedAt: 1,
   };
 }
+
+it.each([
+  "目标复核",
+  "输入能力",
+  "刷新配置",
+  "本机停用再开",
+  "开关读取失败",
+  "停用写入失败",
+  "等待回执",
+  "正常",
+] as const)("OZ-F015 ZB-44 返工派发与跨窗口开关：%s", async (phase) => {
+  const store = await ZbotStore.open(join(getAppConfigDir(), "zbot.sqlite"), join(root, "backup"));
+  const target = { workspacePath: root, sourceServerId: "local", sessionId: "sess_notes" };
+  const { id } = store.insertDelegation({
+    assistantId: "core",
+    target,
+    commandId: "original",
+    kind: "send",
+    title: "初版",
+    createdAt: 1,
+  });
+  store.updateDelegation(id, { status: "completed", settledAt: 2 });
+  let enabled = true;
+  let ready = false;
+  let failRead = false;
+  const task = {
+    taskId: target.sessionId,
+    hostId: "local",
+    workspacePath: root,
+    projectId: null,
+    title: "Notes",
+    archived: false,
+    pinned: false,
+  };
+  const readTree = async () => {
+    if (ready && phase === "目标复核" && enabled) await disable();
+    return { projects: [], tasks: [task] };
+  };
+  const control = createAppControlService({
+    sourceServerId: "local",
+    projects: { readTree },
+    agent: service,
+  } as never);
+  const deps = {
+    agent: {
+      listPlugins: async () => {
+        if (failRead) throw new Error("plugin read failed");
+        return { plugins: [{ id: ZBOT_PLUGIN_ID, enabled }] };
+      },
+      setPluginEnabled: async (input: { enabled: boolean }) => {
+        if (phase === "停用写入失败") throw new Error("plugin write failed");
+        enabled = input.enabled;
+      },
+      ensureSessionReady: async () => {
+        ready = true;
+      },
+    },
+    models: { onDidChange: () => ({ dispose() {} }) },
+  } as never;
+  const owner = createHostZbot(deps);
+  const peer = createHostZbot(deps);
+  owner.attach({ sourceServerId: "local", service: owner.observe(control) });
+  async function disable() {
+    expect((await peer.service.setEnabled(false)).enabled).toBe(false);
+  }
+  vi.spyOn(service, "readSession").mockResolvedValue({
+    runtime: {},
+    projection: { pendingPermissions: [], status: "completed" },
+  } as never);
+  vi.spyOn(service, "supportsExtensionInputSource").mockImplementation(async () => {
+    if (phase === "输入能力") await disable();
+    return true;
+  });
+  refresh = async () => {
+    if (phase === "刷新配置") await disable();
+    if (phase === "开关读取失败") failRead = true;
+    if (phase === "停用写入失败")
+      await expect(peer.service.setEnabled(false)).rejects.toThrow("plugin write failed");
+    if (phase === "本机停用再开") {
+      await owner.service.setEnabled(false);
+      await owner.service.setEnabled(true);
+    }
+    return { refreshed: true };
+  };
+  const respond = request.getMockImplementation()!;
+  request.mockImplementation(async (...args) => {
+    // CLI 已收到命令后才停用，写开关不能反过来等这笔命令的回执。
+    if (phase === "等待回执" && args[0] === V4_METHODS.command) await disable();
+    return respond(...args);
+  });
+  try {
+    const submission = owner.service.requestRevision({
+      delegationId: id,
+      requestId: "r",
+      text: "再核对",
+    });
+    const sent = phase === "正常" || phase === "等待回执" || phase === "停用写入失败";
+    if (sent) await submission;
+    else
+      await expect(submission).rejects.toMatchObject({
+        code: expect.stringMatching(/cancelled|unavailable/),
+      });
+    const commands = request.mock.calls.filter(([method]) => method === V4_METHODS.command);
+    expect(commands).toHaveLength(sent ? 1 : 0);
+    if (sent) {
+      const envelope = commands[0]![1];
+      expect(envelope).toMatchObject({
+        sessionId: target.sessionId,
+        type: "sendText",
+        payload: { text: "再核对", source: { kind: "extension", pluginId: ZBOT_PLUGIN_ID } },
+      });
+      expect(structuredClone(envelope)).toEqual(envelope);
+    }
+    expect(store.openDelegations()).toHaveLength(sent ? 1 : 0);
+    expect(enabled).toBe(!["目标复核", "输入能力", "刷新配置", "等待回执"].includes(phase));
+  } finally {
+    owner.dispose();
+    peer.dispose();
+    store.close();
+  }
+});
+
+it("OZ-F015 其他扩展仍按原来源和投递方式直接派发", async () => {
+  const task = { taskId: "sess_other", hostId: "local", workspacePath: root, projectId: null };
+  const control = createAppControlService({
+    sourceServerId: "local",
+    projects: { readTree: async () => ({ projects: [], tasks: [task] }) },
+    agent: service,
+  } as never);
+  vi.spyOn(service, "supportsExtensionInputSource").mockResolvedValue(true);
+  const source = { kind: "extension" as const, pluginId: "other@marketplace" };
+  const context = await control.bindClient({
+    kind: "client",
+    clientId: `extension:${source.pluginId}`,
+    connectionId: "other",
+    sourceServerId: "local",
+    signal: new AbortController().signal,
+    inputSource: source,
+    assertCurrent() {},
+  });
+  await control.control.sendToSession(context, {
+    session: { kind: "app", sourceServerId: "local", workspacePath: root, sessionId: task.taskId },
+    requestId: "other",
+    prompt: "单独发送",
+  });
+  const commands = request.mock.calls.filter(([method]) => method === V4_METHODS.command);
+  expect(commands).toHaveLength(1);
+  expect(commands[0]![1]).toMatchObject({
+    sessionId: task.taskId,
+    type: "sendText",
+    payload: { text: "单独发送", source, requestedDelivery: "queue" },
+  });
+});
 
 it("OW-P046：没有会话时也通过本机管理进程读取项目用量及相同截止时间", async () => {
   const coldService = createZCodeAgentService();

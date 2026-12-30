@@ -1,6 +1,6 @@
 import type { ModelSelectionView } from "@zcode/provider";
 import { dirname } from "node:path";
-import { lockAssistant } from "#src/zbot-openzwork/companion-workspace.js";
+import { lockAssistant, lockZbotDispatch } from "#src/zbot-openzwork/companion-workspace.js";
 import { targetsOwnSession, toAppRef, toRef } from "#src/zbot-openzwork/session-refs.js";
 import { createZbotRevisions } from "./revision.js";
 import { commandSource, type ZbotCommandObserver } from "./observer.js";
@@ -140,7 +140,30 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       throw new SessionControlError("cancelled", "Zbot service generation changed");
   };
 
-  async function client(write: boolean, signal: AbortSignal = lifetime.signal) {
+  function revisionDispatch(gen: number, check: () => Promise<void>) {
+    // 停用与本次复核、发起请求互斥。只把发送结果交给调用方，不能在锁里等回执，
+    // 否则 Agent 的第二次复核或用户停用都会反过来等待第一把锁。
+    return <T>(send: () => Promise<T>) =>
+      new Promise<T>((resolve, reject) => {
+        void lockZbotDispatch(assistantRoot, async () => {
+          await check();
+          assertCurrent(gen);
+          resolve(send());
+        }).catch((error) =>
+          reject(
+            error instanceof SessionControlError
+              ? error
+              : new SessionControlError("unavailable", "Cannot verify Zbot dispatch"),
+          ),
+        );
+      });
+  }
+
+  async function client(
+    write: boolean,
+    signal: AbortSignal = lifetime.signal,
+    checkDispatch?: () => Promise<void>,
+  ) {
     const handle = deps.appControl();
     if (!handle) throw new SessionControlError("unavailable", "Session control is unavailable");
     const gen = generation;
@@ -150,6 +173,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       connectionId: `zbot:${gen}`,
       sourceServerId: handle.sourceServerId,
       ...(write ? { inputSource: { kind: "extension" as const, pluginId: ZBOT_PLUGIN_ID } } : {}),
+      ...(checkDispatch ? { dispatchWithPermit: revisionDispatch(gen, checkDispatch) } : {}),
       signal,
       assertCurrent: () => assertCurrent(gen),
     });
@@ -324,7 +348,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
 
   let tracker = createTracker();
   const revisions = createZbotRevisions({
-    client,
+    client: (check) => client(true, lifetime.signal, check),
     enabled,
     ensureSessionReady: deps.ensureSessionReady,
     now,

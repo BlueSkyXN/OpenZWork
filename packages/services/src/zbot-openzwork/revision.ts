@@ -11,7 +11,8 @@ interface RevisionReceipt {
 }
 
 export function createZbotRevisions(
-  ports: Pick<ZbotTrackerPorts, "client" | "enabled" | "now"> & {
+  ports: Pick<ZbotTrackerPorts, "enabled" | "now"> & {
+    client(check: () => Promise<void>): ReturnType<ZbotTrackerPorts["client"]>;
     ensureSessionReady(target: ZbotSessionRef): Promise<void>;
     titleOf(text: string): string;
   },
@@ -46,8 +47,6 @@ export function createZbotRevisions(
       const original = store.getDelegation(input.delegationId);
       if (!original) throw new SessionControlError("invalid_input", "Delegation not found");
       const reportTo = store.getAssistant(original.assistantId)?.session ?? null;
-      const { handle, context } = await ports.client(true);
-      current();
       // 重启后工作台仍有交付记录，但 sendText 会拒绝未加载的会话。先只读核对原目标，
       // 再让 CLI 复用或恢复已有实例。另一窗口停用时本机代次尚未变化，恢复和发送前都要查开关。
       const checkEnabled = async () => {
@@ -56,6 +55,8 @@ export function createZbotRevisions(
           throw new SessionControlError("unavailable", "Zbot is not enabled");
         current();
       };
+      const { handle, context } = await ports.client(checkEnabled);
+      current();
       const session = toAppRef(original.target);
       await handle.service.control.readSession(context, { session, view: "summary" });
       await checkEnabled();

@@ -322,7 +322,7 @@ import type {
   ZCodeAgentSessionsIndexSubscribeParams,
   ZCodeAgentWorkspaceConfigSubscribeParams,
 } from "./zcodeAgent.js";
-import { HOST_WORKTREE_COMMAND } from "./zcodeAgent.js";
+import { HOST_WORKTREE_COMMAND, hostCommandDispatch } from "./zcodeAgent.js";
 import {
   backgroundBashOutputResultSchema,
   v4BackgroundBashOutputParamsSchema,
@@ -6386,9 +6386,10 @@ const pluginUiToolResultEmitter = new Emitter<
       }
       envelope = { ...envelope, ...coldResumeWorkspace(params) };
       // ACK 往返可与执行重叠，诊断单列，不能与六个 TTFT 主阶段相加。
-      const ack: CommandAck = await measure("host.cli_ack", () =>
-        client.request(V4_METHODS.command, envelope, commandAckSchema),
-      );
+      // OpenZWork(OZ-F015)：刷新 provider 和收集浏览器上下文时授权可能已变化，最后一次复核紧邻请求。
+      const dispatch = hostCommandDispatch.get(params);
+      const send = () => client.request(V4_METHODS.command, envelope, commandAckSchema);
+      const ack: CommandAck = await measure("host.cli_ack", () => dispatch ? dispatch(send) : send());
       if (
         envelope.type === "forkAssistant" &&
         envelope.sessionId &&
