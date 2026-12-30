@@ -2,14 +2,16 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Emitter } from "@zcode/rpc";
 import type { ModelSelectionView } from "@zcode/provider";
-import { zcodeProtocolMethods } from "@zcode/shared";
+import { zcodeProtocolMethods, type ZCodeProtocolMessage } from "@zcode/shared";
 import { V4_METHODS, type CommandEnvelope } from "@zcode/shared/zcode-protocol-v4";
 import { getAppConfigDir, setDataBaseDir } from "../src/paths.js";
 import { createAppControlService } from "../src/app-control/index.js";
 import { createHostZbot, ZBOT_PLUGIN_ID, ZbotStore } from "../src/zbot-openzwork/index.js";
 import { createZCodeAgentConnectionScope } from "../src/zcode-agent/zcodeAgentConnectionScope.js";
 import { createZCodeAgentService } from "../src/zcode-agent/zcodeAgentService.js";
+import { ZCodeProtocolClient } from "../src/zcode-agent/zcodeProtocolClient.js";
 
 const { request, getClient } = vi.hoisted(() => ({ request: vi.fn(), getClient: vi.fn() }));
 vi.mock("../src/zcode-agent/zcodeAgentProcessManager.js", () => ({
@@ -125,6 +127,10 @@ it.each([
   "本机停用再开",
   "其他窗口停用再开",
   "停用超时后迟到写入",
+  "存储等待时停用",
+  "存储等待时停用再开",
+  "存储就绪后正常提交",
+  "存储就绪且已发出后切换",
   "开关读取失败",
   "停用写入失败",
   "等待回执",
@@ -223,25 +229,75 @@ it.each([
     return { refreshed: true };
   };
   const respond = request.getMockImplementation()!;
-  request.mockImplementation(async (...args) => {
-    // CLI 已收到命令后才停用，写开关不能反过来等这笔命令的回执。
-    if (phase === "等待回执" && args[0] === V4_METHODS.command) await disable();
-    return respond(...args);
+  const incoming = new Emitter<ZCodeProtocolMessage>();
+  const wire: CommandEnvelope[] = [];
+  const protocol = new ZCodeProtocolClient({
+    kind: "memory",
+    onMessage: incoming.event,
+    onClose: () => ({ dispose() {} }),
+    dispose() {},
+    async send(message) {
+      if (!("id" in message) || !("method" in message) || message.method !== V4_METHODS.command)
+        throw new Error("expected V4 command");
+      const envelope = message.params as CommandEnvelope;
+      wire.push(envelope);
+      // 命令已交给传输层，开关写入不能反过来等这笔命令的回执。
+      if (phase === "等待回执" || phase === "存储就绪且已发出后切换") await disable();
+      if (phase === "存储就绪且已发出后切换") await peer.service.setEnabled(true);
+      incoming.fire({
+        id: message.id,
+        result: { commandId: envelope.commandId, status: "accepted", revisionAtDecision: 1 },
+      });
+    },
   });
+  request.mockImplementation((method, params, schema, options) =>
+    method === V4_METHODS.command
+      ? protocol.request(method, params, schema, options)
+      : respond(method, params, schema, options),
+  );
+  const progress = (phase: "checking" | "ready", sequence: number) =>
+    incoming.fire({
+      method: "startup/storageState",
+      params: {
+        schemaVersion: 1,
+        attemptId: "test",
+        databaseKind: "session",
+        databaseId: "fixture",
+        elapsedMs: 0,
+        phase,
+        sequence,
+      },
+    });
+  const wait = vi.spyOn(protocol.storageStartup, "wait");
+  const waiting = phase.startsWith("存储");
   try {
+    if (waiting) progress("checking", 1);
     const submission = owner.service.requestRevision({
       delegationId: id,
       requestId: "r",
       text: "再核对",
     });
-    const sent = phase === "正常" || phase === "等待回执";
+    if (waiting) {
+      await vi.waitFor(() => expect(wait).toHaveBeenCalledOnce());
+      expect(protocol.pendingRequestCount).toBe(0);
+      expect(wire).toHaveLength(0);
+      if (phase === "存储等待时停用" || phase === "存储等待时停用再开") await disable();
+      if (phase === "存储等待时停用再开") await peer.service.setEnabled(true);
+      progress("ready", 2);
+    }
+    const sent = ["正常", "等待回执", "存储就绪后正常提交", "存储就绪且已发出后切换"].includes(
+      phase,
+    );
     if (sent) await submission;
     else
       await expect(submission).rejects.toMatchObject({
         code: expect.stringMatching(/cancelled|unavailable/),
       });
     const commands = request.mock.calls.filter(([method]) => method === V4_METHODS.command);
-    expect(commands).toHaveLength(sent ? 1 : 0);
+    expect(commands).toHaveLength(waiting || sent ? 1 : 0);
+    expect(wire).toHaveLength(sent ? 1 : 0);
+    expect(protocol.pendingRequestCount).toBe(0);
+    expect(protocol.pendingOperationRequestCount).toBe(0);
     if (sent) {
       const envelope = commands[0]![1];
       expect(envelope).toMatchObject({
@@ -250,9 +306,12 @@ it.each([
         payload: { text: "再核对", source: { kind: "extension", pluginId: ZBOT_PLUGIN_ID } },
       });
       expect(structuredClone(envelope)).toEqual(envelope);
+      expect(wire[0]).toEqual(envelope);
     }
     expect(store.openDelegations()).toHaveLength(sent ? 1 : 0);
-    expect(enabled).toBe(!["目标复核", "输入能力", "刷新配置", "等待回执"].includes(phase));
+    expect(enabled).toBe(
+      !["目标复核", "输入能力", "刷新配置", "等待回执", "存储等待时停用"].includes(phase),
+    );
     if (["其他窗口停用再开", "停用写入失败", "停用超时后迟到写入"].includes(phase)) {
       // 本人主动重发可以使用原表单的请求号；旧准备过程不能抢先提交或登记。
       refresh = async () => ({ refreshed: true });
@@ -271,6 +330,8 @@ it.each([
   } finally {
     owner.dispose();
     peer.dispose();
+    protocol.dispose();
+    incoming.dispose();
     store.close();
   }
 });
