@@ -1,5 +1,7 @@
 /* eslint-disable max-lines -- 远端部署入口集中编排 server/node/agent/tool 资源，拆分需单独整理边界。 */
+import { addAbortListener } from "node:events";
 import { join } from "node:path";
+import { finished, isErrored } from "node:stream";
 import {
   ZCODE_VERSION,
   formatLogPrefix,
@@ -99,6 +101,8 @@ export async function deployServer(
 ): Promise<boolean> {
   const platformArch = `${env.platform}-${env.arch}`;
   assertSupportedRemoteEnvironment(env);
+  const signal = options?.signal;
+  throwIfDeployAborted(signal);
   const selectedResourcePackageIds = normalizeRemoteResourcePackageSelection();
   const shouldDeployResourcePackage = (packageId: RemoteResourcePackageId): boolean =>
     selectedResourcePackageIds.includes(packageId);
@@ -256,6 +260,8 @@ export async function deployServer(
       componentId: "glm",
       platformArch,
     });
+    // OW-P121：读取待刷新状态期间也可能取消，写入强刷标记前复核本次部署仍有效。
+    throwIfDeployAborted(signal);
     const shouldForceRefreshContentAddressedAssets =
       Boolean(options?.force) ||
       hasPendingAppVersionRefresh ||
@@ -402,7 +408,9 @@ export async function deployServer(
   };
 
   const deployUsingCurrentRemoteState = async (): Promise<boolean> => {
+    throwIfDeployAborted(signal);
     const expectedServerBundleSha256 = await getComponentSha256(SERVER_BUNDLE_COMPONENT_ID);
+    throwIfDeployAborted(signal);
     const decision = options?.force
       ? {
           shouldDeploy: true,
@@ -411,7 +419,9 @@ export async function deployServer(
       : await checkServerDeployDecision(backend, {
           platformArch,
           expectedSha256: expectedServerBundleSha256,
+          signal,
         });
+    throwIfDeployAborted(signal);
     return deployWithDecision(decision, expectedServerBundleSha256);
   };
 
@@ -427,7 +437,9 @@ export async function deployServer(
     : await checkServerDeployDecision(backend, {
         platformArch,
         expectedSha256: null,
+        signal,
       });
+  throwIfDeployAborted(signal);
   if (preLockDecision.shouldDeploy) {
     log(`waiting for install-root lock: ${preLockDecision.reason}`);
   }
@@ -478,11 +490,18 @@ type ServerDeployDecision =
       appVersionChanged?: boolean;
     };
 
+function throwIfDeployAborted(signal?: AbortSignal): void {
+  if (!signal?.aborted) return;
+  if (signal.reason instanceof Error) throw signal.reason;
+  throw Object.assign(new Error("Remote asset installation canceled"), { name: "AbortError" });
+}
+
 async function checkServerDeployDecision(
   backend: IRemoteBackend,
   options: {
     platformArch: string;
     expectedSha256: string | null;
+    signal?: AbortSignal;
   },
 ): Promise<ServerDeployDecision> {
   try {
@@ -508,11 +527,13 @@ async function checkServerDeployDecision(
     }
 
     // Check version
+    throwIfDeployAborted(options.signal);
     log("checking remote version...");
     const stream = await backend.exec(
       `${quotePosixPathArg(nodePath)} ${quotePosixPathArg(serverPath)} --version`,
     );
-    const version = (await collectStdout(stream)).trim();
+    const version = (await collectStdout(stream, options.signal)).trim();
+    throwIfDeployAborted(options.signal);
     log("remote version:", JSON.stringify(version), "local:", ZCODE_VERSION);
     if (version !== ZCODE_VERSION) {
       return {
@@ -541,6 +562,8 @@ async function checkServerDeployDecision(
     }
     return { shouldDeploy: false };
   } catch (err) {
+    // OW-P121：调用方取消不能转为探测失败后的更新。锁内失败由原事务统一释放锁。
+    throwIfDeployAborted(options.signal);
     log("checkServerDeployDecision error (will deploy):", err);
     return {
       shouldDeploy: true,
@@ -749,12 +772,53 @@ function resolveRequiredMockReleasePaths(
   return [...requiredPaths];
 }
 
-function collectStdout(stream: import("./backend.js").StdioStream): Promise<string> {
-  return new Promise((resolve) => {
-    let data = "";
-    stream.stdout.on("data", (chunk: Buffer) => {
-      data += chunk.toString();
+async function collectStdout(
+  stream: import("./backend.js").StdioStream,
+  signal?: AbortSignal,
+): Promise<string> {
+  const chunks: Buffer[] = [];
+  const append = (chunk: Buffer | string) => {
+    chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+  };
+  let stopWatching: (() => void) | undefined;
+  let subscription: ReturnType<typeof stream.onClose> | undefined;
+  let abortListener: ReturnType<typeof addAbortListener> | undefined;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      // OW-P121：SSH 的 exit 可早于 stdout 数据。只按完整版本文本比较，不把退出码当版本条件。
+      let exited = false;
+      let drained = false;
+      for (const output of [stream.stdout, stream.stderr]) {
+        // destroy(error) 可能先标记 closed 再派发错误，已关闭的流不能再等 close 解绑。
+        if ("closed" in output && output.closed === true) {
+          if ("errored" in output && output.errored) {
+            if (!isErrored(output)) output.once("error", reject);
+            else reject(output.errored);
+          }
+          continue;
+        }
+        output.on("error", reject);
+        output.once("close", () => output.off("error", reject));
+      }
+      // 先接住通道的迟到错误，再让取消结束等待，避免一直持锁等 stdout 或退出通知。
+      if (signal) abortListener = addAbortListener(signal, () => reject(signal.reason));
+      stopWatching = finished(stream.stdout, { writable: false, error: false }, (error) => {
+        if (error) return reject(error);
+        drained = true;
+        if (exited) resolve();
+      });
+      stream.stdout.on("data", append);
+      stream.stderr.resume();
+      subscription = stream.onClose(() => {
+        exited = true;
+        if (drained) resolve();
+      });
     });
-    stream.onClose(() => resolve(data));
-  });
+    return Buffer.concat(chunks).toString("utf8");
+  } finally {
+    abortListener?.[Symbol.dispose]();
+    subscription?.dispose();
+    stopWatching?.();
+    stream.stdout.off("data", append);
+  }
 }
