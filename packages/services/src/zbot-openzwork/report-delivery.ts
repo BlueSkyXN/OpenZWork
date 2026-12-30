@@ -134,7 +134,10 @@ export class ZbotReportDelivery {
   private running = false;
   private requested = false;
 
-  constructor(private readonly ports: ReportDeliveryPorts) {}
+  constructor(
+    private readonly hostSignal: AbortSignal,
+    private readonly ports: ReportDeliveryPorts,
+  ) {}
 
   wake(): void {
     if (this.controller.signal.aborted) return;
@@ -255,7 +258,10 @@ export class ZbotReportDelivery {
               ? { outcome: "dropped" }
               : { outcome: "unknown" };
         }
-        if (signal.aborted && result.outcome !== "deferred") return;
+        // 停用撤销派发资格，但原命令已明确撤回时仍须退还预占，否则下一批可能被误判超限。
+        // Host 关闭后不再写入；其他窗口接手时由 finish 核对批次认领者。
+        const settleCancellation = result.outcome === "cancelled" && !this.hostSignal.aborted;
+        if (signal.aborted && result.outcome !== "deferred" && !settleCancellation) return;
         store.automatic.finish(batch, result.outcome, this.ports.now(), result.commandId);
         if (signal.aborted) return;
         this.ports.changed();

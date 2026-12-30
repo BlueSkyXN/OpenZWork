@@ -282,6 +282,53 @@ it("通过派发检查后才失去响应，接纳未知时不退还原批次预�
   });
 });
 
+it.each(["已撤回", "接纳未知", "其他窗口接手", "Host 已关闭"] as const)(
+  "ZB-42 等待同号回执时停用，只结算仍属原认领者的明确取消：%s",
+  async (mode) => {
+    const h = setup();
+    const prior = peer.automatic.claim(clock);
+    if (!prior || prior === "skipped") throw new Error("missing batch");
+    // 模拟 CLI 已接收，Host 尚未来得及记下命令编号就退出。
+    expect(peer.automatic.beginSubmission(prior, clock)).toBe(true);
+    clock += 2 * minute;
+    const receipt = Promise.withResolvers<void>();
+    const send = vi.spyOn(h.app.control, "sendToSession").mockImplementation(async () => {
+      await receipt.promise;
+      return {
+        admission: mode === "接纳未知" ? "unknown" : "rejected",
+        reason: mode === "接纳未知" ? undefined : "fault.command.inputCancelled",
+        operation: { commandId: "original-report" },
+      } as never;
+    });
+    try {
+      await service.resume();
+      await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+      expect(send.mock.calls[0]![1].requestId).toBe(prior.requestId);
+      h.state.enabled = false;
+      expect(await service.getOverview()).toMatchObject({ enabled: false });
+      if (mode === "其他窗口接手") {
+        clock += 2 * minute;
+        expect(peer.automatic.claim(clock)).toMatchObject({ requestId: prior.requestId });
+      }
+      if (mode === "Host 已关闭") service.dispose();
+    } finally {
+      receipt.resolve();
+    }
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(send).toHaveBeenCalledOnce();
+    expect(h.ensure).not.toHaveBeenCalled();
+    if (mode === "已撤回") {
+      expect(usage().used).toBe(0);
+      expect(peer.automatic.nextDue()).toBeUndefined();
+      expect(consumeLimit()).toBe("allowed");
+    } else {
+      expect(usage().used).toBe(1);
+      expect(peer.automatic.nextDue()).toBeDefined();
+      if (mode === "Host 已关闭") expect(h.finish).not.toHaveBeenCalled();
+    }
+  },
+);
+
 it.each(["撤回", "排队", "回执丢失"] as const)("ZB-42 %s 时不为核账额外恢复实例", async (mode) => {
   const h = setup();
   const prior = peer.automatic.claim(clock);

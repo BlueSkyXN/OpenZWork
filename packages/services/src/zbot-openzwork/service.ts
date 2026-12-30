@@ -234,7 +234,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
   );
 
   const createReports = () =>
-    new ZbotReportDelivery({
+    new ZbotReportDelivery(lifetime.signal, {
       store: deps.store,
       enabled: () => enabled(true),
       now,
