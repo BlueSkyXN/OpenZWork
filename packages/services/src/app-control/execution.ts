@@ -264,17 +264,28 @@ export function createAppExecutionPorts(
     projectId?: string | null,
   ) {
     const binding = getAppControlBinding(context);
+    let dispatch = "dispatchWithPermit" in binding ? binding.dispatchWithPermit : undefined;
     if ("assertDispatchPermit" in binding && binding.assertDispatchPermit) {
-      await binding.assertDispatchPermit(); // OpenZWork(OZ-F015)：异步准备期间本人可能已撤销授权。
-      binding.assertCurrent();
+      // OpenZWork(OZ-F015)：配置刷新、存储启动期间仍可能撤销派工或取消调用。
+      // 复用本次命令的发送前检查，只有核验阶段的错误能确定尚未交给传输层。
+      const verify = binding.assertDispatchPermit;
+      dispatch = async (send) => {
+        try {
+          await verify();
+          getAppControlBinding(context);
+        } catch (error) {
+          if (error instanceof SessionControlError) throw error;
+          throw new SessionControlError("unavailable", "无法核实桌面派工授权，请重新确认。");
+        }
+        return send();
+      };
     }
     const params = withTrustedZCodeAgentV4Connection(
       { ...target, ...(projectId !== undefined ? { projectId } : {}), envelope },
       { connectionId: binding.connectionId, clientMode: "desktop-continuous" },
     );
     // OpenZWork(OZ-F015)：目标和输入能力核对后先复验，Agent 准备完成时还要在实际发出前复验。
-    if ("dispatchWithPermit" in binding && binding.dispatchWithPermit) {
-      const dispatch = binding.dispatchWithPermit;
+    if (dispatch) {
       hostCommandDispatch.set(params, dispatch);
       return dispatch(() => {
         // 交给 Agent 后仅由执行端说明是否仍在准备。没有该信号就保留接纳未知。

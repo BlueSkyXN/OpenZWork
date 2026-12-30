@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Emitter } from "@zcode/rpc";
+import { SessionControlError } from "@zcode/session-control/contracts";
 import type { ModelSelectionView } from "@zcode/provider";
 import { zcodeProtocolMethods, type ZCodeProtocolMessage } from "@zcode/shared";
 import { V4_METHODS, type CommandEnvelope } from "@zcode/shared/zcode-protocol-v4";
@@ -752,6 +753,113 @@ it("无回流检查的协议请求在存储等待和传输后均可取消，超�
   } finally {
     protocol.dispose();
     vi.useRealTimers();
+  }
+});
+
+it.each([
+  "刷新时撤销",
+  "刷新时取消",
+  "授权读取失败",
+  "存储等待时撤销",
+  "存储等待时取消",
+  "存储就绪后正常提交",
+  "传输后撤销",
+] as const)("OZ-F015 ZB-45 核心凭项目授权续办：%s", async (phase) => {
+  const callerSessionId = "sess_core";
+  const sessionId = "sess_target";
+  const tasks = [callerSessionId, sessionId].map((taskId) => ({
+    taskId,
+    hostId: "local",
+    workspacePath: root,
+    projectId: null,
+  }));
+  const app = createAppControlService({
+    sourceServerId: "local",
+    projects: { readTree: async () => ({ projects: [], tasks }) },
+    agent: service,
+  } as never);
+  const controller = new AbortController();
+  let allowed = true;
+  let refreshed = false;
+  const context = await app.bind({
+    workspacePath: root,
+    callerSessionId,
+    connectionId: "assistant",
+    sourceServerId: "local",
+    signal: controller.signal,
+    assertCurrent() {},
+    async assertDispatchPermit() {
+      if (!allowed) throw new SessionControlError("forbidden", "grant revoked");
+      if (refreshed && phase === "授权读取失败") throw new Error("grant unavailable");
+    },
+  });
+  refresh = async () => {
+    refreshed = true;
+    if (phase === "刷新时撤销") allowed = false;
+    if (phase === "刷新时取消") controller.abort();
+    return { refreshed: true };
+  };
+  const incoming = new Emitter<ZCodeProtocolMessage>();
+  const wire: CommandEnvelope[] = [];
+  const protocol = new ZCodeProtocolClient({
+    kind: "memory",
+    onMessage: incoming.event,
+    onClose: () => ({ dispose() {} }),
+    dispose() {},
+    async send(message) {
+      if (!("id" in message) || !("method" in message)) throw new Error("expected command");
+      const envelope = message.params as CommandEnvelope;
+      wire.push(envelope);
+      if (phase === "传输后撤销") allowed = false;
+      incoming.fire({
+        id: message.id,
+        result: {
+          commandId: envelope.commandId,
+          status: "accepted",
+          revisionAtDecision: 1,
+          result: { type: "inputAccepted", delivery: "queue", inputId: "i" },
+        },
+      });
+    },
+  });
+  const respond = request.getMockImplementation()!;
+  request.mockImplementation((method, params, schema, options) => {
+    if (method !== V4_METHODS.command) return respond(method, params, schema, options);
+    return protocol.request(method, params, schema, options);
+  });
+  const wait = vi.spyOn(protocol.storageStartup, "wait");
+  const waiting = phase.startsWith("存储");
+  try {
+    if (waiting)
+      protocol.storageStartup.accept({ ...STORAGE_STARTUP, phase: "checking", sequence: 1 });
+    const submission = app.control.sendToSession(context, {
+      sessionId,
+      requestId: "r",
+      prompt: "核验",
+    });
+    if (waiting) {
+      await vi.waitFor(() => expect(wait).toHaveBeenCalledOnce());
+      expect(protocol.pendingRequestCount).toBe(0);
+      if (phase === "存储等待时撤销") allowed = false;
+      if (phase === "存储等待时取消") controller.abort();
+      protocol.storageStartup.accept({ ...STORAGE_STARTUP, phase: "ready", sequence: 2 });
+    }
+    const sent = phase === "存储就绪后正常提交" || phase === "传输后撤销";
+    if (sent) await expect(submission).resolves.toMatchObject({ admission: "accepted" });
+    else {
+      const code = phase.endsWith("取消")
+        ? "cancelled"
+        : phase === "授权读取失败"
+          ? "unavailable"
+          : "forbidden";
+      await expect(submission).rejects.toMatchObject({ code });
+    }
+    expect(refreshed).toBe(true);
+    expect(wire).toHaveLength(sent ? 1 : 0);
+    expect(protocol.pendingRequestCount).toBe(0);
+  } finally {
+    protocol.dispose();
+    incoming.dispose();
   }
 });
 
