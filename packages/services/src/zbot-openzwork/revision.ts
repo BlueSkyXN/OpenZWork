@@ -1,4 +1,5 @@
 import { SessionControlError } from "@zcode/session-control/contracts";
+import { lockZbotDispatch } from "./companion-workspace.js";
 import type { ZbotRevisionInput, ZbotRevisionResult, ZbotSessionRef } from "./contract.js";
 import { needsCommandQuery, toAppRef, toRef } from "./session-refs.js";
 import type { NewDelegation, ZbotStore } from "./store.js";
@@ -8,6 +9,25 @@ interface RevisionReceipt {
   row: NewDelegation;
   admission: "accepted" | "unknown";
   reason?: string;
+}
+
+export function revisionDispatch(root: string, check: () => Promise<void>, current: () => void) {
+  // 停用与本次复核、发起请求互斥。只把发送结果交给调用方，不能在锁里等回执，
+  // 否则 Agent 的第二次复核或用户停用都会反过来等待第一把锁。
+  return <T>(send: () => Promise<T>) =>
+    new Promise<T>((resolve, reject) => {
+      void lockZbotDispatch(root, async () => {
+        await check();
+        current();
+        resolve(send());
+      }).catch((error) =>
+        reject(
+          error instanceof SessionControlError
+            ? error
+            : new SessionControlError("unavailable", "Cannot verify Zbot dispatch"),
+        ),
+      );
+    });
 }
 
 export function createZbotRevisions(
