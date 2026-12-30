@@ -8644,6 +8644,10 @@ const enUS: Record<string, string> = {
   "zbot.delegation.revisionSent": "Change request submitted.",
   "zbot.delegation.revisionUnknown": "Checking whether the original session received your changes. Please don’t submit again.",
   "zbot.delegation.revisionRejected": "The session didn't accept this change request: {reason}",
+  // OpenZWork(OZ-F015)：核对原命令时保留未送达的修改稿。
+  "zbot.delegation.checkPrevious": "Your draft is still here. Refresh the workspace to check the previous request before submitting a new one.",
+  "zbot.delegation.draftKept": "The previous request is on record. You can send this draft as a separate request.",
+  "zbot.delegation.submitNew": "Submit as a new request",
   "zbot.delegation.revisionOf": "Rework",
   "zbot.error.unavailable": "Zbot is unavailable. Try again later.",
   "zbot.tabs.models": "Models",

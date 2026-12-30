@@ -5,6 +5,7 @@ import type {
   SendToSessionResult,
   OperationSnapshot,
 } from "@zcode/session-control/contracts";
+import { COMMAND_QUERY_UNAVAILABLE_REASON } from "@zcode/shared/zcode-protocol-v4";
 import type { ZbotDelegationStatus, ZbotSessionRef } from "#src/zbot-openzwork/contract.js";
 
 /** 引用缺来源时属于当前 Host（session-control 的引用里来源可省略）。 */
@@ -23,6 +24,11 @@ export const toAppRef = (session: ZbotSessionRef): AppSessionRef => ({
   sessionId: session.sessionId,
 });
 
+// 账本读取失败或同号重试的内容冲突，只说明本次无法确认原命令，不能据此结案或换号。
+export function needsCommandQuery(reason?: string): boolean {
+  return reason === COMMAND_QUERY_UNAVAILABLE_REASON || reason === "proto.commandConflict";
+}
+
 /** 操作快照映射为委托状态；unknown 与 idle 不改变已有状态（不能单独结案）。 */
 export function delegationStatusOf(
   snapshot: OperationSnapshot<AppSessionRef>,
@@ -38,7 +44,7 @@ export function delegationStatusOf(
     case "completed":
       return "completed";
     case "failed":
-      return "failed";
+      return needsCommandQuery(snapshot.reason) ? undefined : "failed";
     case "interrupted":
       return "interrupted";
     default:

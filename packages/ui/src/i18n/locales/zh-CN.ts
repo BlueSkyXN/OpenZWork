@@ -8228,6 +8228,10 @@ const zhCN: Record<string, string> = {
   "zbot.delegation.revisionSent": "已提交修改要求。",
   "zbot.delegation.revisionUnknown": "正在核对原会话是否收到修改要求，请勿重复提交。",
   "zbot.delegation.revisionRejected": "原会话没有接受这次修改要求：{reason}",
+  // OpenZWork(OZ-F015)：核对原命令时保留未送达的修改稿。
+  "zbot.delegation.checkPrevious": "草稿已保留。请刷新工作台，核对上次修改的进度后再提交新稿。",
+  "zbot.delegation.draftKept": "上次修改已有记录。当前草稿已保留，如需发送请单独提交。",
+  "zbot.delegation.submitNew": "单独提交新稿",
   "zbot.delegation.revisionOf": "返工",
   "zbot.error.unavailable": "Zbot 暂时不可用，请稍后重试。",
   "zbot.tabs.models": "模型",

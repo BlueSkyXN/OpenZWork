@@ -370,6 +370,7 @@ export function ZbotDialog({ state }: { state: ZbotWorkspaceState }) {
                     <ZbotDelegations
                       service={service}
                       delegations={results}
+                      history={overview.delegations}
                       onOpenSession={open}
                       onChanged={onRefresh}
                     />

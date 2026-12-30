@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { IZbotService, ZbotDelegation, ZbotSessionRef } from "@/zbot-openzwork/contract.js";
 import { createUuid } from "@zcode/shared";
 import { Button } from "@/components/ui/button.js";
@@ -7,21 +7,50 @@ import { toast } from "@/components/ui/toast.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { logger } from "@/logger.js";
 
-function Revision(props: { service: IZbotService; delegation: ZbotDelegation; onDone(): void }) {
+function Revision(props: {
+  service: IZbotService;
+  delegation: ZbotDelegation;
+  history: readonly ZbotDelegation[];
+  onRefresh(): Promise<void>;
+  onDone(): void;
+}) {
   const { intl } = useZCodeIntl();
   const [text, setText] = useState("");
-  const [requestId] = useState(() => createUuid());
+  const latest = useRef("");
+  const attempt = useRef<{ id: string; text: string; edited: boolean } | null>(null);
+  const [previous, setPrevious] = useState<{ id?: string; accepted: boolean } | null>(null);
   const [sending, setSending] = useState(false);
+  const checking =
+    previous &&
+    !previous.accepted &&
+    !props.history.some(
+      (item) =>
+        item.id === previous.id &&
+        item.revisionOf === props.delegation.id &&
+        item.status !== "pending",
+    );
   const send = async () => {
-    if (!text.trim() || sending) return;
+    if (sending || (!checking && !text.trim())) return;
     setSending(true);
     try {
+      if (checking) {
+        await props.onRefresh();
+        return;
+      }
+      // 未取得回执时沿用原编号。只有本人确认单独提交新稿，才开始另一笔返工。
+      const last = previous ? null : attempt.current;
+      const requestId = last?.id ?? createUuid();
+      const edited = !!last && (last.edited || last.text !== text);
+      attempt.current = { id: requestId, text, edited };
+      setPrevious(null);
       const result = await props.service.requestRevision({
         delegationId: props.delegation.id,
         text,
         requestId,
       });
       if (result.admission === "rejected") {
+        // CLI 会记住已拒绝的请求。本人再次提交才使用新编号，已撤回的命令不能换号重投。
+        if (result.reason !== "fault.command.inputCancelled") attempt.current = null;
         toast(
           intl.formatMessage(
             { id: "zbot.delegation.revisionRejected" },
@@ -29,6 +58,16 @@ function Revision(props: { service: IZbotService; delegation: ZbotDelegation; on
           ),
           { variant: "warning" },
         );
+        return;
+      }
+      // 旧命令的回执不能清空后来编辑的草稿。冲突后只跟踪原委托，避免一再用同号发送新正文。
+      if (
+        result.reason === "proto.commandConflict" ||
+        (edited && result.reason === "duplicate") ||
+        latest.current !== text
+      ) {
+        setPrevious({ id: result.delegationId, accepted: result.admission === "accepted" });
+        void props.onRefresh();
         return;
       }
       // 回执丢失时 Host 已按原命令跟踪，提示等待核对并刷新，避免误报成功或重复提交。
@@ -50,11 +89,31 @@ function Revision(props: { service: IZbotService; delegation: ZbotDelegation; on
         value={text}
         rows={2}
         placeholder={intl.formatMessage({ id: "zbot.delegation.revisionPlaceholder" })}
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => {
+          latest.current = event.target.value;
+          setText(event.target.value);
+        }}
       />
+      {previous && (
+        <p role="status" className="text-ui-sm text-foreground-subtle">
+          {intl.formatMessage({
+            id: checking ? "zbot.delegation.checkPrevious" : "zbot.delegation.draftKept",
+          })}
+        </p>
+      )}
       <div className="flex justify-end">
-        <Button size="sm" disabled={!text.trim() || sending} onClick={() => void send()}>
-          {intl.formatMessage({ id: "zbot.delegation.revision" })}
+        <Button
+          size="sm"
+          disabled={sending || (!checking && !text.trim())}
+          onClick={() => void send()}
+        >
+          {intl.formatMessage({
+            id: checking
+              ? "zbot.work.refresh"
+              : previous
+                ? "zbot.delegation.submitNew"
+                : "zbot.delegation.revision",
+          })}
         </Button>
       </div>
     </div>
@@ -64,6 +123,7 @@ function Revision(props: { service: IZbotService; delegation: ZbotDelegation; on
 export function ZbotDelegations(props: {
   service: IZbotService;
   delegations: readonly ZbotDelegation[];
+  history?: readonly ZbotDelegation[];
   onOpenSession(session: ZbotSessionRef): void;
   onChanged(): Promise<void>;
 }) {
@@ -127,6 +187,8 @@ export function ZbotDelegations(props: {
                   <Revision
                     service={props.service}
                     delegation={delegation}
+                    history={props.history ?? props.delegations}
+                    onRefresh={props.onChanged}
                     onDone={() => {
                       setExpanded(null);
                       void props.onChanged();
