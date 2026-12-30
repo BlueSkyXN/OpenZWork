@@ -6391,8 +6391,10 @@ const pluginUiToolResultEmitter = new Emitter<
       // ACK 往返可与执行重叠，诊断单列，不能与六个 TTFT 主阶段相加。
       // OpenZWork(OZ-F015)：刷新 provider 和收集浏览器上下文时授权可能已变化，最后一次复核紧邻请求。
       const send = () => {
-        dispatch?.onPreparation?.(false);
-        return client.request(V4_METHODS.command, envelope, commandAckSchema);
+        if (!dispatch?.onPreparation) return client.request(V4_METHODS.command, envelope, commandAckSchema);
+        // 未接入本机准备信号的客户端可能已经提交，只有协议客户端自己能确认传输尚未开始。
+        dispatch.onPreparation(false);
+        return client.request(V4_METHODS.command, envelope, commandAckSchema, { hostDispatch: dispatch });
       };
       const ack: CommandAck = await measure("host.cli_ack", () => dispatch ? dispatch(send) : send());
       if (
