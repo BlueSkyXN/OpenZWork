@@ -136,6 +136,7 @@ function scopedClauses(raw: string) {
       group,
       qualifier,
       projectMatches,
+      otherField: projectMatches === undefined ? limit?.[1] : undefined,
       fact,
       scope: local.size ? local : sentenceScope,
       scoped: local.size > 0,
@@ -285,7 +286,12 @@ function statements(text: string, forRecall = false) {
       const projectOnly = group && scope.size === 1 && scope.has(group.qualifier);
       const ambiguous = projectOnly && group.hasObject;
       // 归属冲突时保留字段键，避免 REPLACES 把同一字段的另一处赋值当成唯一依据。
-      const adopted = asserted && !ambiguous && parts[index]!.projectMatches !== false;
+      const { projectMatches, otherField } = parts[index]!;
+      const adopted = asserted && !ambiguous && projectMatches !== false;
+      // 字面不同不证明是另一字段。单项改值先记下需要核实的字段，等看到原问中的两项赋值再判断。
+      const tail =
+        index === 0 && parts.length === 2 && group && !projectOnly ? parts[1] : undefined;
+      const otherKey = tail && otherField ? factKey(scope, otherField) : undefined;
       // 选材仍支持先指明对象和字段、再给出该字段值的两段式改写。回读不推断省略的对象。
       const continuation =
         !forRecall &&
@@ -296,7 +302,9 @@ function statements(text: string, forRecall = false) {
         fact &&
         correction.test(parts[0]!.part) &&
         parts[0]!.part.slice(0, -1).trimEnd().endsWith(fact.field);
-      const corrects = adopted && (continuation || parallel || (index === 0 && direct && explicit));
+      const corrects =
+        adopted &&
+        (continuation || parallel || (index === 0 && explicit && (direct || !!otherKey)));
       return {
         raw: part,
         group,
@@ -306,6 +314,9 @@ function statements(text: string, forRecall = false) {
         key:
           !ambiguous && fact && (scoped || continuation) ? factKey(scope, fact.field) : undefined,
         asserted: adopted,
+        otherKey,
+        // 尾项另有范围却没有可核对的字段时，模型的替代建议也不能替本人消除歧义。
+        unclearScope: !direct && !otherKey && tail?.scoped && !tail.fact,
         stop: stopsAction(part),
         corrects,
       };
@@ -374,15 +385,34 @@ export function independentReply(text: string, revision?: Revision) {
   return passiveFacts(kept.length === parts.length ? text : retainedText(kept));
 }
 
+// 完整键包含项目、对象和字段。只认同组中各一次的本人赋值，不借用别处的字段。
+function fieldGroups(parts: ReturnType<typeof statements>) {
+  const groups = new Map<string, ProjectGroup | undefined>();
+  for (const { key, group, asserted } of parts) {
+    if (key) groups.set(key, asserted && !groups.has(key) ? group : undefined);
+  }
+  return groups;
+}
+
+function hasFieldPair(groups: ReturnType<typeof fieldGroups>, key: string, otherKey: string) {
+  const group = groups.get(key);
+  return !!group && group === groups.get(otherKey);
+}
+
 // 从新到旧逐条消费。活动窗口和回读共用此判定；回读按原始问答定位，展示前另行剔除许可。
 export function createRevisionFilter(recall?: { current: readonly string[] }) {
   // 回读只有已核实的本人原句。按时间倒序处理，同一事实最近一次明确更正优先。
   // 从窗口末尾向前编号，位置越小表示越早。每一对原值和更正只记录区间，不复制中间答复。
   let position = 0;
-  const updates = new Map<string, { value: string; position: number }>();
+  const updates = new Map<string, { value: string; position: number; otherKey?: string }[]>();
   const ranges = new Map<string, { start: number; end: number }>();
-  function remember({ key, corrects, value }: ReturnType<typeof statements>[number]) {
-    if (corrects && key && value && !updates.has(key)) updates.set(key, { value, position });
+  function remember({ key, corrects, value, otherKey }: ReturnType<typeof statements>[number]) {
+    if (!corrects || !key || !value) return;
+    // 未证实的回指不能挡住更早的明确更正。遇到首条无需其他字段作证的更正即可停止收集。
+    const candidates = updates.get(key) ?? [];
+    if (candidates.length && !candidates.at(-1)?.otherKey) return;
+    candidates.push({ value, position, otherKey });
+    updates.set(key, candidates);
   }
   for (const text of recall?.current.toReversed() ?? []) {
     if (correction.test(text)) statements(text, true).reverse().forEach(remember);
@@ -399,12 +429,21 @@ export function createRevisionFilter(recall?: { current: readonly string[] }) {
     position--;
     const retired: RetiredFact[] = [];
     const sentences = sourceStatements(text, parts, !!recall);
+    let groups: ReturnType<typeof fieldGroups> | undefined;
     let changed = false;
     const kept: { raw: string; group?: ProjectGroup }[] = [];
     for (const sentence of sentences.reverse()) {
       const { scope, field, stop, raw, key } = sentence;
       const stopped = generalStop || (stops.size > 0 && !distinct(scope, stops));
-      const updated = key ? updates.get(key) : undefined;
+      const updated = key
+        ? updates
+            .get(key)
+            ?.find(
+              ({ otherKey }) =>
+                !otherKey ||
+                (!excerpt && hasFieldPair((groups ??= fieldGroups(sentences)), key, otherKey)),
+            )
+        : undefined;
       // 选材与回读共用完整事实键。只重合项目名或模块名不能使另一对象的旧值失效。
       // 原句本身也可能只是转述或未获采纳。删掉赋值会让紧邻的来源和否定句失去指向。
       const superseded = updated && updated.value !== sentence.value;
@@ -444,20 +483,30 @@ export function* revisionCandidates(
   hits: readonly number[],
   quotes: readonly { user: string; pinned?: boolean; excerpt?: boolean }[],
 ) {
-  const first = new Map<string, number>();
+  const origins = new Map<string, { index: number; groups: ReturnType<typeof fieldGroups> }[]>();
   for (const i of hits) {
-    for (const { key } of sourceStatements(rows[i]!.user, rows[i]!.userParts)) {
-      if (key) first.set(key, Math.min(i, first.get(key) ?? i));
+    const groups = fieldGroups(sourceStatements(rows[i]!.user, rows[i]!.userParts));
+    for (const key of groups.keys()) {
+      const sources = origins.get(key) ?? [];
+      sources.push({ index: i, groups });
+      origins.set(key, sources);
     }
   }
-  if (!first.size) return;
+  if (!origins.size) return;
   const pins = new Set(quotes.filter((q) => q.pinned && !q.excerpt).map((q) => q.user));
   for (let i = rows.length - 1; i > 0; i--) {
     const text = rows[i]!.user;
     const pinned = pins.has(text);
     if (!pinned && !correction.test(text)) continue;
     const matches = sourceStatements(text, rows[i]!.userParts).some(
-      ({ key, corrects }) => key && (corrects || pinned) && (first.get(key) ?? i) < i,
+      ({ key, corrects, otherKey, unclearScope }) =>
+        key &&
+        (corrects || (pinned && !unclearScope)) &&
+        origins
+          .get(key)
+          ?.some(
+            ({ index, groups }) => index < i && (!otherKey || hasFieldPair(groups, key, otherKey)),
+          ),
     );
     if (matches) yield i;
   }
@@ -469,10 +518,14 @@ function implicitFields(
   prior: ReturnType<typeof statements>,
   later: ReturnType<typeof statements>,
 ) {
+  const groups = fieldGroups(prior);
   function values(parts: ReturnType<typeof statements>) {
     const result = new Map<string, string | undefined>();
-    for (const { key, value, asserted } of parts) {
-      if (key) result.set(key, asserted && !result.has(key) ? value : undefined);
+    for (const { key, value, asserted, otherKey, unclearScope } of parts) {
+      if (!key) continue;
+      const supported =
+        parts === prior || (!unclearScope && (!otherKey || hasFieldPair(groups, key, otherKey)));
+      result.set(key, asserted && supported && !result.has(key) ? value : undefined);
     }
     return result;
   }

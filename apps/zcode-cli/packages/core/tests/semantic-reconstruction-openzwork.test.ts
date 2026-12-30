@@ -1745,6 +1745,8 @@ describe("SR-09 跨压缩边界的本人更正", () => {
   const correctedPort = "更正项目 A，Atlas 端口为 7202。";
   const limitedPort = "项目 A，Atlas 端口为 7101，这个端口只适用于项目 B。";
   const confirmedPort = "更正项目 A，Atlas 端口为 7202，这个端口只适用于项目 A。";
+  const separateBackup = "更正项目 A，Atlas 端口为 7202，这个备用端口只适用于项目 B。";
+  const remainingBackup = "项目 A，Atlas 备用端口为 9101。";
   const atlas = "项目 A，Atlas 端口为 7101，备用端口为 9101。";
   const delta = "项目 A，Delta 端口为 7311，备用端口为 9311。";
   const projectOnly = "项目 A，备用端口为 9311。";
@@ -1791,6 +1793,24 @@ describe("SR-09 跨压缩边界的本人更正", () => {
     [grouped, "更正项目 A，Atlas 端口为 7202, 这个端口只适用于项目 B。"],
     [grouped, confirmedPort, "项目 A，" + backup + "。"],
     [grouped, confirmedPort + "我没同意这项更改。"],
+    [grouped, separateBackup, remainingBackup],
+    [grouped, "更正项目 A，Atlas 端口为 7202, 这个备用端口只适用于项目 B。", remainingBackup],
+    [grouped, "更正项目 A，Atlas 端口为 7202，这个备用端口只适用于项目 A。", remainingBackup],
+    [
+      "项目 A，Atlas 端口为 7101，Atlas 分组为 451。",
+      "更正项目 A，Atlas 端口为 7202，该分组仅属于项目 B。",
+      "项目 A，Atlas 分组为 451。",
+    ],
+    [grouped, separateBackup + "我没同意这项更改。"],
+    [grouped, "更正项目 A，Atlas 端口为 7202，这个值只适用于项目 B。"],
+    [grouped, "更正项目 A，Atlas 端口为 7202，这个配置只适用于项目 B。"],
+    [grouped, "更正项目 A，Atlas 端口为 7202，它只适用于项目 B。"],
+    [grouped, "项目 A，Atlas 端口为 7202，这个配置只适用于项目 B。"],
+    [grouped, "项目 A，Atlas 端口为 7202，它只适用于项目 B。"],
+    [atlas, separateBackup],
+    ["项目 A，Atlas 端口为 7101，Delta 备用端口为 9101。", separateBackup],
+    ["项目 A，Atlas 端口为 7101，Atlas 备用端口为 9101，Atlas 备用端口为 9111。", separateBackup],
+    ["项目 A，Atlas 端口为 7101，Atlas 端口为 7111，Atlas 备用端口为 9101。", separateBackup],
     [
       grouped,
       "项目 A，Atlas 端口改为 7202，Atlas 备用端口改为 9202，这个备用端口只适用于项目 A。",
@@ -1834,6 +1854,16 @@ describe("SR-09 跨压缩边界的本人更正", () => {
       });
       if (instance === rt) await rt.executeTurn("/compact");
     }
+  });
+
+  it("尚未核实的另一字段不遮挡此前已明确的更正", () => {
+    const source = originalPort + "独立原句。";
+    const plan = prepareChapters(
+      [user(source), user(correctedPort), user(separateBackup.replace("7202", "7101"))],
+      [],
+    );
+    const quotes = packChapterQuotes(plan, ["C1", "C2", "C3"], 3000);
+    expect(JSON.parse(quotes.split("\n")[1]!)[0].user).toBe("独立原句。");
   });
 
   it("直属答复中单独限定项目的原值不随原问题删去", async () => {
