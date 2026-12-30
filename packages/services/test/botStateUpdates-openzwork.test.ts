@@ -623,7 +623,6 @@ async function pollBatch(
     async waitForSecondRequest() {
       const error = await secondRequest.promise;
       if (error) throw error;
-      return requests;
     },
   };
 }
@@ -631,10 +630,12 @@ async function pollBatch(
 async function runPollBatch(...args: Parameters<typeof pollBatch>) {
   const poll = await pollBatch(...args);
   try {
-    expect(await poll.waitForSecondRequest()).toBe(2);
+    await poll.waitForSecondRequest();
   } finally {
     await poll.dispose();
   }
+  // 第二次请求只表示已进入下一轮。停下后再数，避免漏掉并发发出的第三次请求。
+  expect(poll.requests()).toBe(2);
 }
 
 // OW-P110：只暂停真实回调中的异步读取，连接校验、Provider 解析和业务处理仍走各自入口。
@@ -680,7 +681,7 @@ for (const provider of ["telegram", "weixin", "feishu", "lark"] as const) {
           return { locale: "zh-CN" };
         });
       let runtime: { dispose(): Promise<void> };
-      let waitForSecondRequest: (() => Promise<number>) | undefined;
+      let nextPoll: Awaited<ReturnType<typeof pollBatch>> | undefined;
       let delivered: Promise<unknown> | undefined;
       if (socket) {
         const ready =
@@ -714,7 +715,7 @@ for (const provider of ["telegram", "weixin", "feishu", "lark"] as const) {
       } else {
         const poll = await pollBatch(h, config, [201], { release: release.resolve });
         runtime = poll;
-        waitForSecondRequest = poll.waitForSecondRequest;
+        if (mode !== "disabled") nextPoll = poll;
       }
       try {
         await entered.promise;
@@ -736,12 +737,12 @@ for (const provider of ["telegram", "weixin", "feishu", "lark"] as const) {
         release.resolve();
         await dispatch.mock.results[0]!.value;
         await delivered;
-        if (waitForSecondRequest && mode !== "disabled")
-          expect(await waitForSecondRequest()).toBe(2);
+        if (nextPoll) await nextPoll.waitForSecondRequest();
       } finally {
         release.resolve();
         await runtime.dispose();
       }
+      if (nextPoll) expect(nextPoll.requests()).toBe(2);
       expect(h.task.createTask).not.toHaveBeenCalled();
       expect(h.task.stopGeneration).not.toHaveBeenCalled();
       expect(h.task.sendPrompt.mock.calls.map(([p]) => [p.taskId, p.content])).toEqual(
@@ -819,10 +820,11 @@ it.each(["locale", "catalog", "cycle"] as const)(
       expect((await B.service.getStatus()).botRuntime[0]?.weixinActivated).toBe(false);
       release.resolve();
       await dispatch.mock.results[0]!.value;
-      expect(await poll.waitForSecondRequest()).toBe(2);
+      await poll.waitForSecondRequest();
     } finally {
       await poll.dispose();
     }
+    expect(poll.requests()).toBe(2);
     const old = (await b.readState()).polling?.poll;
     expect.soft(old?.privateRecipientId).toBeUndefined();
     expect.soft(old?.weixinGetUpdatesBuf).toBeUndefined();
@@ -956,10 +958,11 @@ for (const provider of ["telegram", "weixin"] as const) {
         await B.service.saveBot({ previous: off, bot: { ...off, enabled: true } });
       }
       release.resolve();
-      expect(await poll.waitForSecondRequest()).toBe(2);
+      await poll.waitForSecondRequest();
     } finally {
       await poll.dispose();
     }
+    expect(poll.requests()).toBe(2);
     const count = stage === "steady" ? 1 : 0;
     expect(A.task.createTask).toHaveBeenCalledTimes(count);
     expect(A.task.sendPrompt).toHaveBeenCalledTimes(count);
@@ -1008,10 +1011,11 @@ it.each(["telegram", "weixin"] as const)(
       const off = await B.service.saveBot({ previous: config, bot: { ...config, enabled: false } });
       await B.service.saveBot({ previous: off, bot: { ...off, enabled: true } });
       release.resolve();
-      expect(await poll.waitForSecondRequest()).toBe(2);
+      await poll.waitForSecondRequest();
     } finally {
       await poll.dispose();
     }
+    expect(poll.requests()).toBe(2);
     expect(h.task.sendPrompt).toHaveBeenCalledOnce();
     expect(query).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ commandId: h.task.sendPrompt.mock.calls[0]![0].traceId }),
@@ -1117,10 +1121,11 @@ for (const provider of ["telegram", "weixin"] as const) {
           const result = await dispatch.mock.results[0]!.value;
           expect(h.task[request]).toHaveBeenCalledTimes(blocked ? 0 : 1);
           expect(result.ok).toBe(!blocked);
-          if (stage === "normal") expect(await poll.waitForSecondRequest()).toBe(2);
+          if (stage === "normal") await poll.waitForSecondRequest();
         } finally {
           await poll.dispose();
         }
+        if (stage === "normal") expect(poll.requests()).toBe(2);
         expect(query).not.toHaveBeenCalled();
         expect(h.task.stopGeneration).not.toHaveBeenCalled();
         const saved = await b.readState();
@@ -1217,10 +1222,11 @@ async function interruptBatch(
         off = await resave();
       }
       enabled = await B.service.saveBot({ previous: off, bot: { ...off, enabled: true } });
-    } else expect(await run.waitForSecondRequest()).toBe(2);
+    } else await run.waitForSecondRequest();
   } finally {
     await run.dispose();
   }
+  if (!options?.disabled) expect(run.requests()).toBe(2);
   expect(dispatch).toHaveBeenCalledOnce();
   expect(h.task.createTask).not.toHaveBeenCalled();
   expect(h.task.sendPrompt).not.toHaveBeenCalled();
@@ -1824,12 +1830,13 @@ for (const provider of ["telegram", "weixin"] as const) {
       expect(await read()).toBeUndefined();
       expect(poll.requests()).toBe(1);
       release.resolve();
-      expect(await poll.waitForSecondRequest()).toBe(2);
+      await poll.waitForSecondRequest();
       expect(await read()).toBe(provider === "telegram" ? 62 : "next");
       expect(h.task.sendPrompt).toHaveBeenCalledOnce();
     } finally {
       await poll.dispose();
     }
+    expect(poll.requests()).toBe(2);
   });
 
   it.each([
@@ -3143,7 +3150,8 @@ for (const provider of ["telegram", "weixin"] as const) {
         credentialValue: "fixture-next",
       });
       resume.resolve();
-      expect(await poll.waitForSecondRequest()).toBeGreaterThan(1);
+      await poll.waitForSecondRequest();
+      expect(poll.requests()).toBeGreaterThan(1);
       expect(
         provider === "telegram"
           ? await B.cursor.readTelegramOffset(config.id)
@@ -3162,7 +3170,7 @@ for (const provider of ["telegram", "weixin"] as const) {
     A.readProjects.mockResolvedValue([]);
     const poll = await pollBatch(A, config, [41]);
     try {
-      expect(await poll.waitForSecondRequest()).toBe(2);
+      await poll.waitForSecondRequest();
       expect(writes).toHaveLength(1);
       expect(writes[0]?.body).toContain("重新发送");
       expect(A.task.createTask).not.toHaveBeenCalled();
@@ -3174,6 +3182,7 @@ for (const provider of ["telegram", "weixin"] as const) {
     } finally {
       await poll.dispose();
     }
+    expect(poll.requests()).toBe(2);
   });
   it(provider + " 无项目只提示一次，重启后保留游标并只提交用户重发的新消息", async () => {
     const config = polledBot(provider);
