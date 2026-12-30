@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // OZ-F015：原生 Zbot 入口与面板（docs/specs/zbot-openzwork.md「界面」）。
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createElement, Fragment, useLayoutEffect, type ComponentProps } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { IZbotService, ZbotOverview, ZbotDeliveryFiles } from "@zcode/services";
@@ -691,4 +691,129 @@ it("同一工作区再次新建普通草稿时退出助理首发页", async () =
     createElement(ZbotNavEntry, { navigateToTask: host.activeTask, draftFocusVersion: 1 }),
   );
   expect(screen.queryByTestId("zbot-welcome")).toBeNull();
+});
+
+it.each([
+  "准备失败",
+  "已接纳",
+  "改稿后接纳",
+  "回执待核实",
+  "重开后回执",
+  "主动关闭",
+  "收起",
+  "切换服务",
+  "切换任务",
+  "换绑核心",
+  "同号换目标",
+] as const)("ZB-44 返工中读到停用，工作台卸载后重开：%s", async (phase) => {
+  const receipt = Promise.withResolvers<Awaited<ReturnType<IZbotService["requestRevision"]>>>();
+  const requestRevision = vi
+    .fn<IZbotService["requestRevision"]>()
+    .mockReturnValueOnce(receipt.promise)
+    .mockResolvedValue({ admission: "accepted" });
+  let notify = () => {};
+  const original: ZbotOverview = {
+    enabled: true,
+    core: { workspacePath: coreSession.workspacePath, projectId: "p", session: coreSession },
+    attention: [],
+    delegations: [
+      {
+        id: "a",
+        assistantId: "core",
+        target: { ...coreSession, sessionId: "worker" },
+        title: "校对周报",
+        commandId: "cmd",
+        kind: "send",
+        status: "completed",
+        createdAt: 1,
+        settledAt: 2,
+      },
+    ],
+  };
+  let overview = original;
+  const service = zbotService(original, {
+    getOverview: async () => overview,
+    requestRevision,
+    onDidChange: (listener) => {
+      notify = () => listener();
+      return { dispose() {} };
+    },
+  });
+  const view = (activeTaskId = coreSession.sessionId) =>
+    createElement(ZbotNavEntry, {
+      wide: true,
+      navigateToTask: host.activeTask,
+      workspacePath: coreSession.workspacePath,
+      activeTaskId,
+    });
+  const page = render(view());
+  const open = async () => {
+    if (!screen.queryByTestId("zbot-dialog"))
+      fireEvent.click(await screen.findByTestId("zbot-sidebar-manage"));
+    if (!screen.queryByRole("textbox")) fireEvent.click(await screen.findByText("校对周报"));
+    return screen.findByRole("textbox");
+  };
+  await screen.findByTestId("zbot-dialog");
+  fireEvent.change(await open(), { target: { value: "稿 A" } });
+  const submit = () => screen.getByRole("button", { name: "zbot.delegation.revision" });
+  fireEvent.click(submit());
+  if (phase === "改稿后接纳" || phase === "回执待核实")
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "稿 B" } });
+  if (phase === "主动关闭") fireEvent.click(screen.getByTestId("zbot-workbench-close"));
+  if (phase === "收起") fireEvent.click(screen.getByText("校对周报"));
+  overview = { enabled: false, attention: [], core: null, delegations: [] };
+  await act(async () => notify());
+  expect(screen.queryByTestId("zbot-dialog")).toBeNull();
+  if (phase === "切换服务") host.service = { ...service };
+  page.rerender(view(phase === "切换任务" ? "other" : coreSession.sessionId));
+  await act(async () => {
+    if (phase === "重开后回执") return;
+    if (phase === "已接纳" || phase === "改稿后接纳" || phase === "回执待核实")
+      receipt.resolve({
+        admission: phase === "回执待核实" ? "unknown" : "accepted",
+        delegationId: "revision",
+      });
+    else receipt.reject(new Error("cancelled"));
+  });
+  overview = original;
+  if (phase === "换绑核心")
+    overview = {
+      ...original,
+      core: { ...original.core!, session: { ...coreSession, sessionId: "new-core" } },
+    };
+  if (phase === "同号换目标")
+    overview = {
+      ...original,
+      delegations: original.delegations.map((d) => ({
+        ...d,
+        target: { ...d.target, workspaceIdentity: "unrelated" },
+      })),
+    };
+  await act(async () => notify());
+  await screen.findByTestId("zbot-sidebar-manage");
+  expect(requestRevision).toHaveBeenCalledTimes(1);
+  if (phase === "重开后回执") {
+    expect(await open()).toHaveProperty("value", "稿 A");
+    expect(submit()).toHaveProperty("disabled", true);
+    await act(async () => receipt.resolve({ admission: "accepted" }));
+    expect(screen.queryByRole("textbox")).toBeNull();
+  } else if (phase === "准备失败") {
+    expect(await open()).toHaveProperty("value", "稿 A");
+    fireEvent.click(submit());
+    await waitFor(() => expect(requestRevision).toHaveBeenCalledTimes(2));
+    expect(requestRevision.mock.calls[1]).toEqual(requestRevision.mock.calls[0]);
+  } else if (phase === "改稿后接纳" || phase === "回执待核实") {
+    expect(await open()).toHaveProperty("value", "稿 B");
+    if (phase === "回执待核实") {
+      fireEvent.click(
+        within(screen.getByTestId("zbot-delegation-list")).getByRole("button", {
+          name: "zbot.work.refresh",
+        }),
+      );
+      expect(requestRevision).toHaveBeenCalledTimes(1);
+    } else expect(screen.getByRole("button", { name: "zbot.delegation.submitNew" })).toBeTruthy();
+  } else {
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(await open()).toHaveProperty("value", "");
+  }
 });
