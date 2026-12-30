@@ -552,6 +552,7 @@ async function pollBatch(
   const telegram = config.provider === "telegram";
   const original = globalThis.fetch;
   let requests = 0;
+  const secondRequest = Promise.withResolvers<void>();
   const payload = telegram
     ? {
         ok: true,
@@ -581,6 +582,7 @@ async function pollBatch(
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     if (!/\/getupdates$/iu.test(url)) return original(url, init);
     if (++requests === 1) return Response.json(payload);
+    if (requests === 2) secondRequest.resolve();
     return new Promise<Response>((_, reject) => {
       const abort = () => reject(new Error("stopped"));
       if (init.signal?.aborted) abort();
@@ -591,7 +593,7 @@ async function pollBatch(
     ? createTelegramChannelRuntime({ ...h.cursor, runBackgroundTasks: true })
     : createWeixinChannelRuntime({ ...h.weixin, runBackgroundTasks: true });
   await runtime.refresh();
-  return { runtime, requests: () => requests };
+  return { runtime, requests: () => requests, secondRequest: secondRequest.promise };
 }
 
 // OW-P110：只暂停真实回调中的异步读取，连接校验、Provider 解析和业务处理仍走各自入口。
@@ -2884,7 +2886,9 @@ it.each(["help", "notice", "accepted", "binding", "same-token", "same-number-new
     ) => {
       const poll = await pollBatch(owner, config, ids, { texts, firstUpdate });
       try {
-        await vi.waitFor(() => expect(poll.requests()).toBe(2));
+        // OW-P115：逐条写入游标后才发起下一次轮询，直接等请求，避免一秒内未写完就中断批次。
+        await poll.secondRequest;
+        expect(poll.requests()).toBe(2);
       } finally {
         await poll.runtime.dispose();
       }
