@@ -25,10 +25,7 @@ import {
 } from "#src/zbot-openzwork/service.js";
 import { ZbotStore } from "#src/zbot-openzwork/store.js";
 import { createZbotSchedulePort, type ZbotSchedulePort } from "#src/zbot-openzwork/schedules.js";
-import {
-  clearCompanionWorkspace,
-  lockZbotDispatch,
-} from "#src/zbot-openzwork/companion-workspace.js";
+import { clearCompanionWorkspace } from "#src/zbot-openzwork/companion-workspace.js";
 import { readCommandReply } from "./command-reply.js";
 import {
   createZbotProjects,
@@ -119,17 +116,19 @@ export function createHostZbot(deps: HostZbotDeps): HostZbot {
       }
       return cached.value;
     },
-    // 设置 → Zbot 的开关只改用户级启用状态；写完清掉缓存，下一次读取拿到新状态。
-    setPluginEnabled: (enabled) =>
-      lockZbotDispatch(assistantRoot, async () => {
+    // 插件写入可能已生效但回执丢失。成功和失败后都要重新读取用户级开关。
+    setPluginEnabled: async (enabled) => {
+      try {
         await deps.agent.setPluginEnabled({
           workspacePath: dataRoot,
           pluginId: ZBOT_PLUGIN_ID,
           enabled,
           scope: "user",
         });
+      } finally {
         cached = undefined;
-      }),
+      }
+    },
     appControl: () => handle,
     ensureSessionReady: (target) => deps.agent.ensureSessionReady(target),
     workspace,

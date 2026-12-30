@@ -1,4 +1,9 @@
+import { randomUUID } from "node:crypto";
+import { lstat, readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { SessionControlError } from "@zcode/session-control/contracts";
+import { atomicWritePrivateTextFile } from "@zcode/shared/node";
+import { z } from "zod";
 import { lockZbotDispatch } from "./companion-workspace.js";
 import type { ZbotRevisionInput, ZbotRevisionResult, ZbotSessionRef } from "./contract.js";
 import { needsCommandQuery, toAppRef, toRef } from "./session-refs.js";
@@ -9,6 +14,59 @@ interface RevisionReceipt {
   row: NewDelegation;
   admission: "accepted" | "unknown";
   reason?: string;
+}
+
+const generationFile = (root: string) => join(root, ".locks", "revision-generation");
+const generationSchema = z.uuidv4();
+
+// 旧版或文件丢失返回 undefined，新请求须生成独立标识，不能复用一个约定的初始值。
+// 损坏的标识只允许在设置页切换时修复，不能把它当成旧版继续派发。
+async function readGeneration(root: string) {
+  const path = generationFile(root);
+  const entry = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+    return undefined;
+  });
+  if (!entry) return undefined;
+  if (!entry.isFile() || entry.nlink !== 1)
+    throw new SessionControlError("unavailable", "Zbot revision marker is not a regular file");
+  if (entry.size !== 36) return null;
+  const value = await readFile(path, "utf8");
+  return generationSchema.safeParse(value).success ? value : null;
+}
+
+async function advanceGeneration(root: string) {
+  const next = randomUUID();
+  await atomicWritePrivateTextFile(generationFile(root), next);
+  return next;
+}
+
+export function setZbotEnabled(
+  root: string,
+  enabled: boolean,
+  deps: {
+    plugin(options: { fresh: true }): Promise<{ enabled: boolean }>;
+    setPluginEnabled(value: boolean): Promise<void>;
+  },
+) {
+  return lockZbotDispatch(root, async () => {
+    const previous = await readGeneration(root);
+    // 停用期间开始准备的返工也可能只读到重开后的 on。只有确知是重复开启才保留代次。
+    const alreadyOn =
+      enabled && previous && (await deps.plugin({ fresh: true }).catch(() => null))?.enabled;
+    // RPC 超时后停用仍可能迟到落盘，即使暂时读到 on 也不能回滚代次。
+    if (!alreadyOn) await advanceGeneration(root);
+    await deps.setPluginEnabled(enabled);
+  });
+}
+
+function captureGeneration(root: string) {
+  return lockZbotDispatch(root, async () => {
+    const value = await readGeneration(root);
+    if (value === null)
+      throw new SessionControlError("unavailable", "Zbot revision marker is invalid");
+    return value ?? advanceGeneration(root);
+  });
 }
 
 export function revisionDispatch(root: string, check: () => Promise<void>, current: () => void) {
@@ -32,6 +90,7 @@ export function revisionDispatch(root: string, check: () => Promise<void>, curre
 
 export function createZbotRevisions(
   ports: Pick<ZbotTrackerPorts, "enabled" | "now"> & {
+    root: string;
     client(check: () => Promise<void>): ReturnType<ZbotTrackerPorts["client"]>;
     ensureSessionReady(target: ZbotSessionRef): Promise<void>;
     titleOf(text: string): string;
@@ -57,12 +116,17 @@ export function createZbotRevisions(
       }
     },
     async submit(
-      store: ZbotStore,
+      openStore: () => Promise<ZbotStore>,
       input: ZbotRevisionInput,
       current: () => void,
     ): Promise<ZbotRevisionResult> {
       const key = JSON.stringify([input.delegationId, input.requestId]);
-      const pending = unwritten.get(key);
+      // 首次查开关和打开存储都可能跨过停用再开启。补记已收到的回执不重新领取派发资格。
+      const receipt = unwritten.get(key);
+      const expected = receipt ? undefined : await captureGeneration(ports.root);
+      const store = await openStore();
+      current();
+      const pending = unwritten.get(key) ?? receipt;
       if (pending) return record(store, key, pending);
       const original = store.getDelegation(input.delegationId);
       if (!original) throw new SessionControlError("invalid_input", "Delegation not found");
@@ -73,6 +137,8 @@ export function createZbotRevisions(
         current();
         if (!(await ports.enabled(true)))
           throw new SessionControlError("unavailable", "Zbot is not enabled");
+        if (!expected || (await readGeneration(ports.root)) !== expected)
+          throw new SessionControlError("cancelled", "Zbot revision generation changed");
         current();
       };
       const { handle, context } = await ports.client(checkEnabled);

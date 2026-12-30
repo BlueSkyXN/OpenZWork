@@ -2,7 +2,7 @@ import type { ModelSelectionView } from "@zcode/provider";
 import { dirname } from "node:path";
 import { lockAssistant } from "#src/zbot-openzwork/companion-workspace.js";
 import { targetsOwnSession, toAppRef, toRef } from "#src/zbot-openzwork/session-refs.js";
-import { createZbotRevisions, revisionDispatch } from "./revision.js";
+import { createZbotRevisions, revisionDispatch, setZbotEnabled } from "./revision.js";
 import { commandSource, type ZbotCommandObserver } from "./observer.js";
 import { CORE_SOUL, soulRevision } from "#src/zbot-openzwork/soul.js";
 import { Emitter, type Event } from "@zcode/rpc";
@@ -335,6 +335,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
 
   let tracker = createTracker();
   const revisions = createZbotRevisions({
+    root: assistantRoot,
     client: (check) => client(true, lifetime.signal, check),
     enabled,
     ensureSessionReady: deps.ensureSessionReady,
@@ -543,7 +544,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     },
 
     async setEnabled(value: boolean): Promise<ZbotOverview> {
-      await deps.setPluginEnabled(value);
+      await setZbotEnabled(assistantRoot, value, deps);
       assertOpen();
       const order = ++pluginRead;
       pluginReads.invalidate();
@@ -702,10 +703,13 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     },
 
     async requestRevision(input: ZbotRevisionInput): Promise<ZbotRevisionResult> {
+      assertOpen();
       const gen = generation;
-      const store = await activeStore(gen);
-      assertCurrent(gen);
-      const result = await revisions.submit(store, input, () => assertCurrent(gen));
+      const result = await revisions.submit(
+        () => activeStore(gen),
+        input,
+        () => assertCurrent(gen),
+      );
       if (result.delegationId && gen === generation) {
         changed.fire();
         tracker.ensure(true);

@@ -1,5 +1,16 @@
 // OZ-F015：Host 内 Zbot 服务的委托记录、跟进、核心会话与返工（docs/specs/zbot-openzwork.md）。
-import { link, mkdtemp, mkdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import {
+  link,
+  mkdtemp,
+  mkdir,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
+import * as privateFiles from "@zcode/shared/node";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { buildServerRemoteWorkspaceIdentity, ZBOT_DISCUSSION_PREFIX } from "@zcode/shared";
@@ -879,6 +890,130 @@ it.each([
   expect(h.control.sendToSession).not.toHaveBeenCalled();
   expect(h.control.createSession).not.toHaveBeenCalled();
   expect(store.openDelegations()).toEqual([]);
+});
+
+it.each([
+  "读取开关",
+  "已停用时开始",
+  "重新开启前状态不可查",
+  "打开存储",
+  "恢复会话",
+  "标识丢失",
+  "标识损坏",
+  "重复开启",
+  "已接纳",
+] as const)("ZB-44 返工跨窗口停用再开启与准备时序：%s", async (phase) => {
+  const marker = join(root, ".locks", "revision-generation");
+  let changed = false;
+  let reopened = false;
+  const change = async (at: string) => {
+    if (phase !== at || changed) return;
+    changed = true;
+    await peer.service.setEnabled(false);
+    await peer.service.setEnabled(true);
+  };
+  const owner = harness({
+    beforePluginRead: async () => {
+      if (phase === "已停用时开始" && !changed) {
+        changed = true;
+        expect(owner.state.enabled).toBe(false);
+        reopened = (await peer.service.setEnabled(true)).enabled;
+      }
+      await change("读取开关");
+    },
+    openStore: async () => {
+      await change("打开存储");
+      return store;
+    },
+  });
+  const read = vi.fn(async () => ({ enabled: owner.state.enabled }));
+  const peer = harness({ pluginState: owner.state, readPlugin: read });
+  const { id } = store.insertDelegation({
+    assistantId: "core",
+    target: { ...ref("notes"), sourceServerId: HOST },
+    commandId: "old",
+    kind: "send",
+    title: "初版",
+    createdAt: 1,
+  });
+  store.updateDelegation(id, { status: "completed", settledAt: 2 });
+  owner.ensureSessionReady.mockImplementationOnce(async () => {
+    await change("恢复会话");
+    if (phase === "标识丢失") await rm(marker, { force: true });
+    if (phase === "标识损坏") {
+      await mkdir(join(root, ".locks"), { recursive: true });
+      await writeFile(marker, "坏".repeat(12));
+    }
+    if (phase === "重复开启") await peer.service.setEnabled(true);
+    if (phase === "重新开启前状态不可查") {
+      read.mockRejectedValueOnce(new Error("plugin unavailable"));
+      reopened = (await peer.service.setEnabled(true)).enabled;
+    }
+  });
+  const send = owner.control.sendToSession.getMockImplementation()!;
+  owner.control.sendToSession.mockImplementationOnce(async (...args) => {
+    const result = await send(...args);
+    await change("已接纳");
+    return result;
+  });
+  const submit = () =>
+    owner.service.requestRevision({ delegationId: id, requestId: "r", text: "本人返工" });
+  try {
+    if (phase === "已停用时开始")
+      expect((await peer.service.setEnabled(false)).enabled).toBe(false);
+    if (phase === "已接纳" || phase === "重复开启") {
+      expect((await submit()).admission).toBe("accepted");
+    } else {
+      await expect(submit()).rejects.toThrow(SessionControlError);
+      if (phase === "已停用时开始" || phase === "重新开启前状态不可查") expect(reopened).toBe(true);
+      expect(owner.control.sendToSession).not.toHaveBeenCalled();
+      expect(store.openDelegations()).toHaveLength(0);
+      if (["读取开关", "打开存储", "已停用时开始"].includes(phase))
+        expect(owner.ensureSessionReady).not.toHaveBeenCalled();
+      if (phase === "标识损坏") {
+        await expect(submit()).rejects.toThrow(SessionControlError);
+        await peer.service.setEnabled(true);
+      }
+      expect((await submit()).admission).toBe("accepted");
+    }
+    expect(owner.control.sendToSession).toHaveBeenCalledOnce();
+    expect(owner.control.createSession).not.toHaveBeenCalled();
+    expect(owner.state.enabled).toBe(true);
+  } finally {
+    owner.service.dispose();
+  }
+});
+
+it("ZB-44 标识写失败时不写插件，旧库可初始化，丢失后重新开启用新标识", async () => {
+  const h = harness();
+  const marker = join(root, ".locks", "revision-generation");
+  const write = vi.spyOn(privateFiles, "atomicWritePrivateTextFile");
+  try {
+    const fail = () => write.mockRejectedValueOnce(new Error("read-only"));
+    fail();
+    await expect(h.service.setEnabled(false)).rejects.toThrow();
+    expect(h.setPluginEnabled).not.toHaveBeenCalled();
+    expect(h.state.enabled).toBe(true);
+    expect((await h.service.setEnabled(false)).enabled).toBe(false);
+    const first = await readFile(marker, "utf8");
+    expect(first).toHaveLength(36);
+    if (process.platform !== "win32") expect((await stat(marker)).mode & 0o777).toBe(0o600);
+    await rm(marker);
+    fail();
+    await expect(h.service.setEnabled(true)).rejects.toThrow();
+    expect(h.setPluginEnabled).toHaveBeenCalledTimes(1);
+    expect(h.state.enabled).toBe(false);
+    expect((await h.service.setEnabled(true)).enabled).toBe(true);
+    const newGeneration = await readFile(marker, "utf8");
+    expect(newGeneration).not.toBe(first);
+    fail();
+    await expect(h.service.setEnabled(false)).rejects.toThrow();
+    expect(await readFile(marker, "utf8")).toBe(newGeneration);
+    expect(h.state.enabled).toBe(true);
+    expect(h.setPluginEnabled).toHaveBeenCalledTimes(2);
+  } finally {
+    write.mockRestore();
+  }
 });
 
 it("ZB-44 返工接纳未知时按原命令跟踪到完成，不补发", async () => {
@@ -2178,12 +2313,14 @@ it("ZB-01 冷启动或停用重开读取开关与存储超过 300ms 预算时，
 
   let pluginGate: Promise<void> | undefined;
   let storeGate: Promise<void> | undefined;
+  const storeEntered = Promise.withResolvers<void>();
   const liveGate = Promise.withResolvers<void>();
   const cold = harness({
     beforePluginRead: async () => {
       await pluginGate;
     },
     openStore: async () => {
+      if (storeGate) storeEntered.resolve();
       await storeGate;
       return store;
     },
@@ -2216,8 +2353,15 @@ it("ZB-01 冷启动或停用重开读取开关与存储超过 300ms 预算时，
     expect((await cold.service.setEnabled(false)).enabled).toBe(false);
     const unblockStore = Promise.withResolvers<void>();
     storeGate = unblockStore.promise;
-    const enableCall = cold.service.setEnabled(true);
+    let enabledSettled = false;
+    const enableCall = cold.service.setEnabled(true).then((result) => {
+      enabledSettled = true;
+      return result;
+    });
+    // 等开关文件写完、确实开始读存储再推进虚拟时间，避免把文件 IO 当成存储等待。
+    await storeEntered.promise;
     await vi.advanceTimersByTimeAsync(350);
+    expect(enabledSettled).toBe(false);
     storeGate = undefined;
     unblockStore.resolve();
     await vi.advanceTimersByTimeAsync(301);

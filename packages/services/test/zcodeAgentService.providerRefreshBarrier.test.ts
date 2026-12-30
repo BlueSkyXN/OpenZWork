@@ -123,6 +123,8 @@ it.each([
   "输入能力",
   "刷新配置",
   "本机停用再开",
+  "其他窗口停用再开",
+  "停用超时后迟到写入",
   "开关读取失败",
   "停用写入失败",
   "等待回执",
@@ -142,6 +144,7 @@ it.each([
   let enabled = true;
   let ready = false;
   let failRead = false;
+  const lateWrite = Promise.withResolvers<void>();
   const task = {
     taskId: target.sessionId,
     hostId: "local",
@@ -168,6 +171,12 @@ it.each([
       },
       setPluginEnabled: async (input: { enabled: boolean }) => {
         if (phase === "停用写入失败") throw new Error("plugin write failed");
+        if (phase === "停用超时后迟到写入" && !input.enabled) {
+          void lateWrite.promise.then(() => {
+            enabled = false;
+          });
+          throw new Error("plugin timeout");
+        }
         enabled = input.enabled;
       },
       ensureSessionReady: async () => {
@@ -199,6 +208,18 @@ it.each([
       await owner.service.setEnabled(false);
       await owner.service.setEnabled(true);
     }
+    if (phase === "其他窗口停用再开") {
+      await disable();
+      expect((await peer.service.setEnabled(true)).enabled).toBe(true);
+    }
+    if (phase === "停用超时后迟到写入") {
+      await expect(peer.service.setEnabled(false)).rejects.toThrow("plugin timeout");
+      expect((await peer.service.getOverview()).enabled).toBe(true);
+      lateWrite.resolve();
+      await lateWrite.promise;
+      expect(enabled).toBe(false);
+      expect((await peer.service.setEnabled(true)).enabled).toBe(true);
+    }
     return { refreshed: true };
   };
   const respond = request.getMockImplementation()!;
@@ -213,7 +234,7 @@ it.each([
       requestId: "r",
       text: "再核对",
     });
-    const sent = phase === "正常" || phase === "等待回执" || phase === "停用写入失败";
+    const sent = phase === "正常" || phase === "等待回执";
     if (sent) await submission;
     else
       await expect(submission).rejects.toMatchObject({
@@ -232,6 +253,21 @@ it.each([
     }
     expect(store.openDelegations()).toHaveLength(sent ? 1 : 0);
     expect(enabled).toBe(!["目标复核", "输入能力", "刷新配置", "等待回执"].includes(phase));
+    if (["其他窗口停用再开", "停用写入失败", "停用超时后迟到写入"].includes(phase)) {
+      // 本人主动重发可以使用原表单的请求号；旧准备过程不能抢先提交或登记。
+      refresh = async () => ({ refreshed: true });
+      const result = await owner.service.requestRevision({
+        delegationId: id,
+        requestId: "r",
+        text: "本人重新提交",
+      });
+      // 本夹具的 ACK 只有状态、没有 inputAccepted，仍按原命令跟踪。
+      expect(result.admission).toBe("unknown");
+      const retried = request.mock.calls.filter(([method]) => method === V4_METHODS.command);
+      expect(retried).toHaveLength(1);
+      expect(retried[0]![1]).toMatchObject({ payload: { text: "本人重新提交" } });
+      expect(store.getDelegation(result.delegationId!)?.revisionOf).toBe(id);
+    }
   } finally {
     owner.dispose();
     peer.dispose();
