@@ -433,6 +433,8 @@ sequenceDiagram
 
 从桌面或配对网页删除排队中的跟进消息，只撤回该批提醒。CLI 确认输入在执行前取消时，Host 停止这批投递，包括回执丢失后重试原请求才得知取消的情况。委托本身、工作台记录和之后的新进展不受影响。重启意外丢弃未执行输入时，可换请求 ID 重投原批次。排队中或接纳未知时按原请求核对，不能据此换号。
 
+若撤回的是目标会话中尚未执行的委托输入，CLI 对该命令返回 `failed` 和 `fault.command.inputCancelled`。Host 保留命令状态，在发给原助理的事件 `detail` 中说明输入已在执行前取消，供助理遵守本人的停止要求。重启丢弃、准入失败和执行中断不作此标记。不把取消说明写成目标会话的回复或工作台预览。
+
 命令查询不可用（`fault.command.queryUnavailable`）和同一命令 ID 的请求冲突（`proto.commandConflict`）都不能说明原输入是否执行。无论来自提交回执还是命令查询，Host 都保留原批次并在下次核对。模型不可用、恢复告警、等待本人决定如何处理暂停队列、Core 拒绝准入时，CLI 恢复原拒绝原因。确认未接纳后按既有规则重试，不能代替本人裁决队列。
 
 每日额度按设备当地日期划分，默认 50，可设为正整数。本人发送、手动要求返工与刷新面板不计费。跨窗口、跨日重试复用原批次身份与原扣费日。达到上限的批次记录为跳过，面板照常更新。恢复未确定的提交沿用原请求、正文及目标，最近 50 个已完成批次可供查询。每次发送前复核 Zbot 开关和助理会话归属。遇到 `forbidden` 时终止该批次。首次提交在进入 CLI 前被拒，退还本次预占额度。接手时已有预占记录表明上轮可能已提交，即使回执尚未落库也保留原扣费。
@@ -604,7 +606,7 @@ sequenceDiagram
 - ZB-42　删除排队中的自动跟进消息，运行中和重启后都能查到原命令已取消。同批不再投递，退还未执行的额度，其他批次照常送达。另测原核心未打开、准备失败、停用、换绑、失权、租约失效和额度已满，对照重启丢失、回执未知和立即发送。见 `v4-gateway.test.ts`、`zbotReports-openzwork.test.ts`、`zbotNative-openzwork.test.ts` 和 `zbotReportDelivery-openzwork.test.ts`。
 - ZB-43　原核心派工后删除并建立新核心。旧事件、后到状态、在途新建、续办和返工的回执均不唤醒新核心，工作台仍显示结果。新核心自己的委托和本人重新发起的返工可正常回流。见 `zbotReports-openzwork.test.ts`、`zbotNative-openzwork.test.ts`。
 - ZB-44　工作台返工区分已接纳、接纳未知和明确拒绝。核对冷重启后直接返工、恢复期间停用或失权、提示、草稿、刷新、拒绝后改稿重提的请求 ID、原命令跟踪与单次提交。见 `zbotDelegations-openzwork.test.ts`、`zbotNative-openzwork.test.ts`。停用时的表单卸载、回执和作用域隔离见 `zbotNavEntry-openzwork.test.ts`。跨窗口停用再开启、写入失败、代次丢失和派发前后的对照见 `zbotNative-openzwork.test.ts` 与 `zcodeAgentService.providerRefreshBarrier.test.ts`，跨端冷重启见 ZB-42/45。
-- ZB-45　个人助理工作流按[五组场景](../testing/zbot-e2e-openzwork.md#zb-45-个人助理工作流)验收。核对只读查询、授权续办、两位小 bot 协作、交付回查、本人撤回。Host 和 CLI 用合成命令验证路由、权限与回查依据。`zbotGrants-openzwork.test.ts` 核对授权签发和撤销，`zcodeAgentService.providerRefreshBarrier.test.ts` 核对配置刷新、存储等待和已发出命令的边界。助理最终结论单独验收。
+- ZB-45　个人助理工作流按[五组场景](../testing/zbot-e2e-openzwork.md#zb-45-个人助理工作流)验收。核对只读查询、授权续办、两位小 bot 协作、交付回查、本人撤回。Host 和 CLI 用合成命令验证路由、权限与回查依据。`zbotGrants-openzwork.test.ts` 核对授权签发和撤销，`zcodeAgentService.providerRefreshBarrier.test.ts` 核对配置刷新、存储等待和已发出命令的边界。`zbotTracking-openzwork.test.ts` 核对目标输入取消与普通失败在同一批跟进中的区别。助理最终结论单独验收。
 
 ## 跨窗口和恢复验收
 

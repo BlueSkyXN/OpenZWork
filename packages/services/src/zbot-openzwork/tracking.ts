@@ -174,6 +174,9 @@ export function createZbotDelegationTracker(ports: ZbotTrackerPorts): ZbotDelega
         },
         patch: {
           status,
+          // 排队输入被撤回和普通准入失败都返回 failed，只有原命令的取消码能确认已取消。
+          cancelledBeforeStart:
+            status === "failed" && snapshot.reason === "fault.command.inputCancelled",
           attention: attention
             ? { kind: attention.kind, ...(attention.message ? { message: attention.message } : {}) }
             : null,

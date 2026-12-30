@@ -135,6 +135,60 @@ it.each([
   expect(Math.max(...sizes)).toBeLessThanOrEqual(100);
 });
 
+it("ZB-45 撤回目标输入后，跟进保留执行前取消的事实，不把同批的其他失败当作撤回", async () => {
+  const reasons = new Map([
+    ["withdrawn", "fault.command.inputCancelled"],
+    ["restart", "fault.command.inputDiscardedOnRestart"],
+    ["unavailable", "modelUnavailable"],
+  ]);
+  const ids = [...reasons.keys()].map((name) => delegate(name));
+  const recipient = { sourceServerId: "local", workspacePath: "/assistant", sessionId: "core" };
+  store.saveCore({ workspacePath: recipient.workspacePath, projectId: "p", now: 1 });
+  store.adoptSession("core", recipient, 1);
+  const readCommandReply = vi.fn();
+  await observe(
+    async (_ctx, query) => ({
+      status: "completed",
+      operations: query.operations.map((op) => ({
+        ...snapshot(op, "failed"),
+        reason: reasons.get(op.commandId),
+      })),
+    }),
+    store,
+    { readCommandReply, now: () => 2 },
+  ).refresh();
+  expect(readCommandReply).not.toHaveBeenCalled();
+  expect(store.openDelegations()).toHaveLength(0);
+  for (const id of ids) {
+    const row = store.getDelegation(id)!;
+    expect(row.status).toBe("failed");
+    expect(row.attention).toBeUndefined();
+    expect(row.preview).toBeUndefined();
+  }
+  const batch = store.automatic.claim(60_002);
+  if (!batch || batch === "skipped") throw new Error("missing report");
+  expect(batch.events).toEqual(
+    [...reasons.keys()].map((name) => ({
+      title: name,
+      commandId: name,
+      sessionId: "sess_" + name,
+      status: "failed",
+      ...(name === "withdrawn" ? { detail: expect.stringContaining("执行前已取消") } : {}),
+    })),
+  );
+  expect(store.automatic.beginSubmission(batch, 60_002)).toBe(true);
+  store.automatic.finish(batch, "unknown", 60_002);
+  const peer = await ZbotStore.open(join(root, "zbot.sqlite"), root);
+  try {
+    expect(peer.automatic.claim(120_002)).toMatchObject({
+      requestId: batch.requestId,
+      events: batch.events,
+    });
+  } finally {
+    peer.close();
+  }
+});
+
 it.each(["cancelled", "unavailable"] as const)("AppControl 整体 %s 时只查询一次", async (code) => {
   delegate("a");
   delegate("b");
