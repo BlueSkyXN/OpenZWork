@@ -270,8 +270,9 @@ export function createAppExecutionPorts(
       "callerSessionId" in binding &&
       (envelope.type === "createSession" || envelope.type === "sendText")
     ) {
-      // OpenZWork(OZ-F015)：发出命令前同时复核派工许可。只转换核验错误，保留发送后的未知回执。
+      // OpenZWork(OZ-F015)：发出命令前同时复核派工许可。
       const verify = binding.assertDispatchPermit;
+      let preparing = false;
       dispatch = async (send) => {
         try {
           if (verify) await verify();
@@ -280,7 +281,18 @@ export function createAppExecutionPorts(
           if (error instanceof SessionControlError) throw error;
           throw new SessionControlError("unavailable", "无法确认本次派工仍有效，请检查连接和授权。");
         }
-        return send();
+        try {
+          return await send();
+        } catch (error) {
+          // OW-P122：预留会话号早于配置刷新。仅在执行端确认仍在准备时排除已发送，避免登记空委托。
+          if (!preparing || error instanceof SessionControlError) throw error;
+          if (context.signal?.aborted || binding.signal.aborted)
+            throw new SessionControlError("cancelled", "App control call cancelled");
+          throw new SessionControlError("unavailable", "目标会话准备失败，本次命令未发出。");
+        }
+      };
+      dispatch.onPreparation = (pending) => {
+        preparing = pending;
       };
     }
     const params = withTrustedZCodeAgentV4Connection(

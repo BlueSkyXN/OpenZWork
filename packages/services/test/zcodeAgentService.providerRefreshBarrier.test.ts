@@ -12,6 +12,7 @@ import { createAppControlService } from "../src/app-control/index.js";
 import {
   createHostZbot,
   createZbotService,
+  observeZbotCommands,
   ZBOT_PLUGIN_ID,
   ZbotStore,
 } from "../src/zbot-openzwork/index.js";
@@ -756,33 +757,92 @@ it("无回流检查的协议请求在存储等待和传输后均可取消，超�
   }
 });
 
-// OW-P122：普通审批后取消调用也须检查实际发送次数，已发出的命令仍按回执处理。
-it.each([
+// OW-P122：准备失败和已发出后断开使用相同的错误，按实际发送次数和委托记录区分。
+const dispatchCases = [
   ["项目许可", "刷新时撤销", "forbidden"],
+  ["项目许可", "刷新时撤销并报错", "unavailable"],
   ["项目许可", "刷新时取消", "cancelled"],
   ["项目许可", "授权读取失败", "unavailable"],
   ["项目许可", "存储等待时撤销", "forbidden"],
+  ["项目许可", "存储等待时撤销并关闭", "unavailable"],
   ["项目许可", "存储等待时取消", "cancelled"],
   ["项目许可", "存储就绪后正常提交", "accepted"],
   ["项目许可", "传输后撤销", "accepted"],
+  ["项目许可", "传输后撤销并断开", "unknown"],
   ["普通审批", "刷新时取消", "cancelled"],
+  ["普通审批", "刷新时取消并报错", "cancelled"],
+  ["普通审批", "仅刷新报错", "unavailable"],
   ["普通审批", "存储等待时取消", "cancelled"],
+  ["普通审批", "存储等待时取消并关闭", "cancelled"],
   ["普通审批", "存储就绪后正常提交", "accepted"],
   ["普通审批", "传输后取消", "accepted"],
-] as const)("OZ-F015 ZB-45 核心续办：%s，%s", async (approval, phase, code) => {
+  ["普通审批", "传输后取消并断开", "unknown"],
+  ["普通审批", "无准备信号", "unknown"],
+] as const;
+const dispatchCommands = dispatchCases.flatMap((row) => [
+  ["续办", ...row] as const,
+  ["新建", ...row] as const,
+]);
+it.each(dispatchCommands)("OZ-F015 ZB-45 核心%s：%s，%s", async (kind, approval, phase, code) => {
+  const create = kind === "新建";
   const callerSessionId = "sess_core";
   const sessionId = "sess_target";
-  const tasks = [callerSessionId, sessionId].map((taskId) => ({
+  const projectId = "test";
+  const projects = [{ id: projectId, hostId: "local", deleted: false }];
+  const directories = { projectId, workspacePath: root };
+  let reserved = false;
+  const receipts = vi.fn(async () => (reserved ? [{ sessionId, directories }] : []));
+  const agent = create
+    ? createZCodeAgentService({
+        modelSelectionReadinessSource: { getView: async () => READY_VIEW },
+        prepareSessionCreation: async () => {
+          reserved = true;
+          return { sessionId, additionalDirectories: [] };
+        },
+      })
+    : service;
+  const tasks = (create ? [callerSessionId] : [callerSessionId, sessionId]).map((taskId) => ({
     taskId,
     hostId: "local",
     workspacePath: root,
     projectId: null,
   }));
-  const app = createAppControlService({
+  const control = createAppControlService({
     sourceServerId: "local",
-    projects: { readTree: async () => ({ projects: [], tasks }) },
-    agent: service,
+    projects: { readTree: async () => ({ projects, tasks }), readProjects: async () => projects },
+    prepareCreation: async () => directories,
+    findCreationReceipts: receipts,
+    models: {
+      getView: async () => ({
+        preferredSelection: {
+          providerId: "personal",
+          modelId: "model",
+          options: { reasoningLevel: "low" },
+        },
+        providers: [
+          {
+            providerId: "personal",
+            config: {},
+            models: [
+              {
+                modelId: "model",
+                config: { optionSpecs: { reasoningLevel: { values: ["low"] } } },
+              },
+            ],
+          },
+        ],
+      }),
+    },
+    agent,
   } as never);
+  const recordCommand = vi.fn();
+  const app = observeZbotCommands(
+    control,
+    () => ({ admitCommand: async () => {}, recordCommand }),
+    (error) => {
+      throw error;
+    },
+  );
   const controller = new AbortController();
   let allowed = true;
   let refreshed = false;
@@ -804,8 +864,9 @@ it.each([
   });
   refresh = async () => {
     refreshed = true;
-    if (phase === "刷新时撤销") allowed = false;
-    if (phase === "刷新时取消") controller.abort();
+    if (phase.startsWith("刷新时撤销")) allowed = false;
+    if (phase.startsWith("刷新时取消")) controller.abort();
+    if (phase.endsWith("报错")) throw new Error("disconnected");
     return { refreshed: true };
   };
   const incoming = new Emitter<ZCodeProtocolMessage>();
@@ -819,15 +880,19 @@ it.each([
       if (!("id" in message) || !("method" in message)) throw new Error("expected command");
       const envelope = message.params as CommandEnvelope;
       wire.push(envelope);
-      if (phase === "传输后撤销") allowed = false;
-      if (phase === "传输后取消") controller.abort();
+      if (phase.startsWith("传输后撤销")) allowed = false;
+      if (phase.startsWith("传输后取消")) controller.abort();
+      if (phase.endsWith("断开")) throw new Error("disconnected");
+      const input = { delivery: "queue", inputId: "i" };
       incoming.fire({
         id: message.id,
         result: {
           commandId: envelope.commandId,
           status: "accepted",
           revisionAtDecision: 1,
-          result: { type: "inputAccepted", delivery: "queue", inputId: "i" },
+          result: create
+            ? { type: "createSession", sessionId, input }
+            : { type: "inputAccepted", ...input },
         },
       });
     },
@@ -835,6 +900,7 @@ it.each([
   const respond = request.getMockImplementation()!;
   request.mockImplementation((method, params, schema, options) => {
     if (method !== V4_METHODS.command) return respond(method, params, schema, options);
+    if (phase === "无准备信号") return Promise.reject(new Error("disconnected"));
     return protocol.request(method, params, schema, options);
   });
   const wait = vi.spyOn(protocol.storageStartup, "wait");
@@ -842,25 +908,42 @@ it.each([
   try {
     if (waiting)
       protocol.storageStartup.accept({ ...STORAGE_STARTUP, phase: "checking", sequence: 1 });
-    const submission = app.control.sendToSession(context, {
-      sessionId,
-      requestId: "r",
-      prompt: "核验",
-    });
+    const input = { requestId: "r", prompt: "核验" };
+    const submission = create
+      ? app.control.createSession(context, {
+          ...input,
+          project: { kind: "app", projectId, sourceServerId: "local" },
+        })
+      : app.control.sendToSession(context, { ...input, sessionId });
     if (waiting) {
       await vi.waitFor(() => expect(wait).toHaveBeenCalledOnce());
       expect(protocol.pendingRequestCount).toBe(0);
-      if (phase === "存储等待时撤销") allowed = false;
-      if (phase === "存储等待时取消") controller.abort();
-      protocol.storageStartup.accept({ ...STORAGE_STARTUP, phase: "ready", sequence: 2 });
+      if (phase.startsWith("存储等待时撤销")) allowed = false;
+      if (phase.startsWith("存储等待时取消")) controller.abort();
+      if (phase.endsWith("关闭")) protocol.dispose();
+      else protocol.storageStartup.accept({ ...STORAGE_STARTUP, phase: "ready", sequence: 2 });
     }
-    const sent = code === "accepted";
-    if (sent) await expect(submission).resolves.toMatchObject({ admission: "accepted" });
+    const tracked = code === "accepted" || code === "unknown";
+    if (tracked)
+      await expect(submission).resolves.toMatchObject({
+        [create ? "firstInput" : "admission"]: code,
+      });
     else await expect(submission).rejects.toMatchObject({ code });
     expect(refreshed).toBe(true);
-    expect(wire).toHaveLength(sent ? 1 : 0);
+    expect(wire).toHaveLength(tracked && phase !== "无准备信号" ? 1 : 0);
+    expect(recordCommand).toHaveBeenCalledTimes(tracked ? 1 : 0);
+    if (wire.length)
+      expect(recordCommand.mock.calls[0]?.[0].result.operation).toMatchObject({
+        commandId: wire[0]!.commandId,
+        sessionId,
+      });
+    if (create) {
+      expect(reserved).toBe(true);
+      expect(receipts).toHaveBeenCalledTimes(code === "unknown" ? 2 : 1);
+    }
     expect(protocol.pendingRequestCount).toBe(0);
   } finally {
+    if (create) agent.disposeAll();
     protocol.dispose();
     incoming.dispose();
   }
