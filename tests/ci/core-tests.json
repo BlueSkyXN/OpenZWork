@@ -140,6 +140,7 @@
       "files": [
         "packages/server/test/entryHttpCredentials.test.ts",
         "packages/server/test/liteTokenCookie.test.ts",
+        "packages/server/test/remoteDeployVersion-openzwork.test.ts",
         "packages/server/test/remoteOfficialPluginAssets.test.ts",
         "packages/zcode-server-cli/test/statusSnapshotPersistence.test.ts",
         "packages/zcode-server-cli/test/dataRootLockInitialization.test.ts"

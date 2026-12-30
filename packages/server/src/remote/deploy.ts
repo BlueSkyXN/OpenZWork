@@ -1,5 +1,6 @@
 /* eslint-disable max-lines -- 远端部署入口集中编排 server/node/agent/tool 资源，拆分需单独整理边界。 */
 import { join } from "node:path";
+import { finished, isErrored } from "node:stream";
 import {
   ZCODE_VERSION,
   formatLogPrefix,
@@ -749,12 +750,46 @@ function resolveRequiredMockReleasePaths(
   return [...requiredPaths];
 }
 
-function collectStdout(stream: import("./backend.js").StdioStream): Promise<string> {
-  return new Promise((resolve) => {
-    let data = "";
-    stream.stdout.on("data", (chunk: Buffer) => {
-      data += chunk.toString();
+async function collectStdout(stream: import("./backend.js").StdioStream): Promise<string> {
+  const chunks: Buffer[] = [];
+  const append = (chunk: Buffer | string) => {
+    chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+  };
+  let stopWatching: (() => void) | undefined;
+  let subscription: ReturnType<typeof stream.onClose> | undefined;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      // OW-P121：SSH 的 exit 可早于 stdout 数据。只按完整版本文本比较，不把退出码当版本条件。
+      let exited = false;
+      let drained = false;
+      for (const output of [stream.stdout, stream.stderr]) {
+        // destroy(error) 可能先标记 closed 再派发错误，已关闭的流不能再等 close 解绑。
+        if ("closed" in output && output.closed === true) {
+          if ("errored" in output && output.errored) {
+            if (!isErrored(output)) output.once("error", reject);
+            else reject(output.errored);
+          }
+          continue;
+        }
+        output.on("error", reject);
+        output.once("close", () => output.off("error", reject));
+      }
+      stopWatching = finished(stream.stdout, { writable: false, error: false }, (error) => {
+        if (error) return reject(error);
+        drained = true;
+        if (exited) resolve();
+      });
+      stream.stdout.on("data", append);
+      stream.stderr.resume();
+      subscription = stream.onClose(() => {
+        exited = true;
+        if (drained) resolve();
+      });
     });
-    stream.onClose(() => resolve(data));
-  });
+    return Buffer.concat(chunks).toString("utf8");
+  } finally {
+    subscription?.dispose();
+    stopWatching?.();
+    stream.stdout.off("data", append);
+  }
 }
