@@ -756,15 +756,20 @@ it("无回流检查的协议请求在存储等待和传输后均可取消，超�
   }
 });
 
+// OW-P122：普通审批后取消调用也须检查实际发送次数，已发出的命令仍按回执处理。
 it.each([
-  "刷新时撤销",
-  "刷新时取消",
-  "授权读取失败",
-  "存储等待时撤销",
-  "存储等待时取消",
-  "存储就绪后正常提交",
-  "传输后撤销",
-] as const)("OZ-F015 ZB-45 核心凭项目授权续办：%s", async (phase) => {
+  ["项目许可", "刷新时撤销", "forbidden"],
+  ["项目许可", "刷新时取消", "cancelled"],
+  ["项目许可", "授权读取失败", "unavailable"],
+  ["项目许可", "存储等待时撤销", "forbidden"],
+  ["项目许可", "存储等待时取消", "cancelled"],
+  ["项目许可", "存储就绪后正常提交", "accepted"],
+  ["项目许可", "传输后撤销", "accepted"],
+  ["普通审批", "刷新时取消", "cancelled"],
+  ["普通审批", "存储等待时取消", "cancelled"],
+  ["普通审批", "存储就绪后正常提交", "accepted"],
+  ["普通审批", "传输后取消", "accepted"],
+] as const)("OZ-F015 ZB-45 核心续办：%s，%s", async (approval, phase, code) => {
   const callerSessionId = "sess_core";
   const sessionId = "sess_target";
   const tasks = [callerSessionId, sessionId].map((taskId) => ({
@@ -788,10 +793,14 @@ it.each([
     sourceServerId: "local",
     signal: controller.signal,
     assertCurrent() {},
-    async assertDispatchPermit() {
-      if (!allowed) throw new SessionControlError("forbidden", "grant revoked");
-      if (refreshed && phase === "授权读取失败") throw new Error("grant unavailable");
-    },
+    ...(approval === "项目许可"
+      ? {
+          async assertDispatchPermit() {
+            if (!allowed) throw new SessionControlError("forbidden", "grant revoked");
+            if (refreshed && phase === "授权读取失败") throw new Error("grant unavailable");
+          },
+        }
+      : {}),
   });
   refresh = async () => {
     refreshed = true;
@@ -811,6 +820,7 @@ it.each([
       const envelope = message.params as CommandEnvelope;
       wire.push(envelope);
       if (phase === "传输后撤销") allowed = false;
+      if (phase === "传输后取消") controller.abort();
       incoming.fire({
         id: message.id,
         result: {
@@ -844,16 +854,9 @@ it.each([
       if (phase === "存储等待时取消") controller.abort();
       protocol.storageStartup.accept({ ...STORAGE_STARTUP, phase: "ready", sequence: 2 });
     }
-    const sent = phase === "存储就绪后正常提交" || phase === "传输后撤销";
+    const sent = code === "accepted";
     if (sent) await expect(submission).resolves.toMatchObject({ admission: "accepted" });
-    else {
-      const code = phase.endsWith("取消")
-        ? "cancelled"
-        : phase === "授权读取失败"
-          ? "unavailable"
-          : "forbidden";
-      await expect(submission).rejects.toMatchObject({ code });
-    }
+    else await expect(submission).rejects.toMatchObject({ code });
     expect(refreshed).toBe(true);
     expect(wire).toHaveLength(sent ? 1 : 0);
     expect(protocol.pendingRequestCount).toBe(0);

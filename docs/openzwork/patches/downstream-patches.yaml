@@ -2378,3 +2378,21 @@ patches:
     refs:
       - docs/openzwork/patches/remote-attachment-home.md
     retire: 上游附件暂存和清理在两种事件顺序下都只使用完整输出，且取消或读流失败时不会使用前缀。
+
+  - id: OW-P122
+    title: 会话工具在准备新建或续办时收到取消，命令仍可能发出
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 会话工具获普通审批后，在目标 Agent 刷新配置或协议客户端等待存储启动时取消本次调用。
+    impact: 发起方已经取消，目标仍可能收到一次新建或续办输入。
+    cause: AppControl 在交给 Agent 前检查调用状态，此后配置和存储准备仍可异步等待，发送前没有再次检查原调用。
+    evidence: 上游 4.2.0 在构建命令和等待存储后直接发出请求。合成传输中，普通审批的两项续办回归在修复前均收到已接纳回执。
+    fix: 仅会话类新建和续办复用 Host 进程内的发送前检查，在异步准备后核对原连接和取消信号。命令交给传输后照常处理原回执。
+    files:
+      - packages/services/src/app-control/execution.ts
+    regression:
+      - packages/services/test/zcodeAgentService.providerRefreshBarrier.test.ts
+    refs:
+      - docs/specs/zbot-openzwork.md
+    retire: 上游在目标 Agent 和协议客户端的准备结束后均能拦截已取消的调用，并保留已发出命令的回执。

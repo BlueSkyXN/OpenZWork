@@ -265,17 +265,20 @@ export function createAppExecutionPorts(
   ) {
     const binding = getAppControlBinding(context);
     let dispatch = "dispatchWithPermit" in binding ? binding.dispatchWithPermit : undefined;
-    if ("assertDispatchPermit" in binding && binding.assertDispatchPermit) {
-      // OpenZWork(OZ-F015)：配置刷新、存储启动期间仍可能撤销派工或取消调用。
-      // 复用本次命令的发送前检查，只有核验阶段的错误能确定尚未交给传输层。
+    // OW-P122：普通审批通过后，调用仍可能在配置刷新或存储启动期间被取消。
+    if (
+      "callerSessionId" in binding &&
+      (envelope.type === "createSession" || envelope.type === "sendText")
+    ) {
+      // OpenZWork(OZ-F015)：发出命令前同时复核派工许可。只转换核验错误，保留发送后的未知回执。
       const verify = binding.assertDispatchPermit;
       dispatch = async (send) => {
         try {
-          await verify();
+          if (verify) await verify();
           getAppControlBinding(context);
         } catch (error) {
           if (error instanceof SessionControlError) throw error;
-          throw new SessionControlError("unavailable", "无法核实桌面派工授权，请重新确认。");
+          throw new SessionControlError("unavailable", "无法确认本次派工仍有效，请检查连接和授权。");
         }
         return send();
       };
