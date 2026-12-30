@@ -91,7 +91,11 @@ export function revisionDispatch(root: string, check: () => Promise<void>, curre
 export function createZbotRevisions(
   ports: Pick<ZbotTrackerPorts, "enabled" | "now"> & {
     root: string;
-    client(check: () => Promise<void>): ReturnType<ZbotTrackerPorts["client"]>;
+    assertOpen(): void;
+    client(
+      check: () => Promise<void>,
+      onPreparation: (pending: boolean) => void,
+    ): ReturnType<ZbotTrackerPorts["client"]>;
     ensureSessionReady(target: ZbotSessionRef): Promise<void>;
     titleOf(text: string): string;
   },
@@ -141,7 +145,10 @@ export function createZbotRevisions(
           throw new SessionControlError("cancelled", "Zbot revision generation changed");
         current();
       };
-      const { handle, context } = await ports.client(checkEnabled);
+      let preparing = false;
+      const { handle, context } = await ports.client(checkEnabled, (pending) => {
+        preparing = pending;
+      });
       current();
       const session = toAppRef(original.target);
       await handle.service.control.readSession(context, { session, view: "summary" });
@@ -153,7 +160,13 @@ export function createZbotRevisions(
         prompt: input.text,
         requestId: input.requestId,
       });
-      current();
+      // 命令发出后本窗口也可能观察到停用。旧代次不能再派发，但仍要按原命令
+      // 登记已接纳或接纳未知的回执；Host 关闭时才停止写入。
+      ports.assertOpen();
+      // AppControl 对通用异常返回 unknown 和预先计算的命令 ID。只有本机明确确认
+      // 仍未交给传输层时，才保留草稿并排除这个没有发出的命令。
+      if (preparing && result.admission === "unknown")
+        throw new SessionControlError("unavailable", "Zbot revision was not sent");
       // 同号冲突表明这次输入与原命令不一致。已有行由数据库去重保留，
       // 缺少原回执时只按原交付标识这次返工，不能用本次草稿或当前核心代替原命令的来源。
       const conflict = result.reason === "proto.commandConflict";

@@ -129,6 +129,12 @@ it.each([
   "停用超时后迟到写入",
   "存储等待时停用",
   "存储等待时停用再开",
+  "存储等待时回收",
+  "刷新失败",
+  "本窗口观察停用后刷新失败",
+  "请求入口回收",
+  "已交给传输后断开",
+  "无准备信号",
   "存储就绪后正常提交",
   "存储就绪且已发出后切换",
   "开关读取失败",
@@ -207,6 +213,13 @@ it.each([
   });
   refresh = async () => {
     if (phase === "刷新配置") await disable();
+    if (phase === "本窗口观察停用后刷新失败") {
+      await disable();
+      expect((await owner.service.getOverview()).enabled).toBe(false);
+      await peer.service.setEnabled(true);
+    }
+    if (phase === "刷新失败" || phase === "本窗口观察停用后刷新失败")
+      throw new Error("unavailable");
     if (phase === "开关读取失败") failRead = true;
     if (phase === "停用写入失败")
       await expect(peer.service.setEnabled(false)).rejects.toThrow("plugin write failed");
@@ -241,6 +254,7 @@ it.each([
         throw new Error("expected V4 command");
       const envelope = message.params as CommandEnvelope;
       wire.push(envelope);
+      if (phase === "已交给传输后断开") throw new Error("unavailable");
       // 命令已交给传输层，开关写入不能反过来等这笔命令的回执。
       if (phase === "等待回执" || phase === "存储就绪且已发出后切换") await disable();
       if (phase === "存储就绪且已发出后切换") await peer.service.setEnabled(true);
@@ -250,11 +264,12 @@ it.each([
       });
     },
   });
-  request.mockImplementation((method, params, schema, options) =>
-    method === V4_METHODS.command
-      ? protocol.request(method, params, schema, options)
-      : respond(method, params, schema, options),
-  );
+  request.mockImplementation((method, params, schema, options) => {
+    if (method !== V4_METHODS.command) return respond(method, params, schema, options);
+    if (phase === "无准备信号") return Promise.reject(new Error("unavailable"));
+    if (phase === "请求入口回收") protocol.dispose();
+    return protocol.request(method, params, schema, options);
+  });
   const progress = (phase: "checking" | "ready", sequence: number) =>
     incoming.fire({
       method: "startup/storageState",
@@ -283,18 +298,24 @@ it.each([
       expect(wire).toHaveLength(0);
       if (phase === "存储等待时停用" || phase === "存储等待时停用再开") await disable();
       if (phase === "存储等待时停用再开") await peer.service.setEnabled(true);
-      progress("ready", 2);
+      if (phase === "存储等待时回收") protocol.dispose();
+      else progress("ready", 2);
     }
-    const sent = ["正常", "等待回执", "存储就绪后正常提交", "存储就绪且已发出后切换"].includes(
-      phase,
-    );
-    if (sent) await submission;
+    const sent = [
+      "正常",
+      "等待回执",
+      "存储就绪后正常提交",
+      "存储就绪且已发出后切换",
+      "已交给传输后断开",
+    ].includes(phase);
+    const tracked = sent || phase === "无准备信号";
+    if (tracked) expect((await submission).admission).toBe("unknown");
     else
       await expect(submission).rejects.toMatchObject({
         code: expect.stringMatching(/cancelled|unavailable/),
       });
     const commands = request.mock.calls.filter(([method]) => method === V4_METHODS.command);
-    expect(commands).toHaveLength(waiting || sent ? 1 : 0);
+    expect(commands).toHaveLength(waiting || tracked || phase === "请求入口回收" ? 1 : 0);
     expect(wire).toHaveLength(sent ? 1 : 0);
     expect(protocol.pendingRequestCount).toBe(0);
     expect(protocol.pendingOperationRequestCount).toBe(0);
@@ -308,7 +329,7 @@ it.each([
       expect(structuredClone(envelope)).toEqual(envelope);
       expect(wire[0]).toEqual(envelope);
     }
-    expect(store.openDelegations()).toHaveLength(sent ? 1 : 0);
+    expect(store.openDelegations()).toHaveLength(tracked ? 1 : 0);
     expect(enabled).toBe(
       !["目标复核", "输入能力", "刷新配置", "等待回执", "存储等待时停用"].includes(phase),
     );

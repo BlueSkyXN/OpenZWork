@@ -144,25 +144,24 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     write: boolean,
     signal: AbortSignal = lifetime.signal,
     checkDispatch?: () => Promise<void>,
+    onPreparation?: (pending: boolean) => void,
   ) {
     const handle = deps.appControl();
     if (!handle) throw new SessionControlError("unavailable", "Session control is unavailable");
     const gen = generation;
+    const current = () => assertCurrent(gen);
+    const dispatchWithPermit =
+      checkDispatch &&
+      Object.assign(revisionDispatch(assistantRoot, checkDispatch, current), { onPreparation });
     const context = await handle.service.bindClient({
       kind: "client",
       clientId: `extension:${ZBOT_PLUGIN_ID}`,
       connectionId: `zbot:${gen}`,
       sourceServerId: handle.sourceServerId,
       ...(write ? { inputSource: { kind: "extension" as const, pluginId: ZBOT_PLUGIN_ID } } : {}),
-      ...(checkDispatch
-        ? {
-            dispatchWithPermit: revisionDispatch(assistantRoot, checkDispatch, () =>
-              assertCurrent(gen),
-            ),
-          }
-        : {}),
+      ...(dispatchWithPermit ? { dispatchWithPermit } : {}),
       signal,
-      assertCurrent: () => assertCurrent(gen),
+      assertCurrent: current,
     });
     assertCurrent(gen);
     return { handle, context };
@@ -336,7 +335,8 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
   let tracker = createTracker();
   const revisions = createZbotRevisions({
     root: assistantRoot,
-    client: (check) => client(true, lifetime.signal, check),
+    assertOpen,
+    client: (check, onPreparation) => client(true, lifetime.signal, check, onPreparation),
     enabled,
     ensureSessionReady: deps.ensureSessionReady,
     now,
@@ -710,9 +710,9 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
         input,
         () => assertCurrent(gen),
       );
-      if (result.delegationId && gen === generation) {
+      if (result.delegationId && !lifetime.signal.aborted) {
         changed.fire();
-        tracker.ensure(true);
+        if (knownEnabled) tracker.ensure(true);
       }
       return result;
     },

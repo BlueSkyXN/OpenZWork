@@ -1106,6 +1106,92 @@ it.each(["fault.command.queryUnavailable", "proto.commandConflict"])(
   },
 );
 
+it.each([
+  "已接纳",
+  "接纳未知",
+  "仍停用",
+  "已重开",
+  "已拒绝",
+  "已换绑",
+  "已关闭",
+  "登记失败",
+] as const)("ZB-44 返工派发后本窗口观察到停用：%s", async (phase) => {
+  const owner = harness();
+  const peer = harness({ pluginState: owner.state });
+  const core = { ...ref("core-before", join(root, "core")), sourceServerId: HOST };
+  store.saveCore({ workspacePath: core.workspacePath, now: 1 });
+  store.adoptSession("core", core, 1);
+  const target = { ...ref("project"), sourceServerId: HOST };
+  const { id } = store.insertDelegation({
+    assistantId: "core",
+    target,
+    commandId: "first",
+    kind: "send",
+    title: "初版",
+    createdAt: 1,
+  });
+  store.updateDelegation(id, { status: "completed", settledAt: 2 }, 2);
+  const send = owner.control.sendToSession.getMockImplementation()!;
+  let observedOff = false;
+  owner.control.sendToSession.mockImplementationOnce(async (...args) => {
+    const receipt = await send(...args);
+    await peer.service.setEnabled(false);
+    observedOff = !(await owner.service.getOverview()).enabled;
+    if (phase === "已关闭") owner.service.dispose();
+    if (phase === "已换绑") {
+      store.releaseSession("core", core.sessionId, 3);
+      store.adoptSession("core", { ...core, sessionId: "new-core" }, 4);
+    }
+    if (phase !== "仍停用") await peer.service.setEnabled(true);
+    if (phase === "已重开") await owner.service.getOverview();
+    if (phase === "登记失败")
+      vi.spyOn(store, "insertDelegation").mockImplementationOnce(() => {
+        throw new Error("write failed");
+      });
+    if (phase === "已拒绝") return { ...receipt, admission: "rejected", delivery: "none" };
+    if (phase === "接纳未知") return { ...receipt, admission: "unknown", delivery: "unknown" };
+    return receipt;
+  });
+  const submit = () =>
+    owner.service.requestRevision({ delegationId: id, requestId: "once", text: "返工原稿" });
+  try {
+    if (phase === "已关闭") {
+      await expect(submit()).rejects.toMatchObject({ code: "cancelled" });
+      expect(store.openDelegations()).toHaveLength(0);
+    } else if (phase === "已拒绝") {
+      expect((await submit()).admission).toBe("rejected");
+      expect(store.openDelegations()).toHaveLength(0);
+    } else {
+      if (phase === "登记失败") await expect(submit()).rejects.toThrow("write failed");
+      const result = await submit();
+      expect(result.admission).toBe(phase === "接纳未知" ? "unknown" : "accepted");
+      if (phase === "登记失败") expect(result.reason).toBe("duplicate");
+      expect(store.getDelegation(result.delegationId!)).toMatchObject({
+        revisionOf: id,
+        commandId: "cmd-revision",
+        target: { sessionId: "project" },
+        title: "返工原稿",
+      });
+      if (phase === "仍停用") {
+        expect(owner.control.waitSessions).not.toHaveBeenCalled();
+        await peer.service.setEnabled(true);
+      }
+      owner.waitResults.push([snapshot("project", "cmd-revision", "completed")]);
+      if (phase !== "已重开") await owner.service.getOverview();
+      await vi.waitFor(() =>
+        expect(store.getDelegation(result.delegationId!)?.status).toBe("completed"),
+      );
+      if (phase === "已换绑") expect(store.automatic.nextDue()).toBeUndefined();
+    }
+    expect(observedOff).toBe(true);
+    expect(owner.control.sendToSession).toHaveBeenCalledOnce();
+    expect(owner.control.createSession).not.toHaveBeenCalled();
+  } finally {
+    owner.service.dispose();
+    vi.restoreAllMocks();
+  }
+});
+
 it("ZB-44 返工接纳后登记失败，同号改稿只补记原稿，不把结果交给新核心", async () => {
   const h = harness();
   const { session } = await h.service.startCore({ prompt: "开始", requestId: "old" });

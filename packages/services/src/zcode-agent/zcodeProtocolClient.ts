@@ -233,12 +233,14 @@ export class ZCodeProtocolClient implements IDisposable {
     resultSchema?: z.ZodType<T>,
     options?: ZCodeProtocolClientRequestOptions,
   ): Promise<T> {
+    // OpenZWork(OZ-F015)：即使已进入 request，旧连接仍可能在创建待响应记录前被回收。
+    const dispatch = options?.hostDispatch;
+    dispatch?.onPreparation?.(true);
     this.assertNotDisposed();
     // 不先创建请求/启动 watchdog；只在真实 COMMIT 后进入原有协议请求生命周期。
     if (this.storageStartup.isWaiting) {
       await this.storageStartup.wait(options?.signal);
       // OpenZWork(OZ-F015)：等待期间已经释放开关锁。就绪后重新核对，再创建 pending 并交给传输层。
-      const dispatch = options?.hostDispatch;
       if (dispatch) return dispatch(() => this.sendPreparedRequest(method, params, resultSchema, options));
     }
     return this.sendPreparedRequest(method, params, resultSchema, options);
@@ -323,6 +325,8 @@ export class ZCodeProtocolClient implements IDisposable {
     }
 
     try {
+      // OpenZWork(OZ-F015)：从此刻起，写入失败也不能证明执行端未收到命令。
+      options?.hostDispatch?.onPreparation?.(false);
       await this.transport.send({
         id,
         method,
