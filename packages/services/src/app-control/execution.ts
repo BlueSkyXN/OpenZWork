@@ -274,8 +274,13 @@ export function createAppExecutionPorts(
     );
     // OpenZWork(OZ-F015)：目标和输入能力核对后先复验，Agent 准备完成时还要在实际发出前复验。
     if ("dispatchWithPermit" in binding && binding.dispatchWithPermit) {
-      hostCommandDispatch.set(params, binding.dispatchWithPermit);
-      return binding.dispatchWithPermit(() => deps.agent.sendConversationCommandV4(params));
+      const dispatch = binding.dispatchWithPermit;
+      hostCommandDispatch.set(params, dispatch);
+      return dispatch(() => {
+        // 交给 Agent 后仅由执行端说明是否仍在准备。没有该信号就保留接纳未知。
+        dispatch.onPreparation?.(false);
+        return deps.agent.sendConversationCommandV4(params);
+      });
     }
     return deps.agent.sendConversationCommandV4(params);
   }
