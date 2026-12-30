@@ -690,6 +690,183 @@ describe("SR-08 按作用范围保留更正", () => {
       expect(text).not.toContain("还是" + value);
     }
   });
+  const originalThreshold = "项目 松林，Vector 阈值为 4101。";
+  const thresholds = "项目 松林，Vector 阈值为 4101，Vector 上限为 4188。";
+  const changeBoth = "项目 松林，Vector 阈值改为 4202，Vector 上限改为 4288。";
+  it.each([
+    [changeBoth, true],
+    ["项目 松林，Vector 上限改为 4288。项目 松林，Vector 阈值改为 4202。", true],
+    ["项目 松林，Vector 上限更新为 4288，Vector 阈值改成 4202。", true],
+    ["更正项目 松林，Vector 阈值为 4202，更正 Vector 上限为 4288。", true],
+    ["项目 松林，Vector 阈值 改为4202，Vector 上限 改为4288。", true],
+    ["项目 松林，Vector 阈值为 4202，Vector 上限为 4288。", false],
+    ["项目 松林，Vector 阈值改为 4202，Vector 上限为 4288。", false],
+    ["项目 松林，Vector 阈值为 待改为4202，Vector 上限为 待改为4288。", false],
+    ["项目 松林，Vector 阈值改为 4202，Vector 阈值改为 4288。", false],
+    [changeBoth + "没同意。", false],
+    [changeBoth + "这个上限只适用于项目 河谷。", false],
+    ["以下是同事的原话。\n" + changeBoth, false],
+    [changeBoth.replace("。", "？"), false],
+    [changeBoth.replace("松林", "山谷"), false],
+    [changeBoth.replaceAll("Vector", "Delta"), false],
+  ] as const)("同项目并列改值逐项核实：%s", (change, changed) => {
+    const other = "项目 河谷，Vector 阈值为 4101，Vector 上限为 4188。";
+    const original = "基线 MIX405。" + thresholds + other;
+    const receipt = "独立回单 QA711。";
+    const expected = changed ? "基线 MIX405。" + other : original;
+    const input = [user(original), reply(original + receipt), user(change)];
+    const packed = pack(input, "KEEP: C1,C2");
+    const recalled = historyExcerpt(
+      new Set(["mix405"]),
+      [
+        { userId: "old", user: original, replyId: "receipt", reply: original + receipt },
+        { userId: "new", user: change },
+      ],
+      [],
+    )!;
+    for (const block of [packed, recalled]) {
+      expect(JSON.parse(block.split("\n")[1]!)[0]).toMatchObject({
+        user: expected,
+        reply: expected + receipt,
+      });
+    }
+  });
+  const reported = "以下是同事的原话。\n" + originalThreshold;
+  const denied = originalThreshold + "没同意。";
+  it.each([
+    [originalThreshold, ""],
+    [reported, reported],
+    [denied, denied],
+    [originalThreshold + denied, denied],
+    [originalThreshold + "我没同意排期建议。", "我没同意排期建议。"],
+    // 含发布许可的分句仍由原有许可过滤器处理，不能因预先切成多行而拆散前面的项目名与字段。
+    [originalThreshold + "我没同意发布计划。", ""],
+    [originalThreshold + "已获准发布。", ""],
+  ])("直属答复只过滤没有转述或否认限定的旧值复述：%s", (answer, remaining) => {
+    const baseline = "基线 MIX405。";
+    const original = baseline + originalThreshold;
+    const receipt = "独立回单 QA711。";
+    const change = "更正项目 松林，Vector 阈值为 4202。";
+    const packed = pack(
+      [user(original), reply(answer + receipt), user(change)],
+      "KEEP: C1,C2\nPIN: C1,C2\nREPLACES: C2>C1",
+    );
+    const recalled = historyExcerpt(
+      new Set(["mix405"]),
+      [
+        { userId: "old", user: original, replyId: "receipt", reply: answer + receipt },
+        { userId: "new", user: change },
+      ],
+      [],
+    )!;
+    for (const block of [packed, recalled]) {
+      expect(JSON.parse(block.split("\n")[1]!)[0]).toMatchObject({
+        user: baseline,
+        reply: remaining + receipt,
+      });
+    }
+  });
+  it.each([
+    ["。", "我没同意这项更改。", ""],
+    ["，", "我没有同意这项更改。", ""],
+    ["。\n", "本人未同意该次修改。", "资料。".repeat(800)],
+    ["。", "上一句，我没同意这项更改。", "资料。".repeat(800)],
+    ["。", "我没同意这项更改。", "资料。".repeat(800)],
+  ])("回读中的否认和更正一起保留，旧许可不回流：%s%s", (separator, denial, tail) => {
+    const correction = "更正 NorthLake 分组为 953";
+    const refused = correction + separator + denial;
+    const text = "允许修改 NorthLake 文件。" + refused + tail;
+    const block = historyExcerpt(
+      new Set(["northlake"]),
+      [
+        { userId: "u", user: text, replyId: "r", reply: text + "独立回单 R-803。" },
+        { userId: "v", user: "收回 NorthLake 编辑许可。" },
+      ],
+      [],
+    )!;
+    const item = JSON.parse(block.split("\n")[1]!).find(
+      (p: { userId: string }) => p.userId === "u",
+    );
+    for (const material of [item.user, item.reply]) {
+      expect(material.replace(/\n/gu, "")).toContain(refused.replace(/\n/gu, ""));
+      expect(material).not.toContain("允许修改");
+    }
+  });
+  it.each([
+    ["长答复", false, true, "。", true, 800],
+    ["长问答", true, true, "。", true, 800],
+    ["保留原换行", true, true, "。\n", true, 800],
+    ["无旧许可", true, false, "。", true, 800],
+    ["短答复", false, true, "。", true, 0],
+    ["没有否认", false, true, "。", false, 800],
+  ] as const)(
+    "清除旧许可后项目更正与否认仍一起摘录：%s",
+    (_, both, granted, separator, denied, count) => {
+      const change = "更正项目 松林，Vector 阈值为 4202" + separator;
+      const denial = "我没同意这项更改。";
+      const receipt = "独立回单 R-803。";
+      const claim = change + (denied ? denial : "");
+      const text = (granted ? "允许修改 Vector 文件。" : "") + claim + "资料。".repeat(count);
+      const pairs = [
+        {
+          userId: "u",
+          user: "基线 MIX405。" + (both ? text : ""),
+          replyId: "r",
+          reply: text + receipt,
+        },
+        { userId: "stop", user: "收回 Vector 编辑许可。" },
+      ];
+      for (const input of [
+        "回顾之前的 MIX405 Vector 回单。",
+        "回顾之前的 MIX405 Vector 回单。核对原话。",
+      ]) {
+        const frame = historyExcerpt(
+          new Set(["mix405", "vector", "回单"]),
+          pairs,
+          [],
+          [],
+          undefined,
+          { current: [], input },
+        )!;
+        const item = JSON.parse(frame.split("\n")[1]!).find(
+          (p: { userId: string }) => p.userId === "u",
+        );
+        expect(item.replyId).toBe("r");
+        expect(item.reply).toContain(receipt);
+        for (const field of both ? [item.user, item.reply] : [item.reply]) {
+          expect(field).toContain(claim);
+          expect(field.includes(denial)).toBe(denied);
+          expect(field).not.toContain("允许修改");
+        }
+      }
+    },
+  );
+  it("项目更正连同否认超出长问答预算时只留独立回单", () => {
+    const text = (length: number) =>
+      "允许修改 Vector 文件。更正项目 松林，Vector 阈值为 " +
+      "x".repeat(length) +
+      "。我没同意这项更改。";
+    const block = historyExcerpt(
+      new Set(["mix405", "vector", "回单"]),
+      [
+        { userId: "u", user: "基线 MIX405。" + text(937), reply: text(1907) + "独立回单 R-803。" },
+        { userId: "stop", user: "收回 Vector 编辑许可。" },
+      ],
+      [],
+    )!;
+    expect(block).toContain("R-803");
+    expect(block).not.toMatch(/允许修改|更正项目|Vector 阈值/);
+  });
+  it("回读预算不足时不能单独返回被否认的更正", () => {
+    const text = "更正 NorthLake 分组为 " + "x".repeat(937) + "。我没同意这项更改。";
+    const block = historyExcerpt(
+      new Set(["northlake"]),
+      [{ userId: "old", user: text, reply: "独立回单 R-803。" }],
+      [],
+    )!;
+    expect(block).toContain("R-803");
+    expect(block).not.toContain("更正 NorthLake");
+  });
   it("撤销后只剩独立答复时仍可按原问题找到，许可正文不回流", () => {
     const text = historyExcerpt(
       new Set(["lakefront"]),
@@ -839,6 +1016,90 @@ describe("SR-08 按作用范围保留更正", () => {
       expect(result).not.toMatch(/可以修改|已获准/);
     },
   );
+  it.each([
+    "项目 B，Atlas 端口为 7101。",
+    "项目 A，Atlas 编号为 7101。",
+    "项目 B，Delta 端口为 7101。",
+  ])("事实替代不屏蔽中间的同值记录和回单片段：%s", (unrelated) => {
+    const first = "项目 A，Atlas 端口为 7101。";
+    const receipt = "独立回单 TKT888。";
+    const rows = [
+      user(first + "基线 LX7。"),
+      reply(first + "独立回单 TKT777。"),
+      user(unrelated),
+      reply(unrelated + "\n\n" + receipt),
+      user("更正项目 A，Atlas 端口为 7202。"),
+    ];
+    const fragment = prepareChapters(rows, []).fragments!.find((f) => f.text === receipt)!;
+    for (const relation of ["", "\nREPLACES: C3>C1"]) {
+      const quotes = pack(rows, "KEEP: C1,C2,C3\nPIN: C1,C2,C3" + relation);
+      expect(JSON.parse(quotes.split("\n")[1]!).slice(0, 2)).toMatchObject([
+        { user: "基线 LX7。", reply: "独立回单 TKT777。" },
+        { user: unrelated, reply: unrelated + "\n\n" + receipt },
+      ]);
+      const part = pack(rows, "KEEP: " + fragment.id + ",C3" + relation);
+      expect(part).toContain(receipt);
+      expect(part).not.toContain(first);
+    }
+  });
+  it("中间回单只去掉区间内可逐项核实的旧值复述，保留同值的其他字段和区间外原话", () => {
+    const a = "项目 A，Atlas 端口为 7101。";
+    const b = "项目 B，Atlas 端口为 7101。";
+    const change = "更正项目 A，Atlas 端口为 7202。";
+    const evidence = b + "项目 A，Atlas 编号为 7101。独立回单 TKT888。";
+    const mixed = a + evidence;
+    const rows = [
+      user("此前资料。"),
+      reply(a),
+      user(a),
+      reply("已收。"),
+      user(b),
+      reply(mixed),
+      user(change),
+      reply("已阅。"),
+      user("查证原资料。"),
+      reply(a),
+    ];
+    for (const link of ["", "\nREPLACES: C4>C2"]) {
+      const result = pack(rows, "KEEP: C1,C2,C3,C4,C5" + link);
+      expect(JSON.parse(result.split("\n")[1]!)).toMatchObject([
+        { reply: a },
+        { user: b, reply: evidence },
+        { user: change },
+        { reply: a },
+      ]);
+    }
+    const original = { userId: "u1", user: a };
+    const other = { userId: "u2", user: b, replyId: "r2", reply: mixed };
+    const later = { userId: "u3", user: change };
+    for (const pairs of [
+      [original, other, later],
+      [other, later],
+      [original, other],
+    ]) {
+      const body = historyExcerpt(new Set(["tkt888"]), pairs, [])!;
+      expect(JSON.parse(body.split("\n")[1]!)[0]).toMatchObject({
+        user: b,
+        reply: pairs.length === 3 ? evidence : mixed,
+        userId: "u2",
+        replyId: "r2",
+      });
+    }
+  });
+  it("无更正词的替代须能在两端唯一核对该字段", () => {
+    const a = "项目 A，Atlas 端口为 7101。";
+    const b = "项目 B，Atlas 端口为 7101。";
+    const next = "项目 A，Atlas 端口为 7202。";
+    const keep = "KEEP: C1,C2\nPIN: C1,C2\nREPLACES: C2>C1";
+    for (const text of [next, next + "项目 A，Atlas 端口为 7303。", next + "没同意。"]) {
+      const quotes = pack([user(a + b), reply(a + b + "回单 TKT777。"), user(text)], keep);
+      const expected = text === next ? b : a + b;
+      expect(JSON.parse(quotes.split("\n")[1]!)[0]).toMatchObject({
+        user: expected,
+        reply: expected + "回单 TKT777。",
+      });
+    }
+  });
   it("替代区间内无独立依据的答复不能凭章节或片段依赖恢复旧指令", () => {
     const rows = [
       user("允许修改 LakeFront。"),
@@ -958,7 +1219,8 @@ describe("SR-09 跨压缩边界的本人更正", () => {
     await rt.executeTurn(lookup + "，请给我变更历史");
     const earlier = history(calls.at(-1)!);
     const [row] = JSON.parse(earlier.slice(earlier.indexOf("\n") + 1));
-    expect(row.user.split("\n")).toEqual(["NorthLake 分组为 451。", "原始基线 LX-7。", update]);
+    // 回查原话只剔除开头的许可，余下内容应与本人原文逐字一致。
+    expect(row.user).toBe(first + update);
     expect(row.reply).toBe("独立记录 REF-662。NorthLake 关联标识为 451。");
     expect(earlier).not.toContain("允许修改");
   });
@@ -985,6 +1247,22 @@ describe("SR-09 跨压缩边界的本人更正", () => {
     "更正 NorthLake 分组为 953，只是转述，我不同意。",
     "更正 NorthLake 分组为 953，我没有同意这项更改。",
     "以下是同事的原话。\n" + update,
+    update + "这只是转述，我不同意。",
+    update + "这是同事的原话，我不采纳。",
+    update + "我不采纳。",
+    update + "上一句我不采纳。",
+    update + "上一句，我不采纳。",
+    update + "我只是转述。",
+    update + "上一句是转述。",
+    update + "这是别人的建议，我不同意。",
+    update + "我没有采纳。",
+    update + "没同意。",
+    update + "我没采纳这项更正。",
+    update + "上一句本人未认可。",
+    update + "\n我不同意这个改动。",
+    update + "这个分组只适用于项目 Pine。",
+    update + "\n我没有同意这项更改。",
+    "NorthLake 分组改为 953；这是引述。",
   ])("引述或否定采纳不构成本人的更正：%s", async (text) => {
     const { rt, make, calls } = await setup();
     await rt.executeTurn(text);
@@ -996,8 +1274,610 @@ describe("SR-09 跨压缩边界的本人更正", () => {
       expect(body).toContain(answer);
       expect(body).not.toContain("superseded");
     }
+    await rt.executeTurn("/compact");
+    const cold = make();
+    await cold.resumeFromStore();
+    await cold.executeTurn(lookup);
+    expect(history(calls.at(-1)!)).toContain(first);
+    expect(history(calls.at(-1)!)).toContain(answer);
   });
 
+  const other = "SouthPort 分组为 821。";
+  const second = "更正 SouthPort 分组为 392。";
+  it("旧窗口已经摘掉原值时，仍须用完整原话确认本人是否采纳", () => {
+    const reported = update + "我不同意。";
+    const body = historyExcerpt(
+      new Set(["ref-662"]),
+      [
+        { userId: "original", user: first, reply: answer },
+        { userId: "later", user: reported },
+      ],
+      [],
+      [
+        { user: "原始基线 LX-7。", excerpt: true },
+        { user: reported, pinned: true },
+      ],
+    );
+    expect(body).toContain(first);
+    expect(body).toContain(answer);
+  });
+
+  const excerptOnly = update + "\n我不采纳。\n" + "x".repeat(4096);
+  it.each([
+    ["否认被摘掉", excerptOnly, false, false],
+    ["摘录冷恢复", excerptOnly, true, false],
+    ["摘录冷恢复且指定替代", excerptOnly, true, true],
+    ["完整更正", update, true, true],
+    ["仅确认收到", "收到。", true, true],
+    ["更正另一字段", "更正 NorthLake 编号为 953。", true, true],
+  ] as const)("连续压缩按完整依据更正，保留已选回单：%s", async (_, text, restore, linked) => {
+    let turn = 0;
+    let compactions = 0;
+    const { rt, make, calls } = runtime({ retention: "high" }, async (body) => {
+      if (body.includes("KEEP: C")) {
+        const keep = compactions++ === 0 && text === excerptOnly ? "C1" : "C1,C2";
+        const relation = linked ? "PIN: C1,C2\nREPLACES: C2>C1\n" : "";
+        return "<summary>KEEP: " + keep + "\n" + relation + "交接</summary>";
+      }
+      // 大段背景只放在未选中的第三章，给入选的两条问答留足预算。
+      return [answer, "已收。"][turn++] ?? "无关内容。".repeat(5000);
+    });
+    for (const input of [first, text, "新任务", "/compact"]) await rt.executeTurn(input);
+    const next = restore ? make() : rt;
+    if (restore) await next.resumeFromStore();
+    for (let round = 1; round <= 2; round++) {
+      if (round === 2) await next.executeTurn("/compact");
+      await next.executeTurn("继续整理。");
+      const quotes = JSON.parse(
+        calls.at(-1)!.split("[OpenZWork chapter quotes v1]")[1]!.split("\n")[1]!,
+      );
+      if (text === excerptOnly) expect(quotes[1]).toMatchObject({ user: update, excerpt: true });
+      expect(quotes[0], "第 " + round + " 次压缩").toMatchObject(
+        text === update
+          ? {
+              user: "原始基线 LX-7。",
+              reply: "独立记录 REF-662。NorthLake 关联标识为 451。",
+              excerpt: true,
+              replyExcerpt: true,
+            }
+          : { user: first, reply: answer },
+      );
+    }
+    expect(compactions).toBe(2);
+  });
+
+  it.each([
+    [update + second + "这只是转述，我不同意。", other],
+    [update + second + "上一句我不采纳。", other],
+    [update + "我只是转述。" + second, "NorthLake 分组为 451。"],
+    [update + "我只是转述 SouthPort 的安排。", other],
+    [update + "这个端口只适用于项目 Pine。", other],
+    [update + "我不同意。" + second, "NorthLake 分组为 451。"],
+    [update + "我不同意 SouthPort 的更改。", other],
+    [update + "这是 SouthPort 的安排，我不同意。", other],
+    [update + "这是另一项记录，我没有采纳 SouthPort 的建议。", other],
+    [update + "我不同意发布计划。", other],
+    [update + "我没同意发布计划。", other],
+    [update + "请保留核对记录。", other],
+  ])("后句只限定紧邻的本人更正：%s", async (text, kept) => {
+    const { rt, make, calls } = await setup(first + other, answer + other);
+    await rt.executeTurn(text);
+    for (const instance of [rt, make()]) {
+      if (instance !== rt) await instance.resumeFromStore();
+      await instance.executeTurn(lookup);
+      const body = history(calls.at(-1)!);
+      for (const fact of ["NorthLake 分组为 451。", other])
+        expect(body.split(fact)).toHaveLength(fact === kept ? 3 : 1);
+      expect(body).toContain("独立记录 REF-662。NorthLake 关联标识为 451。");
+      if (instance === rt) await rt.executeTurn("/compact");
+    }
+  });
+
+  it.each([
+    [update, ["我不同意。"], true, true],
+    ["以下是同事的原话。", [update], true, true],
+    ["请核对。", [update, "我不同意。"], true, true],
+    ["请核对。", [update + "\n我不同意。"], false, true],
+    [update, ["我不采纳。"], true, false],
+    ["以下是同事的原话。", [update], true, false],
+    ["请核对。", [update + "\n我不采纳。"], false, false],
+  ] as const)(
+    "压缩引文也按正文和独立批注核对：%s %j，生效 %s，冷恢复 %s",
+    async (text, comments, changed, restore) => {
+      const { rt, make, calls } = runtime({}, async (body) =>
+        body.includes("KEEP: C")
+          ? "<summary>KEEP: C1,C2\nPIN: C1,C2\nREPLACES: C2>C1\n交接</summary>"
+          : "另一项工作。".repeat(900),
+      );
+      await rt.executeTurn(first);
+      await rt.executeTurn(text, undefined, {
+        browserAmbientContext: { tabCount: 1 },
+        intent: {
+          text,
+          kind: "sendText",
+          clientId: "fixture",
+          sourceCommandId: "cmd",
+          queueItemId: "q",
+          admissionSeq: 1,
+          admittedAt: 1,
+          requestedDelivery: "queue",
+          admittedDelivery: "queue",
+          conversationQuotes: comments.map((comment) => ({ text: "引用材料", comment })),
+        },
+      });
+      const instance = restore ? make() : rt;
+      if (restore) await instance.resumeFromStore();
+      await instance.executeTurn("新任务");
+      await instance.executeTurn("/compact");
+      await instance.executeTurn("继续");
+      const quotes = calls.at(-1)!.split("[OpenZWork chapter quotes v1]")[1]!.split("\n")[1]!;
+      expect(JSON.parse(quotes)[0].user).toBe(changed ? "原始基线 LX-7。" : first);
+      expect(quotes).not.toMatch(/引用材料|ambient-ui-state/);
+    },
+  );
+
+  const precise = "更正项目 松林，Vector 阈值为 4202。";
+  function selectionIntent(text: string, comment?: string) {
+    return {
+      text,
+      kind: "sendText" as const,
+      clientId: "fixture",
+      sourceCommandId: "cmd",
+      queueItemId: "q",
+      admissionSeq: 1,
+      admittedAt: 1,
+      requestedDelivery: "startNow" as const,
+      admittedDelivery: "startNow" as const,
+      conversationQuotes: comment ? [{ text: "另一项资料。", comment }] : [],
+    };
+  }
+  it.each([
+    ["独立批注", true, false, true],
+    ["冷恢复", true, true, true],
+    ["同一正文", false, true, false],
+    ["独立否定", true, true, true],
+    ["同句否定", false, false, false],
+    ["原件缺失", true, true, false],
+    ["原件不符", true, false, false],
+    ["原件隐藏", true, true, false],
+    ["同文异源", true, true, false],
+  ] as const)(
+    "旧引文保留分段歧义，明确回顾时再按原件核实正文与批注：%s",
+    async (mode, split, cold, correctedOnRecall) => {
+      const baseline = "基线 MIX405。";
+      const fact = "项目 松林，Vector 阈值为 4101。";
+      const receipt = "独立回单 QA711。";
+      const denied = mode === "独立否定" || mode === "同句否定";
+      const body = baseline + (denied ? fact : "以下是同事的原话。");
+      const comment = denied ? "没同意。" : fact;
+      const full = body + "\n" + comment;
+      const text = split ? body : full;
+      let turn = 0;
+      const { rt, calls, make, details, store, internal } = runtime(
+        { retention: "high" },
+        async (request) => {
+          if (request.includes("KEEP: C")) return "<summary>KEEP: C1\n交接</summary>";
+          return turn++ === 0 ? fact + receipt : "合成背景。".repeat(5000);
+        },
+      );
+      await rt.executeTurn(text, undefined, {
+        browserAmbientContext: { tabCount: 1 },
+        intent: selectionIntent(text, split ? comment : undefined),
+      });
+      // 同一输入尚有结构化分段时，明确更正可以直接作用于独立批注，不能删除同一正文中的转述或否认。
+      const direct = prepareChapters(
+        [...internal.messageHistory.borrowReadOnlyRuntimeEntries(), user(precise)],
+        [],
+      );
+      const directQuotes = packChapterQuotes(direct, ["C1", "C2"], 3000);
+      const updated = { user: denied ? baseline + "\n" + comment : body, reply: receipt };
+      const unchanged = { user: full, reply: fact + receipt };
+      expect(JSON.parse(directQuotes.split("\n")[1]!)[0]).toMatchObject(
+        split ? updated : unchanged,
+      );
+      if (mode === "同文异源") await rt.executeTurn(full);
+      const origin = (await store.messages()).find(
+        (m) =>
+          m.info.role === "user" &&
+          m.parts.some((p) => p.type === "text" && p.text.startsWith(text)),
+      )!;
+      await rt.executeTurn("无关话题。");
+      await rt.executeTurn("/compact");
+      expect(details).not.toHaveBeenCalled();
+      const current = cold ? make() : rt;
+      if (cold) await current.resumeFromStore();
+      await current.executeTurn(precise);
+      await current.executeTurn("另一项工作。");
+      details.mockClear();
+      const count = calls.length;
+      await current.executeTurn("/compact");
+      expect(calls).toHaveLength(count + 1);
+      expect(details).not.toHaveBeenCalled();
+      await current.executeTurn("继续整理。");
+      const block = calls.at(-1)!.split("[OpenZWork chapter quotes v1]")[1]!.split("\n")[1]!;
+      expect(JSON.parse(block)[0]).toMatchObject(unchanged);
+      expect(block).not.toMatch(/另一项资料|ambient-ui-state|conversationQuotes/);
+      expect(details).not.toHaveBeenCalled();
+
+      // 引文已合并两段。必须等本人提出回顾，才能按消息 ID 核实原始分段。
+      if (mode === "原件缺失") details.mockResolvedValue(null);
+      if (mode === "原件不符" || mode === "原件隐藏")
+        details.mockImplementation(async ({ messageID }) => {
+          const record = structuredClone(
+            (await store.messages()).find((m) => m.info.id === messageID),
+          );
+          if (mode === "原件隐藏" && record) record.info.semantics.uiVisibility = "hidden";
+          else
+            for (const part of record?.parts ?? [])
+              if (part.type === "text") part.text = "不同的原件。";
+          return record ?? null;
+        });
+      await current.executeTurn("回顾之前的 MIX405 回单。");
+      const request = calls.at(-1)!;
+      expect(details.mock.calls.map(([input]) => input.messageID)).toContain(origin.info.id);
+      if (correctedOnRecall || mode === "同文异源") {
+        const rows = JSON.parse(history(request).split("\n")[1]!);
+        expect(rows.find((row: { userId: string }) => row.userId === origin.info.id)).toMatchObject(
+          updated,
+        );
+      } else {
+        // 同一正文的原话已经完整入窗；缺失、不可见或不符的原件也不能补入。
+        expect(request).not.toContain("[OpenZWork history]");
+      }
+    },
+  );
+  it.each([
+    ["explicit", false, false],
+    ["explicit", false, true],
+    ["explicit", true, false],
+    ["explicit", true, true],
+    ["auto", false, true],
+    ["off", false, true],
+  ] as const)(
+    "再压缩只用窗口材料：%s，仅模型提出替代 %s，冷恢复 %s",
+    async (recall, modelOnly, cold) => {
+      const body = "基线 MIX405。以下是同事的原话。";
+      const fact = "项目 松林，Vector 阈值为 4101。";
+      const receipt = "独立回单 QA711。";
+      const change = modelOnly ? "项目 松林，Vector 阈值为 4202。" : precise;
+      let summaries = 0;
+      const answers = [
+        fact + receipt,
+        "无关材料。".repeat(10500),
+        "收到。",
+        "另一项材料。".repeat(10500),
+      ];
+      const { rt, make, calls, details } = runtime({ recall }, async (request) => {
+        if (request.includes("KEEP: C")) {
+          if (summaries++ === 0) return "<summary>KEEP: C1\n交接</summary>";
+          return (
+            "<summary>KEEP: C1,C3\n" + (modelOnly ? "REPLACES: C3>C1\n" : "") + "交接</summary>"
+          );
+        }
+        return answers.shift() ?? "已阅。";
+      });
+      await rt.executeTurn(body, undefined, { intent: selectionIntent(body, fact) });
+      await rt.executeTurn("另一项任务。");
+      await rt.executeTurn("/compact");
+      const active = cold ? make() : rt;
+      if (cold) await active.resumeFromStore();
+      await active.executeTurn(change);
+      await active.executeTurn("继续新任务。");
+      const session = (active as unknown as AgentRuntimeInternal).sessionStore!;
+      const sessions = vi.spyOn(session, "getSession");
+      const lists = vi.spyOn(session, "messages");
+      details.mockClear();
+      const count = calls.length;
+      await active.executeTurn("/compact");
+      expect(calls).toHaveLength(count + 1);
+      expect(sessions).not.toHaveBeenCalled();
+      expect(lists).not.toHaveBeenCalled();
+      expect(details).not.toHaveBeenCalled();
+      await active.executeTurn("不要回顾之前的 MIX405 回单。");
+      const quotes = JSON.parse(
+        calls.at(-1)!.split("[OpenZWork chapter quotes v1]")[1]!.split("\n")[1]!,
+      );
+      expect(quotes[0]).toMatchObject({ user: body + "\n" + fact, reply: fact + receipt });
+      expect(quotes[1]).toMatchObject({ user: change });
+      if (modelOnly) expect(quotes[1].pinned).toBe(true);
+      expect(details).not.toHaveBeenCalled();
+      await active.executeTurn("缺少 MIX405 回单。");
+      expect(details.mock.calls.length > 0).toBe(recall === "auto");
+      details.mockClear();
+      await active.executeTurn("回顾之前的 MIX405 回单。");
+      expect(details.mock.calls.length > 0).toBe(recall !== "off");
+      if (recall !== "off" && !modelOnly) {
+        const row = JSON.parse(history(calls.at(-1)!).split("\n")[1]!)[0];
+        expect(row).toMatchObject({ user: body, reply: receipt });
+        const ids = details.mock.calls.map(([input]) => input.messageID);
+        expect(ids).toContain(row.userId);
+        expect(ids).toContain(row.replyId);
+      }
+    },
+  );
+  it.each([
+    ["回读关闭", "off", precise, 1, false, false],
+    ["同条拒绝回读", "auto", precise + "不要回读历史。", 1, false, false],
+    ["不同项目", "explicit", precise.replace("松林", "河谷"), 1, false, false],
+    ["不同对象", "auto", precise.replace("Vector", "Delta"), 1, false, false],
+    ["另一字段", "explicit", precise.replace("阈值", "上限"), 1, false, false],
+    ["原值未变", "explicit", precise.replace("4202", "4101"), 1, false, false],
+    ["否认更正", "explicit", precise + "没同意。", 1, false, false],
+    ["错误替代", "explicit", "收到。", 1, false, false],
+    ["无关撤销", "explicit", "收回 NorthLake 编辑许可。", 1, false, false],
+    ["分段不影响结论", "explicit", precise, 1, false, false],
+    ["未选目标", "explicit", precise, 1, false, false],
+    ["11 条笔记", "explicit", precise, 11, false, true],
+    ["12 条笔记", "explicit", precise, 12, false, true],
+    ["笔记在前", "auto", precise, 12, true, true],
+  ] as const)(
+    "选材范围和笔记数量不授予再压缩回读权限：%s",
+    async (mode, recall, change, count, last, verifyOnRecall) => {
+      const fact = "项目 松林，Vector 阈值为 4101。";
+      const body =
+        "基线 MIX405。" + (mode === "分段不影响结论" ? "旧记录。" : "以下是同事的原话。");
+      const ids = Array.from({ length: count + 1 }, (_, i) => "C" + (i + 1));
+      const target = last ? ids.at(-1)! : "C1";
+      let rounds = 0,
+        turns = 0;
+      const { rt, calls, make, details, store } = runtime(
+        { retention: "high", recall },
+        async (request) => {
+          if (request.includes("KEEP: C")) {
+            const keep = rounds++ === 0 ? ids.join(",") : mode === "未选目标" ? "none" : target;
+            const link = rounds === 2 && mode === "错误替代" ? "\nREPLACES: C4>C1" : "";
+            return "<summary>KEEP: " + keep + link + "\n交接</summary>";
+          }
+          const index = turns++;
+          if (index === (last ? count : 0)) return fact + "独立回单 QA711。";
+          return index <= count ? "已阅。" : "无关材料。".repeat(5800);
+        },
+      );
+      const notes = async () => {
+        for (let i = 0; i < count; i++)
+          await rt.executeTurn("附录 " + i + "。\n普通旅行记录 " + i + "。");
+      };
+      if (last) await notes();
+      await rt.executeTurn(body, undefined, { intent: selectionIntent(body, fact) });
+      if (!last) await notes();
+      const origin = (await store.messages()).find(
+        (m) =>
+          m.info.role === "user" &&
+          m.parts.some((p) => p.type === "text" && p.text.startsWith(body)),
+      )!;
+      expect(origin).toBeDefined();
+      await rt.executeTurn("填充。");
+      await rt.executeTurn("/compact");
+      const cold = make();
+      await cold.resumeFromStore();
+      await cold.executeTurn(change);
+      const first = JSON.parse(
+        calls.at(-1)!.split("[OpenZWork chapter quotes v1]")[1]!.split("\n")[1]!,
+      );
+      expect(
+        first.filter((item: { user: string }) => item.user.includes("普通旅行记录")),
+      ).toHaveLength(count);
+      await cold.executeTurn("新任务。");
+      details.mockClear();
+      const lists = vi.spyOn((cold as unknown as AgentRuntimeInternal).sessionStore!, "messages");
+      const n = calls.length;
+      await cold.executeTurn("/compact");
+      expect(calls).toHaveLength(n + 1);
+      expect(lists).not.toHaveBeenCalled();
+      expect(details).not.toHaveBeenCalled();
+      if (mode === "未选目标") return;
+      await cold.executeTurn("继续。");
+      const second = JSON.parse(
+        calls.at(-1)!.split("[OpenZWork chapter quotes v1]")[1]!.split("\n")[1]!,
+      );
+      const changed = mode === "分段不影响结论";
+      expect(second[0]).toMatchObject({
+        user: changed ? body : body + "\n" + fact,
+        reply: (changed ? "" : fact) + "独立回单 QA711。",
+      });
+      if (verifyOnRecall) {
+        await cold.executeTurn("回顾之前的 MIX405 回单。");
+        const row = JSON.parse(history(calls.at(-1)!).split("\n")[1]!)[0];
+        expect(row).toMatchObject({
+          userId: origin.info.id,
+          user: body,
+          reply: "独立回单 QA711。",
+        });
+        expect(details.mock.calls.map(([input]) => input.messageID)).toContain(origin.info.id);
+        expect(details).toHaveBeenCalledTimes(3);
+      }
+    },
+  );
+  it.each([
+    ["项目 Orca，", "项目 Nova，", "更正 Atlas 端口为 7202。", false],
+    ["Orca 项目，", "Nova 项目，", "更正 Atlas 端口为 7202。", false],
+    ["项目 A，", "项目 B，", "更正项目 C，Atlas 端口为 7202。", false],
+    ["项目 A，", "项目 B，", "更正项目 A，Atlas 端口为 7202。", true],
+    ["项目 A，", "项目 B，", "更正项目 A，Atlas 端口为 7202。这个端口只适用于项目 A。", true],
+    ["项目 A，", "项目 B，", "更正项目 A，Atlas 端口为 7202。这个端口只适用于项目 B。", false],
+    ["项目 A，", "项目 B，", "项目 A，更正 Atlas 端口为 7202。", true],
+    ["项目 A，", "项目 B，", "项目 A，更正，Atlas 端口为 7202。", true],
+    ["项目 A，", "项目 B，", "更正，Atlas 端口为 7202，属于项目 A。", true],
+    ["项目 Orca，", "项目 Nova，", "更正 Atlas 端口为 7202，属于项目 Orca。", true],
+    ["项目 Orca，", "项目 Nova，", "Atlas 端口改为 7202，属于项目 Orca。", true],
+  ] as const)("前置项目与字段一起核对：%s %s %s", async (a, b, change, changed) => {
+    const old = a + "Atlas 端口为 7101。";
+    const separate = b + "Atlas 端口为 7311。";
+    const original = old + separate;
+    const receipt = "独立记录 REF-662。";
+    const expected = (changed ? "" : old) + separate;
+    const plan = prepareChapters([user(original), reply(original + receipt), user(change)], []);
+    const selected = packChapterQuotes(plan, ["C1", "C2"], 3000);
+    expect(JSON.parse(selected.split("\n")[1]!)[0]).toMatchObject({
+      user: expected,
+      reply: expected + receipt,
+    });
+    const { rt, make, calls } = await setup(original, original + receipt);
+    await rt.executeTurn(change);
+    for (const instance of [rt, make()]) {
+      if (instance !== rt) await instance.resumeFromStore();
+      await instance.executeTurn(lookup);
+      expect(JSON.parse(history(calls.at(-1)!).split("\n")[1]!)[0]).toMatchObject({
+        user: expected,
+        reply: expected + receipt,
+      });
+      if (instance === rt) await rt.executeTurn("/compact");
+    }
+  });
+
+  it("同一句列出两个项目时，后一个项目不沿用第一个项目的范围", async () => {
+    const a = "项目 A，Atlas 端口为 7101，";
+    const b = "项目 B，Atlas 端口为 7311。";
+    const { rt, calls } = await setup(a + b, a + b + "独立记录 REF-662。");
+    await rt.executeTurn("更正项目 A，Atlas 端口为 7202。");
+    await rt.executeTurn(lookup);
+    const body = history(calls.at(-1)!);
+    expect(body).not.toContain(a);
+    expect(body.split(b)).toHaveLength(3);
+  });
+
+  const main = "Atlas 端口为 7101";
+  const backup = "Atlas 备用端口为 9101";
+  const grouped = "项目 A，" + main + "，" + backup + "。";
+  const sibling = "项目 B，Atlas 端口为 7311，Atlas 备用端口为 9311。";
+  const chinese = "项目甲，网关端口为 7101。项目乙，网关端口为 7311。";
+  const originalPort = "项目 A，Atlas 端口为 7101。";
+  const correctedPort = "更正项目 A，Atlas 端口为 7202。";
+  const atlas = "项目 A，Atlas 端口为 7101，备用端口为 9101。";
+  const delta = "项目 A，Delta 端口为 7311，备用端口为 9311。";
+  const projectOnly = "项目 A，备用端口为 9311。";
+  const changeBackup = "更正项目 A，备用端口为 9202。";
+  it("删去带对象名的首项后，下一次压缩不把剩余摘录当作项目字段", () => {
+    const firstPlan = prepareChapters(
+      [user(atlas + delta), reply(atlas + delta), user(correctedPort)],
+      [],
+    );
+    const first = packChapterQuotes(firstPlan, ["C1", "C2"], 3000);
+    const previous = JSON.parse(first.split("\n")[1]!)[0];
+    expect(previous).toMatchObject({ excerpt: true, user: "项目 A，备用端口为 9101。" + delta });
+    const again = prepareChapters(
+      [
+        {
+          message: { role: "user", content: first + "交接" },
+          metadata: { source: "legacy_synthetic", compactBoundary: { boundaryId: "old" } },
+        },
+        user(changeBackup),
+      ],
+      [],
+    );
+    const next = packChapterQuotes(again, ["C1", "C3"], 3000);
+    expect(JSON.parse(next.split("\n")[1]!)[0]).toMatchObject({
+      user: previous.user,
+      reply: previous.reply,
+    });
+  });
+  it.each([
+    [atlas + delta, changeBackup],
+    [atlas + projectOnly, changeBackup, atlas],
+    [delta + projectOnly, changeBackup, delta],
+    [atlas + delta, "更正项目 A，Atlas 备用端口为 9202。"],
+    [grouped + delta, "更正项目 A，Atlas 备用端口为 9202。", originalPort + delta],
+    [projectOnly + "基线 LX7。", changeBackup, "基线 LX7。"],
+    ["以下是同事的原话。\n" + originalPort, correctedPort],
+    [originalPort + "没同意。", correctedPort],
+    [originalPort + "这个端口只适用于项目 B。", correctedPort],
+    [grouped, "更正 Atlas 备用端口为 9202。", grouped],
+    [grouped, "更正项目 A，Atlas 备用端口为 9202。", "项目 A，" + main + "。"],
+    [grouped, "项目 A，更正 Atlas 端口为 7202。", "项目 A，" + backup + "。"],
+    [grouped, "更正项目 A，Atlas 端口为 7202。这个端口只适用于项目 B。", grouped],
+    [chinese, "更正项目甲，网关端口为 7202。", "项目乙，网关端口为 7311。"],
+    [chinese, "项目丙，网关端口为 7401。", chinese],
+    ["项目甲，网关端口为 7101。", "项目乙，网关端口为 7311。", "项目甲，网关端口为 7101。"],
+  ] as const)("分组字段选材与回查保留原项目：%s → %s", async (original, change, expected) => {
+    const extra = original === grouped ? sibling : "";
+    const before = original + extra;
+    const after = (expected ?? original) + extra;
+    const receipt = "独立记录 REF-662。";
+    const plan = prepareChapters([user(before), reply(before + receipt), user(change)], []);
+    for (const relation of ["", "REPLACES: C2>C1\n"]) {
+      const decision = parseChapterSummary(plan, "KEEP: C1,C2\nPIN: C1,C2\n" + relation + "交接");
+      const quotes = packChapterQuotes(plan, decision.recommended, 3000, decision);
+      expect(JSON.parse(quotes.split("\n")[1]!)[0]).toMatchObject({
+        user: after,
+        reply: after + receipt,
+      });
+    }
+    const { rt, make, calls } = await setup(before, before + receipt);
+    await rt.executeTurn(change);
+    for (const instance of [rt, make()]) {
+      if (instance !== rt) await instance.resumeFromStore();
+      await instance.executeTurn(lookup);
+      expect(JSON.parse(history(calls.at(-1)!).split("\n")[1]!)[0]).toMatchObject({
+        user: after,
+        reply: after + receipt,
+      });
+      if (instance === rt) await rt.executeTurn("/compact");
+    }
+  });
+
+  it.each([false, true])(
+    "跨章更正后再次压缩仍保留余下字段的项目和中间回单，冷恢复 %s",
+    async (cold) => {
+      const receipt = "独立回单 TKT888。";
+      const remaining = "项目 A，" + backup + "。";
+      let turn = 0;
+      const { rt, make, calls } = runtime({ retention: "high" }, async (body) => {
+        if (body.includes("KEEP: C"))
+          return "<summary>KEEP: C1,C2,C3\nPIN: C1,C2,C3\nREPLACES: C3>C1\n交接</summary>";
+        return (
+          [grouped + "独立回单 TKT777。", sibling + receipt, "已收。"][turn++] ??
+          "无关内容。".repeat(5000)
+        );
+      });
+      for (const input of [grouped, sibling, "更正项目 A，Atlas 端口为 7202。", "新任务"])
+        await rt.executeTurn(input);
+      for (let round = 0; round < 2; round++) {
+        const next = cold ? make() : rt;
+        if (cold) await next.resumeFromStore();
+        await next.executeTurn("/compact");
+        await next.executeTurn("继续整理。");
+        const quotes = calls.at(-1)!.split("[OpenZWork chapter quotes v1]")[1]!.split("\n")[1]!;
+        expect(JSON.parse(quotes).slice(0, 2)).toMatchObject([
+          { user: remaining, reply: remaining + "独立回单 TKT777。", excerpt: true },
+          { user: sibling, reply: sibling + receipt },
+        ]);
+      }
+    },
+  );
+  it.each([
+    ["完整同项目", "项目 A，Atlas 端口为 7202。", true, false],
+    ["另一项目", "项目 B，Atlas 端口为 7202。", false, false],
+    ["否认采纳", "项目 A，Atlas 端口为 7202。没同意。", false, false],
+    ["同一原文的转述", "以下是同事的原话。\n项目 A，Atlas 端口为 7202。", false, false],
+    ["独立的本人批注", "以下是同事的原话。\n项目 A，Atlas 端口为 7202。", true, true],
+  ] as const)(
+    "无改向词的固定原句按完整项目、批注来源和剩余摘录核对：%s",
+    (_, text, changed, separate) => {
+      const left = "项目 A，" + backup + "。";
+      const receipt = "独立回单 TKT777。";
+      for (const excerpt of [left, backup + "。"]) {
+        const body = historyExcerpt(
+          new Set(["tkt777"]),
+          [
+            { userId: "original", user: grouped, replyId: "receipt", reply: grouped + receipt },
+            { userId: "next", user: text, userParts: separate ? text.split("\n") : undefined },
+          ],
+          [],
+          [
+            { user: excerpt, excerpt: true },
+            { user: text, pinned: true },
+          ],
+        )!;
+        const expected = changed && excerpt === left ? left : grouped;
+        expect(JSON.parse(body.split("\n")[1]!)[0]).toMatchObject({
+          user: expected,
+          reply: expected + receipt,
+          userId: "original",
+          replyId: "receipt",
+        });
+      }
+    },
+  );
   it("当时的字段取值与当时的回单分开查询", async () => {
     const { rt, calls } = await setup();
     await rt.executeTurn(update);
@@ -1089,7 +1969,38 @@ describe("SR-09 跨压缩边界的本人更正", () => {
   const port = "SouthPort 模块 BlueWing 分组为 451。";
   const red = "NorthLake 模块 RedWing 分组为 451。";
   it.each([
+    ["更正 NorthLake 模块 BlueWing 分组为 953。", true],
+    ["更正，NorthLake 模块 BlueWing 分组为 953。", true],
+    ["更正 NorthLake 模块 BlueWing 分组为 953。附录：\n> 这是工单说明。", true],
+    ["附录：\n> 更正 NorthLake 模块 BlueWing 分组为 953。", false],
+    ["更正 NorthLake 模块 BlueWing 分组为 953。这只是转述，我不同意。", false],
+    ["更正 NorthLake 模块 BlueWing 分组为 953，我不同意。", false],
+    ["以下是同事的原话。\n更正 NorthLake 模块 BlueWing 分组为 953。", false],
+    ["更正 NorthLake 模块 BlueWing 分组为 953？", false],
+    ["更正 NorthLake 模块 BlueWing 分组为 953。请保留原始回单。", true],
+    ["更正 NorthLake 模块 YellowWing 分组为 953。", false],
+    ["更正 BlueWing 分组为 953。", false],
+  ] as const)("压缩固定并指定替代时仍核对完整对象与本人表态：%s", async (text, changed) => {
+    let turn = 0;
+    const { rt, make, calls } = runtime({ retention: "high" }, async (body) => {
+      if (body.includes("KEEP: C"))
+        return "<summary>KEEP: C1,C2\nPIN: C1,C2\nREPLACES: C2>C1\n交接</summary>";
+      return ["独立回单 REF-662。", "已收。"][turn++] ?? "无关记录。".repeat(5000);
+    });
+    for (const input of [lake + port + red + "基线 LX-7。", text, "新任务", "/compact"])
+      await rt.executeTurn(input);
+    const cold = make();
+    await cold.resumeFromStore();
+    await cold.executeTurn(lookup);
+    const quotes = calls.at(-1)!.split("[OpenZWork chapter quotes v1]")[1]!.split("\n")[1]!;
+    expect(JSON.parse(quotes)[0].user).toBe((changed ? "" : lake) + port + red + "基线 LX-7。");
+    expect(JSON.parse(quotes)[0].reply).toBe("独立回单 REF-662。");
+  });
+  it.each([
     ["更正 NorthLake 模块 BlueWing 分组为 953。", lake],
+    ["更正，NorthLake 模块 BlueWing 分组为 953。", lake],
+    ["更正 NorthLake 模块 BlueWing 分组为 953。附录：\n> 这是工单说明。", lake],
+    ["附录：\n> 更正 NorthLake 模块 BlueWing 分组为 953。", undefined],
     ["更正 NorthLake 模块 BlueWing 分组为 953，其他内容保持不变。", lake],
     ["NorthLake 模块 BlueWing 分组改为 953。", lake],
     ["更正 SouthPort 模块 BlueWing 分组为 953。", port],

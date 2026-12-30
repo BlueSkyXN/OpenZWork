@@ -17,15 +17,18 @@ export function settingsFor(options?: ReconstructionOptions): Required<Reconstru
   return settings;
 }
 
+// 热态模型投影比落库正文多一个浏览器环境块。仅去掉该块及其分隔行，保留正文缩进和批注投影。
+export function requestProjection(text: string) {
+  const marker = "## My request for ZCode:";
+  if (!text.startsWith('<in-app-browser-context source="ambient-ui-state">')) return text;
+  const at = text.indexOf(marker);
+  return at < 0 ? "" : text.slice(at + marker.length).replace(/^\r?\n/u, "");
+}
+
 // 旧快照和插话可能只携带模型投影。浏览器提示里的 Do not、引用中的命令及 IM 指导都不是用户改向。
 export function requestBody(text: string) {
-  const marker = "## My request for ZCode:";
-  if (text.startsWith('<in-app-browser-context source="ambient-ui-state">')) {
-    const at = text.indexOf(marker);
-    if (at < 0) return "";
-    text = text.slice(at + marker.length).trimStart();
-  }
-  return text.split(
+  const projected = requestProjection(text);
+  return (projected === text ? text : projected.trimStart()).split(
     /(?:^|\n\n)(?:<conversation_quote>\n|ZCode automatically delivers your final answer to the originating conversation\.)/u,
     1,
   )[0]!;

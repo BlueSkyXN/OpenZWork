@@ -18,6 +18,12 @@ export function isRevision(text: string): boolean {
   return CHANGE.test(text) || isWithdrawal(text);
 }
 
+const EXCLUDE =
+  /(?:别|不许|禁止|不要|不必|不用|无需|不准|不再|勿|不得)[^。！？\n]{0,16}(?:回|查|看|提|找|再|读|参考|采用|沿用|引|用|依赖)|仅看新|只看新|\b(?:don't|do not|never) (?:revisit|recall|use|read|look|refer|rely|include|bring)\b/iu;
+export function excludesRecall(text: string) {
+  return EXCLUDE.test(text);
+}
+
 export function terms(text: string): Set<string> {
   const result = new Set<string>();
   const sample = text.length <= 2048 ? text : text.slice(0, 1536) + " " + text.slice(-512);
@@ -48,6 +54,7 @@ export function excerpt(
   focus: ReadonlySet<string>,
   limit: number,
   onlyChanges = false,
+  complete?: (part: string, text: string, end: number) => string,
 ) {
   if (limit <= 0) return "";
   const candidates: { start: number; value: string; score: number }[] = [];
@@ -62,13 +69,14 @@ export function excerpt(
     const pieces =
       raw.length <= limit ? [{ 0: raw, index: 0 }] : raw.matchAll(/[^。！？!?]+[。！？!?]*/gu);
     for (const part of pieces) {
-      const value = part[0].trim();
+      const start = line.index! + part.index!;
+      const value = (complete?.(part[0], text, start + part[0].length) ?? part[0]).trim();
       if (!value || value.length > limit) continue;
       const revision = isRevision(value);
       if (onlyChanges && !revision) continue;
       const score = (revision ? 10_000 : 0) + overlap(value, focus);
       if (!score) continue;
-      candidates.push({ start: line.index! + part.index!, value, score });
+      candidates.push({ start, value, score });
       if (candidates.length > 64) {
         candidates.sort(byPriority);
         candidates.length = 16;

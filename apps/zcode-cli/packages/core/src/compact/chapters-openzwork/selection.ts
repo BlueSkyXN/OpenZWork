@@ -24,11 +24,14 @@ export function packChapterQuotes(
   if (!Number.isFinite(availableTokens) || availableTokens <= 0) return "";
   const tools = plan.tools.filter((tool) => decision?.evidence?.includes(tool.id));
   const fragments = plan.fragments?.filter((f) => decision?.fragments?.includes(f.id)) ?? [];
-  const { chapters, retainedFacts, excluded, blockedDerived } = effectiveChapters(plan, decision);
+  const { chapters, revisions, revised, excluded, blockedDerived } = effectiveChapters(
+    plan,
+    decision,
+  );
   // 项目名可能恰好在已失效的分句中。只用原问题定位，交付时一律使用筛过的原文。
   const ranked = rank(plan.chapters, plan.focus, recommended, decision?.pinned)
     .map((item) =>
-      retainedFacts.has(item.chapter.id)
+      revised.has(item.chapter.id)
         ? { ...item, chapter: chapters[item.index]!, revision: true, pinned: false }
         : item,
     )
@@ -85,9 +88,8 @@ export function packChapterQuotes(
     for (const f of fragments) {
       const index = plan.chapters.findIndex((c) => c.id === f.chapter);
       const old = records.get(index)?.quote;
-      const revision = retainedFacts.get(f.chapter);
-      if (!old || (blockedDerived.has(f.chapter) && !revision)) continue;
-      const text = independentReply(f.text, revision);
+      if (!old || (blockedDerived.has(f.chapter) && !revised.has(f.chapter))) continue;
+      const text = independentReply(f.text, revisions[index]);
       if (text)
         put(index, {
           ...old,
@@ -110,16 +112,18 @@ export function packChapterQuotes(
     }
     function addReply({ chapter, index, recommended, overlap, conflict }: (typeof ranked)[number]) {
       const record = records.get(index)?.quote;
+      // 上轮已随摘录留下的独立答复仍属于该摘录。只有本轮再次截短时才失去原来的配对依据。
+      const shortened = record?.excerpt && (!chapter.excerpt || record.user !== chapter.user);
       if (
         !record ||
         conflict ||
         !chapter.reply ||
         record.reply ||
-        ((blockedDerived.has(chapter.id) || record.excerpt) && !retainedFacts.has(chapter.id))
+        ((blockedDerived.has(chapter.id) || shortened) && !revised.has(chapter.id))
       )
         return;
       if (!recommended && (decision?.reviewed || !overlap)) return;
-      const reply = independentReply(chapter.reply, retainedFacts.get(chapter.id));
+      const reply = independentReply(chapter.reply, revisions[index]);
       if (!reply || reply.length > remaining) return;
       put(index, {
         ...record,
