@@ -8506,6 +8506,10 @@ const koKR: Record<string, string> = {
   "zbot.delegation.revisionSent": "수정 요청을 보냈습니다.",
   "zbot.delegation.revisionUnknown": "원래 세션에서 수정 요청을 받았는지 확인 중입니다. 다시 제출하지 마세요.",
   "zbot.delegation.revisionRejected": "원래 세션이 수정 요청을 받지 않았습니다: {reason}",
+  // OpenZWork(OZ-F015)：核对原命令时保留未送达的修改稿。
+  "zbot.delegation.checkPrevious": "초안이 남아 있습니다. 작업 공간을 새로 고쳐 이전 수정 요청의 진행 상황을 확인한 후 새 요청을 보내세요.",
+  "zbot.delegation.draftKept": "이전 요청이 기록되어 있습니다. 이 초안은 별도 요청으로 보낼 수 있습니다.",
+  "zbot.delegation.submitNew": "새 요청으로 보내기",
   "zbot.delegation.revisionOf": "재작업",
   "zbot.error.unavailable": "지금은 Zbot을 사용할 수 없습니다. 잠시 후 다시 시도하세요.",
   "zbot.tabs.models": "모델",

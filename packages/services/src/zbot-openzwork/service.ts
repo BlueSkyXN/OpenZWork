@@ -1,17 +1,13 @@
 import type { ModelSelectionView } from "@zcode/provider";
 import { dirname } from "node:path";
 import { lockAssistant } from "#src/zbot-openzwork/companion-workspace.js";
-import {
-  targetsOwnSession,
-  toAppRef,
-  toRef,
-  type ZbotCommandEvent,
-  type ZbotCommandTarget,
-} from "#src/zbot-openzwork/session-refs.js";
+import { targetsOwnSession, toAppRef, toRef } from "#src/zbot-openzwork/session-refs.js";
+import { createZbotRevisions } from "./revision.js";
+import { commandSource, type ZbotCommandObserver } from "./observer.js";
 import { CORE_SOUL, soulRevision } from "#src/zbot-openzwork/soul.js";
 import { Emitter, type Event } from "@zcode/rpc";
-import { resolveWorkspaceKey, type ModelSelection } from "@zcode/shared";
-import { SessionControlError, type AppTrustedContext } from "@zcode/session-control/contracts";
+import type { ModelSelection } from "@zcode/shared";
+import { SessionControlError } from "@zcode/session-control/contracts";
 import type { AppControlServiceHandle } from "#src/app-control/contract.js";
 import type { ServiceLogger } from "#src/logger/serviceLogger.js";
 import {
@@ -98,13 +94,9 @@ export interface ZbotRuntimePreferences {
   assignedModel?: ModelSelection;
 }
 
-export interface ZbotServiceInstance extends IZbotService {
+export interface ZbotServiceInstance extends IZbotService, ZbotCommandObserver {
   /** AppControl 已就绪时恢复持久化的跟进与汇报，即使此时还没有打开面板。 */
   resume(): Promise<void>;
-  /** 会话写命令提交前调用；Zbot 启用时名册中小 bot 只能操作它自己的会话，新建和分叉都拒绝。 */
-  admitCommand(context: AppTrustedContext, target?: ZbotCommandTarget): Promise<void>;
-  /** AppControl 接纳会话写命令后调用；只记录名册中会话发出的、已接纳或接纳未知的命令。 */
-  recordCommand(event: ZbotCommandEvent): Promise<void>;
   /**
    * 会话加载时的运行时偏好：助理工作区的会话叠加助理的后台模型；助理会话还没收到当前对话模型时
    * 一并交出并记为已交出。不属于助理时返回空对象。
@@ -330,6 +322,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     });
 
   let tracker = createTracker();
+  const revisions = createZbotRevisions({ client, now, titleOf });
 
   const storedOverview = () =>
     buildStoredOverview(
@@ -344,6 +337,15 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     // 总览只核对会话，目录准备由显式打开和写操作负责，避免后台探测在停用后继续写文件。
     await verifyCore(store, gen);
     assertCurrent(gen);
+    // 本人可能已收起返工表单。刷新只补登记已返回的命令，锁仍在时保留回执供下次刷新。
+    try {
+      revisions.recover(store);
+    } catch (error) {
+      deps.logger.debug(
+        undefined,
+        `zbot revision registration deferred (${(error as Error).name})`,
+      );
+    }
     await tracker.refreshAttention(store);
     assertCurrent(gen);
     const open = store.openDelegations();
@@ -685,54 +687,40 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       const gen = generation;
       const store = await activeStore(gen);
       assertCurrent(gen);
-      const original = store.getDelegation(input.delegationId);
-      if (!original) throw new SessionControlError("invalid_input", "Delegation not found");
-      const reportTo = store.getAssistant(original.assistantId)?.session ?? null;
-      const { handle, context } = await client(true);
-      assertCurrent(gen);
-      const result = await handle.service.control.sendToSession(context, {
-        session: toAppRef(original.target),
-        prompt: input.text,
-        requestId: input.requestId,
-      });
-      assertCurrent(gen);
-      if (result.admission === "rejected")
-        return { admission: "rejected", ...(result.reason ? { reason: result.reason } : {}) };
-      const { id } = store.insertDelegation({
-        assistantId: original.assistantId,
-        reportTo,
-        target: toRef(result.operation.session, handle.sourceServerId),
-        commandId: result.operation.commandId,
-        kind: "send",
-        title: titleOf(input.text),
-        revisionOf: original.id,
-        createdAt: now(),
-      });
-      changed.fire();
-      tracker.ensure(true);
-      return { admission: result.admission, delegationId: id };
+      const result = await revisions.submit(store, input, () => assertCurrent(gen));
+      if (result.delegationId && gen === generation) {
+        changed.fire();
+        tracker.ensure(true);
+      }
+      return result;
     },
 
-    async admitCommand(context: AppTrustedContext, target?: ZbotCommandTarget): Promise<void> {
+    async admitCommand(context, target) {
       // 只有核心助理控制其他对话（spec「小 bot」）。小 bot 也是产品根会话，Host 会给它会话工具，
       // 所以在命令提交前按名册拒绝；停用后小 bot 会话按普通会话处理。
-      if (context.caller === "client") return;
+      if (context.caller === "client") return null;
       assertOpen();
+      const gen = generation;
       const hostId = deps.appControl()?.sourceServerId;
-      if (!hostId) return;
+      if (!hostId) return null;
       const root = context.rootSession;
       const rootSource = root.sourceServerId ?? hostId;
-      if (targetsOwnSession(root, target, hostId)) return;
+      if (targetsOwnSession(root, target, hostId)) return null;
       const store = await deps.store();
-      if (!store.companions.ownsSession(rootSource, root)) return;
-      if (await enabled(true, "restrict"))
-        throw new SessionControlError(
-          "forbidden",
-          "Zbot companions cannot create or control other sessions. Ask the user or the core Zbot assistant to handle this.",
-        );
+      if (store.companions.ownsSession(rootSource, root)) {
+        if (await enabled(true, "restrict"))
+          throw new SessionControlError(
+            "forbidden",
+            "Zbot companions cannot create or control other sessions. Ask the user or the core Zbot assistant to handle this.",
+          );
+        return null;
+      }
+      const assistant = commandSource(store, root, hostId);
+      if (!assistant || !(await enabled(true)) || gen !== generation) return null;
+      return { ...assistant, generation: gen };
     },
 
-    async recordCommand(event: ZbotCommandEvent): Promise<void> {
+    async recordCommand(event, source) {
       const { context, result } = event;
       if (context.caller === "client") return;
       const root = context.rootSession;
@@ -741,18 +729,15 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       const admission = "admission" in result ? result.admission : result.firstInput;
       if (admission === "rejected") return;
       // 等待开关或存储期间可能已停用并重开，旧回执不能写进新一轮跟进。
-      const gen = generation;
+      const gen = source?.generation ?? generation;
       const hostId = deps.appControl()?.sourceServerId;
-      if (!hostId || targetsOwnSession(root, operation.session, hostId)) return;
+      if (gen !== generation || !hostId || targetsOwnSession(root, operation.session, hostId))
+        return;
       const store = await deps.store();
       if (gen !== generation) return;
-      const assistant = store.findAssistantBySession(root.sourceServerId ?? hostId, root.sessionId);
-      if (
-        !assistant?.session ||
-        resolveWorkspaceKey(assistant.session) !== resolveWorkspaceKey(root)
-      )
-        return;
-      if (!(await enabled(true)) || gen !== generation) return;
+      // 已核实的旧核心仍可登记委托。insertDelegation 在写入事务内核对 reportTo，换绑后只更新工作台。
+      const assistant = commandSource(store, root, hostId, source);
+      if (!assistant || !(await enabled(true)) || gen !== generation) return;
       const { inserted } = store.insertDelegation({
         assistantId: assistant.id,
         reportTo: assistant.session,

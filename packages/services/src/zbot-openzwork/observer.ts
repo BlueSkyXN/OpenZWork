@@ -1,11 +1,46 @@
-import type { AppTrustedContext } from "@zcode/session-control/contracts";
+import type { AppSessionRef, AppTrustedContext } from "@zcode/session-control/contracts";
+import { resolveWorkspaceKey } from "@zcode/shared";
 import type { AppControlService } from "#src/app-control/contract.js";
-import type { ZbotCommandEvent, ZbotCommandTarget } from "#src/zbot-openzwork/service.js";
+import type { ZbotSessionRef } from "./contract.js";
+import {
+  targetsOwnSession,
+  type ZbotCommandEvent,
+  type ZbotCommandTarget,
+} from "./session-refs.js";
+import type { ZbotStore } from "./store.js";
+
+export interface ZbotCommandSource {
+  id: string;
+  session: ZbotSessionRef;
+  generation: number;
+}
+
+/** 已有提交时的来源就只核对它，不再按可能已换绑的名册查找调用方。 */
+export function commandSource(
+  store: ZbotStore,
+  root: AppSessionRef,
+  hostId: string,
+  captured?: ZbotCommandSource,
+) {
+  const assistant =
+    captured ?? store.findAssistantBySession(root.sourceServerId ?? hostId, root.sessionId);
+  if (
+    assistant?.id !== "core" ||
+    !assistant.session ||
+    !targetsOwnSession(root, assistant.session, hostId) ||
+    resolveWorkspaceKey(assistant.session) !== resolveWorkspaceKey(root)
+  )
+    return undefined;
+  return { id: assistant.id, session: assistant.session };
+}
 
 export interface ZbotCommandObserver {
-  /** 提交前把关；拒绝时抛出，命令不执行。新建和分叉没有 target。 */
-  admitCommand(context: AppTrustedContext, target?: ZbotCommandTarget): Promise<void>;
-  recordCommand(event: ZbotCommandEvent): Promise<void>;
+  /** 拒绝时抛出；null 表示本次不跟踪。只做准入检查的旧观察者仍可返回 void。 */
+  admitCommand(
+    context: AppTrustedContext,
+    target?: ZbotCommandTarget,
+  ): Promise<ZbotCommandSource | null | void>;
+  recordCommand(event: ZbotCommandEvent, source?: ZbotCommandSource): Promise<void>;
 }
 
 /** 写命令的目标：会话引用或会话 ID 二选一（withSessionTarget）。 */
@@ -29,16 +64,22 @@ export function observeZbotCommands(
   onError: (error: unknown) => void,
 ): AppControlService {
   const control = service.control;
-  const notify = async (event: ZbotCommandEvent) => {
-    try {
-      await observer()?.recordCommand(event);
-    } catch (error) {
-      onError(error);
-    }
+  const observeDispatch = async (context: AppTrustedContext, target?: ZbotCommandTarget) => {
+    // 提交和首个回执之间可能解绑。每次调用各自持有原观察者和来源，不能按回执时的名册倒推。
+    const owner = observer();
+    const source = await owner?.admitCommand(context, target);
+    return async (event: ZbotCommandEvent) => {
+      if (!owner || source === null) return;
+      try {
+        await owner.recordCommand(event, source ?? undefined);
+      } catch (error) {
+        onError(error);
+      }
+    };
   };
   const observed: AppControlService["control"] = Object.create(control);
   observed.createSession = async (context, input) => {
-    await observer()?.admitCommand(context);
+    const notify = await observeDispatch(context);
     const result = await control.createSession(context, input);
     await notify({ context, kind: "create", prompt: input.prompt, result });
     return result;
@@ -48,7 +89,7 @@ export function observeZbotCommands(
     return control.forkSession(context, input);
   };
   observed.sendToSession = async (context, input) => {
-    await observer()?.admitCommand(context, targetOf(input));
+    const notify = await observeDispatch(context, targetOf(input));
     const result = await control.sendToSession(context, input);
     await notify({ context, kind: "send", prompt: input.prompt, result });
     return result;

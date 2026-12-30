@@ -138,6 +138,7 @@
     {
       "capability": "remote-access",
       "files": [
+        "packages/desktop/test/remoteAttachmentHome-openzwork.test.ts",
         "packages/server/test/entryHttpCredentials.test.ts",
         "packages/server/test/liteTokenCookie.test.ts",
         "packages/server/test/remoteOfficialPluginAssets.test.ts",

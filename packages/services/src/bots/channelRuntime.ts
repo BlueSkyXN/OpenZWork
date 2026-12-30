@@ -131,7 +131,8 @@ async function liveBindingLease(path: string, botId: string) {
   }
 }
 
-export type BindingReady = (bot: BotConfig, nonce: string, signal: AbortSignal) => () => void;
+// OW-P112：长连接在 SDK 通知重连前就可能进入关闭握手，签发方须能即时复核。
+export type BindingReady = (bot: BotConfig, nonce: string, signal: AbortSignal, isOpen?: () => boolean) => () => void;
 
 // OW-P106：新入站也可能先于文件通知到达，按已提交的开关和连接身份决定能否交给业务层。
 export async function isBotConnectionCurrent(

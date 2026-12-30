@@ -124,6 +124,7 @@
 - [Telegram 审批按钮、回调反馈和长文本（OW-P102、OW-P104）](patches/telegram-provider.md)
 - [微信消息编号和输入提示（OW-P103、OW-P105）](patches/weixin-provider.md)
 - [Host 断管护栏（OW-P039）](patches/host-broken-pipe-guard.md)
+- [远端附件暂存前读完整个家目录（OW-P120）](patches/remote-attachment-home.md)
 - [弹层交错关闭后恢复页面点击（OW-P079）](patches/overlapping-modal-layers.md)
 
 ### 发行

@@ -16,7 +16,7 @@
 ## 规则
 
 1. 两处声明使用相同的稳定版本且不低于 1.74.0，本补丁固定为 1.74.0。用 pnpm 重算锁文件，只接受 SDK 及其所需的传递依赖变化。
-2. 保留 `isConnecting` 与 `wsConfig.getWSInstance()` 探测方式，不切换到 `onReady`。补丁标记位于 `packages/desktop/scripts/bundle.mjs` 的外部依赖项旁，provider 源码不变。
+2. 保留 `isConnecting` 与 `wsConfig.getWSInstance()` 探测方式，首次就绪仍以实际连接打开为准。1.74.0 提供 `onReady`，但 `start()` 可在握手完成前返回。OW-P112 另用 `onReconnecting` 和 `onReconnected` 捕捉两次探测之间的重连，恢复时仍复核 OPEN。OW-P038 标记位于 `packages/desktop/scripts/bundle.mjs` 的外部依赖项旁。
 3. 上游两处声明均采用相同且不低于 1.74.0 的稳定版本后，核对修复仍在发布包内，撤销补丁并保留回归。
 
 ## 验收

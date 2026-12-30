@@ -8701,6 +8701,10 @@ const jaJP: Record<string, string> = {
   "zbot.delegation.revisionSent": "修正依頼を送信しました。",
   "zbot.delegation.revisionUnknown": "元のセッションが修正依頼を受け取ったか確認中です。再送せずにお待ちください。",
   "zbot.delegation.revisionRejected": "元のセッションが修正依頼を受け付けませんでした：{reason}",
+  // OpenZWork(OZ-F015)：核对原命令时保留未送达的修改稿。
+  "zbot.delegation.checkPrevious": "下書きは残っています。ワークスペースを更新し、前回の修正依頼の状況を確認してから新しい依頼を送信してください。",
+  "zbot.delegation.draftKept": "前回の修正依頼は記録されています。この下書きは別の依頼として送信できます。",
+  "zbot.delegation.submitNew": "別の依頼として送信",
   "zbot.delegation.revisionOf": "手直し",
   "zbot.error.unavailable": "Zbot は現在利用できません。しばらくしてからお試しください。",
   "zbot.tabs.models": "モデル",

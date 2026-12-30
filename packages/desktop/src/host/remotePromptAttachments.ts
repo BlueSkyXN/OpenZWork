@@ -2,6 +2,7 @@ import type { IRemoteBackend, RemoteUploadOptions } from "@zcode/server/remote";
 import { quotePosixPathArg } from "@zcode/server/remote/posixShell.js";
 import type { TraceId, ZCodePromptAttachment } from "@zcode/shared";
 import { randomUUID } from "node:crypto";
+import { finished, isErrored } from "node:stream";
 
 const REMOTE_PROMPT_ATTACHMENT_ROOT = "~/.openzwork/tmp/prompt-attachments";
 const REMOTE_PROMPT_ATTACHMENT_RELATIVE_ROOT = ".openzwork/tmp/prompt-attachments";
@@ -33,12 +34,13 @@ export async function materializeRemotePromptAttachments(
 
   const replacements = new Map<string, string>();
   const nextAttachments: ZCodePromptAttachment[] = [];
+  const signal = options.uploadOptions?.signal;
   let remoteRootPromise: Promise<string> | undefined;
   let uploadedCount = 0;
   let changed = false;
 
   const getRemoteRoot = () => {
-    remoteRootPromise ??= resolveRemotePromptAttachmentRoot(options.backend);
+    remoteRootPromise ??= resolveRemotePromptAttachmentRoot(options.backend, signal);
     return remoteRootPromise;
   };
 
@@ -55,6 +57,7 @@ export async function materializeRemotePromptAttachments(
     }
 
     const remoteRoot = await getRemoteRoot();
+    signal?.throwIfAborted();
     if (isRemotePromptAttachmentPath(localPath, remoteRoot)) {
       nextAttachments.push(attachment);
       continue;
@@ -166,8 +169,9 @@ async function lockDownRemotePromptAttachmentFile(
 
 async function resolveRemotePromptAttachmentRoot(
   backend: Pick<IRemoteBackend, "exec">,
+  signal?: AbortSignal,
 ): Promise<string> {
-  const homeDir = await readRemoteCommandStdout(backend, 'printf %s "$HOME"');
+  const homeDir = await readRemoteCommandStdout(backend, 'printf %s "$HOME"', signal);
   const normalizedHome = homeDir.trim().replace(/\/+$/u, "");
   if (!normalizedHome.startsWith("/")) {
     throw new Error("remote HOME is not an absolute path");
@@ -178,32 +182,70 @@ async function resolveRemotePromptAttachmentRoot(
 async function readRemoteCommandStdout(
   backend: Pick<IRemoteBackend, "exec">,
   command: string,
+  signal?: AbortSignal,
 ): Promise<string> {
+  signal?.throwIfAborted();
   const stream = await backend.exec(command);
-  let stdoutText = "";
+  const chunks: Buffer[] = [];
   let stderrText = "";
-  stream.stdout.on("data", (chunk: Buffer | string) => {
-    stdoutText += chunk.toString();
-  });
-  stream.stderr.on("data", (chunk: Buffer | string) => {
+  const onStdout = (chunk: Buffer | string) => {
+    chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+  };
+  const onStderr = (chunk: Buffer | string) => {
     stderrText += chunk.toString();
-  });
-  await new Promise<void>((resolve, reject) => {
-    stream.onClose((code) => {
-      if (code === 0) {
-        resolve();
-        return;
+  };
+
+  // OW-P120：SSH 的 onClose 可能只表示命令已退出，此时 stdout 仍有未派发的数据。
+  // 等退出成功且读端正常结束再解码，避免把半截路径当成 HOME。双工通道不等写端关闭。
+  const done = Promise.withResolvers<void>();
+  let exited = false;
+  let drained = false;
+  // 取消或非零退出后通道仍可能报错。读流关闭时再解除错误监听，避免迟到的 error 使 Host 退出。
+  for (const output of [stream.stdout, stream.stderr]) {
+    // OW-P120：订阅前已关闭的流不会再发 close。destroy(error) 可先置 closed 再派发错误。
+    if ("closed" in output && output.closed === true) {
+      if ("errored" in output && output.errored && !isErrored(output)) {
+        output.once("error", done.reject);
       }
-      reject(
+      continue;
+    }
+    output.on("error", done.reject);
+    output.once("close", () => output.off("error", done.reject));
+  }
+  const stopWatching = finished(stream.stdout, { writable: false, error: false }, (error) => {
+    if (error) return done.reject(error);
+    drained = true;
+    if (exited) done.resolve();
+  });
+  stream.stdout.on("data", onStdout);
+  stream.stderr.on("data", onStderr);
+  const subscription = stream.onClose((code) => {
+    if (code !== 0) {
+      done.reject(
         new Error(
           `remote command failed with exit code ${code}: ${command}${
             stderrText ? `: ${stderrText}` : ""
           }`,
         ),
       );
-    });
+      return;
+    }
+    exited = true;
+    if (drained) done.resolve();
   });
-  return stdoutText;
+  const onAbort = () => done.reject(signal?.reason);
+  signal?.addEventListener("abort", onAbort, { once: true });
+  try {
+    if (signal?.aborted) onAbort();
+    await done.promise;
+    return Buffer.concat(chunks).toString("utf8");
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
+    subscription.dispose();
+    stopWatching();
+    stream.stdout.off("data", onStdout);
+    stream.stderr.off("data", onStderr);
+  }
 }
 
 async function waitForRemoteCommand(
