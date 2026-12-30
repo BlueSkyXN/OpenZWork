@@ -577,7 +577,10 @@ export interface ZCodeAgentConversationFileRewindPreviewParams extends ZCodeAgen
 export const HOST_WORKTREE_COMMAND: unique symbol = Symbol("zcode.hostWorktreeCommand");
 
 // OpenZWork(OZ-F015)：按本机命令或会话准备请求的对象关联检查，回调不进入参数、日志或 CLI 信封。
-export type HostCommandDispatch = <T>(send: () => Promise<T>) => Promise<T>;
+export type HostCommandDispatch = {
+  <T>(send: () => Promise<T>): Promise<T>;
+  onPreparation?(pending: boolean): void;
+};
 export const hostCommandDispatch = new WeakMap<ZCodeAgentWorkspaceTarget, HostCommandDispatch>();
 
 export interface ZCodeAgentConversationCommandParams extends ZCodeAgentWorkspaceTarget {

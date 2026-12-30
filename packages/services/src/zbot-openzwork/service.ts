@@ -1,6 +1,5 @@
 import type { ModelSelectionView } from "@zcode/provider";
 import { dirname } from "node:path";
-import { hostCommandDispatch } from "#src/zcode-agent/zcodeAgent.js";
 import { lockAssistant } from "#src/zbot-openzwork/companion-workspace.js";
 import { targetsOwnSession, toAppRef, toRef } from "#src/zbot-openzwork/session-refs.js";
 import { checkedZbotDispatch, createZbotRevisions } from "./revision.js";
@@ -40,7 +39,11 @@ import {
   createCausalPluginReader,
   createOverviewProbeQueue,
 } from "#src/zbot-openzwork/overview-probe.js";
-import { bindZbotReportSender, ZbotReportDelivery } from "#src/zbot-openzwork/report-delivery.js";
+import {
+  bindZbotReportSender,
+  createReportPreparation,
+  ZbotReportDelivery,
+} from "#src/zbot-openzwork/report-delivery.js";
 import {
   createZbotDelegationTracker,
   type ZbotTrackerPorts,
@@ -145,20 +148,22 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     write: boolean,
     signal: AbortSignal = lifetime.signal,
     checkDispatch?: () => Promise<void>,
+    onPreparation?: (pending: boolean) => void,
   ) {
     const handle = deps.appControl();
     if (!handle) throw new SessionControlError("unavailable", "Session control is unavailable");
     const gen = generation;
     const current = () => assertCurrent(gen);
+    const dispatchWithPermit =
+      checkDispatch &&
+      Object.assign(checkedZbotDispatch(assistantRoot, checkDispatch, current), { onPreparation });
     const context = await handle.service.bindClient({
       kind: "client",
       clientId: `extension:${ZBOT_PLUGIN_ID}`,
       connectionId: `zbot:${gen}`,
       sourceServerId: handle.sourceServerId,
       ...(write ? { inputSource: { kind: "extension" as const, pluginId: ZBOT_PLUGIN_ID } } : {}),
-      ...(checkDispatch
-        ? { dispatchWithPermit: checkedZbotDispatch(assistantRoot, checkDispatch, current) }
-        : {}),
+      ...(dispatchWithPermit ? { dispatchWithPermit } : {}),
       signal,
       assertCurrent: current,
     });
@@ -236,14 +241,9 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       changed: () => changed.fire(),
       warn: (error) =>
         deps.logger.warn(undefined, `zbot report deferred (${(error as Error).name})`),
-      prepare: (target, check, signal) => {
-        const dispatch = checkedZbotDispatch(assistantRoot, check, () => signal.throwIfAborted());
-        const request = { ...target };
-        hostCommandDispatch.set(request, dispatch);
-        return dispatch(() => deps.ensureSessionReady(request));
-      },
-      sender: async (signal, check) => {
-        const { handle, context } = await client(true, signal, check);
+      prepare: createReportPreparation(assistantRoot, deps.ensureSessionReady),
+      sender: async (signal, check, onPreparation) => {
+        const { handle, context } = await client(true, signal, check, onPreparation);
         return bindZbotReportSender(handle, context);
       },
     });

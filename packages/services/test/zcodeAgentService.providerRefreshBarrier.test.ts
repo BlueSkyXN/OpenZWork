@@ -8,7 +8,12 @@ import { zcodeProtocolMethods, type ZCodeProtocolMessage } from "@zcode/shared";
 import { V4_METHODS, type CommandEnvelope } from "@zcode/shared/zcode-protocol-v4";
 import { getAppConfigDir, setDataBaseDir } from "../src/paths.js";
 import { createAppControlService } from "../src/app-control/index.js";
-import { createHostZbot, ZBOT_PLUGIN_ID, ZbotStore } from "../src/zbot-openzwork/index.js";
+import {
+  createHostZbot,
+  createZbotService,
+  ZBOT_PLUGIN_ID,
+  ZbotStore,
+} from "../src/zbot-openzwork/index.js";
 import { createZCodeAgentConnectionScope } from "../src/zcode-agent/zcodeAgentConnectionScope.js";
 import { createZCodeAgentService } from "../src/zcode-agent/zcodeAgentService.js";
 import { ZCodeProtocolClient } from "../src/zcode-agent/zcodeProtocolClient.js";
@@ -349,6 +354,128 @@ it.each(["协商能力时停用", "已发出恢复请求后停用", "刷新配�
     }
   },
 );
+
+it.each([
+  "目标复核失败",
+  "输入能力检查失败",
+  "工作区检查失败",
+  "连接失败",
+  "刷新失败",
+  "刷新失败且有下一批",
+  "已有预占时刷新失败",
+] as const)("OZ-F015 ZB-18/19 跟进在 V4 请求前失败：%s", async (phase) => {
+  const store = await ZbotStore.open(join(root, "reports.sqlite"), join(root, "backup"));
+  const target = { workspacePath: root, sourceServerId: "local", sessionId: "sess_core" };
+  let now = new Date(2026, 9, 20, 12).getTime();
+  const originalDay = now;
+  const prior = phase === "已有预占时刷新失败";
+  const two = phase === "刷新失败且有下一批";
+  store.saveCore({ workspacePath: root, now });
+  store.adoptSession("core", target, now);
+  store.automatic.configure({ dailyLimit: 1 }, now);
+  const enqueue = (commandId: string, time: number) => {
+    const { id } = store.insertDelegation({
+      assistantId: "core",
+      target: { ...target, sessionId: "sess_writer" },
+      kind: "send",
+      commandId,
+      title: commandId,
+      createdAt: time,
+    });
+    store.updateDelegation(id, { status: "completed", settledAt: time }, time);
+  };
+  enqueue("first", now - 130_000);
+  if (two) enqueue("second", now - 61_000);
+  if (prior) {
+    const batch = store.automatic.claim(now);
+    if (!batch || batch === "skipped") throw new Error("missing first report");
+    store.automatic.beginSubmission(batch, now);
+    store.automatic.finish(batch, "unknown", now);
+    now += 24 * 60 * 60_000;
+  }
+  let fail = true;
+  let prepared = false;
+  const agent = createZCodeAgentService({
+    modelSelectionReadinessSource: { getView: async () => READY_VIEW },
+    runSessionOperation: async (_target, operation) => {
+      if (fail && phase === "工作区检查失败") throw new Error("unavailable");
+      return operation();
+    },
+  });
+  const capability = vi.spyOn(agent, "supportsExtensionInputSource").mockResolvedValue(true);
+  if (phase === "输入能力检查失败") capability.mockRejectedValueOnce(new Error("unavailable"));
+  vi.spyOn(agent, "readSession").mockResolvedValue({
+    runtime: {},
+    projection: { pendingPermissions: [], status: "completed" },
+  } as never);
+  if (phase === "连接失败") getClient.mockRejectedValueOnce(new Error("unavailable"));
+  refresh = async () => {
+    if (fail) {
+      fail = false;
+      throw new Error("unavailable");
+    }
+    return { refreshed: true };
+  };
+  const task = {
+    taskId: target.sessionId,
+    hostId: "local",
+    workspacePath: root,
+    title: "助理",
+    archived: false,
+    pinned: false,
+  };
+  const control = createAppControlService({
+    sourceServerId: "local",
+    projects: {
+      readTree: async () => {
+        if (fail && prepared && phase === "目标复核失败") throw new Error("unavailable");
+        return { projects: [], tasks: [task] };
+      },
+    },
+    agent,
+  } as never);
+  const sent = vi.spyOn(control.control, "sendToSession");
+  const finish = vi.spyOn(store.automatic, "finish");
+  const host = createZbotService({
+    store: async () => store,
+    coreWorkspacePath: join(root, "core"),
+    appControl: () => ({ sourceServerId: "local", service: control }),
+    plugin: async () => ({ enabled: true }),
+    ensureSessionReady: async () => {
+      prepared = true;
+    },
+    models: { onDidChange: () => ({ dispose() {} }) },
+    now: () => now,
+    logger: { warn: vi.fn(), debug: vi.fn() },
+  } as never);
+  const commands = () => request.mock.calls.filter(([method]) => method === V4_METHODS.command);
+  try {
+    await host.resume();
+    await vi.waitFor(() => expect(finish).toHaveBeenCalledTimes(two ? 2 : 1));
+    expect(finish.mock.calls[0]![1]).toBe("deferred");
+    expect(finish.mock.calls[0]![3]).toBeUndefined();
+    expect(store.automatic.usage(now)).toMatchObject({ used: two ? 1 : 0, skipped: [] });
+    if (prior) expect(store.automatic.usage(originalDay).used).toBe(1);
+    if (!two) {
+      expect(commands()).toHaveLength(0);
+      fail = false;
+      now += 60_000;
+      await host.resume();
+      await vi.waitFor(() => expect(finish).toHaveBeenCalledTimes(2));
+      expect(sent.mock.calls[1]![1].requestId).toBe(sent.mock.calls[0]![1].requestId);
+      expect(finish.mock.calls[1]![0].previouslyReserved).toBe(prior);
+      expect(finish.mock.calls[1]![0]).not.toHaveProperty("commandId");
+    }
+    expect(commands()).toHaveLength(1);
+    expect(commands()[0]![1].payload.text).toContain(two ? "second" : "first");
+    expect(store.automatic.usage(now)).toMatchObject({ used: prior ? 0 : 1, skipped: [] });
+    expect(store.automatic.usage(originalDay).used).toBe(1);
+  } finally {
+    host.dispose();
+    agent.disposeAll();
+    store.close();
+  }
+});
 
 it("OZ-F015 其他扩展仍按原来源和投递方式直接派发", async () => {
   const task = { taskId: "sess_other", hostId: "local", workspacePath: root, projectId: null };

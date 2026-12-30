@@ -1,5 +1,7 @@
 import { SessionControlError, type AppTrustedContext } from "@zcode/session-control/contracts";
 import { resolveWorkspaceKey } from "@zcode/shared";
+import { hostCommandDispatch } from "#src/zcode-agent/zcodeAgent.js";
+import { checkedZbotDispatch } from "./revision.js";
 import { needsCommandQuery } from "./session-refs.js";
 import type { AppControlServiceHandle } from "#src/app-control/contract.js";
 import type { ZbotSessionRef } from "#src/zbot-openzwork/contract.js";
@@ -20,11 +22,28 @@ type Submit = (
 interface ReportDeliveryPorts {
   store(): Promise<ZbotStore>;
   enabled(): Promise<boolean>;
-  sender(signal: AbortSignal, check: () => Promise<void>): Promise<Submit>;
+  sender(
+    signal: AbortSignal,
+    check: () => Promise<void>,
+    onPreparation: (pending: boolean) => void,
+  ): Promise<Submit>;
   prepare(target: ZbotSessionRef, check: () => Promise<void>, signal: AbortSignal): Promise<void>;
   changed(): void;
   now(): number;
   warn(error: unknown): void;
+}
+
+/** 单次恢复独立携带派发检查，不把它留给同一会话的其他调用。 */
+export function createReportPreparation(
+  root: string,
+  ensureReady: (target: ZbotSessionRef) => Promise<void>,
+): ReportDeliveryPorts["prepare"] {
+  return (target, check, signal) => {
+    const dispatch = checkedZbotDispatch(root, check, () => signal.throwIfAborted());
+    const request = { ...target };
+    hostCommandDispatch.set(request, dispatch);
+    return dispatch(() => ensureReady(request));
+  };
 }
 
 function reportPrompt(batch: ClaimedReport): string {
@@ -185,15 +204,22 @@ export class ZbotReportDelivery {
             throw new SessionControlError("cancelled", "Zbot report is no longer eligible");
         };
         let dispatchAllowed = false;
+        let preparing = false;
         let result: Delivery;
         try {
-          const send = await this.ports.sender(signal, async () => {
-            // AppControl 和 Agent 分别复核。每次开始检查时都尚未派发；
-            // 通过后丢失响应，即使返回 unavailable，也不能据此认定未提交。
-            dispatchAllowed = false;
-            await check();
-            dispatchAllowed = true;
-          });
+          const send = await this.ports.sender(
+            signal,
+            async () => {
+              // AppControl 和 Agent 分别复核。每次开始检查时都尚未派发；
+              // 通过后丢失响应，即使返回 unavailable，也不能据此认定未提交。
+              dispatchAllowed = false;
+              await check();
+              dispatchAllowed = true;
+            },
+            (pending) => {
+              preparing = pending;
+            },
+          );
           if (signal.aborted) return;
           result = await send(batch, recipient, async (verifyTarget) => {
             // 冷启动时 CLI 还没有助理的活动实例，直接 sendText 会反复被拒。
@@ -204,12 +230,16 @@ export class ZbotReportDelivery {
             }
             return allowed("reserve");
           });
+          // AppControl 对通用异常会返回 unknown 和预先算出的命令 ID。仅当 Agent
+          // 明确还停在准备阶段，才撤回首笔预占并丢弃这个未发出的 ID。
+          if (preparing && result.outcome === "unknown") result = { outcome: "deferred" };
         } catch (error) {
           // 派发前确认中止无需换号。只能退本轮新占的额度；旧预占可能已有执行事实。
           if (
-            !dispatchAllowed &&
-            error instanceof SessionControlError &&
-            (error.code === "cancelled" || error.code === "unavailable")
+            (preparing && !(error instanceof SessionControlError && error.code === "forbidden")) ||
+            (!dispatchAllowed &&
+              error instanceof SessionControlError &&
+              (error.code === "cancelled" || error.code === "unavailable"))
           ) {
             store.automatic.finish(batch, "deferred", this.ports.now());
             if (signal.aborted) return;
@@ -225,8 +255,9 @@ export class ZbotReportDelivery {
               ? { outcome: "dropped" }
               : { outcome: "unknown" };
         }
-        if (signal.aborted) return;
+        if (signal.aborted && result.outcome !== "deferred") return;
         store.automatic.finish(batch, result.outcome, this.ports.now(), result.commandId);
+        if (signal.aborted) return;
         this.ports.changed();
       }
     } catch (error) {
