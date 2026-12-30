@@ -21,6 +21,7 @@ import type {
 import type { V4Method } from "@zcode/shared/zcode-protocol-v4";
 import type { z } from "zod";
 import type { ZCodeProtocolTransport } from "./zcodeProtocolTransport.js";
+import { hostCommandDispatch } from "./zcodeAgent.js"; // OpenZWork(OZ-F015)
 
 /** 客户端可发的方法名：旧 zcodeProtocolMethods + v4/*（M3 起并存，M5 波次 2 收敛为 v4）。 */
 export type ZCodeProtocolClientMethod = ZCodeProtocolMethod | V4Method;
@@ -134,12 +135,16 @@ export class ZCodeProtocolClient implements IDisposable {
       if (!capabilities.sessionLifecycleWorkspace)
         throw new Error("fault.sessionLifecycle.unsupported");
     }
-    return this.request(
+    // OpenZWork(OZ-F015)：协商能力期间可能已撤销本次唤醒，恢复请求尚未发出时仍可停止。
+    const dispatch = workspace && method === zcodeProtocolMethods.sessionLifecycleEnsureReady
+      ? hostCommandDispatch.get(workspace) : undefined;
+    const send = () => this.request(
       method,
       sessionLifecycleActivationParamsSchema.parse({ sessionId, workspace }),
       sessionLifecycleResultSchema,
       { invalidateConnectionOnTimeout: false },
     );
+    return dispatch ? dispatch(send) : send();
   }
 
   readonly storageStartup: ZCodeStorageStartupGate;

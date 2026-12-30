@@ -110,7 +110,13 @@ export interface ClaimedReport extends ReportPayload {
   commandId?: string;
 }
 
-export type ReportOutcome = "accepted" | "rejected" | "dropped" | "cancelled" | "unknown";
+export type ReportOutcome =
+  | "accepted"
+  | "rejected"
+  | "dropped"
+  | "cancelled"
+  | "unknown"
+  | "deferred";
 
 const activeReports = "state IN ('collecting','pending')";
 
@@ -290,8 +296,12 @@ export class ZbotAutomaticStore {
     });
   }
 
-  /** 紧邻 AppControl 提交，重新检查当前设置、认领与会话绑定。只观测旧回执或准备连接不计费。 */
-  beginSubmission(batch: ClaimedReport, time: number): boolean {
+  /** 准备前只检查资格，满额仍照常跳过。紧邻提交时再用同一事务规则复核并预占。 */
+  beginSubmission(
+    batch: ClaimedReport,
+    time: number,
+    phase: "check" | "reserve" = "reserve",
+  ): boolean {
     return inZbotTransaction(this.db, () => {
       const settings = this.settings();
       if (
@@ -306,6 +316,7 @@ export class ZbotAutomaticStore {
         return true;
       const day = localUsageDay(time);
       const full = this.count(day) >= settings.dailyLimit;
+      if (!full && phase === "check") return true;
       this.db
         .prepare("INSERT INTO zbot_automatic_turns(id,day,at,label,skipped) VALUES(?,?,?,?,?)")
         .run(batch.id, day, time, batch.events[0]!.title, Number(full));
@@ -335,7 +346,9 @@ export class ZbotAutomaticStore {
       if (
         outcome === "rejected" ||
         outcome === "cancelled" ||
-        (outcome === "dropped" && !report.previouslyReserved && !report.commandId)
+        ((outcome === "dropped" || outcome === "deferred") &&
+          !report.previouslyReserved &&
+          !report.commandId)
       )
         this.db.prepare("DELETE FROM zbot_automatic_turns WHERE id=?").run(report.id);
       if (row.state === "cancelled" || outcome === "dropped" || outcome === "cancelled") {

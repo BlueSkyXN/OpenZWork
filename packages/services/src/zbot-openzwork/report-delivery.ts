@@ -1,4 +1,5 @@
 import { SessionControlError, type AppTrustedContext } from "@zcode/session-control/contracts";
+import { resolveWorkspaceKey } from "@zcode/shared";
 import { needsCommandQuery } from "./session-refs.js";
 import type { AppControlServiceHandle } from "#src/app-control/contract.js";
 import type { ZbotSessionRef } from "#src/zbot-openzwork/contract.js";
@@ -13,13 +14,14 @@ type Delivery = { outcome: ReportOutcome; commandId?: string };
 type Submit = (
   report: ClaimedReport,
   session: ZbotSessionRef,
-  admit: () => Promise<boolean>,
+  admit: (verifyTarget: () => Promise<void>) => Promise<boolean>,
 ) => Promise<Delivery>;
 
 interface ReportDeliveryPorts {
   store(): Promise<ZbotStore>;
   enabled(): Promise<boolean>;
-  sender(signal: AbortSignal): Promise<Submit>;
+  sender(signal: AbortSignal, check: () => Promise<void>): Promise<Submit>;
+  prepare(target: ZbotSessionRef, check: () => Promise<void>, signal: AbortSignal): Promise<void>;
   changed(): void;
   now(): number;
   warn(error: unknown): void;
@@ -79,7 +81,12 @@ export function bindZbotReportSender(
         return { outcome: "accepted" };
       }
     }
-    if (!(await admit())) return { outcome: "unknown" };
+    const allowed = await admit(async () => {
+      if (recipient.sourceServerId !== handle.sourceServerId)
+        throw new SessionControlError("forbidden", "Report recipient is not on this Host");
+      await handle.service.control.readSession(context, { session, view: "summary" });
+    });
+    if (!allowed) return { outcome: "unknown" };
     const result = await handle.service.control.sendToSession(context, {
       session,
       requestId: batch.requestId,
@@ -145,9 +152,6 @@ export class ZbotReportDelivery {
           return;
         }
         if (!(await this.ports.enabled()) || signal.aborted) return;
-        // 建立可信 client 后才预占；连接准备失败时不占用额度。
-        const send = await this.ports.sender(signal);
-        if (signal.aborted) return;
         const batch = store.automatic.claim(this.ports.now());
         if (!batch) continue;
         if (batch === "skipped") {
@@ -164,18 +168,54 @@ export class ZbotReportDelivery {
           this.ports.changed();
           continue;
         }
+        // 恢复、能力协商或模型刷新期间可能停用、换绑或被另一窗口接手。
+        // 预查和最终派发只校验资格，仍由原提交入口在准备成功后唯一预占。
+        const allowed = async (phase: "check" | "reserve") => {
+          if (signal.aborted || !(await this.ports.enabled()) || signal.aborted) return false;
+          const current = store.getAssistant(batch.assistantId)?.session;
+          return (
+            !!current &&
+            current.workspacePath === recipient.workspacePath &&
+            resolveWorkspaceKey(current) === resolveWorkspaceKey(recipient) &&
+            store.automatic.beginSubmission(batch, this.ports.now(), phase)
+          );
+        };
+        const check = async () => {
+          if (!(await allowed("check")))
+            throw new SessionControlError("cancelled", "Zbot report is no longer eligible");
+        };
+        let dispatchAllowed = false;
         let result: Delivery;
         try {
-          result = await send(
-            batch,
-            recipient,
-            async () =>
-              !signal.aborted &&
-              (await this.ports.enabled()) &&
-              !signal.aborted &&
-              store.automatic.beginSubmission(batch, this.ports.now()),
-          );
+          const send = await this.ports.sender(signal, async () => {
+            // AppControl 和 Agent 分别复核。每次开始检查时都尚未派发；
+            // 通过后丢失响应，即使返回 unavailable，也不能据此认定未提交。
+            dispatchAllowed = false;
+            await check();
+            dispatchAllowed = true;
+          });
+          if (signal.aborted) return;
+          result = await send(batch, recipient, async (verifyTarget) => {
+            // 冷启动时 CLI 还没有助理的活动实例，直接 sendText 会反复被拒。
+            // 原请求可能已进入队列或被撤回时只走既有核对路径，不为查账恢复会话。
+            if (!batch.commandId && !batch.previouslyReserved) {
+              await verifyTarget();
+              await this.ports.prepare(recipient, check, signal);
+            }
+            return allowed("reserve");
+          });
         } catch (error) {
+          // 派发前确认中止无需换号。只能退本轮新占的额度；旧预占可能已有执行事实。
+          if (
+            !dispatchAllowed &&
+            error instanceof SessionControlError &&
+            (error.code === "cancelled" || error.code === "unavailable")
+          ) {
+            store.automatic.finish(batch, "deferred", this.ports.now());
+            if (signal.aborted) return;
+            this.ports.changed();
+            continue;
+          }
           if (signal.aborted) return;
           this.ports.warn(error);
           // 修复原因：sendToSession / waitSessions 在进入 CLI 前因目标会话已删或失权抛 forbidden；

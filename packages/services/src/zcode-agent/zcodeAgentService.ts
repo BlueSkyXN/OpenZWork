@@ -6826,8 +6826,13 @@ const pluginUiToolResultEmitter = new Emitter<
       }
     },
     async ensureSessionReady(params) {
+      // OpenZWork(OZ-F015)：连接和能力协商均可能等待，检查随本次请求走到最后的发送处。
+      const dispatch = hostCommandDispatch.get(params);
+      if (dispatch) hostCommandDispatch.delete(params);
       const client = await getClient(params);
-      await client.sessionLifecycle.ensureReady(params.sessionId, buildWorkspaceRef(params));
+      const workspace = buildWorkspaceRef(params);
+      if (dispatch) hostCommandDispatch.set(workspace, dispatch);
+      await client.sessionLifecycle.ensureReady(params.sessionId, workspace);
     },
     async stopSessionRuntime(params) {
       const client = await getClient(params);

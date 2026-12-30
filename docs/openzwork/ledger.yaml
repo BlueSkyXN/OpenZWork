@@ -653,6 +653,7 @@ entries:
       - packages/services/test/zcodeAgentService.providerRefreshBarrier.test.ts
       - packages/services/test/zbotTracking-openzwork.test.ts
       - packages/services/test/zbotReports-openzwork.test.ts
+      - packages/services/test/zbotReportDelivery-openzwork.test.ts
       - packages/services/test/zbotSchedules-openzwork.test.ts
       - packages/services/test/automationManualClaimOwner-openzwork.test.ts
       - packages/desktop/test/cronRunLifecycle-openzwork.test.ts

@@ -11,7 +11,7 @@ interface RevisionReceipt {
   reason?: string;
 }
 
-export function revisionDispatch(root: string, check: () => Promise<void>, current: () => void) {
+export function checkedZbotDispatch(root: string, check: () => Promise<void>, current: () => void) {
   // 停用与本次复核、发起请求互斥。只把发送结果交给调用方，不能在锁里等回执，
   // 否则 Agent 的第二次复核或用户停用都会反过来等待第一把锁。
   return <T>(send: () => Promise<T>) =>

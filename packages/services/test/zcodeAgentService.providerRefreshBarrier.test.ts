@@ -2,14 +2,16 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Emitter } from "@zcode/rpc";
 import type { ModelSelectionView } from "@zcode/provider";
-import { zcodeProtocolMethods } from "@zcode/shared";
+import { zcodeProtocolMethods, type ZCodeProtocolMessage } from "@zcode/shared";
 import { V4_METHODS, type CommandEnvelope } from "@zcode/shared/zcode-protocol-v4";
 import { getAppConfigDir, setDataBaseDir } from "../src/paths.js";
 import { createAppControlService } from "../src/app-control/index.js";
 import { createHostZbot, ZBOT_PLUGIN_ID, ZbotStore } from "../src/zbot-openzwork/index.js";
 import { createZCodeAgentConnectionScope } from "../src/zcode-agent/zcodeAgentConnectionScope.js";
 import { createZCodeAgentService } from "../src/zcode-agent/zcodeAgentService.js";
+import { ZCodeProtocolClient } from "../src/zcode-agent/zcodeProtocolClient.js";
 
 const { request, getClient } = vi.hoisted(() => ({ request: vi.fn(), getClient: vi.fn() }));
 vi.mock("../src/zcode-agent/zcodeAgentProcessManager.js", () => ({
@@ -238,6 +240,115 @@ it.each([
     store.close();
   }
 });
+
+it.each(["协商能力时停用", "已发出恢复请求后停用", "刷新配置时停用", "正常"] as const)(
+  "OZ-F015 ZB-03/42 结果唤醒的生命周期和派发边界：%s",
+  async (phase) => {
+    const store = await ZbotStore.open(
+      join(getAppConfigDir(), "zbot.sqlite"),
+      join(root, "backup"),
+    );
+    const target = { workspacePath: root, sourceServerId: "local", sessionId: "sess_core" };
+    const start = Date.now() - 61_000;
+    store.saveCore({ workspacePath: root, now: start });
+    store.adoptSession("core", target, start);
+    const { id } = store.insertDelegation({
+      assistantId: "core",
+      target: { ...target, sessionId: "sess_worker" },
+      kind: "send",
+      commandId: "worker",
+      title: "交付",
+      createdAt: start,
+    });
+    store.updateDelegation(id, { status: "completed", settledAt: start }, start);
+    let enabled = true;
+    let activationCount = 0;
+    let confirmed = false;
+    const ensure = vi.fn((p: typeof target) => service.ensureSessionReady(p));
+    const deps = {
+      agent: {
+        listPlugins: async () => ({ plugins: [{ id: ZBOT_PLUGIN_ID, enabled }] }),
+        setPluginEnabled: async (input: { enabled: boolean }) => {
+          enabled = input.enabled;
+        },
+        ensureSessionReady: ensure,
+      },
+      models: { onDidChange: () => ({ dispose() {} }) },
+    } as never;
+    const owner = createHostZbot(deps);
+    const peer = createHostZbot(deps);
+    const disable = async () => {
+      confirmed = !(await peer.service.setEnabled(false)).enabled;
+    };
+    const incoming = new Emitter<ZCodeProtocolMessage>();
+    const protocol = new ZCodeProtocolClient({
+      kind: "memory",
+      onMessage: incoming.event,
+      onClose: () => ({ dispose() {} }),
+      dispose() {},
+      async send(message) {
+        if (!("method" in message) || !("id" in message))
+          throw new Error("expected lifecycle request");
+        if (message.method === zcodeProtocolMethods.runtimeCapabilities) {
+          if (phase === "协商能力时停用" && !confirmed) await disable();
+          incoming.fire({ id: message.id, result: { sessionLifecycleWorkspace: true } });
+        } else if (message.method === zcodeProtocolMethods.sessionLifecycleEnsureReady) {
+          activationCount++;
+          if (phase === "已发出恢复请求后停用") await disable();
+          incoming.fire({ id: message.id, result: { completed: true } });
+        } else throw new Error("unexpected lifecycle method");
+      },
+    });
+    Object.assign(client, { sessionLifecycle: protocol.sessionLifecycle });
+    vi.spyOn(service, "supportsExtensionInputSource").mockResolvedValue(true);
+    vi.spyOn(service, "readSession").mockResolvedValue({
+      runtime: {},
+      projection: { pendingPermissions: [], status: "completed" },
+    } as never);
+    refresh = async () => {
+      if (phase === "刷新配置时停用") await disable();
+      return { refreshed: true };
+    };
+    const task = {
+      taskId: target.sessionId,
+      hostId: "local",
+      workspacePath: root,
+      title: "助理",
+      archived: false,
+      pinned: false,
+    };
+    const control = createAppControlService({
+      sourceServerId: "local",
+      projects: { readTree: async () => ({ projects: [], tasks: [task] }) },
+      agent: service,
+    } as never);
+    try {
+      owner.attach({ sourceServerId: "local", service: owner.observe(control) });
+      await vi.waitFor(() => expect(ensure).toHaveBeenCalledOnce());
+      await Promise.allSettled([ensure.mock.results[0]!.value]);
+      const commands = () => request.mock.calls.filter(([m]) => m === V4_METHODS.command);
+      await vi.waitFor(() => {
+        if (phase === "正常") expect(commands()).toHaveLength(1);
+        else expect(confirmed).toBe(true);
+        expect(store.automatic.usage(Date.now()).used).toBe(phase === "正常" ? 1 : 0);
+      });
+      expect(activationCount).toBe(phase === "协商能力时停用" ? 0 : 1);
+      expect(commands()).toHaveLength(phase === "正常" ? 1 : 0);
+      if (phase === "协商能力时停用") {
+        // 同一工作区的普通调用没有关联本批授权，停用 Zbot 后仍可恢复自己的会话。
+        await service.ensureSessionReady({ ...target, sessionId: "sess_other" });
+        expect(activationCount).toBe(1);
+        expect(commands()).toHaveLength(0);
+      }
+    } finally {
+      owner.dispose();
+      peer.dispose();
+      protocol.dispose();
+      incoming.dispose();
+      store.close();
+    }
+  },
+);
 
 it("OZ-F015 其他扩展仍按原来源和投递方式直接派发", async () => {
   const task = { taskId: "sess_other", hostId: "local", workspacePath: root, projectId: null };

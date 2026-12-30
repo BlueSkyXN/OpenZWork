@@ -1,8 +1,9 @@
 import type { ModelSelectionView } from "@zcode/provider";
 import { dirname } from "node:path";
+import { hostCommandDispatch } from "#src/zcode-agent/zcodeAgent.js";
 import { lockAssistant } from "#src/zbot-openzwork/companion-workspace.js";
 import { targetsOwnSession, toAppRef, toRef } from "#src/zbot-openzwork/session-refs.js";
-import { createZbotRevisions, revisionDispatch } from "./revision.js";
+import { checkedZbotDispatch, createZbotRevisions } from "./revision.js";
 import { commandSource, type ZbotCommandObserver } from "./observer.js";
 import { CORE_SOUL, soulRevision } from "#src/zbot-openzwork/soul.js";
 import { Emitter, type Event } from "@zcode/rpc";
@@ -148,6 +149,7 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
     const handle = deps.appControl();
     if (!handle) throw new SessionControlError("unavailable", "Session control is unavailable");
     const gen = generation;
+    const current = () => assertCurrent(gen);
     const context = await handle.service.bindClient({
       kind: "client",
       clientId: `extension:${ZBOT_PLUGIN_ID}`,
@@ -155,14 +157,10 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       sourceServerId: handle.sourceServerId,
       ...(write ? { inputSource: { kind: "extension" as const, pluginId: ZBOT_PLUGIN_ID } } : {}),
       ...(checkDispatch
-        ? {
-            dispatchWithPermit: revisionDispatch(assistantRoot, checkDispatch, () =>
-              assertCurrent(gen),
-            ),
-          }
+        ? { dispatchWithPermit: checkedZbotDispatch(assistantRoot, checkDispatch, current) }
         : {}),
       signal,
-      assertCurrent: () => assertCurrent(gen),
+      assertCurrent: current,
     });
     assertCurrent(gen);
     return { handle, context };
@@ -238,8 +236,14 @@ export function createZbotService(deps: ZbotServiceDeps): ZbotServiceInstance {
       changed: () => changed.fire(),
       warn: (error) =>
         deps.logger.warn(undefined, `zbot report deferred (${(error as Error).name})`),
-      sender: async (signal) => {
-        const { handle, context } = await client(true, signal);
+      prepare: (target, check, signal) => {
+        const dispatch = checkedZbotDispatch(assistantRoot, check, () => signal.throwIfAborted());
+        const request = { ...target };
+        hostCommandDispatch.set(request, dispatch);
+        return dispatch(() => deps.ensureSessionReady(request));
+      },
+      sender: async (signal, check) => {
+        const { handle, context } = await client(true, signal, check);
         return bindZbotReportSender(handle, context);
       },
     });
