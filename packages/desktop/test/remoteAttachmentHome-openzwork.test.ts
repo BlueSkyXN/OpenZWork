@@ -1,3 +1,4 @@
+import { errorMonitor } from "node:events";
 import { PassThrough } from "node:stream";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import type { IRemoteBackend, StdioStream } from "@zcode/server/remote";
@@ -165,6 +166,46 @@ it("取消后丢弃迟到的流错误，流关闭时解除错误监听", async (
   expect(stdout.listenerCount("error")).toBe(0);
   expect(stderr.listenerCount("error")).toBe(0);
   expect(backend.exec).toHaveBeenCalledTimes(1);
+});
+
+// OW-P120：close 已派发时没有第二次关闭可用来清理监听器。
+it("接手已关闭的 stdout 和 stderr，不残留错误或关闭监听", async () => {
+  const { stage, stdout, stderr, exit, backend } = fixture();
+  const closed = vi.fn();
+  const reported = vi.fn();
+  stdout.once("close", closed);
+  stderr.once("close", closed);
+  stderr.once("error", reported);
+  stdout.destroy();
+  stderr.destroy(new Error("already reported"));
+  await nextTurn();
+  expect(closed).toHaveBeenCalledTimes(2);
+  expect(reported).toHaveBeenCalledOnce();
+  exit.fire(0);
+  await expect(stage()).rejects.toMatchObject({ code: "ERR_STREAM_PREMATURE_CLOSE" });
+  for (const output of [stdout, stderr]) {
+    expect(output.listenerCount("error")).toBe(0);
+    expect(output.listenerCount("close")).toBe(0);
+  }
+  expect(backend.upload).not.toHaveBeenCalled();
+});
+
+it.each(["stdout", "stderr"] as const)("%s 已销毁但错误尚未派发时仍接收原错误", async (side) => {
+  const { stage, stdout, stderr, backend } = fixture();
+  const output = side === "stdout" ? stdout : stderr;
+  const failure = new Error("pending read error");
+  const reported = vi.fn();
+  // errorMonitor 仅观测事件，不能代替读取器处理 error。
+  output.once(errorMonitor, reported);
+  await Promise.resolve();
+  output.destroy(failure);
+  expect(output.closed).toBe(true);
+  expect(reported).not.toHaveBeenCalled();
+  await expect(stage()).rejects.toBe(failure);
+  expect(reported).toHaveBeenCalledWith(failure);
+  expect(output.listenerCount("error")).toBe(0);
+  expect(output.listenerCount("close")).toBe(0);
+  expect(backend.upload).not.toHaveBeenCalled();
 });
 
 it("清理也按读完后的私有根目录校验路径", async () => {

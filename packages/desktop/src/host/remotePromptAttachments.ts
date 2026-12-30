@@ -2,7 +2,7 @@ import type { IRemoteBackend, RemoteUploadOptions } from "@zcode/server/remote";
 import { quotePosixPathArg } from "@zcode/server/remote/posixShell.js";
 import type { TraceId, ZCodePromptAttachment } from "@zcode/shared";
 import { randomUUID } from "node:crypto";
-import { finished } from "node:stream";
+import { finished, isErrored } from "node:stream";
 
 const REMOTE_PROMPT_ATTACHMENT_ROOT = "~/.openzwork/tmp/prompt-attachments";
 const REMOTE_PROMPT_ATTACHMENT_RELATIVE_ROOT = ".openzwork/tmp/prompt-attachments";
@@ -202,6 +202,13 @@ async function readRemoteCommandStdout(
   let drained = false;
   // 取消或非零退出后通道仍可能报错。读流关闭时再解除错误监听，避免迟到的 error 使 Host 退出。
   for (const output of [stream.stdout, stream.stderr]) {
+    // OW-P120：订阅前已关闭的流不会再发 close。destroy(error) 可先置 closed 再派发错误。
+    if ("closed" in output && output.closed === true) {
+      if ("errored" in output && output.errored && !isErrored(output)) {
+        output.once("error", done.reject);
+      }
+      continue;
+    }
     output.on("error", done.reject);
     output.once("close", () => output.off("error", done.reject));
   }
