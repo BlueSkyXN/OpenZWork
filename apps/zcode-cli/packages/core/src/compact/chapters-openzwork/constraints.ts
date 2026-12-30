@@ -84,10 +84,19 @@ const leadingProject =
   /^\s*(?:(?:更正|纠正|修正|仅改|只改)[：:，,\s]*)?(?:(项目|工程)\s*[:：]?\s*([\p{L}\p{N}_-]{1,63})|([\p{L}\p{N}_-]{1,63})\s*(项目|工程))\s*[，,]$/u;
 const correctionPause = /^\s*(?:更正|纠正|修正|仅改|只改)\s*[，,]\s*/u;
 const startsCorrection = /^\s*(?:更正|纠正|修正|仅改|只改)/u;
-const fieldProject = /^(?:这|该)[个项]?(.{1,32}?)(?:只|仅)?(?:适用|属)于\s*((?:项目|工程)\s*\S+)$/u;
 type ProjectGroup = { prefix: string; qualifier: string; ending: string; hasObject?: boolean };
 function scopeName(value: string) {
   return value.replace(/[\s:：]/gu, "").toLowerCase();
+}
+
+// 先分出项目限定，再核对它指向的字段。项目名里的空格不能充当字段和值的分隔符。
+function fieldProject(text: string) {
+  const limit = /(?:只|仅)?(?:适用|属)于\s*((?:项目|工程)\s*\S+)$/u.exec(text);
+  if (!limit) return;
+  const subject = text.slice(0, limit.index);
+  const field = /^(?:这|该)[个项]?(.{1,32})$/u.exec(subject)?.[1];
+  if (!field && assignment(subject, subjects(subject))) return;
+  return { field, project: scopeName(limit[1]!) };
 }
 
 function scopedClauses(raw: string) {
@@ -121,9 +130,9 @@ function scopedClauses(raw: string) {
     // 逗号把赋值和项目回指分成了两项。只在紧邻的回指点名同一字段时核对，保留两项原文。
     const next = parts[i + 1];
     const limit =
-      fact && next ? fieldProject.exec(next.replace(/[，,。！；;]$/u, "").trim()) : null;
+      fact && next ? fieldProject(next.replace(/[，,。！；;]$/u, "").trim()) : undefined;
     const projectMatches =
-      limit && limit[1] === fact?.field ? qualifier === scopeName(limit[2]!) : undefined;
+      limit?.field && limit.field === fact?.field ? qualifier === limit.project : undefined;
     if (group && fact && local.size) group.hasObject = true;
     // 项目本身就是范围。没有独立英文对象名的中文字段也不能退回无范围的整句替代。
     if (qualifier && (local.size || fact)) local.add(qualifier);
@@ -136,7 +145,8 @@ function scopedClauses(raw: string) {
       group,
       qualifier,
       projectMatches,
-      otherField: projectMatches === undefined ? limit?.[1] : undefined,
+      otherField: projectMatches === undefined ? limit?.field : undefined,
+      unnamedField: !!limit && !limit.field,
       fact,
       scope: local.size ? local : sentenceScope,
       scoped: local.size > 0,
@@ -196,11 +206,10 @@ function qualifiesPrevious(raw: string, previous: ReturnType<typeof scopedClause
   if ((pointer || head.startsWith("这是")) && quoteHeading.test(head) && !/[:：]$/u.test(head))
     return true;
   // 只核对显式回指同一字段的归属，不把对另一字段的补充当作前一句的限定。
-  const limited = fieldProject.exec(head);
-  if (limited) {
-    const project = scopeName(limited[2]!);
+  const limited = fieldProject(head);
+  if (limited?.field) {
     return previous.some(
-      ({ fact, qualifier }) => fact?.field === limited[1] && qualifier !== project,
+      ({ fact, qualifier }) => fact?.field === limited.field && qualifier !== limited.project,
     );
   }
   // 本人可能在同一句先说明归属，再表明态度。归属中另有对象或态度另带宾语时不回指。
@@ -286,7 +295,7 @@ function statements(text: string, forRecall = false) {
       const projectOnly = group && scope.size === 1 && scope.has(group.qualifier);
       const ambiguous = projectOnly && group.hasObject;
       // 归属冲突时保留字段键，避免 REPLACES 把同一字段的另一处赋值当成唯一依据。
-      const { projectMatches, otherField } = parts[index]!;
+      const { projectMatches, otherField, unnamedField } = parts[index]!;
       const adopted = asserted && !ambiguous && projectMatches !== false;
       // 字面不同不证明是另一字段。单项改值先记下需要核实的字段，等看到原问中的两项赋值再判断。
       const tail =
@@ -316,7 +325,8 @@ function statements(text: string, forRecall = false) {
         asserted: adopted,
         otherKey,
         // 尾项另有范围却没有可核对的字段时，模型的替代建议也不能替本人消除歧义。
-        unclearScope: !direct && !otherKey && tail?.scoped && !tail.fact,
+        unclearScope:
+          !direct && !otherKey && !!tail && (unnamedField || (tail.scoped && !tail.fact)),
         stop: stopsAction(part),
         corrects,
       };
