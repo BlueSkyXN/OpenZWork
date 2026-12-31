@@ -4,9 +4,10 @@ import {
   independentReply,
   revisionCandidates,
   passiveFacts,
+  withDenial,
   type Revision,
 } from "./constraints.js";
-import { excerpt, json, overlap, terms } from "./content.js";
+import { excerpt, excludesRecall, json, overlap, terms } from "./content.js";
 
 export interface HistoricalPair {
   userId: string;
@@ -19,15 +20,13 @@ export interface HistoricalPair {
 
 const RETURN =
   /回到|回顾|回想|接着说|接着聊|再看|刚才|先前|(?:^|[，。！？\s]|回忆|还记得|看看|查查|找出|记得)之前|之前的|此前|上次|以前|前面|最早|最初|原来|\b(?:revisit|earlier|previously|back to|last time)\b/iu;
-const EXCLUDE =
-  /(?:别|不许|禁止|不要|不必|不用|无需|不准|不再|勿|不得)[^。！？\n]{0,16}(?:回|查|看|提|找|再|读|参考|采用|沿用|引|用|依赖)|仅看新|只看新|\b(?:don't|do not|never) (?:revisit|recall|use|read|look|refer|rely|include|bring)\b/iu;
 
 export function recallTerms(input: string, mode: "off" | "explicit" | "auto" = "explicit") {
   if (
     mode === "off" ||
     input.length > 1024 ||
     input.trimStart().startsWith("/") ||
-    EXCLUDE.test(input)
+    excludesRecall(input)
   )
     return;
   // “在提交之前”是时间顺序，不表示要查历史。自动模式也要同时具备具体对象和信息缺口。
@@ -150,10 +149,11 @@ export function historyExcerpt(
     if (eligible && !eligible.has(pair.userId)) continue;
     const revision = revisions[index]!;
     const facts = passiveFacts(traceChanges[index] ? pair.user : revision.user);
-    const user = facts.length <= 960 ? facts : excerpt(facts, query, 960);
+    const user = facts.length <= 960 ? facts : excerpt(facts, query, 960, false, withDenial);
     if (seen.has(pair.userId)) continue;
     const answer = pair.reply && independentReply(pair.reply, revision);
-    const reply = answer && answer.length > 1930 ? excerpt(answer, query, 1930) : answer;
+    const reply =
+      answer && answer.length > 1930 ? excerpt(answer, query, 1930, false, withDenial) : answer;
     if (!user && !reply) continue;
     // 同一句确认可以对应完全不同的问题；只有同一组可见原文才算重复。
     const key = json([user, reply]);

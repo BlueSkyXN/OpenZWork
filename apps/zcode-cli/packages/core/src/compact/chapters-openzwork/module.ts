@@ -5,6 +5,7 @@ import type { ReconstructionOptions } from "@zcode/shared";
 import { replyFragments, requestBody, settingsFor, toolPassage } from "./segments.js";
 import { collectEvidence, directory } from "./evidence.js";
 import { MAX_QUOTED_CHAPTERS, QUOTE_HEADER } from "./selection.js";
+import { chapterSections, projectedSections } from "./origin.js";
 
 const MAX_RECOMMENDATIONS = 24;
 
@@ -93,7 +94,7 @@ export function priorQuotes(text: string): Quotation[] {
 
 function collectChapters(entries: readonly RuntimeMessageEntry[]) {
   const evidence = collectEvidence();
-  const chapters: Chapter[] = [];
+  const chapters: (Chapter & { reply?: string })[] = [];
   let active: number | undefined;
   function append({ historicalToolExcerpts, ...data }: Quotation) {
     const id = "C" + (chapters.length + 1);
@@ -113,23 +114,26 @@ function collectChapters(entries: readonly RuntimeMessageEntry[]) {
     if (entry.message.role === "user") evidence.reset();
     if (entry.metadata?.compactBoundary) {
       active = undefined;
-      for (const item of priorQuotes(visibleText(entry) ?? "")) append(item);
+      for (const item of priorQuotes(visibleText(entry) ?? "")) {
+        append(item);
+        if (!item.excerpt && item.user.includes("\n"))
+          chapterSections.set(chapters.at(-1)!, "merged");
+      }
     } else if (entry.message.role === "user") {
       active = undefined;
       const user = userText(entry);
       if (!user?.trim()) continue;
       active = chapters.length;
       append({ user });
+      const sections = projectedSections(entry, user, visibleText(entry));
+      if (sections) chapterSections.set(chapters[active]!, sections);
     } else if (active !== undefined) {
       evidence.observe(entry, chapters[active]!.id);
       if (entry.message.role !== "assistant") continue;
       const reply = visibleText(entry);
       // 只将最后一条纯文本答复作为本轮答复，工具调用前的旁白不单独留存。
-      chapters[active] = {
-        id: chapters[active]!.id,
-        user: chapters[active]!.user,
-        ...(reply?.trim() ? { reply } : {}),
-      };
+      if (reply?.trim()) chapters[active]!.reply = reply;
+      else delete chapters[active]!.reply;
     }
   }
   return { chapters, tools: evidence.tools };
@@ -144,9 +148,16 @@ export function prepareChapters(
   const { chapters, tools: observations } = collectChapters(entries);
   const settings = settingsFor(options);
   // 自动压缩保留的尾段不在摘要输入中，其中的撤销仍须参与判断。
-  const recent = preserved.map(userText).filter((s): s is string => !!s?.trim());
-  const hint = recent.at(-1);
-  const recentChanges = recent.filter(isRevision);
+  const recent = preserved.flatMap((entry) => {
+    const user = userText(entry);
+    return user?.trim()
+      ? [{ user, sections: projectedSections(entry, user, visibleText(entry)) }]
+      : [];
+  });
+  const hint = recent.at(-1)?.user;
+  const recentChanges = recent
+    .flatMap(({ user, sections }) => sections ?? [user])
+    .filter(isRevision);
   const cues = recentChanges.filter((text) => text !== hint && text.length <= 512).slice(-3);
   const focus = instructions?.trim() || hint || chapters.at(-1)?.user || "";
   const tools =

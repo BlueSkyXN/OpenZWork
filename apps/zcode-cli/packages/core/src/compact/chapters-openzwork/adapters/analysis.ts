@@ -495,6 +495,7 @@ export function reconstructionWindow(
           recoverable: true,
           retryable: true,
         });
+      // 更正和模型给出的替代编号都不授权回读。正式选材只使用当前窗口的材料。
       return reviewSelection(runtime, plan, choice, model, trace, signal);
     },
   };
