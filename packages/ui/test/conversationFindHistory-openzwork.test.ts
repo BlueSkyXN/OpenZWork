@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import { createElement } from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ConversationRow } from "@zcode/shared/zcode-protocol-v4";
 import { TooltipProvider } from "@/components/ui/tooltip.js";
 import { ZCodeIntlProvider } from "@/i18n/IntlProvider.js";
 import { DEFAULT_CODE_PREVIEW_SETTINGS } from "@/lib/codePreviewSettings.js";
 import { ConversationTimeline } from "@/v4/ConversationTimeline.js";
+import { buildConversationTurnRenderUnits } from "@/v4/conversationTurnRenderUnits.js";
+import { useConversationTimelineFind } from "@/v4/useConversationTimelineFind.js";
 
 function turn(
   turnId: string,
@@ -124,4 +126,42 @@ it("OW-P123：查找只临时呈现当前命中的工作过程，保留手动展
   expect(remounted.getAttribute("aria-expanded")).toBe("false");
   view.rerender(display("验证通过", 0, 2, history));
   expect(remounted.getAttribute("aria-expanded")).toBe("true");
+});
+
+it("OW-P123：前页插入同词命中时，原回复保持收起且不滚向旧序号指向的行", () => {
+  const recent = turn("current", 89, "复核结果");
+  const older = turn("older", 9, "早期复核");
+  const report = vi.fn();
+  const scrollToUnit = vi.fn();
+  const query = (rows: ConversationRow[], index: number, navigation = 0) => ({
+    rows,
+    renderUnits: { history: buildConversationTurnRenderUnits(rows), tail: [] },
+    rootRef: { current: null },
+    sessionKey: "search",
+    workspaceKey: "/project",
+    mountedRowsKey: String(rows.length),
+    canLoadOlder: false,
+    loadingOlder: false,
+    conversationFindQuery: "复核",
+    conversationFindActiveIndex: index,
+    conversationFindNavigationRequestId: navigation,
+    onConversationFindMatchStateChange: report,
+    scrollToUnit,
+    isMountedLayoutMeasured: () => true,
+  });
+  const { result, rerender } = renderHook(useConversationTimelineFind, {
+    initialProps: query(recent, 0),
+  });
+  expect(result.current?.rowId).toBe(91);
+  act(() => result.current!.dismiss());
+  scrollToUnit.mockClear();
+  const loaded = [...older, ...recent];
+  rerender(query(loaded, 0));
+  expect(report).toHaveBeenLastCalledWith({ matchCount: 2, activeIndex: 1 });
+  expect(scrollToUnit).not.toHaveBeenCalledWith(0);
+  expect(result.current).toBeUndefined();
+  rerender(query(loaded, 1));
+  expect(result.current).toBeUndefined();
+  rerender(query(loaded, 0, 1));
+  expect(result.current?.rowId).toBe(11);
 });

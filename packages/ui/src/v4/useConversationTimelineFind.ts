@@ -253,10 +253,34 @@ export function useConversationTimelineFind({
       searchResultHighlightRequest,
     ],
   );
-  const [resolvedFindActiveIndex, setResolvedFindActiveIndex] = useState(-1);
-  const findActiveKeyRef = useRef<ConversationFindMatchKey | null>(null);
-  const lastFindQueryRef = useRef("");
-  const lastExternalActiveIndexRef = useRef(conversationFindActiveIndex);
+  // OW-P123：用旧全局序号读取补页后的索引，会先展开并滚向前页的同词行，随后才回到原行。
+  // 本轮渲染先按行及行内命中重定位。外层可能还持有原序号，也可能已回传上次报告的新序号。
+  const [anchor, setAnchor] = useState<{
+    workspaceKey: string;
+    sessionKey: string;
+    query: string;
+    navigationRequestId: number;
+    requestedIndex: number;
+    reportedIndex: number;
+    key: ConversationFindMatchKey | null;
+  }>();
+  const previousKey =
+    anchor?.workspaceKey === workspaceKey &&
+    anchor.sessionKey === sessionKey &&
+    anchor.query === conversationFindQuery &&
+    anchor.navigationRequestId === conversationFindNavigationRequestId &&
+    (conversationFindActiveIndex === anchor.requestedIndex ||
+      conversationFindActiveIndex === anchor.reportedIndex)
+      ? anchor.key
+      : null;
+  const rebasedIndex = useMemo(
+    () => findConversationMatchIndexByKey(conversationFindIndex, previousKey),
+    [conversationFindIndex, previousKey],
+  );
+  const resolvedFindActiveIndex =
+    rebasedIndex >= 0
+      ? rebasedIndex
+      : resolveConversationFindActiveIndex(conversationFindIndex, conversationFindActiveIndex);
   const lastFindScrollKeyRef = useRef("");
   const lastFindHighlightScrollKeyRef = useRef("");
   const lastFindAutoLoadAttemptRef = useRef("");
@@ -268,6 +292,23 @@ export function useConversationTimelineFind({
     resolvedFindActiveIndex >= 0
       ? (conversationFindIndex.matches[resolvedFindActiveIndex] ?? null)
       : null;
+  if (!activeFindMatch) {
+    if (anchor) setAnchor(undefined);
+  } else if (
+    rebasedIndex < 0 ||
+    anchor?.requestedIndex !== conversationFindActiveIndex ||
+    anchor.reportedIndex !== resolvedFindActiveIndex
+  ) {
+    setAnchor({
+      workspaceKey,
+      sessionKey,
+      query: conversationFindQuery,
+      navigationRequestId: conversationFindNavigationRequestId,
+      requestedIndex: conversationFindActiveIndex,
+      reportedIndex: resolvedFindActiveIndex,
+      key: rebasedIndex >= 0 ? previousKey : getConversationFindMatchKey(activeFindMatch),
+    });
+  }
   // OW-P123：补页会移动回合下标并卸载虚拟行。由查找保留本次定位的收起操作，
   // 下标只用于找到回合。离开命中或关闭查找就丢弃，显式再定位也有新版本。
   const [dismissedFind, setDismissedFind] = useState<string>();
@@ -289,45 +330,15 @@ export function useConversationTimelineFind({
 
   useEffect(() => {
     if (!conversationFindIndex.query) {
-      findActiveKeyRef.current = null;
-      lastFindQueryRef.current = "";
       lastFindScrollKeyRef.current = "";
       lastFindHighlightScrollKeyRef.current = "";
-      setResolvedFindActiveIndex(-1);
       clearConversationFindHighlights();
-      onConversationFindMatchStateChange?.({ matchCount: 0, activeIndex: -1 });
-      return;
     }
-
-    const queryChanged = lastFindQueryRef.current !== conversationFindIndex.query;
-    const externalActiveIndexChanged =
-      lastExternalActiveIndexRef.current !== conversationFindActiveIndex;
-    let nextActiveIndex = resolveConversationFindActiveIndex(
-      conversationFindIndex,
-      conversationFindActiveIndex,
-    );
-
-    if (!queryChanged && !externalActiveIndexChanged) {
-      const rebasedIndex = findConversationMatchIndexByKey(
-        conversationFindIndex,
-        findActiveKeyRef.current,
-      );
-      if (rebasedIndex >= 0) {
-        nextActiveIndex = rebasedIndex;
-      }
-    }
-
-    const activeMatch =
-      nextActiveIndex >= 0 ? (conversationFindIndex.matches[nextActiveIndex] ?? null) : null;
-    findActiveKeyRef.current = getConversationFindMatchKey(activeMatch);
-    lastFindQueryRef.current = conversationFindIndex.query;
-    lastExternalActiveIndexRef.current = nextActiveIndex;
-    setResolvedFindActiveIndex(nextActiveIndex);
     onConversationFindMatchStateChange?.({
       matchCount: conversationFindIndex.matchCount,
-      activeIndex: nextActiveIndex,
+      activeIndex: resolvedFindActiveIndex,
     });
-  }, [conversationFindActiveIndex, conversationFindIndex, onConversationFindMatchStateChange]);
+  }, [resolvedFindActiveIndex, conversationFindIndex, onConversationFindMatchStateChange]);
 
   useEffect(() => {
     if (
