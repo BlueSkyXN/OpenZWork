@@ -309,6 +309,7 @@ it.each(["存储", "会话探测"] as const)(
     });
     const changed = vi.fn();
     const sub = second.service.onDidChange(changed);
+    let inFlight: ReturnType<typeof second.service.getOverview> | undefined;
     try {
       expect((await second.service.getOverview()).enabled).toBe(true);
       changed.mockClear();
@@ -325,7 +326,7 @@ it.each(["存储", "会话探测"] as const)(
           return { sessions: [], searchScope: { scopes: [], unavailableSources: [] } };
         });
       }
-      const inFlight = second.service.getOverview();
+      inFlight = second.service.getOverview();
       await entered.promise;
 
       await first.service.setEnabled(false);
@@ -347,8 +348,10 @@ it.each(["存储", "会话探测"] as const)(
       expect((await second.service.getOverview()).enabled).toBe(true);
       expect(changed).toHaveBeenCalledTimes(1);
     } finally {
-      if (stage === "会话探测") vi.useRealTimers();
       release.resolve();
+      // 停用写入失败时也先等总览收尾，避免销毁 Host 产生额外的未处理取消错误。
+      if (inFlight) await Promise.allSettled([inFlight]);
+      if (stage === "会话探测") vi.useRealTimers();
       sub.dispose();
       first.service.dispose();
     }
