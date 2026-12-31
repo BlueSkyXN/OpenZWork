@@ -829,7 +829,8 @@ describe("AgentRuntime background Memory extraction", () => {
       cliStorageRoot: CLI_STORAGE_ROOT,
       workspacePath: WORKSPACE_PATH,
     });
-    const memoryPath = `${memoryRoot}/fact.md`;
+    // OW-P124：内存文件系统按原字符串查找，夹具路径需与 Edit 规范化后的路径一致。
+    const memoryPath = join(memoryRoot, "fact.md");
     const fileSystemPort = new MemoryFileSystem({ [memoryPath]: "old fact" });
     const toolRegistry = createToolRegistry();
     let extractionTurn = 0;
@@ -883,7 +884,8 @@ describe("AgentRuntime background Memory extraction", () => {
   ])(
     "delivers the Read partial-view notice to the next Extraction request ($label)",
     async ({ midConversationSystem, noticeRole }) => {
-      const longPath = `${WORKSPACE_PATH}/long-notes.md`;
+      // OW-P124：Read 在 Windows 上也应读到长文件，才能核对截断提示的角色。
+      const longPath = join(WORKSPACE_PATH, "long-notes.md");
       const fileSystemPort = new MemoryFileSystem({
         [longPath]: Array.from(
           { length: 1_800 },
@@ -936,7 +938,8 @@ describe("AgentRuntime background Memory extraction", () => {
       cliStorageRoot: CLI_STORAGE_ROOT,
       workspacePath: WORKSPACE_PATH,
     });
-    const memoryPath = `${memoryRoot}/fact.md`;
+    // OW-P124：两次 Edit 与最终断言使用同一个平台路径。
+    const memoryPath = join(memoryRoot, "fact.md");
     const fileSystemPort = new MemoryFileSystem({ [memoryPath]: "first" });
     let extractionTurn = 0;
     let followupRequestText = "";
