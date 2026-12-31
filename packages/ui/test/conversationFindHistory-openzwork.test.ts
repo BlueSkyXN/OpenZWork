@@ -8,7 +8,12 @@ import { ZCodeIntlProvider } from "@/i18n/IntlProvider.js";
 import { DEFAULT_CODE_PREVIEW_SETTINGS } from "@/lib/codePreviewSettings.js";
 import { ConversationTimeline } from "@/v4/ConversationTimeline.js";
 
-function turn(turnId: string, start: number, detail: string): ConversationRow[] {
+function turn(
+  turnId: string,
+  start: number,
+  detail: string,
+  conclusion = "结论 " + turnId,
+): ConversationRow[] {
   const base = { turnId, createdAt: start, createdAtSeq: start };
   return [
     {
@@ -23,7 +28,7 @@ function turn(turnId: string, start: number, detail: string): ConversationRow[] 
     },
     { ...base, rowId: start + 1, kind: "userInput", origin: "realUser", text: "检查 " + turnId },
     { ...base, rowId: start + 2, kind: "assistantText", state: "complete", text: detail },
-    { ...base, rowId: start + 3, kind: "assistantText", state: "complete", text: "结论 " + turnId },
+    { ...base, rowId: start + 3, kind: "assistantText", state: "complete", text: conclusion },
   ];
 }
 
@@ -35,7 +40,21 @@ afterEach(() => {
 it("OW-P123：查找只临时呈现当前命中的工作过程，保留手动展开状态", async () => {
   // jsdom 没有布局，给虚拟列表一个可用视口。实际居中和高亮另用浏览器核对。
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(800);
-  const rows = [...turn("first", 1, "验证未过"), ...turn("second", 5, "验证通过")];
+  // 浏览器的计算样式会随开合更新。jsdom 中补上退出动画信号，未结束的动画仍占高度。
+  const getStyle = window.getComputedStyle.bind(window);
+  vi.spyOn(globalThis, "getComputedStyle").mockImplementation((element, pseudo) => {
+    const style = getStyle(element, pseudo);
+    if (element.matches('[data-slot="collapsible-content"]')) {
+      Object.defineProperties(style, {
+        display: { get: () => (element.hasAttribute("hidden") ? "none" : "block") },
+        animationName: {
+          get: () => (element.getAttribute("data-state") === "closed" ? "collapsible-up" : "none"),
+        },
+      });
+    }
+    return style;
+  });
+  const rows = [...turn("first", 1, "验证未过"), ...turn("second", 5, "验证通过", "通过后的结论")];
   const context = {
     workspacePath: "/project",
     theme: "light" as const,
@@ -69,6 +88,15 @@ it("OW-P123：查找只临时呈现当前命中的工作过程，保留手动展
   expect(await screen.findByText("验证通过")).toBeTruthy();
   expect(states()).toEqual(["false", "true"]);
   view.rerender(display("结论"));
+  expect(states()).toEqual(["false", "false"]);
+
+  // OW-P123：同轮两次命中。定位末段时，上一个临时展开的长段不能继续占据退出动画的高度。
+  view.rerender(display("通过"));
+  const temporary = screen.getByText("验证通过");
+  expect(states()).toEqual(["false", "true"]);
+  view.rerender(display("通过", 1));
+  expect(temporary.isConnected).toBe(false);
+  expect(screen.getByText("通过后的结论")).toBeTruthy();
   expect(states()).toEqual(["false", "false"]);
 
   fireEvent.click(first);

@@ -204,7 +204,7 @@ function ConversationAssistantWorkContent({
   context: ConversationRowRenderContext;
   /** running turn 的正文可能暂时落在 history renderer，仍需隐藏特化协议原文。 */
   assistantCodeCommentProjectionEnabled?: boolean;
-  historyContainer?: { chunkKey: string; open: boolean };
+  historyContainer?: { chunkKey: string; open: boolean; revealMatch?: boolean };
 }) {
   const { intl } = useZCodeIntl();
   const summaryBoundary = useContext(SummaryGroupBoundaryContext);
@@ -306,6 +306,9 @@ function ConversationAssistantWorkContent({
 
   return (
     <CollapsibleContent
+      // OW-P123：查找临时内容直接以展开状态挂载，离开命中立即卸载。若沿用普通收起动画，
+      // 下一项会按旧高度居中，随后被带出视口。手动开合始终复用同一容器。
+      key={historyContainer.revealMatch ? "find" : "manual"}
       // 运行时确认此处 overflow-hidden 裁掉外叠徽标；扩展绘制边界并抵消位移，保留折叠裁切。
       className="-mx-1 -mb-1 px-1 pb-1"
       data-testid={testId(TID_CHAT_ASSISTANT_HISTORY_CONTENT, historyContainer.chunkKey)}
@@ -591,11 +594,7 @@ function ConversationWorkSegmentFlow({
       // 外层 flex gap 不属于 Radix 测量的 content 高度，收起到 0 后会在
       // display:none 的最后一帧再少 20px。普通兄弟用外边距保持原盒模型，history
       // 的间距则放进动画层。
-      className={cn(
-        "history-message flex flex-col [&>*+*:not([data-slot='collapsible-content'])]:mt-5",
-        // OW-P123：高度动画开始时内容仍被裁切，浏览器会把居中滚动消耗在折叠容器内。
-        revealMatch && "[&>[data-slot=collapsible-content]]:animate-none!",
-      )}
+      className="history-message flex flex-col [&>*+*:not([data-slot='collapsible-content'])]:mt-5"
     >
       {segment.flowItems.map((item, index) => {
         const showHistoryStatus = shouldShowHistoryStatus && index === firstAssistantFlowItemIndex;
@@ -619,7 +618,7 @@ function ConversationWorkSegmentFlow({
               rows={item.rows}
               context={context}
               assistantCodeCommentProjectionEnabled={assistantCodeCommentProjectionEnabled}
-              historyContainer={{ chunkKey, open }}
+              historyContainer={{ chunkKey, open, revealMatch }}
             />
           );
         } else if (item.kind === "assistantText") {
