@@ -1124,6 +1124,8 @@ it.each([
   const target = { ...ref("project"), sourceServerId: HOST };
   const { id } = store.insertDelegation({
     assistantId: "core",
+    // 只观察这次返工的回流。历史交付不生成另一笔早已到期的自动跟进。
+    reportTo: null,
     target,
     commandId: "first",
     kind: "send",
