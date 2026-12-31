@@ -264,17 +264,43 @@ export function createAppExecutionPorts(
     projectId?: string | null,
   ) {
     const binding = getAppControlBinding(context);
-    if ("assertDispatchPermit" in binding && binding.assertDispatchPermit) {
-      await binding.assertDispatchPermit(); // OpenZWork(OZ-F015)：异步准备期间本人可能已撤销授权。
-      binding.assertCurrent();
+    let dispatch = "dispatchWithPermit" in binding ? binding.dispatchWithPermit : undefined;
+    // OW-P122：普通审批通过后，调用仍可能在配置刷新或存储启动期间被取消。
+    if (
+      "callerSessionId" in binding &&
+      (envelope.type === "createSession" || envelope.type === "sendText")
+    ) {
+      // OpenZWork(OZ-F015)：发出命令前同时复核派工许可。
+      const verify = binding.assertDispatchPermit;
+      let preparing = false;
+      dispatch = async (send) => {
+        try {
+          if (verify) await verify();
+          getAppControlBinding(context);
+        } catch (error) {
+          if (error instanceof SessionControlError) throw error;
+          throw new SessionControlError("unavailable", "无法确认本次派工仍有效，请检查连接和授权。");
+        }
+        try {
+          return await send();
+        } catch (error) {
+          // OW-P122：预留会话号早于配置刷新。仅在执行端确认仍在准备时排除已发送，避免登记空委托。
+          if (!preparing || error instanceof SessionControlError) throw error;
+          if (context.signal?.aborted || binding.signal.aborted)
+            throw new SessionControlError("cancelled", "App control call cancelled");
+          throw new SessionControlError("unavailable", "目标会话准备失败，本次命令未发出。");
+        }
+      };
+      dispatch.onPreparation = (pending) => {
+        preparing = pending;
+      };
     }
     const params = withTrustedZCodeAgentV4Connection(
       { ...target, ...(projectId !== undefined ? { projectId } : {}), envelope },
       { connectionId: binding.connectionId, clientMode: "desktop-continuous" },
     );
     // OpenZWork(OZ-F015)：目标和输入能力核对后先复验，Agent 准备完成时还要在实际发出前复验。
-    if ("dispatchWithPermit" in binding && binding.dispatchWithPermit) {
-      const dispatch = binding.dispatchWithPermit;
+    if (dispatch) {
       hostCommandDispatch.set(params, dispatch);
       return dispatch(() => {
         // 交给 Agent 后仅由执行端说明是否仍在准备。没有该信号就保留接纳未知。

@@ -266,6 +266,10 @@ sequenceDiagram
 
 授权写入独立的桌面控制通道。SQLite 行保存来源、目标和有效期，Host 以专用凭据签名。撤销需要本人确认，撤销后再次派工恢复原有审批。网页远控可使用助理会话，授权在本机桌面管理。
 
+会话工具新建或续办时，AppControl 先核对调用状态，使用派工许可时还要核对本次许可。目标 Agent 准备好配置后、协议客户端等到存储就绪后，在发出命令前再次核对。普通审批通过后取消本次调用，同样停止派工。授权已撤销、过期、无法核实或调用已取消时不登记新委托。
+
+本机 Agent 或协议客户端确认命令仍在准备时，配置刷新失败、连接关闭等错误按未发出处理，不登记委托。新建时预留的会话号只能用于定位目标。命令交给传输层后，取消调用或撤销授权不撤回该命令。丢失回执或执行端未提供准备状态、无法确认是否已发出时，保留接纳未知。能定位目标时按原目标和命令号回查，不重发。
+
 ```mermaid
 sequenceDiagram
     actor U as 本人
@@ -278,8 +282,16 @@ sequenceDiagram
     C->>H: 工具调用需要普通审批，询问本次许可
     H-->>C: 有效授权对应的调用凭证，或交回原审批
     C->>H: 提交实际工具输入
-    H->>H: 复核当前授权、来源、目标、连接和本次调用
-    H->>T: 通过后提交
+    H->>H: 核对来源、目标、连接和本次调用，有派工许可时复核许可
+    H->>H: 准备目标配置，若等待存储则在就绪后复核
+    alt 准备失败且确认未发出，或发送前许可失效、无法确认、调用取消
+        H-->>C: 返回错误，不登记委托
+    else 许可有效且调用仍在进行
+        H->>T: 提交一次
+        opt 回执不明
+            H->>T: 按原目标和命令号查询
+        end
+    end
 ```
 
 ## 派工与跟进
@@ -425,6 +437,8 @@ sequenceDiagram
 ```
 
 从桌面或配对网页删除排队中的跟进消息，只撤回该批提醒。CLI 确认输入在执行前取消时，Host 停止这批投递，包括回执丢失后重试原请求才得知取消的情况。委托本身、工作台记录和之后的新进展不受影响。重启意外丢弃未执行输入时，可换请求 ID 重投原批次。排队中或接纳未知时按原请求核对，不能据此换号。
+
+若撤回的是目标会话中尚未执行的委托输入，CLI 对该命令返回 `failed` 和 `fault.command.inputCancelled`。Host 保留命令状态，在发给原助理的事件 `detail` 中说明输入已在执行前取消，供助理遵守本人的停止要求。重启丢弃、准入失败和执行中断不作此标记。不把取消说明写成目标会话的回复或工作台预览。
 
 命令查询不可用（`fault.command.queryUnavailable`）和同一命令 ID 的请求冲突（`proto.commandConflict`）都不能说明原输入是否执行。无论来自提交回执还是命令查询，Host 都保留原批次并在下次核对。模型不可用、恢复告警、等待本人决定如何处理暂停队列、Core 拒绝准入时，CLI 恢复原拒绝原因。确认未接纳后按既有规则重试，不能代替本人裁决队列。
 
@@ -597,7 +611,7 @@ sequenceDiagram
 - ZB-42　删除排队中的自动跟进消息，运行中和重启后都能查到原命令已取消。同批不再投递，退还未执行的额度，其他批次照常送达。另测原核心未打开、准备失败、停用、换绑、失权、租约失效和额度已满，对照重启丢失、回执未知和立即发送。见 `v4-gateway.test.ts`、`zbotReports-openzwork.test.ts`、`zbotNative-openzwork.test.ts` 和 `zbotReportDelivery-openzwork.test.ts`。
 - ZB-43　原核心派工后删除并建立新核心。旧事件、后到状态、在途新建、续办和返工的回执均不唤醒新核心，工作台仍显示结果。新核心自己的委托和本人重新发起的返工可正常回流。见 `zbotReports-openzwork.test.ts`、`zbotNative-openzwork.test.ts`。
 - ZB-44　工作台返工区分已接纳、接纳未知和明确拒绝。核对冷重启后直接返工、恢复期间停用或失权、提示、草稿、刷新、拒绝后改稿重提的请求 ID、原命令跟踪与单次提交。见 `zbotDelegations-openzwork.test.ts`、`zbotNative-openzwork.test.ts`。停用时的表单卸载、回执和作用域隔离见 `zbotNavEntry-openzwork.test.ts`。跨窗口停用再开启、写入失败、代次丢失和派发前后的对照见 `zbotNative-openzwork.test.ts` 与 `zcodeAgentService.providerRefreshBarrier.test.ts`，跨端冷重启见 ZB-42/45。
-- ZB-45　个人助理工作流按[五组场景](../testing/zbot-e2e-openzwork.md#zb-45-个人助理工作流)验收。核对只读查询、授权续办、两位小 bot 协作、交付回查、本人撤回。Host 和 CLI 用合成命令验证路由、权限与回查依据。助理最终结论单独验收。
+- ZB-45　个人助理工作流按[五组场景](../testing/zbot-e2e-openzwork.md#zb-45-个人助理工作流)验收。核对只读查询、授权续办、两位小 bot 协作、交付回查、本人撤回。Host 和 CLI 用合成命令验证路由、权限与回查依据。`zbotGrants-openzwork.test.ts` 核对授权签发和撤销，`zcodeAgentService.providerRefreshBarrier.test.ts` 核对配置刷新、存储等待和已发出命令的边界。`zbotTracking-openzwork.test.ts` 核对目标输入取消与普通失败在同一批跟进中的区别。助理最终结论单独验收。
 
 ## 跨窗口和恢复验收
 

@@ -122,6 +122,8 @@ export interface DelegationPatch {
   preview?: string;
   /** 后台按批观察时只保留有界的工作台预览和回流节选。 */
   completion?: CompletionReply;
+  /** 仅用于本次跟进，不改写委托状态或回复预览。 */
+  cancelledBeforeStart?: boolean;
   settledAt?: number;
 }
 
@@ -558,11 +560,13 @@ export class ZbotStore {
     if (result.changes === 1 && reportable && !row.report_detached) {
       const recipient = this.getAssistant(current.assistantId)?.session;
       if (recipient) {
-        const completion =
+        const content =
           next.status === "completed"
             ? (patch.completion ?? completionReply(patch.preview))
-            : undefined;
-        this.automatic.enqueue({ ...current, ...next }, recipient, time, completion);
+            : next.status === "failed" && patch.cancelledBeforeStart
+              ? { detail: "目标输入在执行前已取消。" }
+              : undefined;
+        this.automatic.enqueue({ ...current, ...next }, recipient, time, content);
       }
     }
     return result.changes === 1 && (!version || reportable);

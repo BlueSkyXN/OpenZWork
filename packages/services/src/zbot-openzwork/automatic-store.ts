@@ -193,16 +193,16 @@ export class ZbotAutomaticStore {
     delegation: ZbotDelegation,
     recipient: ZbotSessionRef,
     time: number,
-    completion?: CompletionReply,
+    content?: CompletionReply | { detail: string },
   ): void {
     const event: ReportEvent = {
       title: delegation.title,
       sessionId: delegation.target.sessionId,
       commandId: delegation.commandId,
       status: delegation.status,
-      ...completion,
+      ...content,
     };
-    if (!completion) {
+    if (!content) {
       const detail = delegation.attention?.message ?? delegation.preview;
       if (detail) event.detail = detail.slice(0, DETAIL_LIMIT);
     }
