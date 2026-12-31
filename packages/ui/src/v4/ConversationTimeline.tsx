@@ -1563,7 +1563,8 @@ function ConversationTimelineImpl({
     [isContentWidthChanging, virtualizer],
   );
 
-  useConversationTimelineFind({
+  // OW-P123：只通知命中的回合，虚拟历史和常驻尾轮共用查找索引。
+  const findReply = useConversationTimelineFind({
     rootRef: scrollRef,
     renderUnits,
     rows,
@@ -2041,6 +2042,7 @@ function ConversationTimelineImpl({
                     >
                       <ConversationTurnGroup
                         unit={unit}
+                        findReply={findReply?.unitIndex === virtualRow.index ? findReply : undefined}
                         nowMs={unit.isRunning ? liveNowMs : undefined}
                         apiRetry={null}
                         context={rowContext}
@@ -2068,6 +2070,7 @@ function ConversationTimelineImpl({
                 >
                   <ConversationTurnGroup
                     unit={liveUnit}
+                    findReply={findReply?.unitIndex === liveUnitIndex ? findReply : undefined}
                     nowMs={liveUnit.isRunning ? liveNowMs : undefined}
                     apiRetry={apiRetry}
                     context={rowContext}

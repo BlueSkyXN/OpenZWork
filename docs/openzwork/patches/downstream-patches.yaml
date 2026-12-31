@@ -2361,6 +2361,26 @@ patches:
       - apps/zcode-cli/packages/bootstrap/tests/v4-gateway.test.ts
     retire: 上游持久命令恢复能区分 sendText 准入拒绝和本人撤回，与热态查询一致。
 
+  - id: OW-P123
+    title: 会话内查找计入折叠的回复却无法显示命中行
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 已结束的回合包含多段回复，用户在当前会话中查找只出现在工作过程内的文字。
+    impact: 查找显示命中，按回车或切换结果只滚到回合起点，用户看不到对应的回复。
+    cause: 查找索引包含全部回复行，折叠的工作段却没有挂载命中行。展开初期的高度动画还会让浏览器滚动内部裁切容器。
+    evidence: 用两轮合成回复查找前一轮中段的唯一文本，修复前显示 1/1，手动展开才出现高亮。只挂载行时高亮仍在视口外。
+    fix: 沿用会话查找选中的回合和行号，临时呈现命中的工作段，跳过该次展开的高度动画，再按既有测量和高亮流程定位。
+    files:
+      - packages/ui/src/v4/useConversationTimelineFind.ts
+      - packages/ui/src/v4/ConversationTimeline.tsx
+      - packages/ui/src/v4/ConversationTurnGroup.tsx
+    regression:
+      - packages/ui/test/conversationFindHistory-openzwork.test.ts
+    refs:
+      - docs/specs/ui-platform-boundaries-openzwork.md
+    retire: 上游会话内查找可直接显示并定位工作过程中的回复，切换结果和关闭查找不覆盖手动开合状态。
+
   - id: OW-P120
     title: 远端附件暂存和清理可能使用未读完的家目录
     kind: product

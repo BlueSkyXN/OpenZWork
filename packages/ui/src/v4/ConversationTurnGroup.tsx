@@ -92,6 +92,7 @@ import { toolCallRowToLegacyNode } from "@/v4/toolCallRowAdapter.js";
 
 interface ConversationTurnGroupProps {
   unit: ConversationTurnRenderUnit;
+  findReply?: { rowId: number; navigationRequestId: number };
   /** Timeline 的共享 UI 时钟；用于运行态即时刷新展示。 */
   nowMs?: number;
   /** 仅由 Timeline 注入给当前 live turn；历史 turn 永远不携带运行时 retry。 */
@@ -515,6 +516,7 @@ function useContinuousGroupKeys<T>(
 function ConversationWorkSegmentFlow({
   metricsHeader,
   segment,
+  findReply,
   turnRunning,
   sourceCommandIds,
   context,
@@ -532,6 +534,7 @@ function ConversationWorkSegmentFlow({
 }: {
   metricsHeader?: TurnHeaderRow;
   segment: ConversationTurnWorkSegment;
+  findReply?: ConversationTurnGroupProps["findReply"];
   turnRunning: boolean;
   sourceCommandIds: readonly string[];
   context: ConversationRowRenderContext;
@@ -549,6 +552,7 @@ function ConversationWorkSegmentFlow({
 }) {
   // 外层过程收纳由工作段独立控制，不能由内部工具分组隐藏入口或强制展开。
   const [historyOpen, setHistoryOpen] = useState(segment.assistantHistoryDefaultOpen);
+  const [dismissedFind, setDismissedFind] = useState<typeof findReply>();
   const flowItemKeys = useContinuousGroupKeys(segment.flowItems, (item) =>
     item.kind === "userInput" || item.kind === "assistantText"
       ? { kind: item.kind, rowIds: [item.row.rowId], key: `${item.kind}:${item.row.rowId}` }
@@ -566,16 +570,32 @@ function ConversationWorkSegmentFlow({
     (item) => item.kind !== "userInput",
   );
   let historyChunkIndex = 0;
-  const open = turnRunning || segment.assistantHistoryDefaultOpen || historyOpen;
+  // OW-P123：折叠中的命中行没有 DOM，无法高亮。只在定位该段时临时显示，不改手动开合状态。
+  const alwaysOpen = turnRunning || segment.assistantHistoryDefaultOpen;
+  const revealMatch =
+    !alwaysOpen &&
+    !historyOpen &&
+    findReply !== undefined &&
+    findReply !== dismissedFind &&
+    segment.assistantHistoryRows.some((row) => row.rowId === findReply.rowId);
+  const open = alwaysOpen || historyOpen || revealMatch;
+  const changeOpen = (next: boolean) => {
+    setHistoryOpen(next);
+    setDismissedFind(next ? undefined : findReply);
+  };
 
   return (
     <Collapsible
       open={open}
-      onOpenChange={turnRunning || segment.assistantHistoryDefaultOpen ? undefined : setHistoryOpen}
+      onOpenChange={alwaysOpen ? undefined : changeOpen}
       // 外层 flex gap 不属于 Radix 测量的 content 高度，收起到 0 后会在
       // display:none 的最后一帧再少 20px。普通兄弟用外边距保持原盒模型，history
       // 的间距则放进动画层。
-      className="history-message flex flex-col [&>*+*:not([data-slot='collapsible-content'])]:mt-5"
+      className={cn(
+        "history-message flex flex-col [&>*+*:not([data-slot='collapsible-content'])]:mt-5",
+        // OW-P123：高度动画开始时内容仍被裁切，浏览器会把居中滚动消耗在折叠容器内。
+        revealMatch && "[&>[data-slot=collapsible-content]]:animate-none!",
+      )}
     >
       {segment.flowItems.map((item, index) => {
         const showHistoryStatus = shouldShowHistoryStatus && index === firstAssistantFlowItemIndex;
@@ -659,6 +679,7 @@ function ConversationWorkSegmentFlow({
 
 function ConversationTurnFlow({
   unit,
+  findReply,
   apiRetry,
   context,
   onFork,
@@ -671,6 +692,7 @@ function ConversationTurnFlow({
   assistantPreviewCardsAutoOpenKey,
 }: {
   unit: ConversationTurnRenderUnit;
+  findReply?: ConversationTurnGroupProps["findReply"];
   apiRetry: ApiRetryState | null;
   context: ConversationRowRenderContext;
   onFork?: (target: ConversationRowTarget) => void;
@@ -767,6 +789,7 @@ function ConversationTurnFlow({
           key={segment.key}
           metricsHeader={segment === workSegments[0] ? (unit.header ?? undefined) : undefined}
           segment={segment}
+          findReply={findReply}
           turnRunning={unit.isRunning}
           sourceCommandIds={[
             ...segment.flowItems.flatMap((item) =>
@@ -1040,6 +1063,7 @@ function ConversationBackgroundResultWork({
 
 function ConversationTurnGroupImpl({
   unit,
+  findReply,
   nowMs: _nowMs = Date.now(),
   apiRetry = null,
   context,
@@ -1288,6 +1312,7 @@ function ConversationTurnGroupImpl({
             ) : (
               <ConversationTurnFlow
                 unit={unit}
+                findReply={findReply}
                 apiRetry={apiRetry}
                 context={assistantRowContext}
                 onFork={canForkLatestAssistant ? onFork : undefined}
@@ -1394,6 +1419,7 @@ function ConversationTurnGroupImpl({
         ) : (
           <ConversationTurnFlow
             unit={unit}
+            findReply={findReply}
             apiRetry={apiRetry}
             context={assistantRowContext}
             onEdit={onEdit}
