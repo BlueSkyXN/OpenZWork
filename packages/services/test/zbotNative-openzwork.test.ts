@@ -309,6 +309,7 @@ it.each(["存储", "会话探测"] as const)(
     });
     const changed = vi.fn();
     const sub = second.service.onDidChange(changed);
+    let inFlight: ReturnType<typeof second.service.getOverview> | undefined;
     try {
       expect((await second.service.getOverview()).enabled).toBe(true);
       changed.mockClear();
@@ -316,13 +317,16 @@ it.each(["存储", "会话探测"] as const)(
       if (stage === "存储") {
         blockStore = true;
       } else {
+        // 另一窗口写开关文件可能耗尽 300ms 探测预算，导致请求在停用前已按约定返回缓存。
+        // 此处只验证仍在途时读到停用，按信号推进；预算到期返回快照由 ZB-05 覆盖。
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
         second.control.listSessions.mockImplementationOnce(async () => {
           entered.resolve();
           await release.promise;
           return { sessions: [], searchScope: { scopes: [], unavailableSources: [] } };
         });
       }
-      const inFlight = second.service.getOverview();
+      inFlight = second.service.getOverview();
       await entered.promise;
 
       await first.service.setEnabled(false);
@@ -345,6 +349,9 @@ it.each(["存储", "会话探测"] as const)(
       expect(changed).toHaveBeenCalledTimes(1);
     } finally {
       release.resolve();
+      // 停用写入失败时也先等总览收尾，避免销毁 Host 产生额外的未处理取消错误。
+      if (inFlight) await Promise.allSettled([inFlight]);
+      if (stage === "会话探测") vi.useRealTimers();
       sub.dispose();
       first.service.dispose();
     }
