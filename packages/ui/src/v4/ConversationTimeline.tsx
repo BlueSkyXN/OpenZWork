@@ -1564,7 +1564,7 @@ function ConversationTimelineImpl({
   );
 
   // OW-P123：只通知命中的回合，虚拟历史和常驻尾轮共用查找索引。
-  const findReply = useConversationTimelineFind({
+  const matchedReply = useConversationTimelineFind({
     rootRef: scrollRef,
     renderUnits,
     rows,
@@ -1582,6 +1582,24 @@ function ConversationTimelineImpl({
     scrollToUnit,
     isMountedLayoutMeasured,
   });
+  // OW-P123：补页会重建命中对象并移动回合下标。下标只用于找回合，不能据此撤销手动收起。
+  const workspaceKey = rowContext.workspaceIdentity?.trim() || rowContext.workspacePath;
+  const findReply = useMemo(
+    () =>
+      matchedReply && {
+        unitIndex: matchedReply.unitIndex,
+        rowId: matchedReply.rowId,
+        requestKey: JSON.stringify([
+          workspaceKey,
+          sessionKey,
+          conversationFindQuery,
+          matchedReply.rowId,
+          matchedReply.rowMatchIndex,
+          conversationFindNavigationRequestId,
+        ]),
+      },
+    [matchedReply, workspaceKey, sessionKey, conversationFindQuery, conversationFindNavigationRequestId],
+  );
 
   const saveCurrentScrollMemoryRef = useRef(saveCurrentScrollMemory);
   saveCurrentScrollMemoryRef.current = saveCurrentScrollMemory;

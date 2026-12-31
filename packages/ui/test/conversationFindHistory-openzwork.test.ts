@@ -54,18 +54,18 @@ it("OW-P123：查找只临时呈现当前命中的工作过程，保留手动展
     }
     return style;
   });
-  const rows = [...turn("first", 1, "验证未过"), ...turn("second", 5, "验证通过", "通过后的结论")];
+  const rows = [...turn("first", 5, "验证未过"), ...turn("second", 9, "验证通过", "通过后的结论")];
   const context = {
     workspacePath: "/project",
     theme: "light" as const,
     codePreviewSettings: DEFAULT_CODE_PREVIEW_SETTINGS,
   };
-  const display = (query: string, activeIndex = 0, navigationRequestId = 0) =>
+  const display = (query: string, activeIndex = 0, navigationRequestId = 0, windowRows = rows) =>
     createElement(ZCodeIntlProvider, {
       initialLocale: "zh-CN",
       children: createElement(ConversationTimeline, {
-        rows,
-        totalCount: rows.length,
+        rows: windowRows,
+        totalCount: windowRows.length,
         sessionKey: "search",
         rowContext: context,
         conversationFindQuery: query,
@@ -104,8 +104,13 @@ it("OW-P123：查找只临时呈现当前命中的工作过程，保留手动展
   expect(states()).toEqual(["true", "true"]);
   fireEvent.click(second);
   expect(states()).toEqual(["true", "false"]);
-  view.rerender(display("验证通过", 0, 1));
+  // OW-P123：前插一轮无关历史后，原第 11 行仍是同一次定位，只有再次导航才重新显示。
+  const loaded = [...turn("older", 1, "早期记录"), ...rows];
+  view.rerender(display("验证通过", 0, 0, loaded));
+  expect(screen.getByTestId("chat-assistant-history-trigger-second")).toBe(second);
+  expect(states()).toEqual(["true", "false"]);
+  view.rerender(display("验证通过", 0, 1, loaded));
   expect(states()).toEqual(["true", "true"]);
-  view.rerender(display("", -1, 1));
+  view.rerender(display("", -1, 1, loaded));
   expect(states()).toEqual(["true", "false"]);
 });

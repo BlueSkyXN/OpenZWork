@@ -530,16 +530,6 @@ export function useConversationTimelineFind({
     };
   }, []);
 
-  // OW-P123：工作段只需本次定位的身份和行号。手动收起后，再次定位同一命中也要能展开。
-  return useMemo(
-    () =>
-      activeFindMatch?.rowKind === "assistantText"
-        ? {
-            unitIndex: activeFindMatch.unitIndex,
-            rowId: activeFindMatch.rowId,
-            navigationRequestId: conversationFindNavigationRequestId,
-          }
-        : undefined,
-    [activeFindMatch, conversationFindNavigationRequestId],
-  );
+  // OW-P123：只对当前会话查找选中的回复行临时展开工作段。
+  return activeFindMatch?.rowKind === "assistantText" ? activeFindMatch : undefined;
 }

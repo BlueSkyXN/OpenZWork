@@ -92,7 +92,7 @@ import { toolCallRowToLegacyNode } from "@/v4/toolCallRowAdapter.js";
 
 interface ConversationTurnGroupProps {
   unit: ConversationTurnRenderUnit;
-  findReply?: { rowId: number; navigationRequestId: number };
+  findReply?: { rowId: number; requestKey: string };
   /** Timeline 的共享 UI 时钟；用于运行态即时刷新展示。 */
   nowMs?: number;
   /** 仅由 Timeline 注入给当前 live turn；历史 turn 永远不携带运行时 retry。 */
@@ -555,7 +555,11 @@ function ConversationWorkSegmentFlow({
 }) {
   // 外层过程收纳由工作段独立控制，不能由内部工具分组隐藏入口或强制展开。
   const [historyOpen, setHistoryOpen] = useState(segment.assistantHistoryDefaultOpen);
-  const [dismissedFind, setDismissedFind] = useState<typeof findReply>();
+  const [dismissedFind, setDismissedFind] = useState<string>();
+  // OW-P123：仅保留当前定位的收起操作，离开命中或关闭后重新查找仍可展开。
+  if (dismissedFind !== undefined && dismissedFind !== findReply?.requestKey) {
+    setDismissedFind(undefined);
+  }
   const flowItemKeys = useContinuousGroupKeys(segment.flowItems, (item) =>
     item.kind === "userInput" || item.kind === "assistantText"
       ? { kind: item.kind, rowIds: [item.row.rowId], key: `${item.kind}:${item.row.rowId}` }
@@ -579,12 +583,12 @@ function ConversationWorkSegmentFlow({
     !alwaysOpen &&
     !historyOpen &&
     findReply !== undefined &&
-    findReply !== dismissedFind &&
+    findReply.requestKey !== dismissedFind &&
     segment.assistantHistoryRows.some((row) => row.rowId === findReply.rowId);
   const open = alwaysOpen || historyOpen || revealMatch;
   const changeOpen = (next: boolean) => {
     setHistoryOpen(next);
-    setDismissedFind(next ? undefined : findReply);
+    setDismissedFind(next ? undefined : findReply?.requestKey);
   };
 
   return (
