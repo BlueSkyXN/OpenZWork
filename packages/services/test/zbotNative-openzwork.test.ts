@@ -640,7 +640,7 @@ it("只记录名册会话已接纳的命令，同一命令只记一次", async (
 });
 
 it("跟进到完成时写入预览；待处理事项与其他需要处理的会话进入列表", async () => {
-  const { service, waitResults } = harness();
+  const { service, waitResults, control } = harness();
   const core = await service.openCore();
   await service.startCore({ prompt: "开始", requestId: "session" });
   const fromCore = sessionCaller("core-session", core.workspacePath);
@@ -678,6 +678,15 @@ it("跟进到完成时写入预览；待处理事项与其他需要处理的会�
     }),
     { session: expect.objectContaining({ sessionId: "other" }), title: "需要确认的任务" },
   ]);
+  // 待审批会立即触发回流。总览可先返回，派发锁也可能在回执之后才释放。
+  // 等本批回流和解锁都结束，避免后台建锁与 afterEach 删除临时根并发。
+  await vi.waitFor(async () => {
+    expect(control.sendToSession).toHaveBeenCalledOnce();
+    expect(store.automatic.nextDue()).toBeUndefined();
+    await expect(stat(join(root, ".locks", "revision-dispatch.lock"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
 });
 
 it("ZB-05 不看列表状态，最近的会话按实时摘要判断：在等你才列入，读取失败的不列，最多核对 20 条", async () => {
