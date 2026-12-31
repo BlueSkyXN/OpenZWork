@@ -2396,3 +2396,19 @@ patches:
     refs:
       - docs/specs/zbot-openzwork.md
     retire: 上游在目标 Agent 和协议客户端的准备结束后均能拦截已取消的调用，区分确认未发出和回执不明，并保留已发出命令的回执。
+
+  - id: OW-P124
+    title: Windows 后台记忆测试找不到夹具中的文件
+    kind: test
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 在 Windows 运行后台记忆提取的读取状态、长文截断和顺序编辑用例。
+    impact: 两个编辑用例保留旧值，两种消息模式都没有收到长文截断提示。
+    cause: 夹具手拼正斜杠，工具按平台规范化路径，内存文件系统按原字符串查找。
+    evidence: Windows 原作业同组 72 项中 4 项失败。用 Windows 路径规则回放可复现相同四项失败，改用原生路径后 72 项通过。
+    fix: 在三个夹具中用 node:path 的 join 构造路径，保留内存文件系统和原有断言。
+    files:
+      - apps/zcode-cli/packages/core/tests/runtime-memory-extraction.test.ts
+    regression:
+      - apps/zcode-cli/packages/core/tests/runtime-memory-extraction.test.ts
+    retire: 上游在 Windows 和 POSIX 上均用与读取、编辑工具一致的路径构造夹具，并覆盖原有四个场景。
