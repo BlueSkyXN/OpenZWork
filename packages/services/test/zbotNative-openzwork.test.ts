@@ -29,6 +29,7 @@ import {
 } from "@zcode/session-control/contracts";
 import type { AppControlService, AppControlServiceHandle } from "../src/app-control/contract.js";
 import type { CommandReply } from "../src/zbot-openzwork/command-reply.js";
+import * as companionWorkspace from "../src/zbot-openzwork/companion-workspace.js";
 import {
   SETTLED_DELEGATION_LIMIT,
   ZBOT_PLUGIN_ID,
@@ -661,12 +662,19 @@ it("跟进到完成时写入预览；待处理事项与其他需要处理的会�
         operation: { session: ref(session), sessionId: session, commandId: command },
       },
     });
+  using dispatchLock = vi.spyOn(companionWorkspace, "lockZbotDispatch");
   waitResults.push([
     snapshot("t1", "c1", "completed"),
     snapshot("t2", "c2", "needs_attention", { kind: "approval", message: "允许写入？" }),
   ]);
-  await vi.waitFor(() => expect(store.openDelegations()).toHaveLength(1));
+  await vi.waitFor(() => {
+    expect(store.openDelegations()).toHaveLength(1);
+    expect(dispatchLock).toHaveBeenCalledOnce();
+  });
   const overview = await service.getOverview();
+  // 待审批触发的回流可能在总览返回后才建锁，正常竞争也可能超过 waitFor 的 1 秒。
+  // 原派发锁的 Promise 覆盖目录准备到解锁，等它结束再允许 afterEach 清理临时根。
+  await dispatchLock.mock.results[0]!.value;
   expect(overview.delegations.find((entry) => entry.commandId === "c1")).toMatchObject({
     status: "completed",
     preview: "交付：已修复",
@@ -678,8 +686,6 @@ it("跟进到完成时写入预览；待处理事项与其他需要处理的会�
     }),
     { session: expect.objectContaining({ sessionId: "other" }), title: "需要确认的任务" },
   ]);
-  // 待审批会立即触发回流。总览可先返回，派发锁也可能在回执之后才释放。
-  // 等本批回流和解锁都结束，避免后台建锁与 afterEach 删除临时根并发。
   await vi.waitFor(async () => {
     expect(control.sendToSession).toHaveBeenCalledOnce();
     expect(store.automatic.nextDue()).toBeUndefined();
