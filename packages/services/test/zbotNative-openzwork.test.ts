@@ -316,6 +316,9 @@ it.each(["存储", "会话探测"] as const)(
       if (stage === "存储") {
         blockStore = true;
       } else {
+        // 另一窗口写开关文件可能耗尽 300ms 探测预算，导致请求在停用前已按约定返回缓存。
+        // 此处只验证仍在途时读到停用，按信号推进；预算到期返回快照由 ZB-05 覆盖。
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
         second.control.listSessions.mockImplementationOnce(async () => {
           entered.resolve();
           await release.promise;
@@ -344,6 +347,7 @@ it.each(["存储", "会话探测"] as const)(
       expect((await second.service.getOverview()).enabled).toBe(true);
       expect(changed).toHaveBeenCalledTimes(1);
     } finally {
+      if (stage === "会话探测") vi.useRealTimers();
       release.resolve();
       sub.dispose();
       first.service.dispose();
