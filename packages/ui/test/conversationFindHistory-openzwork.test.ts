@@ -113,4 +113,15 @@ it("OW-P123：查找只临时呈现当前命中的工作过程，保留手动展
   expect(states()).toEqual(["true", "true"]);
   view.rerender(display("", -1, 1, loaded));
   expect(states()).toEqual(["true", "false"]);
+
+  // OW-P123：让原尾轮进入虚拟历史，验证组件重挂载后仍遵守同一次查找中的收起操作。
+  view.rerender(display("验证通过", 0, 1, loaded));
+  fireEvent.click(second);
+  const history = [...loaded, ...turn("later", 13, "另一件事")];
+  view.rerender(display("验证通过", 0, 1, history));
+  const remounted = screen.getByTestId("chat-assistant-history-trigger-second");
+  expect(remounted).not.toBe(second);
+  expect(remounted.getAttribute("aria-expanded")).toBe("false");
+  view.rerender(display("验证通过", 0, 2, history));
+  expect(remounted.getAttribute("aria-expanded")).toBe("true");
 });
