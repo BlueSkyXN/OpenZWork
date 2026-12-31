@@ -291,6 +291,10 @@
       "files": ["packages/ui/test/v4SessionPaneOwner.test.ts"]
     },
     {
+      "capability": "conversation-find-history",
+      "files": ["packages/ui/test/conversationFindHistory-openzwork.test.ts"]
+    },
+    {
       "capability": "websearch-responses",
       "files": ["packages/provider/test/nativeWebSearchCapabilities.test.ts"]
     },

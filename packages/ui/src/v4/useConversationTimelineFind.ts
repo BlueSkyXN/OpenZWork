@@ -32,6 +32,8 @@ const SEARCH_RESULT_HIGHLIGHT_DURATION_MS = 3000;
 
 export interface UseConversationTimelineFindOptions {
   rootRef: React.RefObject<HTMLElement | null>;
+  workspaceKey: string;
+  sessionKey: string;
   /** 按「历史 + 尾轮」分区的 render unit；历史段引用在流式帧之间不变。 */
   renderUnits: ConversationTurnRenderUnitsPartition;
   rows: readonly ConversationRow[];
@@ -138,6 +140,8 @@ function appendUnitFindMatches({
 
 export function useConversationTimelineFind({
   rootRef,
+  workspaceKey,
+  sessionKey,
   renderUnits,
   rows,
   mountedRowsKey,
@@ -249,10 +253,34 @@ export function useConversationTimelineFind({
       searchResultHighlightRequest,
     ],
   );
-  const [resolvedFindActiveIndex, setResolvedFindActiveIndex] = useState(-1);
-  const findActiveKeyRef = useRef<ConversationFindMatchKey | null>(null);
-  const lastFindQueryRef = useRef("");
-  const lastExternalActiveIndexRef = useRef(conversationFindActiveIndex);
+  // OW-P123：用旧全局序号读取补页后的索引，会先展开并滚向前页的同词行，随后才回到原行。
+  // 本轮渲染先按行及行内命中重定位。外层可能还持有原序号，也可能已回传上次报告的新序号。
+  const [anchor, setAnchor] = useState<{
+    workspaceKey: string;
+    sessionKey: string;
+    query: string;
+    navigationRequestId: number;
+    requestedIndex: number;
+    reportedIndex: number;
+    key: ConversationFindMatchKey | null;
+  }>();
+  const previousKey =
+    anchor?.workspaceKey === workspaceKey &&
+    anchor.sessionKey === sessionKey &&
+    anchor.query === conversationFindQuery &&
+    anchor.navigationRequestId === conversationFindNavigationRequestId &&
+    (conversationFindActiveIndex === anchor.requestedIndex ||
+      conversationFindActiveIndex === anchor.reportedIndex)
+      ? anchor.key
+      : null;
+  const rebasedIndex = useMemo(
+    () => findConversationMatchIndexByKey(conversationFindIndex, previousKey),
+    [conversationFindIndex, previousKey],
+  );
+  const resolvedFindActiveIndex =
+    rebasedIndex >= 0
+      ? rebasedIndex
+      : resolveConversationFindActiveIndex(conversationFindIndex, conversationFindActiveIndex);
   const lastFindScrollKeyRef = useRef("");
   const lastFindHighlightScrollKeyRef = useRef("");
   const lastFindAutoLoadAttemptRef = useRef("");
@@ -264,48 +292,53 @@ export function useConversationTimelineFind({
     resolvedFindActiveIndex >= 0
       ? (conversationFindIndex.matches[resolvedFindActiveIndex] ?? null)
       : null;
+  if (!activeFindMatch) {
+    if (anchor) setAnchor(undefined);
+  } else if (
+    rebasedIndex < 0 ||
+    anchor?.requestedIndex !== conversationFindActiveIndex ||
+    anchor.reportedIndex !== resolvedFindActiveIndex
+  ) {
+    setAnchor({
+      workspaceKey,
+      sessionKey,
+      query: conversationFindQuery,
+      navigationRequestId: conversationFindNavigationRequestId,
+      requestedIndex: conversationFindActiveIndex,
+      reportedIndex: resolvedFindActiveIndex,
+      key: rebasedIndex >= 0 ? previousKey : getConversationFindMatchKey(activeFindMatch),
+    });
+  }
+  // OW-P123：补页会移动回合下标并卸载虚拟行。由查找保留本次定位的收起操作，
+  // 下标只用于找到回合。离开命中或关闭查找就丢弃，显式再定位也有新版本。
+  const [dismissedFind, setDismissedFind] = useState<string>();
+  const findReply = useMemo(() => {
+    if (activeFindMatch?.rowKind !== "assistantText") return undefined;
+    const { unitIndex, rowId, rowMatchIndex } = activeFindMatch;
+    const requestKey = JSON.stringify([
+      workspaceKey,
+      sessionKey,
+      conversationFindQuery,
+      rowId,
+      rowMatchIndex,
+      conversationFindNavigationRequestId,
+    ]);
+    return { unitIndex, rowId, requestKey, dismiss: () => setDismissedFind(requestKey) };
+  }, [activeFindMatch, workspaceKey, sessionKey, conversationFindQuery, conversationFindNavigationRequestId]);
+  const dismissed = dismissedFind !== undefined && dismissedFind === findReply?.requestKey;
+  if (dismissedFind !== undefined && !dismissed) setDismissedFind(undefined);
 
   useEffect(() => {
     if (!conversationFindIndex.query) {
-      findActiveKeyRef.current = null;
-      lastFindQueryRef.current = "";
       lastFindScrollKeyRef.current = "";
       lastFindHighlightScrollKeyRef.current = "";
-      setResolvedFindActiveIndex(-1);
       clearConversationFindHighlights();
-      onConversationFindMatchStateChange?.({ matchCount: 0, activeIndex: -1 });
-      return;
     }
-
-    const queryChanged = lastFindQueryRef.current !== conversationFindIndex.query;
-    const externalActiveIndexChanged =
-      lastExternalActiveIndexRef.current !== conversationFindActiveIndex;
-    let nextActiveIndex = resolveConversationFindActiveIndex(
-      conversationFindIndex,
-      conversationFindActiveIndex,
-    );
-
-    if (!queryChanged && !externalActiveIndexChanged) {
-      const rebasedIndex = findConversationMatchIndexByKey(
-        conversationFindIndex,
-        findActiveKeyRef.current,
-      );
-      if (rebasedIndex >= 0) {
-        nextActiveIndex = rebasedIndex;
-      }
-    }
-
-    const activeMatch =
-      nextActiveIndex >= 0 ? (conversationFindIndex.matches[nextActiveIndex] ?? null) : null;
-    findActiveKeyRef.current = getConversationFindMatchKey(activeMatch);
-    lastFindQueryRef.current = conversationFindIndex.query;
-    lastExternalActiveIndexRef.current = nextActiveIndex;
-    setResolvedFindActiveIndex(nextActiveIndex);
     onConversationFindMatchStateChange?.({
       matchCount: conversationFindIndex.matchCount,
-      activeIndex: nextActiveIndex,
+      activeIndex: resolvedFindActiveIndex,
     });
-  }, [conversationFindActiveIndex, conversationFindIndex, onConversationFindMatchStateChange]);
+  }, [resolvedFindActiveIndex, conversationFindIndex, onConversationFindMatchStateChange]);
 
   useEffect(() => {
     if (
@@ -369,13 +402,15 @@ export function useConversationTimelineFind({
         // 仅未完成的请求随测量提交重新定位；到位后用户滚走不能再次拉回。
         // 源 Markdown 标记、链接地址可能没有 DOM Range；已挂载的目标必须结束请求，
         // 否则用户滚走触发窗口更新后会被反复拉回。只有目标行未挂载才继续粗定位。
-        if (
-          !activeRange &&
-          activeFindMatch &&
-          !getMountedConversationFindRow(root, activeFindMatch.rowId)
-        ) {
-          scrollToUnit(activeFindMatch.unitIndex);
-          return;
+        if (!activeRange && activeFindMatch) {
+          // OW-P123：手动收起后正文不再挂载。补页时仍要找到原回合，回合挂载后即结束定位。
+          const mounted = dismissed
+            ? root.querySelector(`[data-v4-turn-unit][data-index="${activeFindMatch.unitIndex}"]`)
+            : getMountedConversationFindRow(root, activeFindMatch.rowId);
+          if (!mounted) {
+            scrollToUnit(activeFindMatch.unitIndex);
+            return;
+          }
         }
         lastFindHighlightScrollKeyRef.current = highlightScrollKey;
         if (activeRange) scrollConversationFindRangeIntoView(activeRange);
@@ -386,6 +421,7 @@ export function useConversationTimelineFind({
   }, [
     activeFindMatch,
     conversationFindIndex,
+    dismissed,
     conversationFindQuery,
     conversationFindNavigationRequestId,
     mountedRowsKey,
@@ -529,4 +565,6 @@ export function useConversationTimelineFind({
       }
     };
   }, []);
+
+  return dismissed ? undefined : findReply;
 }

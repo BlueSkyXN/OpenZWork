@@ -2361,6 +2361,26 @@ patches:
       - apps/zcode-cli/packages/bootstrap/tests/v4-gateway.test.ts
     retire: 上游持久命令恢复能区分 sendText 准入拒绝和本人撤回，与热态查询一致。
 
+  - id: OW-P123
+    title: 会话内查找计入折叠的回复却无法显示命中行
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 用户在已完成的会话回合中查找工作过程内的文字，或从该命中切换到同轮的另一条回复。
+    impact: 查找显示命中却只滚到回合起点，或前段收起后将下一项带出视口。
+    cause: 折叠段未挂载命中行，开合动画还会改变定位所用的高度。补页时组件可能重挂载，若先用原序号读取新索引，还会短暂选中别的回复，丢失原收起状态。
+    evidence: 中段唯一命中显示 1/1，手动展开才可见。同轮切换时第二项移出视口。补页后虚拟工作段可能自行展开，前页新增同词命中时还会先滚向前页再返回。
+    fix: 临时内容随定位挂载和卸载。会话查找先按行及行内命中序号重定位，再用同一命中更新序号、滚动和展示。仅保留当前定位的手动收起，收起时定位到所属回合即可。普通开合仍归各工作段管理。
+    files:
+      - packages/ui/src/v4/useConversationTimelineFind.ts
+      - packages/ui/src/v4/ConversationTimeline.tsx
+      - packages/ui/src/v4/ConversationTurnGroup.tsx
+    regression:
+      - packages/ui/test/conversationFindHistory-openzwork.test.ts
+    refs:
+      - docs/specs/ui-platform-boundaries-openzwork.md
+    retire: 上游会话内查找可直接显示并定位工作过程中的回复，切换结果和关闭查找不覆盖手动开合状态。
+
   - id: OW-P120
     title: 远端附件暂存和清理可能使用未读完的家目录
     kind: product

@@ -92,6 +92,7 @@ import { toolCallRowToLegacyNode } from "@/v4/toolCallRowAdapter.js";
 
 interface ConversationTurnGroupProps {
   unit: ConversationTurnRenderUnit;
+  findReply?: { rowId: number; dismiss: () => void };
   /** Timeline 的共享 UI 时钟；用于运行态即时刷新展示。 */
   nowMs?: number;
   /** 仅由 Timeline 注入给当前 live turn；历史 turn 永远不携带运行时 retry。 */
@@ -203,7 +204,7 @@ function ConversationAssistantWorkContent({
   context: ConversationRowRenderContext;
   /** running turn 的正文可能暂时落在 history renderer，仍需隐藏特化协议原文。 */
   assistantCodeCommentProjectionEnabled?: boolean;
-  historyContainer?: { chunkKey: string; open: boolean };
+  historyContainer?: { chunkKey: string; open: boolean; revealMatch?: boolean };
 }) {
   const { intl } = useZCodeIntl();
   const summaryBoundary = useContext(SummaryGroupBoundaryContext);
@@ -305,6 +306,9 @@ function ConversationAssistantWorkContent({
 
   return (
     <CollapsibleContent
+      // OW-P123：查找临时内容直接以展开状态挂载，离开命中立即卸载。若沿用普通收起动画，
+      // 下一项会按旧高度居中，随后被带出视口。手动开合始终复用同一容器。
+      key={historyContainer.revealMatch ? "find" : "manual"}
       // 运行时确认此处 overflow-hidden 裁掉外叠徽标；扩展绘制边界并抵消位移，保留折叠裁切。
       className="-mx-1 -mb-1 px-1 pb-1"
       data-testid={testId(TID_CHAT_ASSISTANT_HISTORY_CONTENT, historyContainer.chunkKey)}
@@ -515,6 +519,7 @@ function useContinuousGroupKeys<T>(
 function ConversationWorkSegmentFlow({
   metricsHeader,
   segment,
+  findReply,
   turnRunning,
   sourceCommandIds,
   context,
@@ -532,6 +537,7 @@ function ConversationWorkSegmentFlow({
 }: {
   metricsHeader?: TurnHeaderRow;
   segment: ConversationTurnWorkSegment;
+  findReply?: ConversationTurnGroupProps["findReply"];
   turnRunning: boolean;
   sourceCommandIds: readonly string[];
   context: ConversationRowRenderContext;
@@ -566,12 +572,22 @@ function ConversationWorkSegmentFlow({
     (item) => item.kind !== "userInput",
   );
   let historyChunkIndex = 0;
-  const open = turnRunning || segment.assistantHistoryDefaultOpen || historyOpen;
+  // OW-P123：折叠中的命中行没有 DOM，无法高亮。只在定位该段时临时显示，不改手动开合状态。
+  const alwaysOpen = turnRunning || segment.assistantHistoryDefaultOpen;
+  const containsMatch =
+    findReply !== undefined &&
+    segment.assistantHistoryRows.some((row) => row.rowId === findReply.rowId);
+  const revealMatch = !alwaysOpen && !historyOpen && containsMatch;
+  const open = alwaysOpen || historyOpen || revealMatch;
+  const changeOpen = (next: boolean) => {
+    setHistoryOpen(next);
+    if (!next && containsMatch) findReply.dismiss();
+  };
 
   return (
     <Collapsible
       open={open}
-      onOpenChange={turnRunning || segment.assistantHistoryDefaultOpen ? undefined : setHistoryOpen}
+      onOpenChange={alwaysOpen ? undefined : changeOpen}
       // 外层 flex gap 不属于 Radix 测量的 content 高度，收起到 0 后会在
       // display:none 的最后一帧再少 20px。普通兄弟用外边距保持原盒模型，history
       // 的间距则放进动画层。
@@ -599,7 +615,7 @@ function ConversationWorkSegmentFlow({
               rows={item.rows}
               context={context}
               assistantCodeCommentProjectionEnabled={assistantCodeCommentProjectionEnabled}
-              historyContainer={{ chunkKey, open }}
+              historyContainer={{ chunkKey, open, revealMatch }}
             />
           );
         } else if (item.kind === "assistantText") {
@@ -659,6 +675,7 @@ function ConversationWorkSegmentFlow({
 
 function ConversationTurnFlow({
   unit,
+  findReply,
   apiRetry,
   context,
   onFork,
@@ -671,6 +688,7 @@ function ConversationTurnFlow({
   assistantPreviewCardsAutoOpenKey,
 }: {
   unit: ConversationTurnRenderUnit;
+  findReply?: ConversationTurnGroupProps["findReply"];
   apiRetry: ApiRetryState | null;
   context: ConversationRowRenderContext;
   onFork?: (target: ConversationRowTarget) => void;
@@ -767,6 +785,7 @@ function ConversationTurnFlow({
           key={segment.key}
           metricsHeader={segment === workSegments[0] ? (unit.header ?? undefined) : undefined}
           segment={segment}
+          findReply={findReply}
           turnRunning={unit.isRunning}
           sourceCommandIds={[
             ...segment.flowItems.flatMap((item) =>
@@ -1040,6 +1059,7 @@ function ConversationBackgroundResultWork({
 
 function ConversationTurnGroupImpl({
   unit,
+  findReply,
   nowMs: _nowMs = Date.now(),
   apiRetry = null,
   context,
@@ -1288,6 +1308,7 @@ function ConversationTurnGroupImpl({
             ) : (
               <ConversationTurnFlow
                 unit={unit}
+                findReply={findReply}
                 apiRetry={apiRetry}
                 context={assistantRowContext}
                 onFork={canForkLatestAssistant ? onFork : undefined}
@@ -1394,6 +1415,7 @@ function ConversationTurnGroupImpl({
         ) : (
           <ConversationTurnFlow
             unit={unit}
+            findReply={findReply}
             apiRetry={apiRetry}
             context={assistantRowContext}
             onEdit={onEdit}
