@@ -1501,6 +1501,12 @@ function ConversationTimelineImpl({
 
   const scrollToQuery = useCallback(
     (target: { unitIndex: number; rowId: number }, behavior: ScrollBehavior = "auto") => {
+      // OW-P128：同一问题还在平滑定位时，先停再向相同落点滚动可能让浏览器
+      // 停在半途且不再派发 scrollend。沿用在途定位及其剩余的测高校正次数。
+      const pending = smoothQueryRef.current;
+      if (behavior === "smooth" && pending && pending !== "bottom" && pending.rowId === target.rowId) {
+        return;
+      }
       clearUserScrollIntent();
       commitFollowing(false);
       if (turnNavigatorJumpFrameRef.current !== null) {

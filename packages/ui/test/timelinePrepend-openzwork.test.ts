@@ -154,7 +154,7 @@ it.each([
   },
 );
 
-it.each(["前方回合测高", "用户主动滚动", "布局持续变化", "点击回底"])(
+it.each(["前方回合测高", "用户主动滚动", "布局持续变化", "点击回底", "续接中再次点击同一问题"])(
   "OW-P128：已挂载问题平滑定位时%s",
   (scenario) => {
     vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(940);
@@ -212,6 +212,15 @@ it.each(["前方回合测高", "用户主动滚动", "布局持续变化", "点�
     fireEvent(root, new Event("scrollend"));
     expect(writes).toEqual(interrupt ? [] : [{ top: 280, behavior: "smooth" }]);
     writes.length = 0;
+    if (scenario === "续接中再次点击同一问题") {
+      root.scrollTop = 380;
+      fireEvent.click(document.querySelector('button[data-query-row-id="5"]')!);
+      expect(writes).toEqual([]);
+      queryTop = 240;
+      fireEvent(root, new Event("scrollend"));
+      expect(writes).toEqual([{ top: 240, behavior: "smooth" }]);
+      return;
+    }
     if (scenario === "布局持续变化") {
       for (const top of [260, 240, 220, 200]) {
         queryTop = top;

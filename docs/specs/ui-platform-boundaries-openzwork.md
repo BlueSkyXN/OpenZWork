@@ -76,7 +76,7 @@ flowchart TD
 用户滚动或切换目标 → 结束旧定位
 ```
 
-核心回归见 `packages/ui/test/timelinePrepend-openzwork.test.ts`。用浏览器分别核对无补页和补页中的短答复、长答复、同一回合的多个问题、末尾落点以及动画中打断。
+核心回归见 `packages/ui/test/timelinePrepend-openzwork.test.ts`。用浏览器分别核对无补页和补页中的短答复、长答复、同一回合的多个问题、末尾落点以及动画中打断。平滑定位途中再次点击同一问题，仍应到达该问题；若改点其他问题，则以新目标为准。
 
 ### 目录补页时保持阅读位置
 
