@@ -46,9 +46,10 @@ it.each([
   { phase: "查找后点击目录", tailHeight: 280, distance: 420, action: "目录" },
   { phase: "查找后滚动再点击目录", tailHeight: 280, distance: 420, action: "目录", move: 760 },
   { phase: "查找后点击回底", tailHeight: 280, distance: 420, action: "回底" },
+  { phase: "查找后窗格请求回底", tailHeight: 280, distance: 420, action: "回底", host: true },
 ])(
   "OW-P126 / OW-P127：$phase 补齐历史，保持最新阅读位置或跟随",
-  async ({ phase, tailHeight, distance, navigate, move, action }) => {
+  async ({ phase, tailHeight, distance, navigate, move, action, host }) => {
     vi.useFakeTimers({
       toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame"],
     });
@@ -75,6 +76,7 @@ it.each([
       codePreviewSettings: DEFAULT_CODE_PREVIEW_SETTINGS,
     };
     const locate = createRef<(target: { unitIndex: number; rowId: number }) => void>();
+    const focusLatest = createRef<() => void>();
     let findQuery = "";
     const display = (loadingOlder: boolean, navigation = 0) =>
       createElement(ZCodeIntlProvider, {
@@ -82,6 +84,7 @@ it.each([
         children: createElement(ConversationTimeline, {
           sessionKey: "reading",
           scrollToQueryActionRef: locate,
+          scrollToBottomActionRef: focusLatest,
           conversationFindQuery: findQuery,
           conversationFindActiveIndex: 0,
           conversationFindNavigationRequestId: navigation,
@@ -137,7 +140,9 @@ it.each([
         await scroll(root.scrollTop + move);
       }
       if (action === "回底") {
-        fireEvent.click(screen.getByTestId("v4-timeline-bottom"));
+        // OW-P126：直发获接受和点击立即发送走窗格的回底动作。
+        if (host) act(() => focusLatest.current!());
+        else fireEvent.click(screen.getByTestId("v4-timeline-bottom"));
         await scroll(root.scrollHeight - 600);
       } else {
         fireEvent.click(document.querySelector('button[data-query-row-id="80"]')!);

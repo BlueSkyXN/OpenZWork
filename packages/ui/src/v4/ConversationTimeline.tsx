@@ -1467,6 +1467,9 @@ function ConversationTimelineImpl({
   ]);
 
   const handleBackToBottom = useCallback(() => {
+    // OW-P126：按钮和窗格的显式回底共用此动作。直发获接受或点击立即发送后，
+    // 补页不能再拉回旧命中。测高和消息更新仍只调用底层 scrollToBottom。
+    if (findActive) userScrollRevisionRef.current++;
     const interruptedQuery = smoothQueryRef.current !== null;
     pendingDetachedScrollRestoreRef.current = null;
     clearUserScrollIntent();
@@ -1477,13 +1480,7 @@ function ConversationTimelineImpl({
     // scrollToBottom 只更新组件内 ref；若用户点击后立刻切任务，scope
     // cleanup/scroll 事件可能还没运行，旧 Map 会把下次恢复重新带回中部甚至顶部。
     saveCurrentScrollMemory();
-  }, [clearUserScrollIntent, commitFollowing, saveCurrentScrollMemory, scrollToBottom]);
-
-  // OW-P126：回底按钮是用户的明确选择。发送消息等程序化回底不计作查找后的手动操作。
-  const handleBackToBottomClick = useCallback(() => {
-    if (findActive) userScrollRevisionRef.current++;
-    handleBackToBottom();
-  }, [findActive, handleBackToBottom]);
+  }, [clearUserScrollIntent, commitFollowing, findActive, saveCurrentScrollMemory, scrollToBottom]);
 
   useLayoutEffect(() => {
     if (!scrollToBottomActionRef) return;
@@ -2326,7 +2323,7 @@ function ConversationTimelineImpl({
                       className="pointer-events-auto absolute bottom-full left-1/2 z-30 mb-4 -translate-x-1/2"
                       running={hasRunningUnit}
                       label={intl.formatMessage({ id: "chat.scrollToBottom" })}
-                      onClick={handleBackToBottomClick}
+                      onClick={handleBackToBottom}
                     />
                   ) : null}
                   {bottomDock}
@@ -2341,7 +2338,7 @@ function ConversationTimelineImpl({
           className="absolute bottom-3 left-1/2 -translate-x-1/2"
           running={hasRunningUnit}
           label={intl.formatMessage({ id: "chat.scrollToBottom" })}
-          onClick={handleBackToBottomClick}
+          onClick={handleBackToBottom}
         />
       ) : null}
     </div>
