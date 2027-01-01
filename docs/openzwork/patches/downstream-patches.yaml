@@ -2471,3 +2471,21 @@ patches:
     refs:
       - docs/specs/ui-platform-boundaries-openzwork.md
     retire: 上游查找补页能保留手动阅读位置，且不阻止未完成的定位和显式导航。
+
+  - id: OW-P127
+    title: 问题目录补齐历史时离底阅读位置跳动
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 未打开查找，用户离底阅读，问题目录在后台补齐旧页。
+    impact: 原来可见的内容被更早的回合替换，点击目录后的落点也可能偏移。
+    cause: 目录补页不经过顶部预取，没有记录阅读锚点。挂载旧页时虚拟列表同步测高已移动视口，此时再按总高度差平移会重复计入测高偏移。
+    evidence: 在宽窗离底后静止等候旧页，正文可见回合改变。先在窄窗阅读再放宽窗口也能复现，始终贴底时仍跟随末轮。
+    fix: 无其他定位接管时，从前插前已提交的虚拟窗口和滚动位置恢复回合锚点，复用原有前插补偿。
+    files:
+      - packages/ui/src/v4/ConversationTimeline.tsx
+    regression:
+      - packages/ui/test/timelinePrepend-openzwork.test.ts
+    refs:
+      - docs/specs/ui-platform-boundaries-openzwork.md
+    retire: 上游目录补页能保持离底阅读回合及偏移，并保留原有跟随、预取和显式导航行为。

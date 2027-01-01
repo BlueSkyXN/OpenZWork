@@ -17,7 +17,7 @@ import {
   type WheelEvent as ReactWheelEvent,
 } from "react";
 import { flushSync } from "react-dom";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { useVirtualizer, type VirtualItem } from "@tanstack/react-virtual";
 import { ArrowDownIcon } from "lucide-react";
 import { TID_V4_TIMELINE, TID_V4_TIMELINE_BOTTOM } from "@zcode/shared/test-ids";
 import type {
@@ -585,6 +585,7 @@ function ConversationTimelineImpl({
   const prependAnchorRef = useRef<{
     firstRowId: number | null;
     totalSize: number;
+    readingWindow?: readonly VirtualItem[];
   }>({ firstRowId: null, totalSize: 0 });
   const pendingPrependVirtualAnchorRef = useRef<
     (PrependVirtualAnchor & { findReading?: boolean }) | null
@@ -1784,7 +1785,21 @@ function ConversationTimelineImpl({
       prev.firstRowId !== null && nextFirstRowId !== null && nextFirstRowId < prev.firstRowId;
     let viewportAdjustment: number | null = null;
     if (didPrepend && !pendingRestoreOwnsAnchor && scrollRef.current) {
-      const previousVirtualAnchor = pendingPrependVirtualAnchorRef.current;
+      let previousVirtualAnchor = pendingPrependVirtualAnchorRef.current;
+      // OW-P127：目录后台补页不经过顶部预取。新行同步测高可能已改写 scrollTop，
+      // 用前插前最后一次观察到的视口和已提交窗口找回阅读中的回合。
+      if (
+        !previousVirtualAnchor &&
+        !followingRef.current &&
+        !findActive &&
+        !searchResultHighlightRequest
+      ) {
+        const top = lastObservedScrollTopRef.current;
+        const row = prev.readingWindow?.find((item) => item.start <= top && top < item.end);
+        if (row && typeof row.key === "string") {
+          previousVirtualAnchor = { key: row.key, start: row.start, offsetTop: row.start - top };
+        }
+      }
       const nextAnchorMeasurement = previousVirtualAnchor
         ? virtualizer.measurementsCache.find(
             (measurement) => measurement.key === previousVirtualAnchor.key,
@@ -1835,6 +1850,8 @@ function ConversationTimelineImpl({
     prependAnchorRef.current = {
       firstRowId: nextFirstRowId,
       totalSize: nextTotalSize,
+      // 只保留窗口引用。确认发生前插后才查找回合，不在滚动或测高时遍历。
+      readingWindow: loadingOlder && !findActive ? virtualRows : undefined,
     };
   });
 
