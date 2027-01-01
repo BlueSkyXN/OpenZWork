@@ -250,6 +250,12 @@ class ConversationScrollMemoryScopeCapture extends Component<
   }
 }
 
+// OW-P128：末尾问题可能无法顶对齐，以当前可达位置判断是否还需滚动。
+function needsScrollAdjustment(element: HTMLElement, top: number): boolean {
+  const reachable = Math.max(0, Math.min(top, element.scrollHeight - element.clientHeight));
+  return Math.abs(reachable - element.scrollTop) > 1;
+}
+
 /** tanstack 默认测量的竖向复刻：优先 ResizeObserver entry（不触发同步布局）。 */
 function measureRowHeight(element: Element, entry: ResizeObserverEntry | undefined): number {
   const boxSize = entry?.borderBoxSize?.[0];
@@ -609,6 +615,9 @@ function ConversationTimelineImpl({
     elements: HTMLElement[];
   } | null>(null);
   const turnNavigatorJumpFrameRef = useRef<number | null>(null);
+  const smoothQueryRef = useRef<
+    { rowId: number; top: number; remaining: number } | "bottom" | null
+  >(null);
   const turnNavigatorHydrationAttemptRef = useRef<{
     attemptCount: number;
     key: string | null;
@@ -874,7 +883,17 @@ function ConversationTimelineImpl({
     setBackToBottomVisible(shouldShowBackToBottom(following, renderUnitCountRef.current));
   }, []);
 
+  const cancelSmoothQuery = useCallback(() => {
+    const pending = smoothQueryRef.current;
+    smoothQueryRef.current = null;
+    if (!pending || pending === "bottom") return;
+    // 同时停下浏览器尚未结束的动画，后续滚动交给当前输入或新的定位。
+    const element = scrollRef.current;
+    if (element) element.scrollTo({ top: element.scrollTop, behavior: "instant" });
+  }, []);
+
   const clearUserScrollIntent = useCallback(() => {
+    cancelSmoothQuery();
     // OW-P126：导航或会话恢复接管视口后，旧页不能再套用查找期间的阅读位置。
     if (pendingPrependVirtualAnchorRef.current?.findReading) {
       pendingPrependVirtualAnchorRef.current = null;
@@ -882,7 +901,7 @@ function ConversationTimelineImpl({
     userScrollIntentRef.current = { intent: "none", observedAt: 0 };
     touchClientYRef.current = null;
     scrollbarPointerIdRef.current = null;
-  }, []);
+  }, [cancelSmoothQuery]);
 
   const getActiveUserScrollIntent = useCallback((): TimelineUserScrollIntent => {
     const current = userScrollIntentRef.current;
@@ -901,6 +920,7 @@ function ConversationTimelineImpl({
   const markUserScrollIntent = useCallback(
     (intent: TimelineUserScrollIntent) => {
       if (intent === "none") return;
+      cancelSmoothQuery();
       userScrollIntentRef.current = { intent, observedAt: Date.now() };
       const element = scrollRef.current;
       // running -> terminal 会折叠工作历史并触发测高。
@@ -910,7 +930,7 @@ function ConversationTimelineImpl({
         commitFollowing(false);
       }
     },
-    [commitFollowing],
+    [cancelSmoothQuery, commitFollowing],
   );
 
   const handleWheelCapture = useCallback(
@@ -1433,9 +1453,12 @@ function ConversationTimelineImpl({
   ]);
 
   const handleBackToBottom = useCallback(() => {
+    const interruptedQuery = smoothQueryRef.current !== null;
     pendingDetachedScrollRestoreRef.current = null;
     clearUserScrollIntent();
     commitFollowing(true);
+    // 目录动画被打断后，浏览器可能再提交一帧旧位移。仅此次回底在结束时复核一次。
+    if (interruptedQuery) smoothQueryRef.current = "bottom";
     scrollToBottom();
     // scrollToBottom 只更新组件内 ref；若用户点击后立刻切任务，scope
     // cleanup/scroll 事件可能还没运行，旧 Map 会把下次恢复重新带回中部甚至顶部。
@@ -1452,6 +1475,29 @@ function ConversationTimelineImpl({
       }
     };
   }, [handleBackToBottom, scrollToBottomActionRef]);
+
+  // OW-P128：前方缓冲回合的测高补偿会打断原生平滑滚动。只在滚动结束且
+  // 问题行的实际坐标发生变化时续接；用户输入、再次定位或切换会话立即取消。
+  const handleQueryScrollEnd = useCallback(() => {
+    const pending = smoothQueryRef.current;
+    smoothQueryRef.current = null;
+    const element = scrollRef.current;
+    if (!pending || !element) return;
+    if (pending === "bottom") {
+      if (followingRef.current && needsScrollAdjustment(element, element.scrollHeight)) {
+        scrollToBottom();
+      }
+      return;
+    }
+    if (pending.remaining === 0) return;
+    const row = element.querySelector<HTMLElement>(`[data-row-id="${pending.rowId}"]`);
+    if (!row) return;
+    const top =
+      element.scrollTop + row.getBoundingClientRect().top - element.getBoundingClientRect().top;
+    if (Math.abs(top - pending.top) <= 1 || !needsScrollAdjustment(element, top)) return;
+    smoothQueryRef.current = { rowId: pending.rowId, top, remaining: pending.remaining - 1 };
+    element.scrollTo({ top, behavior: "smooth" });
+  }, [scrollToBottom]);
 
   const scrollToQuery = useCallback(
     (target: { unitIndex: number; rowId: number }, behavior: ScrollBehavior = "auto") => {
@@ -1476,6 +1522,15 @@ function ConversationTimelineImpl({
         } else if (behavior === "auto") {
           element.scrollTop = targetTop;
         } else {
+          // 已到达可滚动边界时不会收到 scrollend。只为实际移动登记目标，
+          // 续接次数限于前方缓冲回合及一次在途前插，不轮询或延长挂载等待。
+          if (behavior === "smooth" && needsScrollAdjustment(element, targetTop)) {
+            smoothQueryRef.current = {
+              rowId: target.rowId,
+              top: targetTop,
+              remaining: ROW_OVERSCAN + (loadOlderRef.current.loadingOlder ? 1 : 0),
+            };
+          }
           element.scrollTo({ top: targetTop, behavior });
         }
         lastObservedScrollTopRef.current = element.scrollTop;
@@ -2008,6 +2063,7 @@ function ConversationTimelineImpl({
         onPointerDownCapture={handlePointerDownCapture}
         onPointerUpCapture={handlePointerEndCapture}
         onScroll={handleScroll}
+        onScrollEnd={handleQueryScrollEnd}
         onTouchCancelCapture={handleTouchEndCapture}
         onTouchEndCapture={handleTouchEndCapture}
         onTouchMoveCapture={handleTouchMoveCapture}

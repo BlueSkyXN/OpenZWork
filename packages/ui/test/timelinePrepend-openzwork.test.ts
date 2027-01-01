@@ -153,3 +153,77 @@ it.each([
     expect(visible()).toEqual(before);
   },
 );
+
+it.each(["前方回合测高", "用户主动滚动", "布局持续变化", "点击回底"])(
+  "OW-P128：已挂载问题平滑定位时%s",
+  (scenario) => {
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(940);
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
+    let queryTop = 340;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        if (this.dataset.rowId === "5") {
+          const root = this.closest<HTMLElement>("[data-v4-timeline-scroll]")!;
+          return new DOMRect(0, queryTop - root.scrollTop, 800, 40);
+        }
+        return new DOMRect(0, 0, 940, this.hasAttribute("data-v4-turn-unit") ? 280 : 600);
+      },
+    );
+    render(
+      createElement(ZCodeIntlProvider, {
+        initialLocale: "zh-CN",
+        children: createElement(ConversationTimeline, {
+          rows: rows.slice(0, 12),
+          totalCount: 12,
+          sessionKey: "mounted",
+          rowContext: {
+            workspacePath: "/project",
+            theme: "light",
+            codePreviewSettings: DEFAULT_CODE_PREVIEW_SETTINGS,
+          },
+        }),
+      }),
+      { wrapper: TooltipProvider },
+    );
+    const root = screen.getByTestId("v4-timeline");
+    const writes: ScrollToOptions[] = [];
+    Object.defineProperties(root, {
+      scrollHeight: { value: 1200 },
+      scrollTo: { value: (options: ScrollToOptions) => writes.push(options) },
+    });
+    root.scrollTop = 550;
+    fireEvent.click(document.querySelector('button[data-query-row-id="5"]')!);
+    expect(writes).toEqual([{ top: 340, behavior: "smooth" }]);
+    // jsdom 没有滚动动画。模拟前方回合实测后问题上移，原动画停在中途。
+    root.scrollTop = 420;
+    queryTop = 280;
+    if (scenario === "点击回底") {
+      fireEvent.click(screen.getByTestId("v4-timeline-bottom"));
+      root.scrollTop = 570;
+      fireEvent(root, new Event("scrollend"));
+      expect(root.scrollTop).toBeGreaterThanOrEqual(root.scrollHeight - root.clientHeight);
+      expect(root.dataset.following).toBe("true");
+      return;
+    }
+    const interrupt = scenario === "用户主动滚动";
+    if (interrupt) fireEvent.wheel(root, { deltaY: 120 });
+    writes.length = 0;
+    fireEvent(root, new Event("scrollend"));
+    expect(writes).toEqual(interrupt ? [] : [{ top: 280, behavior: "smooth" }]);
+    writes.length = 0;
+    if (scenario === "布局持续变化") {
+      for (const top of [260, 240, 220, 200]) {
+        queryTop = top;
+        fireEvent(root, new Event("scrollend"));
+      }
+      expect(writes).toEqual([{ top: 260, behavior: "smooth" }]);
+      return;
+    }
+    root.scrollTop = queryTop;
+    fireEvent(root, new Event("scrollend"));
+    queryTop = 200;
+    fireEvent(root, new Event("scrollend"));
+    expect(writes).toEqual([]);
+  },
+);
