@@ -571,6 +571,7 @@ function ConversationTimelineImpl({
   const userScrollIntentRef = useRef<{
     intent: TimelineUserScrollIntent;
     observedAt: number;
+    interruptedQuery?: boolean;
   }>({ intent: "none", observedAt: 0 });
   const touchClientYRef = useRef<number | null>(null);
   const scrollbarPointerIdRef = useRef<number | null>(null);
@@ -889,10 +890,11 @@ function ConversationTimelineImpl({
   const cancelSmoothQuery = useCallback(() => {
     const pending = smoothQueryRef.current;
     smoothQueryRef.current = null;
-    if (!pending || pending === "bottom") return;
+    if (!pending || pending === "bottom") return false;
     // 同时停下浏览器尚未结束的动画，后续滚动交给当前输入或新的定位。
     const element = scrollRef.current;
     if (element) element.scrollTo({ top: element.scrollTop, behavior: "instant" });
+    return true;
   }, []);
 
   const clearUserScrollIntent = useCallback(() => {
@@ -924,8 +926,8 @@ function ConversationTimelineImpl({
   const markUserScrollIntent = useCallback(
     (intent: TimelineUserScrollIntent) => {
       if (intent === "none") return;
-      cancelSmoothQuery();
-      userScrollIntentRef.current = { intent, observedAt: Date.now() };
+      const interruptedQuery = cancelSmoothQuery();
+      userScrollIntentRef.current = { intent, observedAt: Date.now(), interruptedQuery };
       const element = scrollRef.current;
       // running -> terminal 会折叠工作历史并触发测高。
       // 向上滚动必须在 scroll 事件之前先拿走滚动权，否则终态
@@ -1407,7 +1409,11 @@ function ConversationTimelineImpl({
         contentHeight: element.scrollHeight,
       },
     });
-    commitFollowing(following);
+    // OW-P128：上滚打断目录动画后，浏览器可能只报告停下时的微小位移。
+    // 这次输入仍是离底阅读，不能按靠近底部的落点判成用户滚回。
+    const leavingQuery =
+      userScrollIntent === "awayFromBottom" && userScrollIntentRef.current.interruptedQuery;
+    commitFollowing(following && !leavingQuery);
     if (scrollSource === "user") {
       pendingDetachedScrollRestoreRef.current = null;
       userAdjustedScrollSinceRestoreRef.current = true;

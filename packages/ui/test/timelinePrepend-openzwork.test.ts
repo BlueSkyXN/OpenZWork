@@ -193,7 +193,7 @@ it.each([
   },
 );
 
-it.each(["前方回合测高", "用户主动滚动", "布局持续变化", "点击回底", "续接中连点同项", "贴底起步"])(
+it.each(["前方测高", "用户滚动", "持续测高", "点击回底", "续接中连点同项", "贴底起步", "上滚打断"])(
   "OW-P128：已挂载问题平滑定位时%s",
   (scenario) => {
     vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(940);
@@ -231,19 +231,33 @@ it.each(["前方回合测高", "用户主动滚动", "布局持续变化", "点�
       scrollHeight: { value: 1200 },
       scrollTo: { value: (options: ScrollToOptions) => writes.push(options) },
     });
-    root.scrollTop = scenario === "贴底起步" ? 600 : 550;
-    if (scenario === "贴底起步") {
+    const pinned = scenario === "贴底起步" || scenario === "上滚打断";
+    root.scrollTop = pinned ? 600 : 550;
+    if (pinned) {
       // 初始布局保护期已经结束，用户从静止贴底处发起跳转。
       vi.spyOn(Date, "now").mockReturnValue(Date.now() + 1000);
       expect(root.dataset.following).toBe("true");
     }
     fireEvent.click(document.querySelector('button[data-query-row-id="5"]')!);
     expect(writes).toEqual([{ top: 340, behavior: "smooth" }]);
-    if (scenario === "贴底起步") {
+    if (pinned) {
       // 第一帧还在贴底范围内，后续无关的布局滚动不能重新发起已完成的跳转。
       root.scrollTop = 598;
       fireEvent.scroll(root);
       expect(root.dataset.following).toBe("false");
+      if (scenario === "上滚打断") {
+        // 停止动画后可能还有一次接近底部的滚动通知，方向由真实输入决定。
+        fireEvent.wheel(root, { deltaY: -95 });
+        root.scrollTop = 587;
+        fireEvent.scroll(root);
+        fireEvent(root, new Event("scrollend"));
+        expect(root.dataset.following).toBe("false");
+        fireEvent.wheel(root, { deltaY: 95 });
+        root.scrollTop = 600;
+        fireEvent.scroll(root);
+        expect(root.dataset.following).toBe("true");
+        return;
+      }
       root.scrollTop = queryTop;
       fireEvent.scroll(root);
       fireEvent(root, new Event("scrollend"));
@@ -263,7 +277,7 @@ it.each(["前方回合测高", "用户主动滚动", "布局持续变化", "点�
       expect(root.dataset.following).toBe("true");
       return;
     }
-    const interrupt = scenario === "用户主动滚动";
+    const interrupt = scenario === "用户滚动";
     if (interrupt) fireEvent.wheel(root, { deltaY: 120 });
     writes.length = 0;
     fireEvent(root, new Event("scrollend"));
@@ -278,7 +292,7 @@ it.each(["前方回合测高", "用户主动滚动", "布局持续变化", "点�
       expect(writes).toEqual([{ top: 240, behavior: "smooth" }]);
       return;
     }
-    if (scenario === "布局持续变化") {
+    if (scenario === "持续测高") {
       // OW-P128：前插和测高可能先后报告同一位置的 scrollend。续接尚未移动，
       // 不能因此清掉目标，也不能多发一次滚动或消耗后续测高的校正次数。
       fireEvent(root, new Event("scrollend"));
