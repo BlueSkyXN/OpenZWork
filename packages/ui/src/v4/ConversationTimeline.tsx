@@ -603,7 +603,9 @@ function ConversationTimelineImpl({
   if (heightCacheRef.current === null) {
     heightCacheRef.current = new TimelineRowHeightCache();
   }
-  const [backToBottomVisible, setBackToBottomVisible] = useState(false);
+  // OW-P125：短正文查找也会解除跟随，隐藏按钮不能把这次定位标成贴底。
+  const [bottomButton, setBottomButton] = useState<"following" | "hidden" | "visible">("following");
+  const backToBottomVisible = bottomButton === "visible";
   const [turnNavigatorActiveQueryRowId, setTurnNavigatorActiveQueryRowId] = useState<number>();
   const [turnNavigatorContainerWide, setTurnNavigatorContainerWide] = useState(false);
   const turnNavigatorEnabled =
@@ -880,11 +882,17 @@ function ConversationTimelineImpl({
   }, []);
 
   const commitFollowing = useCallback((following: boolean, refreshButton = false) => {
-    if (followingRef.current === following && !refreshButton) return;
+    if (followingRef.current === following && (following || !refreshButton)) return;
     followingRef.current = following;
     // OW-P128：恢复跟随后，补页产生的 scrollend 不能再续接旧问题。
     if (following) smoothQueryRef.current = null;
-    setBackToBottomVisible(shouldShowBackToBottom(following, renderUnitCountRef.current));
+    // OW-P125：回合数不代表可滚动范围。复用正文测高和视口变化的对账时机，
+    // 在解除跟随期间按实际溢出更新显示，不改变查找或滚动意图。
+    const element = scrollRef.current;
+    const visible =
+      shouldShowBackToBottom(following, renderUnitCountRef.current) &&
+      element && element.scrollHeight > element.clientHeight;
+    setBottomButton(following ? "following" : visible ? "visible" : "hidden");
   }, []);
 
   const cancelSmoothQuery = useCallback(() => {
@@ -1160,7 +1168,11 @@ function ConversationTimelineImpl({
       if (!element) return;
       const viewportHeightChanged = observedViewportHeight !== element.clientHeight;
       observedViewportHeight = element.clientHeight;
-      if (nextWidth === stableContentWidthRef.current && !viewportHeightChanged) return;
+      if (nextWidth === stableContentWidthRef.current && !viewportHeightChanged) {
+        // OW-P125：输入区变高时，视口和历史列宽度均可不变，实际内容却已溢出。
+        if (!followingRef.current) commitFollowing(false, true);
+        return;
+      }
       markLayoutScrollGuard();
       commitFollowing(
         reconcileFollowingForContentAnchor({
@@ -1173,6 +1185,7 @@ function ConversationTimelineImpl({
           lastObservedScrollTop: lastObservedScrollTopRef.current,
           userScrollIntent: getActiveUserScrollIntent(),
         }),
+        true,
       );
       if (followingRef.current) {
         if (contentWidthResizeSettleTimerRef.current !== null) {
@@ -1254,6 +1267,7 @@ function ConversationTimelineImpl({
     });
     observer.observe(contentColumn);
     if (scrollRef.current) observer.observe(scrollRef.current);
+    if (composerDockRef.current) observer.observe(composerDockRef.current);
 
     return () => {
       disposed = true;
@@ -1268,6 +1282,7 @@ function ConversationTimelineImpl({
   }, [
     commitFollowing,
     getActiveUserScrollIntent,
+    hasBottomDock,
     markLayoutScrollGuard,
     measureElement,
     renderUnitCount === 0,
@@ -1310,7 +1325,7 @@ function ConversationTimelineImpl({
         lastObservedScrollTop: lastObservedScrollTopRef.current,
         userScrollIntent: getActiveUserScrollIntent(),
       });
-      commitFollowing(following);
+      commitFollowing(following, true);
       if (anchorActionAfterContentChange(following, isContentWidthChanging()) === "stickToBottom") {
         scrollToBottom();
       }
@@ -1350,8 +1365,7 @@ function ConversationTimelineImpl({
       markProgrammaticScroll();
       element.scrollTop = resolveChatSessionScrollRestoreTop(state, element);
       lastObservedScrollTopRef.current = element.scrollTop;
-      followingRef.current = false;
-      setBackToBottomVisible(shouldShowBackToBottom(false, renderUnitCountRef.current));
+      commitFollowing(false, true);
       syncTurnNavigatorViewport(element);
       userAdjustedScrollSinceRestoreRef.current = false;
       cacheCurrentScrollMemoryState(element);
@@ -1359,6 +1373,7 @@ function ConversationTimelineImpl({
     [
       cacheCurrentScrollMemoryState,
       clearUserScrollIntent,
+      commitFollowing,
       markProgrammaticScroll,
       syncTurnNavigatorViewport,
     ],
@@ -1772,7 +1787,7 @@ function ConversationTimelineImpl({
       if (!restoredState || restoredState.wasPinnedToBottom === true) {
         suppressVirtualizerAdjustmentDuringRestoreRef.current = false;
         followingRef.current = initialFollowing();
-        setBackToBottomVisible(false);
+        setBottomButton("following");
         scrollToBottom();
         return;
       }
@@ -1996,7 +2011,7 @@ function ConversationTimelineImpl({
         lastObservedScrollTop: lastObservedScrollTopRef.current,
         userScrollIntent: getActiveUserScrollIntent(),
       });
-      commitFollowing(following);
+      commitFollowing(following, true);
     }
     if (
       anchorActionAfterContentChange(followingRef.current, isContentWidthChanging()) ===
@@ -2041,11 +2056,11 @@ function ConversationTimelineImpl({
         return;
       }
       followingRef.current = initialFollowing();
-      if (backToBottomVisible) {
-        setBackToBottomVisible(false);
+      if (bottomButton !== "following") {
+        setBottomButton("following");
       }
     }
-  }, [rowCount, backToBottomVisible, scrollMemoryKey]);
+  }, [rowCount, bottomButton, scrollMemoryKey]);
 
   useEffect(() => {
     return () => {
@@ -2103,7 +2118,7 @@ function ConversationTimelineImpl({
         data-window-row-count={rows.length}
         data-render-unit-count={renderUnitCount}
         data-total-row-count={totalCount}
-        data-following={backToBottomVisible ? "false" : "true"}
+        data-following={bottomButton === "following" ? "true" : "false"}
         data-loading-older={loadingOlder ? "true" : "false"}
         onKeyDownCapture={handleKeyDownCapture}
         onPointerCancelCapture={handlePointerEndCapture}

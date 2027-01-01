@@ -220,6 +220,42 @@ it("OW-P125：相同查找词、行号和游标在不同会话中分别补页和
   expect(scrollToUnit).toHaveBeenCalledTimes(4);
 });
 
+it("OW-P125：查找解除跟随后，短正文没有回底按钮，内容增减时按实际溢出更新", () => {
+  const context = {
+    workspacePath: "/project",
+    theme: "light" as const,
+    codePreviewSettings: DEFAULT_CODE_PREVIEW_SETTINGS,
+  };
+  const display = (query: string, text: string) =>
+    createElement(ZCodeIntlProvider, {
+      initialLocale: "zh-CN",
+      children: createElement(ConversationTimeline, {
+        sessionKey: "short",
+        rows: turn("current", 1, "复核", text),
+        totalCount: 4,
+        rowContext: context,
+        conversationFindQuery: query,
+        conversationFindActiveIndex: 0,
+      }),
+    });
+  const view = render(display("", "短答复"), { wrapper: TooltipProvider });
+  const root = screen.getByTestId("v4-timeline");
+  let height = 600;
+  Object.defineProperties(root, {
+    scrollHeight: { get: () => height },
+    clientHeight: { value: 600 },
+  });
+  for (const size of [600, 900, 600, 900]) {
+    height = size;
+    view.rerender(display("复核", size === 600 ? "短答复" : "较长的答复"));
+    expect(root.dataset.following).toBe("false");
+    expect(screen.queryByTestId("v4-timeline-bottom") !== null).toBe(size > 600);
+  }
+  fireEvent.click(screen.getByTestId("v4-timeline-bottom"));
+  expect(root.dataset.following).toBe("true");
+  expect(screen.queryByTestId("v4-timeline-bottom")).toBeNull();
+});
+
 it.each([
   ["复核", 1200, false],
   ["无匹配", 350, false],
