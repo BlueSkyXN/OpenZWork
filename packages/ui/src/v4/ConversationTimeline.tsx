@@ -617,7 +617,7 @@ function ConversationTimelineImpl({
   } | null>(null);
   const turnNavigatorJumpFrameRef = useRef<number | null>(null);
   const smoothQueryRef = useRef<
-    { rowId: number; top: number; remaining: number } | "bottom" | null
+    { rowId: number; top: number; remaining: number; resumedFrom?: number } | "bottom" | null
   >(null);
   const turnNavigatorHydrationAttemptRef = useRef<{
     attemptCount: number;
@@ -1508,8 +1508,19 @@ function ConversationTimelineImpl({
     if (!row) return;
     const top =
       element.scrollTop + row.getBoundingClientRect().top - element.getBoundingClientRect().top;
-    if (Math.abs(top - pending.top) <= 1 || !needsScrollAdjustment(element, top)) return;
-    smoothQueryRef.current = { rowId: pending.rowId, top, remaining: pending.remaining - 1 };
+    if (!needsScrollAdjustment(element, top)) return;
+    if (Math.abs(top - pending.top) <= 1) {
+      // OW-P128：前插和测高可能在同一位置各派发一次 scrollend。续接还没
+      // 离开起点时，重复通知不结束新动画，也不消耗下一次测高的校正机会。
+      if (element.scrollTop === pending.resumedFrom) smoothQueryRef.current = pending;
+      return;
+    }
+    smoothQueryRef.current = {
+      rowId: pending.rowId,
+      top,
+      remaining: pending.remaining - 1,
+      resumedFrom: element.scrollTop,
+    };
     element.scrollTo({ top, behavior: "smooth" });
   }, [scrollToBottom]);
 

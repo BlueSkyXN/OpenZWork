@@ -279,6 +279,11 @@ it.each(["前方回合测高", "用户主动滚动", "布局持续变化", "点�
       return;
     }
     if (scenario === "布局持续变化") {
+      // OW-P128：前插和测高可能先后报告同一位置的 scrollend。续接尚未移动，
+      // 不能因此清掉目标，也不能多发一次滚动或消耗后续测高的校正次数。
+      fireEvent(root, new Event("scrollend"));
+      expect(writes).toEqual([]);
+      root.scrollTop = 360;
       for (const top of [260, 240, 220, 200]) {
         queryTop = top;
         fireEvent(root, new Event("scrollend"));
