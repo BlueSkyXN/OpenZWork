@@ -586,6 +586,7 @@ function ConversationTimelineImpl({
     firstRowId: number | null;
     totalSize: number;
     readingWindow?: readonly VirtualItem[];
+    readingTail?: { key: string; start: number };
   }>({ firstRowId: null, totalSize: 0 });
   const pendingPrependVirtualAnchorRef = useRef<
     (PrependVirtualAnchor & { findReading?: boolean }) | null
@@ -1783,6 +1784,11 @@ function ConversationTimelineImpl({
     const pendingRestoreOwnsAnchor = pendingRestore?.key === scrollMemoryKey;
     const didPrepend =
       prev.firstRowId !== null && nextFirstRowId !== null && nextFirstRowId < prev.firstRowId;
+    const keepReadingWindow = loadingOlder && !findActive;
+    const readingTail =
+      liveUnit && (keepReadingWindow || prev.readingTail)
+        ? { key: liveUnit.key, start: headerSlotHeight + nextTotalSize }
+        : undefined;
     let viewportAdjustment: number | null = null;
     if (didPrepend && !pendingRestoreOwnsAnchor && scrollRef.current) {
       let previousVirtualAnchor = pendingPrependVirtualAnchorRef.current;
@@ -1795,15 +1801,22 @@ function ConversationTimelineImpl({
         !searchResultHighlightRequest
       ) {
         const top = lastObservedScrollTopRef.current;
-        const row = prev.readingWindow?.find((item) => item.start <= top && top < item.end);
+        // OW-P127：常驻末轮紧接虚拟历史，不在 virtualRows 中。长答复可独占视口，
+        // 补页前后都用回合键定位；若期间有新轮，原末轮已移入虚拟历史。
+        const row =
+          prev.readingTail && top >= prev.readingTail.start
+            ? prev.readingTail
+            : prev.readingWindow?.find((item) => item.start <= top && top < item.end);
         if (row && typeof row.key === "string") {
           previousVirtualAnchor = { key: row.key, start: row.start, offsetTop: row.start - top };
         }
       }
       const nextAnchorMeasurement = previousVirtualAnchor
-        ? virtualizer.measurementsCache.find(
-            (measurement) => measurement.key === previousVirtualAnchor.key,
-          )
+        ? readingTail?.key === previousVirtualAnchor.key
+          ? readingTail
+          : virtualizer.measurementsCache.find(
+              (measurement) => measurement.key === previousVirtualAnchor.key,
+            )
         : undefined;
       if (previousVirtualAnchor && nextAnchorMeasurement) {
         viewportAdjustment = prependVirtualAnchorAdjustment(
@@ -1851,7 +1864,8 @@ function ConversationTimelineImpl({
       firstRowId: nextFirstRowId,
       totalSize: nextTotalSize,
       // 只保留窗口引用。确认发生前插后才查找回合，不在滚动或测高时遍历。
-      readingWindow: loadingOlder && !findActive ? virtualRows : undefined,
+      readingWindow: keepReadingWindow ? virtualRows : undefined,
+      readingTail: keepReadingWindow ? readingTail : undefined,
     };
   });
 

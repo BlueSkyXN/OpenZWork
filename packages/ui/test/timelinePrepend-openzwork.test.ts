@@ -33,15 +33,20 @@ const rows = Array.from({ length: 30 }, (_, i): ConversationRow[] => {
   ];
 }).flat();
 
-it.each(["滚动中", "静止后"])(
-  "OW-P127：%s目录补齐历史，离底阅读的回合保持原视口偏移",
-  async (phase) => {
+it.each([
+  { phase: "滚动中", tailHeight: 280, distance: 1400 },
+  { phase: "静止后", tailHeight: 280, distance: 1400 },
+  { phase: "阅读末轮长答复时", tailHeight: 1280, distance: 420 },
+])(
+  "OW-P127：$phase 目录补齐历史，离底阅读的回合保持原视口偏移",
+  async ({ phase, tailHeight, distance }) => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     // jsdom 没有布局。实测回合比一屏的估算值短，前插会同时改变旧窗口的测量范围。
     vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
     vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
       function (this: HTMLElement) {
+        if (this.hasAttribute("data-v4-live-tail")) return new DOMRect(0, 0, 940, tailHeight);
         return new DOMRect(0, 0, 940, this.hasAttribute("data-v4-turn-unit") ? 280 : 600);
       },
     );
@@ -66,7 +71,7 @@ it.each(["滚动中", "静止后"])(
     const root = screen.getByTestId("v4-timeline");
     const history = root.querySelector<HTMLElement>("[data-v4-timeline-virtual-history]")!;
     Object.defineProperty(root, "scrollHeight", {
-      get: () => parseFloat(history.style.height) + 280,
+      get: () => parseFloat(history.style.height) + tailHeight,
     });
     Object.defineProperty(root, "scrollTo", {
       value: ({ top }: ScrollToOptions) => {
@@ -85,13 +90,19 @@ it.each(["滚动中", "静止后"])(
       throw new Error("测高后滚动位置仍未稳定");
     };
     await scroll(root.scrollHeight - 600);
-    fireEvent.wheel(root, { deltaY: -1400 });
-    await scroll(root.scrollTop - 1400);
+    fireEvent.wheel(root, { deltaY: -distance });
+    // jsdom 不会把程序化贴底的 scrollTop 自动钳制到最大可滚动距离。
+    await scroll(Math.min(root.scrollTop, root.scrollHeight - 600) - distance);
     // 等虚拟列表结束滚动。静止时挂载的行会同步测高。
-    if (phase === "静止后") act(() => vi.runOnlyPendingTimers());
+    if (phase !== "滚动中") act(() => vi.runOnlyPendingTimers());
     const visible = () =>
       Array.from(root.querySelectorAll<HTMLElement>("[data-v4-turn-unit][data-index]")).flatMap(
         (el) => {
+          if (el.hasAttribute("data-v4-live-tail")) {
+            // 末轮直接跟在历史占位块后面，没有虚拟回合的 translateY。
+            const top = parseFloat(history.style.height) - root.scrollTop;
+            return top < 600 && top + tailHeight > 0 ? [[el.dataset.turnId, top]] : [];
+          }
           const top =
             Number(el.style.transform.match(/translateY\(([-.\d]+)px\)/)?.[1]) - root.scrollTop;
           return top < 600 && top + 280 > 0 ? [[el.dataset.turnId, top]] : [];
@@ -99,6 +110,7 @@ it.each(["滚动中", "静止后"])(
       );
     const before = visible();
     expect(before.length).toBeGreaterThan(0);
+    if (tailHeight > 600) expect(before).toEqual([["turn-29", 600 + distance - tailHeight]]);
     expect(root.dataset.following).toBe("false");
     view.rerender(display(false));
     await scroll(root.scrollTop);
