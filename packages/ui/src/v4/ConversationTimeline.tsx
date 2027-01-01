@@ -1462,14 +1462,18 @@ function ConversationTimelineImpl({
         turnNavigatorJumpFrameRef.current = null;
       }
 
-      const scrollMountedQuery = (element: HTMLDivElement): boolean => {
+      const scrollMountedQuery = (element: HTMLDivElement, afterIndexScroll = false): boolean => {
         const rowElement = element.querySelector<HTMLElement>(`[data-row-id="${target.rowId}"]`);
         if (!rowElement) return false;
         const targetTop =
           element.scrollTop +
           rowElement.getBoundingClientRect().top -
           element.getBoundingClientRect().top;
-        if (behavior === "auto") {
+        // OW-P127：挂载后若只写 DOM，虚拟列表还会按旧下标校正，补页时跳到另一轮。
+        // 把定位目标交接为问题行的实际坐标，保留原来的滚动方式。
+        if (afterIndexScroll) {
+          virtualizer.scrollToOffset(targetTop, { behavior });
+        } else if (behavior === "auto") {
           element.scrollTop = targetTop;
         } else {
           element.scrollTo({ top: targetTop, behavior });
@@ -1508,7 +1512,9 @@ function ConversationTimelineImpl({
       const alignMountedQuery = () => {
         turnNavigatorJumpFrameRef.current = null;
         const currentElement = scrollRef.current;
-        if (currentElement && scrollMountedQuery(currentElement)) return;
+        if (currentElement && scrollMountedQuery(currentElement, target.unitIndex !== liveUnitIndex)) {
+          return;
+        }
         remainingAttempts -= 1;
         if (remainingAttempts <= 0) {
           logger.warn("[v4-turn-navigator] query 锚点挂载超时", {
