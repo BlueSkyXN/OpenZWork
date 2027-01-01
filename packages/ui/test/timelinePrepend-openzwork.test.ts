@@ -43,13 +43,17 @@ it.each([
   { phase: "阅读末轮长答复时", tailHeight: 1280, distance: 420 },
   { phase: "目录跳转后", tailHeight: 280, distance: 420, navigate: true },
   { phase: "目录跳转后继续滚动时", tailHeight: 280, distance: 420, navigate: true, move: 760 },
+  { phase: "查找后点击目录", tailHeight: 280, distance: 420, action: "目录" },
+  { phase: "查找后滚动再点击目录", tailHeight: 280, distance: 420, action: "目录", move: 760 },
+  { phase: "查找后点击回底", tailHeight: 280, distance: 420, action: "回底" },
 ])(
-  "OW-P127：$phase 目录补齐历史，离底阅读的回合保持原视口偏移",
-  async ({ phase, tailHeight, distance, navigate, move }) => {
+  "OW-P126 / OW-P127：$phase 补齐历史，保持最新阅读位置或跟随",
+  async ({ phase, tailHeight, distance, navigate, move, action }) => {
     vi.useFakeTimers({
       toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame"],
     });
     // jsdom 没有布局。实测回合比一屏的估算值短，前插会同时改变旧窗口的测量范围。
+    if (action) vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(940);
     vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
     vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
@@ -71,12 +75,16 @@ it.each([
       codePreviewSettings: DEFAULT_CODE_PREVIEW_SETTINGS,
     };
     const locate = createRef<(target: { unitIndex: number; rowId: number }) => void>();
-    const display = (loadingOlder: boolean) =>
+    let findQuery = "";
+    const display = (loadingOlder: boolean, navigation = 0) =>
       createElement(ZCodeIntlProvider, {
         initialLocale: "zh-CN",
         children: createElement(ConversationTimeline, {
           sessionKey: "reading",
           scrollToQueryActionRef: locate,
+          conversationFindQuery: findQuery,
+          conversationFindActiveIndex: 0,
+          conversationFindNavigationRequestId: navigation,
           rowContext: context,
           rows: loadingOlder ? rows.slice(-45) : rows,
           totalCount: rows.length,
@@ -116,6 +124,29 @@ it.each([
       act(() => vi.advanceTimersToNextFrame());
       await scroll(root.scrollTop);
     };
+    // OW-P126：通过实际按钮交接查找后的阅读位置，不能只模拟滚动版本变化。
+    if (action) {
+      findQuery = "答复 19";
+      view.rerender(display(true));
+      await scroll(root.scrollTop);
+      await frame();
+      await frame();
+      expect(root.querySelector('[data-row-id="60"]')?.getBoundingClientRect().top).toBe(56);
+      if (move) {
+        fireEvent.wheel(root, { deltaY: move });
+        await scroll(root.scrollTop + move);
+      }
+      if (action === "回底") {
+        fireEvent.click(screen.getByTestId("v4-timeline-bottom"));
+        await scroll(root.scrollHeight - 600);
+      } else {
+        fireEvent.click(document.querySelector('button[data-query-row-id="80"]')!);
+        await scroll(root.scrollTop);
+        await frame();
+        await frame();
+        expect(root.querySelector('[data-row-id="80"]')?.getBoundingClientRect().top).toBe(0);
+      }
+    }
     if (navigate) {
       // OW-P127：目录先按回合下标挂载，再精确对齐问题行。补页后此下标已属于另一轮。
       const query = '[data-row-id="68"]';
@@ -146,11 +177,19 @@ it.each([
     const before = visible();
     expect(before.length).toBeGreaterThan(0);
     if (tailHeight > 600) expect(before).toEqual([["turn-29", 600 + distance - tailHeight]]);
-    expect(root.dataset.following).toBe("false");
+    expect(root.dataset.following).toBe(String(action === "回底"));
     view.rerender(display(false));
-    await scroll(root.scrollTop);
-    if (navigate) await frame();
+    await scroll(
+      action === "回底" ? Math.min(root.scrollTop, root.scrollHeight - 600) : root.scrollTop,
+    );
+    if (navigate || action) await frame();
     expect(visible()).toEqual(before);
+    if (action) {
+      expect(root.dataset.following).toBe(String(action === "回底"));
+      view.rerender(display(false, 1));
+      await frame();
+      expect(root.querySelector('[data-row-id="60"]')?.getBoundingClientRect().top).toBe(56);
+    }
   },
 );
 

@@ -577,6 +577,7 @@ function ConversationTimelineImpl({
   const layoutScrollGuardUntilRef = useRef(0);
   const userAdjustedScrollSinceRestoreRef = useRef(false);
   const userScrollRevisionRef = useRef(0);
+  const readingQueryDuringFindRef = useRef(false);
   const suppressVirtualizerAdjustmentDuringRestoreRef = useRef(false);
   const latestScrollMemoryStateRef = useRef<{
     key: string;
@@ -896,6 +897,7 @@ function ConversationTimelineImpl({
 
   const clearUserScrollIntent = useCallback(() => {
     cancelSmoothQuery();
+    readingQueryDuringFindRef.current = false;
     // OW-P126：导航或会话恢复接管视口后，旧页不能再套用查找期间的阅读位置。
     if (pendingPrependVirtualAnchorRef.current?.findReading) {
       pendingPrependVirtualAnchorRef.current = null;
@@ -1471,6 +1473,12 @@ function ConversationTimelineImpl({
     saveCurrentScrollMemory();
   }, [clearUserScrollIntent, commitFollowing, saveCurrentScrollMemory, scrollToBottom]);
 
+  // OW-P126：回底按钮是用户的明确选择。发送消息等程序化回底不计作查找后的手动操作。
+  const handleBackToBottomClick = useCallback(() => {
+    if (findActive) userScrollRevisionRef.current++;
+    handleBackToBottom();
+  }, [findActive, handleBackToBottom]);
+
   useLayoutEffect(() => {
     if (!scrollToBottomActionRef) return;
     scrollToBottomActionRef.current = handleBackToBottom;
@@ -1596,6 +1604,16 @@ function ConversationTimelineImpl({
     },
     [clearUserScrollIntent, commitFollowing, liveUnitIndex, syncTurnNavigatorViewport, virtualizer],
   );
+
+  // OW-P126：目录点击也会交还已完成命中的滚动权。跳转清掉旧滚轮锚点后，
+  // 由目录的实际落点接管前插补偿，不能沿用跳转前的回合。
+  const handleJumpToQuery = useCallback<typeof scrollToQuery>((target, behavior) => {
+    scrollToQuery(target, behavior);
+    if (findActive) {
+      userScrollRevisionRef.current++;
+      readingQueryDuringFindRef.current = true;
+    }
+  }, [findActive, scrollToQuery]);
 
   useLayoutEffect(() => {
     if (!scrollToQueryActionRef) return;
@@ -1857,7 +1875,8 @@ function ConversationTimelineImpl({
     const pendingRestoreOwnsAnchor = pendingRestore?.key === scrollMemoryKey;
     const didPrepend =
       prev.firstRowId !== null && nextFirstRowId !== null && nextFirstRowId < prev.firstRowId;
-    const keepReadingWindow = loadingOlder && !findActive;
+    const preserveReading = !findActive || readingQueryDuringFindRef.current;
+    const keepReadingWindow = loadingOlder && preserveReading;
     const readingTail =
       liveUnit && (keepReadingWindow || prev.readingTail)
         ? { key: liveUnit.key, start: headerSlotHeight + nextTotalSize }
@@ -1870,7 +1889,7 @@ function ConversationTimelineImpl({
       if (
         !previousVirtualAnchor &&
         !followingRef.current &&
-        !findActive &&
+        preserveReading &&
         !searchResultHighlightRequest
       ) {
         const top = lastObservedScrollTopRef.current;
@@ -2056,7 +2075,7 @@ function ConversationTimelineImpl({
           viewportHeightPx={virtualizer.scrollRect?.height ?? 0}
           virtualItems={turnNavigatorVirtualItems}
           activeQueryRowId={turnNavigatorActiveQueryRowId}
-          onJumpToQuery={scrollToQuery}
+          onJumpToQuery={handleJumpToQuery}
         />
       )}
       <div
@@ -2288,7 +2307,7 @@ function ConversationTimelineImpl({
                       className="pointer-events-auto absolute bottom-full left-1/2 z-30 mb-4 -translate-x-1/2"
                       running={hasRunningUnit}
                       label={intl.formatMessage({ id: "chat.scrollToBottom" })}
-                      onClick={handleBackToBottom}
+                      onClick={handleBackToBottomClick}
                     />
                   ) : null}
                   {bottomDock}
@@ -2303,7 +2322,7 @@ function ConversationTimelineImpl({
           className="absolute bottom-3 left-1/2 -translate-x-1/2"
           running={hasRunningUnit}
           label={intl.formatMessage({ id: "chat.scrollToBottom" })}
-          onClick={handleBackToBottom}
+          onClick={handleBackToBottomClick}
         />
       ) : null}
     </div>
