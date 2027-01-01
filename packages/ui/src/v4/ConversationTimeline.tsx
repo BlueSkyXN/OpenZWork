@@ -1525,6 +1525,13 @@ function ConversationTimelineImpl({
 
   const scrollToUnit = useCallback(
     (unitIndex: number, behavior: ScrollBehavior = "auto") => {
+      // OW-P125：切回会话时正文可能晚于滚动记忆到达。查找已经定位命中后，
+      // 不再让首帧校正或后续测高把视口拉回补页前的旧坐标。
+      if (conversationFindQuery.trim()) {
+        pendingDetachedScrollRestoreRef.current = null;
+        userAdjustedScrollSinceRestoreRef.current = true;
+        suppressVirtualizerAdjustmentDuringRestoreRef.current = false;
+      }
       clearUserScrollIntent();
       commitFollowing(false);
       if (unitIndex === liveUnitIndex) {
@@ -1550,7 +1557,7 @@ function ConversationTimelineImpl({
       const offset = virtualizer.getOffsetForIndex(unitIndex, "start")?.[0];
       if (offset !== undefined) scrollRef.current?.scrollTo({ top: offset, behavior });
     },
-    [clearUserScrollIntent, commitFollowing, liveUnitIndex, syncTurnNavigatorViewport, virtualizer],
+    [clearUserScrollIntent, commitFollowing, conversationFindQuery, liveUnitIndex, syncTurnNavigatorViewport, virtualizer],
   );
 
   const isMountedLayoutMeasured = useCallback(

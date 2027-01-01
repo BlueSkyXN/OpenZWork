@@ -2375,6 +2375,7 @@ patches:
       - packages/ui/src/v4/useConversationTimelineFind.ts
       - packages/ui/src/v4/ConversationTimeline.tsx
       - packages/ui/src/v4/ConversationTurnGroup.tsx
+      - packages/ui/test/browser/manual-review/pending/render-boundaries.fixture.tsx
     regression:
       - packages/ui/test/conversationFindHistory-openzwork.test.ts
     refs:
@@ -2432,3 +2433,22 @@ patches:
     regression:
       - apps/zcode-cli/packages/core/tests/runtime-memory-extraction.test.ts
     retire: 上游在 Windows 和 POSIX 上均用与读取、编辑工具一致的路径构造夹具，并覆盖原有四个场景。
+
+  - id: OW-P125
+    title: 补页期间切换会话后查找跳过定位或被旧阅读位置覆盖
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 保持查找框打开，切换到行号或分页游标相同的会话，或在历史窗口变化后切回。
+    impact: 可能显示 1/1 却看不到命中，或未加载只在旧页出现的结果。
+    cause: 时间线复用上一会话的补页、滚动和高亮去重记录。查找开始定位后，未完成的阅读位置恢复仍会重写滚动坐标并抑制测高补偿。
+    evidence: 两会话的尾窗均从第 61 行开始，第二个会话未请求旧页。第 91 行同词命中显示 1/1 但无可见高亮。切回后查找写入的落点被下一帧的旧阅读位置覆盖。
+    fix: 切换工作区或会话时重置查找去重记录并重新评估。查找定位接管滚动时结束旧坐标恢复及其测高保护，无命中时保留阅读位置恢复。
+    files:
+      - packages/ui/src/v4/useConversationTimelineFind.ts
+      - packages/ui/src/v4/ConversationTimeline.tsx
+    regression:
+      - packages/ui/test/conversationFindHistory-openzwork.test.ts
+    refs:
+      - docs/specs/ui-platform-boundaries-openzwork.md
+    retire: 上游会话查找已按工作区和会话隔离补页与定位，且滚动记忆不会覆盖当前查找命中。

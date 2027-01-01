@@ -328,6 +328,14 @@ export function useConversationTimelineFind({
   const dismissed = dismissedFind !== undefined && dismissedFind === findReply?.requestKey;
   if (dismissedFind !== undefined && !dismissed) setDismissedFind(undefined);
 
+  // OW-P125：同一窗格切换会话时会复用时间线。行号和分页游标只在本会话内有效，
+  // 即使中间的会话没有命中，也要在下一次补页和定位前丢弃旧记录。
+  useEffect(() => {
+    lastFindAutoLoadAttemptRef.current = "";
+    lastFindScrollKeyRef.current = "";
+    lastFindHighlightScrollKeyRef.current = "";
+  }, [workspaceKey, sessionKey]);
+
   useEffect(() => {
     if (!conversationFindIndex.query) {
       lastFindScrollKeyRef.current = "";
@@ -356,7 +364,7 @@ export function useConversationTimelineFind({
     }
     lastFindAutoLoadAttemptRef.current = attemptKey;
     void onLoadOlder?.();
-  }, [canLoadOlder, conversationFindIndex.query, findStable, loadingOlder, onLoadOlder, rows]);
+  }, [canLoadOlder, conversationFindIndex.query, findStable, loadingOlder, onLoadOlder, rows, workspaceKey, sessionKey]);
 
   useEffect(() => {
     if (!conversationFindIndex.query || !activeFindMatch) {
@@ -375,6 +383,8 @@ export function useConversationTimelineFind({
     conversationFindIndex.query,
     conversationFindNavigationRequestId,
     scrollToUnit,
+    workspaceKey,
+    sessionKey,
   ]);
 
   useEffect(() => {
@@ -428,6 +438,8 @@ export function useConversationTimelineFind({
     isMountedLayoutMeasured,
     scrollToUnit,
     rootRef,
+    workspaceKey,
+    sessionKey,
   ]);
 
   useEffect(() => {
