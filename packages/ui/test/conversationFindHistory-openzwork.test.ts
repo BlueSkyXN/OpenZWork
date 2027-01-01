@@ -221,11 +221,12 @@ it("OW-P125：相同查找词、行号和游标在不同会话中分别补页和
 });
 
 it.each([
-  ["复核", 1200],
-  ["无匹配", 350],
+  ["复核", 1200, false],
+  ["无匹配", 350, false],
+  ["复核", 1200, true],
 ] as const)(
-  "OW-P125：切回时先收到空窗口，再收到正文，查找 %s 后保留正确落点",
-  (query, expected) => {
+  "OW-P125：切回时先收到空窗口，再收到正文，查找 %s 后保留落点 %i 和回底入口（历史测高 %s）",
+  (query, expected, withHistory) => {
     vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
     try {
       saveChatSessionScrollMemoryState("A", {
@@ -253,6 +254,7 @@ it.each([
             conversationFindActiveIndex: 0,
           }),
         });
+      if (withHistory) vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
       const view = render(display([]), { wrapper: TooltipProvider });
       const root = screen.getByTestId("v4-timeline");
       Object.defineProperties(root, {
@@ -266,14 +268,21 @@ it.each([
             0,
             this.hasAttribute("data-v4-live-tail") ? 1200 - root.scrollTop : 0,
             800,
-            600,
+            this.hasAttribute("data-v4-turn-unit") ? 280 : 600,
           );
         },
       );
-      view.rerender(display(turn("current", 61, "复核")));
+      const history = withHistory ? turn("earlier", 57, "已完成") : [];
+      view.rerender(display([...history, ...turn("current", 61, "复核")]));
       expect(root.scrollTop).toBe(expected);
       act(() => vi.advanceTimersToNextFrame());
       expect(root.scrollTop).toBe(expected);
+      // OW-P125：空窗口只恢复了离底意图，正文到达后还要能操作回底按钮。
+      expect(root.dataset.following).toBe("false");
+      fireEvent.click(screen.getByTestId("v4-timeline-bottom"));
+      expect(root.scrollTop).toBeGreaterThanOrEqual(root.scrollHeight - root.clientHeight);
+      expect(root.dataset.following).toBe("true");
+      expect(screen.queryByTestId("v4-timeline-bottom")).toBeNull();
     } finally {
       cleanup();
       clearChatSessionScrollMemoryForTest();

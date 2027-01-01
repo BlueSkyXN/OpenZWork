@@ -879,8 +879,8 @@ function ConversationTimelineImpl({
     });
   }, []);
 
-  const commitFollowing = useCallback((following: boolean) => {
-    if (followingRef.current === following) return;
+  const commitFollowing = useCallback((following: boolean, refreshButton = false) => {
+    if (followingRef.current === following && !refreshButton) return;
     followingRef.current = following;
     // OW-P128：恢复跟随后，补页产生的 scrollend 不能再续接旧问题。
     if (following) smoothQueryRef.current = null;
@@ -1659,13 +1659,15 @@ function ConversationTimelineImpl({
     (unitIndex: number, behavior: ScrollBehavior = "auto") => {
       // OW-P125：切回会话时正文可能晚于滚动记忆到达。查找已经定位命中后，
       // 不再让首帧校正或后续测高把视口拉回补页前的旧坐标。
-      if (conversationFindQuery.trim()) {
+      if (findActive) {
         pendingDetachedScrollRestoreRef.current = null;
         userAdjustedScrollSinceRestoreRef.current = true;
         suppressVirtualizerAdjustmentDuringRestoreRef.current = false;
       }
       clearUserScrollIntent();
-      commitFollowing(false);
+      // OW-P125：空窗口恢复时已经离底，但还没有回合可显示按钮。查找接管后
+      // 不再重放旧坐标，仍需按当前回合数完成按钮可见性对账。
+      commitFollowing(false, findActive);
       if (unitIndex === liveUnitIndex) {
         const element = scrollRef.current;
         const liveTail = liveTailRef.current;
@@ -1689,7 +1691,7 @@ function ConversationTimelineImpl({
       const offset = virtualizer.getOffsetForIndex(unitIndex, "start")?.[0];
       if (offset !== undefined) scrollRef.current?.scrollTo({ top: offset, behavior });
     },
-    [clearUserScrollIntent, commitFollowing, conversationFindQuery, liveUnitIndex, syncTurnNavigatorViewport, virtualizer],
+    [clearUserScrollIntent, commitFollowing, findActive, liveUnitIndex, syncTurnNavigatorViewport, virtualizer],
   );
 
   const isMountedLayoutMeasured = useCallback(
