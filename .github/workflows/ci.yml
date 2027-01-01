@@ -258,8 +258,11 @@ jobs:
         if: matrix.lane == 'cli'
         run: pnpm --filter @zcode/bootstrap exec vitest run tests/zcode-builtin-model-runtime-integration.test.ts tests/session-selection-protocol.test.ts tests/v4-native-commands.test.ts tests/v4-native-session-mgmt.test.ts --pool=threads --no-file-parallelism --maxWorkers=1
 
+      # OZ-F012：Windows 默认 PowerShell 可能只返回最后一条外部命令的退出码。
+      # 多行必跑命令显式使用 Actions 的 Bash -eo pipefail，任一失败立即退出。
       - name: Conversation usage accuracy regression
         if: matrix.lane == 'cli'
+        shell: bash
         run: |
           pnpm --filter @zcode/adapters exec vitest run tests/runner-stream-timing-wire.test.ts --pool=threads --no-file-parallelism --maxWorkers=1
           pnpm --filter @zcode/bootstrap exec vitest run tests/native-conversation-metrics.test.ts --pool=threads --no-file-parallelism --maxWorkers=1
@@ -267,6 +270,7 @@ jobs:
 
       - name: Office panel manual refresh regression
         if: matrix.lane == 'cli'
+        shell: bash
         run: |
           pnpm --filter @zcode/office-runtime test
           pnpm --filter @zcode/spreadsheets-plugin build
@@ -291,6 +295,7 @@ jobs:
 
       - name: Provider-native WebSearch regression
         if: matrix.lane == 'cli'
+        shell: bash
         run: |
           pnpm --filter @zcode/adapters exec vitest run tests/websearch.test.ts tests/websearch-openai-responses.test.ts --pool=threads --no-file-parallelism --maxWorkers=1
           pnpm --filter @zcode/core exec vitest run tests/websearch.test.ts tests/websearch-openai-responses.test.ts --pool=threads --no-file-parallelism --maxWorkers=1
@@ -327,6 +332,7 @@ jobs:
 
       - name: Zbot profile hook build, typecheck and runtime regression
         if: matrix.lane == 'cli'
+        shell: bash
         run: |
           pnpm --filter @openzwork/zbot-plugin build
           pnpm --filter @openzwork/zbot-plugin typecheck
@@ -341,6 +347,7 @@ jobs:
 
       - name: Auxiliary model runtime regression
         if: matrix.lane == 'cli'
+        shell: bash
         run: |
           pnpm --filter @zcode/core exec vitest run tests/memory-extraction.test.ts tests/runtime-memory-extraction.test.ts tests/runtime-memory-drain.test.ts
           pnpm --filter @zcode/core exec vitest run tests/auxiliary-models-openzwork.test.ts tests/subagent-default-flash-model.test.ts tests/runtime-output-token-continuation-compact.test.ts tests/chapter-compaction-openzwork.test.ts tests/semantic-reconstruction-openzwork.test.ts
@@ -363,6 +370,7 @@ jobs:
 
       - name: ToolSearch MCP and connection lifecycle regression
         if: matrix.lane == 'cli'
+        shell: bash
         # OpenZWork：linux runner 上 forks worker 在本套件收尾期挂起（两轮同点：SIGINT 后
         # 终止超时→exit 130），本地 mac 同命令全绿且套件内传输层全部 mock、无真实子进程——
         # 固定 threads 池绕开 forks 终止路径，并串行防并行编排差异。
@@ -373,6 +381,7 @@ jobs:
 
       - name: Workflow concurrency persistence regression
         if: matrix.lane == 'cli'
+        shell: bash
         run: |
           pnpm --filter @zcode/dynamic-workflow exec vitest run tests/engine/engine-retune-concurrency.test.ts
           pnpm --filter @zcode/adapters exec vitest run tests/dwf-journal-store.test.ts

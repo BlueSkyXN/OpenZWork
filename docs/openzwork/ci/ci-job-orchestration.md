@@ -101,6 +101,8 @@ CI workflow 拥有层级、lane 分配与门禁；分组规则由 `scripts/ci-pl
 
 台账 `OZ-F012` 维护 CI 调度、报告、桌面 runner 和已有验证材料。各步骤的命令、用例、pool、worker、单步超时和失败退出策略沿用原值：SQLite 冷恢复、插件与 ToolSearch runtime 回归采用单 worker、文件串行；ToolSearch hydration 会真实创建、写入并重开 SQLite，五文件并行时触发过默认 5 秒超时，保留全部断言与期限，只收紧该步骤的文件并发。
 
+CLI 同一步骤内逐行执行多条必跑命令时，三平台显式使用 `shell: bash`，由 Actions 以 `-eo pipefail` 执行。任一命令退出非零，步骤立即以该退出码失败，后续命令不再执行。全部成功才通过。
+
 CLI 的 `skills.test.ts` 会在空目录中初始化内置插件，与 `plugins.test.ts`、`plugins-protocol.test.ts` 一起在插件集成步骤中串行执行，每例沿用该步骤的 30 秒时限。企业命令测试另行启动真实 App，两个步骤依次执行，避免同时复制内置插件。三份插件与技能测试都要完整运行，任一用例失败即阻断。
 
 常规桌面重启回归与 Zbot 桌面 E2E 分别在各自独立的报告目录核对 `tests/ci/desktop-restart-cases.json` 与 `tests/ci/desktop-zbot-cases.json` 中的必跑标题，漏跑、跳过或失败会阻断对应的桌面任务。Office 面板在 cli lane 执行单测与表格面板的浏览器回放。
@@ -109,5 +111,5 @@ CLI 的 `skills.test.ts` 会在空目录中初始化内置插件，与 `plugins.
 
 1. `tests/ci/ci-plan.test.mjs`：事件与路径到层级、组件、矩阵的映射，包括纯文档、全局配置、无法归类的路径、`ci:full` 标签、其他标签、tag 与定时。
 2. `tests/ci/core-scope.test.mjs`：原有步骤全部仍在某个作业内执行，平台无关检查只在 `static checks`，平台相关回归按 lane 分配，核心报告只由 unit 上传；汇总对失败、取消和计划外跳过退出非零。
-3. `tests/ci/actions-runtime.test.mjs`：完整构建先于工作流中枢，只有中枢复用预构建 Agent，重启组和 Zbot 组各自保留原有构建方式。执行 Node 回归、actionlint、typecheck、lint、架构检查和正常 pre-push。
+3. `tests/ci/actions-runtime.test.mjs`：对 CLI 多命令步骤逐条注入失败，核对退出码与已执行的命令顺序，并验证全成功路径。完整构建先于工作流中枢，只有中枢复用预构建 Agent，重启组和 Zbot 组各自保留原有构建方式。执行 Node 回归、actionlint、typecheck、lint、架构检查和正常 pre-push。
 4. PR 实跑 PR 层：只调度 Linux 作业，桌面 E2E 在 Linux 上三组通过；加 `ci:full` 后调度完整层。记录最长路径、排队和累计 runner 用时，与 2026-12-08 的基线比较。
