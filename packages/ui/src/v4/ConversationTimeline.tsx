@@ -570,6 +570,7 @@ function ConversationTimelineImpl({
   const scrollbarPointerIdRef = useRef<number | null>(null);
   const layoutScrollGuardUntilRef = useRef(0);
   const userAdjustedScrollSinceRestoreRef = useRef(false);
+  const userScrollRevisionRef = useRef(0);
   const suppressVirtualizerAdjustmentDuringRestoreRef = useRef(false);
   const latestScrollMemoryStateRef = useRef<{
     key: string;
@@ -585,7 +586,9 @@ function ConversationTimelineImpl({
     firstRowId: number | null;
     totalSize: number;
   }>({ firstRowId: null, totalSize: 0 });
-  const pendingPrependVirtualAnchorRef = useRef<PrependVirtualAnchor | null>(null);
+  const pendingPrependVirtualAnchorRef = useRef<
+    (PrependVirtualAnchor & { findReading?: boolean }) | null
+  >(null);
   const heightCacheRef = useRef<TimelineRowHeightCache | null>(null);
   if (heightCacheRef.current === null) {
     heightCacheRef.current = new TimelineRowHeightCache();
@@ -870,6 +873,10 @@ function ConversationTimelineImpl({
   }, []);
 
   const clearUserScrollIntent = useCallback(() => {
+    // OW-P126：导航或会话恢复接管视口后，旧页不能再套用查找期间的阅读位置。
+    if (pendingPrependVirtualAnchorRef.current?.findReading) {
+      pendingPrependVirtualAnchorRef.current = null;
+    }
     userScrollIntentRef.current = { intent: "none", observedAt: 0 };
     touchClientYRef.current = null;
     scrollbarPointerIdRef.current = null;
@@ -1329,6 +1336,7 @@ function ConversationTimelineImpl({
     ],
   );
 
+  const findActive = conversationFindQuery.trim() !== "";
   const handleScroll = useCallback(() => {
     const element = scrollRef.current;
     if (!element) return;
@@ -1351,6 +1359,13 @@ function ConversationTimelineImpl({
     if (scrollSource !== "layout") {
       suppressVirtualizerAdjustmentDuringRestoreRef.current = false;
     }
+    // OW-P126：查找只采纳有输入意图且位置确实变化的滚动，排除测高和程序化定位。
+    const userScrolled =
+      userScrollIntent !== "none" && element.scrollTop !== lastObservedScrollTopRef.current;
+    const scrolledDuringFind = userScrolled && findActive;
+    if (scrolledDuringFind) {
+      userScrollRevisionRef.current++;
+    }
     lastObservedScrollTopRef.current = element.scrollTop;
     syncTurnNavigatorViewport(element);
     const following = resolveFollowingAfterScroll({
@@ -1372,14 +1387,17 @@ function ConversationTimelineImpl({
     // 视口预取，让桌面和手机 Web 共用的 renderer 在用户抵达边界前完成补页。
     const loadOlder = loadOlderRef.current;
     const triggerPx = historyPrefetchTriggerPx(element.clientHeight);
-    if (
-      shouldTriggerLoadOlder({
-        scrollTop: element.scrollTop,
-        canLoadOlder: loadOlder.canLoadOlder,
-        loadingOlder: loadOlder.loadingOlder,
-        triggerPx,
-      })
-    ) {
+    const shouldLoad = shouldTriggerLoadOlder({
+      scrollTop: element.scrollTop,
+      canLoadOlder: loadOlder.canLoadOlder,
+      loadingOlder: loadOlder.loadingOlder,
+      triggerPx,
+    });
+    // OW-P126：查找已发起补页时，用户可能又读到另一轮。按最新阅读位置更新锚点，不重复请求。
+    const updateReadingAnchor =
+      userScrolled &&
+      ((findActive && loadOlder.loadingOlder) || pendingPrependVirtualAnchorRef.current?.findReading === true);
+    if (shouldLoad || updateReadingAnchor) {
       // 前插超过 viewport + overscan 后旧可见 turn 会被卸载，DOM 不能作为跨
       // commit 锚点；这里保存 virtualizer 按稳定 turn key 维护的 measurement 起点。
       const anchorMeasurement = virtualizer.getVirtualItemForOffset(element.scrollTop);
@@ -1390,10 +1408,13 @@ function ConversationTimelineImpl({
         anchorMeasurement && anchorUnit?.key === anchorMeasurement.key
           ? {
               key: anchorUnit.key,
+              findReading: scrolledDuringFind || updateReadingAnchor,
               offsetTop: anchorMeasurement.start - element.scrollTop,
               start: anchorMeasurement.start,
             }
           : null;
+    }
+    if (shouldLoad) {
       logger.debug("[v4-timeline] 接近历史窗口顶部，自动预取更早行", {
         scrollTop: element.scrollTop,
         triggerPx,
@@ -1402,6 +1423,7 @@ function ConversationTimelineImpl({
     }
   }, [
     commitFollowing,
+    findActive,
     getActiveUserScrollIntent,
     saveCurrentScrollMemory,
     syncTurnNavigatorViewport,
@@ -1573,6 +1595,7 @@ function ConversationTimelineImpl({
   // OW-P123：只通知命中的回合，虚拟历史和常驻尾轮共用查找索引。
   const findReply = useConversationTimelineFind({
     rootRef: scrollRef,
+    userScrollRevisionRef,
     workspaceKey: rowContext.workspaceIdentity?.trim() || rowContext.workspacePath,
     sessionKey,
     renderUnits,
@@ -1779,7 +1802,11 @@ function ConversationTimelineImpl({
         );
       }
     }
-    if (didPrepend) pendingPrependVirtualAnchorRef.current = null;
+    // 连续补页仍沿用同一阅读锚点，后续用户输入会更新它，显式定位会释放它。
+    const reading = pendingPrependVirtualAnchorRef.current?.findReading;
+    if (reading ? !loadingOlder && !(findActive && canLoadOlder) : didPrepend) {
+      pendingPrependVirtualAnchorRef.current = null;
+    }
     const adjustment = pendingRestoreOwnsAnchor
       ? null
       : (viewportAdjustment ??

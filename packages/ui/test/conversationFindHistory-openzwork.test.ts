@@ -281,3 +281,60 @@ it.each([
     }
   },
 );
+
+it.each([
+  { measured: true, scrolled: true, relocate: false },
+  { measured: false, scrolled: true, relocate: true },
+  { measured: true, scrolled: false, relocate: true },
+])(
+  "OW-P126：补页后同一命中的定位取决于完成状态和后续滚动 $measured/$scrolled",
+  ({ measured, scrolled, relocate }) => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    try {
+      const root = document.createElement("div");
+      const target = document.createElement("div");
+      target.dataset.rowId = "91";
+      target.textContent = "复核";
+      root.append(target);
+      const scrollToUnit = vi.fn();
+      const userScrollRevisionRef = { current: 0 };
+      const recent = turn("recent", 89, "复核");
+      const loaded = [...turn("older", 1, "旧页复核"), ...recent];
+      const view = (rows: ConversationRow[], navigation = 0) => ({
+        workspaceKey: "/project",
+        sessionKey: "A",
+        rows,
+        renderUnits: { history: buildConversationTurnRenderUnits(rows), tail: [] },
+        rootRef: { current: root },
+        mountedRowsKey: String(rows.length),
+        canLoadOlder: false,
+        loadingOlder: false,
+        conversationFindQuery: "复核",
+        conversationFindActiveIndex: navigation ? 1 : 0,
+        conversationFindNavigationRequestId: navigation,
+        scrollToUnit,
+        userScrollRevisionRef,
+        isMountedLayoutMeasured: () => rows === loaded || measured,
+      });
+      const { result, rerender } = renderHook(useConversationTimelineFind, {
+        initialProps: view(recent),
+      });
+      act(() => vi.advanceTimersToNextFrame());
+      expect(scrollToUnit).toHaveBeenCalledWith(0);
+      scrollToUnit.mockClear();
+      if (scrolled) userScrollRevisionRef.current++;
+      target.remove();
+      rerender(view(loaded));
+      act(() => vi.advanceTimersToNextFrame());
+      expect(result.current?.rowId).toBe(91);
+      expect(result.current?.unitIndex).toBe(1);
+      if (relocate) expect(scrollToUnit).toHaveBeenCalledWith(1);
+      else expect(scrollToUnit).not.toHaveBeenCalled();
+      scrollToUnit.mockClear();
+      rerender(view(loaded, 1));
+      expect(scrollToUnit).toHaveBeenCalledWith(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
