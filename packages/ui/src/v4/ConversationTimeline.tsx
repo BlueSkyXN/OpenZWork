@@ -880,6 +880,8 @@ function ConversationTimelineImpl({
   const commitFollowing = useCallback((following: boolean) => {
     if (followingRef.current === following) return;
     followingRef.current = following;
+    // OW-P128：恢复跟随后，补页产生的 scrollend 不能再续接旧问题。
+    if (following) smoothQueryRef.current = null;
     setBackToBottomVisible(shouldShowBackToBottom(following, renderUnitCountRef.current));
   }, []);
 
@@ -1362,9 +1364,13 @@ function ConversationTimelineImpl({
   const handleScroll = useCallback(() => {
     const element = scrollRef.current;
     if (!element) return;
+    // OW-P128：从底部向上平滑定位时，起步仍在贴底范围内。把这段程序化
+    // 位移当作用户滚回底部，会在下一次测高时打断跳转。真实输入仍优先。
+    const query = smoothQueryRef.current;
     const programmaticScroll =
-      programmaticScrollFrameRef.current !== null &&
-      Math.abs(element.scrollTop - lastObservedScrollTopRef.current) < 1;
+      (query !== null && query !== "bottom" && query.top < element.scrollTop) ||
+      (programmaticScrollFrameRef.current !== null &&
+        Math.abs(element.scrollTop - lastObservedScrollTopRef.current) < 1);
     const userScrollIntent = getActiveUserScrollIntent();
     // 用户输入优先；其余 scroll 若落在内容/测高 guard 内视为布局补偿，guard 外的
     // 未分类事件继续按真实用户滚动处理，兼容原生滚动条和辅助技术。

@@ -154,7 +154,7 @@ it.each([
   },
 );
 
-it.each(["前方回合测高", "用户主动滚动", "布局持续变化", "点击回底", "续接中再次点击同一问题"])(
+it.each(["前方回合测高", "用户主动滚动", "布局持续变化", "点击回底", "续接中连点同项", "贴底起步"])(
   "OW-P128：已挂载问题平滑定位时%s",
   (scenario) => {
     vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(940);
@@ -192,9 +192,27 @@ it.each(["前方回合测高", "用户主动滚动", "布局持续变化", "点�
       scrollHeight: { value: 1200 },
       scrollTo: { value: (options: ScrollToOptions) => writes.push(options) },
     });
-    root.scrollTop = 550;
+    root.scrollTop = scenario === "贴底起步" ? 600 : 550;
+    if (scenario === "贴底起步") {
+      // 初始布局保护期已经结束，用户从静止贴底处发起跳转。
+      vi.spyOn(Date, "now").mockReturnValue(Date.now() + 1000);
+      expect(root.dataset.following).toBe("true");
+    }
     fireEvent.click(document.querySelector('button[data-query-row-id="5"]')!);
     expect(writes).toEqual([{ top: 340, behavior: "smooth" }]);
+    if (scenario === "贴底起步") {
+      // 第一帧还在贴底范围内，后续无关的布局滚动不能重新发起已完成的跳转。
+      root.scrollTop = 598;
+      fireEvent.scroll(root);
+      expect(root.dataset.following).toBe("false");
+      root.scrollTop = queryTop;
+      fireEvent.scroll(root);
+      fireEvent(root, new Event("scrollend"));
+      queryTop += 600;
+      fireEvent(root, new Event("scrollend"));
+      expect(writes).toHaveLength(1);
+      return;
+    }
     // jsdom 没有滚动动画。模拟前方回合实测后问题上移，原动画停在中途。
     root.scrollTop = 420;
     queryTop = 280;
@@ -212,7 +230,7 @@ it.each(["前方回合测高", "用户主动滚动", "布局持续变化", "点�
     fireEvent(root, new Event("scrollend"));
     expect(writes).toEqual(interrupt ? [] : [{ top: 280, behavior: "smooth" }]);
     writes.length = 0;
-    if (scenario === "续接中再次点击同一问题") {
+    if (scenario === "续接中连点同项") {
       root.scrollTop = 380;
       fireEvent.click(document.querySelector('button[data-query-row-id="5"]')!);
       expect(writes).toEqual([]);
