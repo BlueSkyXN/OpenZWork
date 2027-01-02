@@ -509,6 +509,10 @@ export function createHttpServer(
     if (result.status === 401) {
       return c.json(responseBody, 401);
     }
+    if (result.status === 409) {
+      // OW-P132：Bot 停用或授权换代时透传 409，避免 HTTP provider 将冲突结果误判为 200 已消费。
+      return c.json(responseBody, 409);
+    }
     if (result.status === 503) {
       // Bugfix：Bot 业务失败必须把可重试状态透传给 HTTP provider；返回 200 会让
       // webhook/网关误以为消息已消费，效果与提前提交 Telegram offset 相同。

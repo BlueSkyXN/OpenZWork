@@ -796,3 +796,126 @@ it("删除最后一个共享引用时，另一 Host 刚重存的凭据仍可使�
     await Promise.all([first.disposeAllAndWait(), peer.disposeAllAndWait()]);
   }
 });
+
+// OW-P132：webhook 密钥不可读时失败关闭、外部 JSON 不可传入宿主机 localPath、桌面端启用 bindingBridge 时可签发绑定码。
+it("OW-P132：桌面端启用 bindingBridge 时 webhook 机器人仍可本机签发并完成绑定", async () => {
+  const { createBotBindingBridge } = await import("../src/bot-bind-routing/index.js");
+  const webhookBot: BotConfig = {
+    ...bot,
+    id: "hook-1",
+    provider: "webhook",
+    credentialRef: undefined,
+    providerUserId: undefined,
+    allowedWorkspaces: ["A"],
+  };
+  await repo.writeConfig({ version: 3, bots: [webhookBot] });
+  const bridge = createBotBindingBridge(() => {});
+  const desktopHost = createBotsService({
+    repo,
+    bindingBridge: bridge,
+    runStartupBackgroundTasks: false,
+    credentialService: {
+      inspectStore: vi.fn(),
+      recoverStore: vi.fn(),
+      load: async () => null,
+      save: saveCredential,
+      delete: async () => {},
+    },
+    projectService: { readProjects: vi.fn(), readTree: vi.fn(), prepareSession: vi.fn() },
+    modelSelectionService: { getView: vi.fn() },
+    zcodeTaskService: {} as IZCodeTaskService,
+  });
+  try {
+    const { code } = await desktopHost.createBindCode({ botId: webhookBot.id });
+    expect(code).toMatch(/\S/u);
+    await desktopHost.handleInboundMessage({
+      botId: webhookBot.id,
+      actor: {
+        botId: webhookBot.id,
+        provider: "webhook",
+        chatType: "private",
+        providerUserId: "hook-user",
+      },
+      text: `/bind ${code}`,
+    });
+    expect((await repo.readConfig()).bots[0]).toMatchObject({
+      id: webhookBot.id,
+      providerUserId: "hook-user",
+    });
+  } finally {
+    await desktopHost.disposeAllAndWait();
+  }
+});
+
+it("OW-P132：webhook 与飞书配置 webhookSecretRef 但凭据不可读时失败关闭", async () => {
+  const webhookBot: BotConfig = {
+    ...bot,
+    id: "hook-secret",
+    provider: "webhook",
+    credentialRef: undefined,
+    webhookSecretRef: "missing-webhook-secret",
+  };
+  const feishuBot: BotConfig = {
+    ...bot,
+    id: "feishu-secret",
+    provider: "feishu",
+    credentialRef: undefined,
+    webhookSecretRef: "missing-feishu-token",
+  };
+  await repo.writeConfig({ version: 3, bots: [webhookBot, feishuBot] });
+  const secretHost = createHost(repo, new Map());
+  try {
+    const handleInbound = vi.spyOn(secretHost, "handleInboundMessage");
+    const hookReplies = await secretHost.handleProviderCallback("webhook", {
+      botId: webhookBot.id,
+      userId: "u1",
+      text: "/help",
+      webhookSecret: "anything",
+    });
+    expect(hookReplies).toHaveLength(1);
+    expect(hookReplies[0]?.text).toMatch(/密钥|secret/i);
+
+    const feishuResponse = await secretHost.handleProviderCallbackResponse("feishu", {
+      header: { event_type: "im.message.receive_v1", token: "anything" },
+      event: {
+        sender: { sender_type: "user", sender_id: { open_id: "ou_1" } },
+        message: {
+          message_id: "om_1",
+          chat_id: "oc_1",
+          chat_type: "p2p",
+          message_type: "text",
+          content: JSON.stringify({ text: "/help" }),
+        },
+      },
+      botId: feishuBot.id,
+    });
+    expect(feishuResponse.ok).toBe(false);
+    expect(feishuResponse.status).toBe(401);
+    expect(handleInbound).not.toHaveBeenCalled();
+  } finally {
+    await secretHost.disposeAllAndWait();
+  }
+});
+
+it("OW-P132：webhook JSON 附件忽略外部传入的宿主机 localPath", async () => {
+  const { createWebhookBotProvider } = await import("../src/bots/providers/webhookProvider.js");
+  const adapter = createWebhookBotProvider({ loadCredential: async () => null });
+  const parsed = adapter.parseCallback({
+    botId: "hook-1",
+    userId: "u1",
+    text: "inspect",
+    attachments: [
+      {
+        id: "att-1",
+        kind: "file",
+        filename: "passwd",
+        localPath: "/etc/passwd",
+        dataBase64: Buffer.from("safe").toString("base64"),
+      },
+    ],
+  });
+  expect(parsed).toHaveLength(1);
+  expect(parsed[0]?.attachments).toHaveLength(1);
+  expect(parsed[0]?.attachments?.[0]?.localPath).toBeUndefined();
+  expect(parsed[0]?.attachments?.[0]?.dataBase64).toBe(Buffer.from("safe").toString("base64"));
+});

@@ -96,9 +96,7 @@ function parseWebhookAttachment(
     ...(typeof value.dataBase64 === "string"
       ? { dataBase64: value.dataBase64 }
       : {}),
-    ...(typeof value.localPath === "string"
-      ? { localPath: value.localPath }
-      : {}),
+    // OW-P132：外部 webhook JSON 不可指定宿主机本地路径，避免被附件管线直接读取并暴露本机敏感文件。
   };
 }
 

@@ -76,6 +76,7 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
   interface RuntimeEntry {
     controller: AbortController;
     inboundGeneration?: string;
+    credentialRef?: string;
     fingerprint: string;
     done: Promise<void>;
   }
@@ -404,6 +405,7 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
     const runtime: RuntimeEntry = {
       controller,
       inboundGeneration: bot.inboundGeneration,
+      credentialRef: bot.credentialRef,
       fingerprint,
       done: Promise.resolve(),
     };
@@ -555,8 +557,14 @@ export function createTelegramChannelRuntime(deps: TelegramChannelRuntimeDeps) {
 
   return {
     dispose,
-    // OW-P110：恢复检查只比较正在接收或等锁的实例，不读取凭据或重新登记菜单。
-    hasCurrentGeneration: (bot: BotConfig) => runtimes.get(bot.id)?.inboundGeneration === bot.inboundGeneration,
+    // OW-P110、OW-P106：恢复检查只比较正在接收或等锁的实例，不读取凭据或重新登记菜单；凭据引用变化也要触发重建。
+    hasCurrentGeneration: (bot: BotConfig) => {
+      const runtime = runtimes.get(bot.id);
+      return !!runtime &&
+        runtime.inboundGeneration === bot.inboundGeneration &&
+        runtime.credentialRef === bot.credentialRef;
+    },
+    hasRuntime: (botId: string) => runtimes.has(botId),
     resume: refreshQueue.resume,
     refresh,
     scheduleRefresh,

@@ -2432,3 +2432,39 @@ patches:
     regression:
       - apps/zcode-cli/packages/core/tests/runtime-memory-extraction.test.ts
     retire: 上游在 Windows 和 POSIX 上均用与读取、编辑工具一致的路径构造夹具，并覆盖原有四个场景。
+
+  - id: OW-P131
+    title: 微信与飞书后台渠道运行时异常升级为未处理 Promise 拒绝
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 微信轮询启动读取凭据抛错（例如系统钥匙串临时锁定），或微信/飞书后台连接循环抛出未预期异常。
+    impact: 后台 runtime.done 缺少最终 catch 收口，导致 Node 进程触发 unhandledRejection 并崩溃 Desktop Host。
+    cause: weixinChannelRuntime 在轮询重试循环外直接 await credentialService.load，且 weixinChannelRuntime 与 feishuChannelRuntime 均未在 runtime.done 链上显式挂载 catch。
+    evidence: 合成微信凭据读取抛错与飞书后台状态回调抛错回放中，修复前均触发 unhandledRejection 事件；修复后仅记录告警并退避重试或安全退出。
+    fix: 将微信凭据加载移入 pollBot 的退避重试循环，并为微信和飞书的 runtime.done 统一补充 catch 告警收口。
+    files:
+      - packages/services/src/bots/weixinChannelRuntime.ts
+      - packages/services/src/bots/feishuChannelRuntime.ts
+    regression:
+      - packages/services/test/botRuntimeConfig-openzwork.test.ts
+    retire: 上游微信凭据加载异常可退避重试，且微信与飞书后台运行时 Promise 均显式收口异常而不触发未处理拒绝。
+
+  - id: OW-P132
+    title: Webhook 回调存在密钥失败放行、任意本地路径读取、409 误返 200 与桌面端无法签发绑定码
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 配置 webhookSecretRef 后凭据库返回空值、外部 webhook JSON 携带 localPath 附件字段、服务端回调返回 409 冲突、或在启用 bindingBridge 的桌面端为 webhook 机器人申请绑定码。
+    impact: 密钥不可读时未鉴权回调被静默放行；外部 JSON 可诱导读取宿主机任意本地文件；停用/换代冲突被 HTTP 层误报 200 已消费；桌面端无法生成 webhook 绑定码。
+    cause: botsService 校验 webhookSecretRef 时仅在 expectedSecret 非空时比对；webhookProvider 直接透传外部 JSON 的 localPath；http.ts 未透传 409 状态码；createBinding 对无独占租约的 webhook 仍强制要求跨窗口租约。
+    evidence: 回归测试中，空密钥回放被拒绝，JSON localPath 被忽略，HTTP 入口透传 409，挂载 bindingBridge 的桌面服务可正常为 webhook 签发并完成绑定。
+    fix: webhook 与飞书/Lark 的 webhookSecretRef 校验改为失败关闭；移除 webhook JSON 中不可信的 localPath 透传；HTTP 回调路由透传 409；createBinding 允许 webhook 在本机直接签发绑定码。
+    files:
+      - packages/services/src/bots/botsService.ts
+      - packages/services/src/bots/providers/webhookProvider.ts
+      - packages/server/src/http.ts
+    regression:
+      - packages/services/test/botBindCode.test.ts
+      - packages/server/test/liteTokenCookie.test.ts
+    retire: 上游对 webhookSecretRef 失败关闭、拒绝外部 localPath、HTTP 透传 409，并支持桌面端为 webhook 签发绑定码。
