@@ -3,6 +3,14 @@ const trTR: Record<string, string> = {
   // OpenZWork(OZ-F019)
   "auxiliaryModels.chapters": "Eşzamansız paralel anlamsal bölümleme ve bağlamı yeniden oluşturma",
   "auxiliaryModels.chaptersDescription": "Özeti ilgili metin ve araç sonuçlarıyla birleştirir. Standart sıkıştırma için kapatın. Yeni veya yeniden yüklenen oturumlarda geçerlidir.",
+  // OpenZWork(OZ-F020)
+  "sessionTitle.strategy": "Sohbet başlığı",
+  "sessionTitle.strategyDescription": "Yeni sohbetlerin liste başlığını nasıl aldığı. Yeni veya yeniden yüklenen oturumlarda geçerlidir.",
+  "sessionTitle.strategy.auto": "Otomatik oluştur",
+  "sessionTitle.strategy.firstInput": "İlk iletiyi kullan",
+  "sessionTitle.strategy.off": "Otomatik adlandırma",
+  "sessionTitle.model": "Başlık modeli",
+  "sessionTitle.modelDescription": "Kısa liste başlığı için model ve akıl yürütme düzeyi. Devralınca oturum modelinin en düşük düzeyi kullanılır. Yeni veya yeniden yüklenen oturumlarda geçerlidir.",
   "reconstruction.retention": "Özgün metni koruma",
   "reconstruction.compact": "Kısa",
   "reconstruction.balanced": "Dengeli",

@@ -19,7 +19,8 @@ import type {
   TurnInputIntentMetadata,
   UserInputAutoResolutionUpdatedPayload,
 } from "../deps.js";
-import { titleFromInput, slugify, projectIdFromDirectory } from "../helpers/index.js";
+import { slugify, projectIdFromDirectory } from "../helpers/index.js";
+import { initialPersistedSessionTitle } from "../helpers/title-generation-openzwork/index.js"; // OpenZWork(OZ-F020)
 import type { AgentRuntimeInternal } from "../internal.js";
 import { buildPersistedConversationInputIntent } from "./input-intent-persistence.js";
 import { recordToolUsageFromEvent } from "./usage-observability.js";
@@ -625,7 +626,11 @@ async function persistSession(
     // session.path/directory，导致本地 workspacePath 的末尾 `/` 丢失。冷恢复随后按精确
     // workspaceKey 查 provider registry 时就会落到另一个身份。持久化必须保留协议入口路径。
     const persistedWorkspacePath = this.config.workspacePath ?? directory;
-    const title = titleFromInput(input);
+    // OpenZWork(OZ-F020)：关闭自动命名时不把首条输入写成标题。
+    const { title, titleSource } = initialPersistedSessionTitle(
+      this.config.titleGeneration?.strategy,
+      input,
+    );
     const workspaceIdentity = this.config.memory?.workspaceIdentity?.trim();
     await this.sessionStore.createSession({
       id: this.sessionId,
@@ -642,7 +647,7 @@ async function persistSession(
       directory: persistedWorkspacePath,
       path: persistedWorkspacePath,
       title,
-      titleSource: "first_input",
+      titleSource,
       version: this.appVersion,
       permission: {
         mode: this.config.mode ?? "build",
@@ -680,7 +685,7 @@ async function persistSession(
         SessionEventType.SessionTitleUpdated,
         {
           previousTitle: "",
-          source: "first_input",
+          source: titleSource,
           title,
         },
         traceContext,

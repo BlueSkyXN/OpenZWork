@@ -13,6 +13,7 @@ import {
   persistFallbackGoalSummaryTitle,
   persistGeneratedGoalSummaryTitle,
 } from "./goal-summary-title.js";
+import { isTitleGenerationSidecarEnabled } from "../helpers/title-generation-openzwork/index.js"; // OpenZWork(OZ-F020)
 import {
   SESSION_TITLE_QUERY_SOURCE,
   generateTitleCandidate,
@@ -146,8 +147,7 @@ function shouldAttemptSessionTitleGeneration(
 ): boolean {
   if (runtime.shuttingDown) return false;
   if (runtime.sessionTitleGenerationAttempted) return false;
-  if (runtime.config.titleGeneration?.enabled === false) return false;
-  if (!runtime.config.titleGeneration) return false;
+  if (!isTitleGenerationSidecarEnabled(runtime.config.titleGeneration)) return false; // OpenZWork(OZ-F020)
   if (!runtime.sessionStore) return false;
   if (runtime.config.parentSessionId) return false;
   if (runtime.config.taskType && runtime.config.taskType !== "interactive") return false;

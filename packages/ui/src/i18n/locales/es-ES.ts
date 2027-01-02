@@ -3,6 +3,14 @@ const esES: Record<string, string> = {
   // OpenZWork(OZ-F019)
   "auxiliaryModels.chapters": "Segmentación semántica asíncrona en paralelo y reconstrucción del contexto",
   "auxiliaryModels.chaptersDescription": "Combina el resumen con pasajes y resultados relevantes. Desactívala para usar la compresión estándar. Se aplica al crear o volver a cargar una sesión.",
+  // OpenZWork(OZ-F020)
+  "sessionTitle.strategy": "Título de la conversación",
+  "sessionTitle.strategyDescription": "Cómo las conversaciones nuevas obtienen el título de la lista. Se aplica al crear o volver a cargar una sesión.",
+  "sessionTitle.strategy.auto": "Generar automáticamente",
+  "sessionTitle.strategy.firstInput": "Usar el primer mensaje",
+  "sessionTitle.strategy.off": "No nombrar automáticamente",
+  "sessionTitle.model": "Modelo para el título",
+  "sessionTitle.modelDescription": "Modelo y esfuerzo de razonamiento para un título corto. Al heredar se usa el modelo de la sesión con el nivel más bajo. Se aplica al crear o volver a cargar una sesión.",
   "reconstruction.retention": "Conservación del original",
   "reconstruction.compact": "Reducida",
   "reconstruction.balanced": "Equilibrada",

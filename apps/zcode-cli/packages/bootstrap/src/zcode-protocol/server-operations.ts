@@ -155,6 +155,8 @@ interface SessionStartupPreferences {
   compactionStrategy?: ZCodeSessionRuntimePreferencesResult["compactionStrategy"];
   reconstructionOptions?: ZCodeSessionRuntimePreferencesResult["reconstructionOptions"]; // OpenZWork(OZ-F019)
   auxiliaryModels?: ZCodeSessionRuntimePreferencesResult["auxiliaryModels"]; // OpenZWork(OZ-F016)
+  titleGenerationStrategy?: ZCodeSessionRuntimePreferencesResult["titleGenerationStrategy"]; // OpenZWork(OZ-F020)
+  titleModelSelection?: ZCodeSessionRuntimePreferencesResult["titleModelSelection"]; // OpenZWork(OZ-F020)
   assignedModel?: ZCodeSessionRuntimePreferencesResult["assignedModel"]; // OpenZWork(OZ-F015)
   modelContextBudgetStrategy: ZCodeModelContextBudgetStrategy;
   nativeSearchEnhancementsEnabled: boolean;
@@ -3657,6 +3659,12 @@ async function resolveSessionStartupPreferences(
       compactionStrategy: source.parent.compactionStrategy, // OpenZWork(OZ-F019)
       reconstructionOptions: source.parent.reconstructionOptions,
       ...(source.parent.auxiliaryModels ? { auxiliaryModels: source.parent.auxiliaryModels } : {}), // OpenZWork(OZ-F016)
+      ...(source.parent.titleGenerationStrategy
+        ? { titleGenerationStrategy: source.parent.titleGenerationStrategy }
+        : {}), // OpenZWork(OZ-F020)
+      ...(source.parent.titleModelSelection !== undefined
+        ? { titleModelSelection: source.parent.titleModelSelection }
+        : {}), // OpenZWork(OZ-F020)
       systemPromptSettings: source.parent.systemPromptSettings,
       subagentRuntimeConfigEnabled: source.parent.subagentRuntimeConfigEnabled,
       modelContextBudgetStrategy: DEFAULT_ZCODE_MODEL_CONTEXT_BUDGET_STRATEGY,
@@ -3688,6 +3696,12 @@ async function resolveSessionStartupPreferences(
     compactionStrategy: runtimePreferences.compactionStrategy, // OpenZWork(OZ-F019)
     reconstructionOptions: runtimePreferences.reconstructionOptions,
     ...(runtimePreferences.auxiliaryModels ? { auxiliaryModels: runtimePreferences.auxiliaryModels } : {}), // OpenZWork(OZ-F016)
+    ...(runtimePreferences.titleGenerationStrategy
+      ? { titleGenerationStrategy: runtimePreferences.titleGenerationStrategy }
+      : {}), // OpenZWork(OZ-F020)
+    ...(runtimePreferences.titleModelSelection !== undefined
+      ? { titleModelSelection: runtimePreferences.titleModelSelection }
+      : {}), // OpenZWork(OZ-F020)
     ...(runtimePreferences.assignedModel ? { assignedModel: runtimePreferences.assignedModel } : {}), // OpenZWork(OZ-F015)
     systemPromptSettings: runtimePreferences.systemPromptSettings,
     modelContextBudgetStrategy: DEFAULT_ZCODE_MODEL_CONTEXT_BUDGET_STRATEGY,
@@ -3843,7 +3857,22 @@ async function createRecord(
       // 永远命中，模型生成 title 的请求从不触发，侧边栏标题一直停在 first_input 的用户 query。
       // 这里补一份默认配置开启；具体是否生成仍由 runtime 按 parent/taskType/turnNumber 把关。
       // automation 执行会话显式关闭二次命名，避免回答内容覆盖原始用户 query 标题。
-      titleGeneration: params.titleGenerationEnabled === false ? { enabled: false } : {},
+      // OpenZWork(OZ-F020)：设备策略与自定义标题模型在物化时写入；automation 仍优先关 sidecar。
+      titleGeneration:
+        params.titleGenerationEnabled === false
+          ? { enabled: false }
+          : startupPreferences.titleGenerationStrategy === "first_input" ||
+              startupPreferences.titleGenerationStrategy === "off"
+            ? { enabled: false, strategy: startupPreferences.titleGenerationStrategy }
+            : {
+                ...(startupPreferences.titleModelSelection
+                  ? {
+                      modelSelection: toRuntimeModelSelection(
+                        startupPreferences.titleModelSelection,
+                      ),
+                    }
+                  : {}),
+              },
       workingDirectory: workspace.workspacePath,
       // 身份隔离与路径执行分开：core 只把 identity 写入 session.workspace_id，
       // workingDirectory 仍是远端机器上的实际路径；本地 workspace 保持 undefined。
@@ -3944,6 +3973,12 @@ async function createRecord(
     compactionStrategy: startupPreferences.compactionStrategy, // OpenZWork(OZ-F019)
     reconstructionOptions: startupPreferences.reconstructionOptions,
     ...(startupPreferences.auxiliaryModels ? { auxiliaryModels: startupPreferences.auxiliaryModels } : {}), // OpenZWork(OZ-F016)
+    ...(startupPreferences.titleGenerationStrategy
+      ? { titleGenerationStrategy: startupPreferences.titleGenerationStrategy }
+      : {}), // OpenZWork(OZ-F020)
+    ...(startupPreferences.titleModelSelection !== undefined
+      ? { titleModelSelection: startupPreferences.titleModelSelection }
+      : {}), // OpenZWork(OZ-F020)
     ...(startupPreferences.assignedModel ? { assignedModel: startupPreferences.assignedModel } : {}), // OpenZWork(OZ-F015)
     systemPromptSettings: startupPreferences.systemPromptSettings,
     subagentRuntimeConfigEnabled: startupPreferences.subagentRuntimeConfigEnabled,
