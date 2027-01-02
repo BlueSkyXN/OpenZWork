@@ -7,6 +7,7 @@ import { TooltipProvider } from "@/components/ui/tooltip.js";
 import { ZCodeIntlProvider } from "@/i18n/IntlProvider.js";
 import { DEFAULT_CODE_PREVIEW_SETTINGS } from "@/lib/codePreviewSettings.js";
 import { ConversationTimeline } from "@/v4/ConversationTimeline.js";
+import type { ConversationTurnNavigatorHydrationResult } from "@/v4/conversationTurnNavigatorHelpers.js";
 
 afterEach(() => {
   cleanup();
@@ -317,3 +318,97 @@ it.each(["前方测高", "用户滚动", "持续测高", "点击回底", "续接
     expect(writes).toEqual([]);
   },
 );
+
+// OW-P129：每次重订阅都可能从相同的日志代次、目录版本和末 60 行开始。
+function mountDirectory(
+  onLoadAllOlder: () => Promise<ConversationTurnNavigatorHydrationResult>,
+  loading = false,
+) {
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(940);
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
+  const display = (
+    sessionKey: string,
+    { workspaceIdentity = "ws-a", short = false, loadingOlder = false } = {},
+  ) =>
+    createElement(ZCodeIntlProvider, {
+      initialLocale: "zh-CN",
+      children: createElement(ConversationTimeline, {
+        sessionKey,
+        rows: short ? rows.slice(0, 6) : rows.slice(-60),
+        totalCount: short ? 6 : rows.length,
+        canLoadOlder: !short,
+        loadingOlder,
+        onLoadAllOlder,
+        turnNavigatorDirectoryRevision: 1,
+        rowContext: {
+          workspacePath: "/shared",
+          workspaceIdentity,
+          logEpoch: "epoch-" + sessionKey,
+          theme: "light" as const,
+          codePreviewSettings: DEFAULT_CODE_PREVIEW_SETTINGS,
+        },
+      }),
+    });
+  const view = render(display("A", { loadingOlder: loading }), { wrapper: TooltipProvider });
+  return (...args: Parameters<typeof display>) => view.rerender(display(...args));
+}
+
+it.each([
+  { label: "同工作区的短会话", session: "B", workspaceIdentity: "ws-a" },
+  { label: "另一工作区的同编号短会话", session: "A", workspaceIdentity: "ws-b" },
+])("OW-P129：切到$label再返回，重新补齐目录", async ({ session, workspaceIdentity }) => {
+  const load = vi.fn(async () => ({ status: "hydrated" as const, logEpoch: "epoch-A" }));
+  const show = mountDirectory(load);
+  await act(async () => {});
+  show("A", { workspaceIdentity: "  ws-a  " });
+  expect(load).toHaveBeenCalledTimes(1);
+  show(session, { workspaceIdentity, short: true });
+  expect(load).toHaveBeenCalledTimes(1);
+  show("A");
+  await act(async () => {});
+  expect(load).toHaveBeenCalledTimes(2);
+});
+
+it("OW-P129：上次订阅的补页晚到时不能封住当前目录", async () => {
+  const replies: Array<(r: ConversationTurnNavigatorHydrationResult) => void> = [];
+  const load = vi.fn(
+    () => new Promise<ConversationTurnNavigatorHydrationResult>((r) => replies.push(r)),
+  );
+  const show = mountDirectory(load);
+  show("B", { short: true });
+  show("A");
+  expect(load).toHaveBeenCalledTimes(2);
+  await act(async () => {
+    replies[1]!({ status: "stale", logEpoch: "epoch-A" });
+    await Promise.resolve();
+    replies[0]!({ status: "hydrated", logEpoch: "epoch-A" });
+  });
+  show("A");
+  expect(load).toHaveBeenCalledTimes(3);
+});
+
+it("OW-P129：加载时不重拉，旧重试不能提前触发新订阅的两次重试", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const load = vi.fn(async () => ({ status: "retryable-failure" as const, logEpoch: "epoch-A" }));
+  const show = mountDirectory(load, true);
+  const advance = async (ms: number, calls: number) => {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+    expect(load).toHaveBeenCalledTimes(calls);
+  };
+  expect(load).not.toHaveBeenCalled();
+  show("A");
+  await advance(200, 1);
+  show("B", { short: true });
+  show("A");
+  await advance(0, 2);
+  show("A", { loadingOlder: true });
+  show("A");
+  await advance(249, 2);
+  await advance(1, 3);
+  await advance(999, 3);
+  await advance(1, 4);
+  await advance(5_000, 4);
+});

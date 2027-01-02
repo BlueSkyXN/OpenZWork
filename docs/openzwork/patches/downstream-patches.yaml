@@ -2508,3 +2508,21 @@ patches:
     refs:
       - docs/specs/ui-platform-boundaries-openzwork.md
     retire: 上游已挂载问题的平滑定位能处理测高造成的目标偏移，且允许用户随时接管。
+
+  - id: OW-P129
+    title: 切到短会话再返回时，长会话目录只显示末段问题
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 宽屏长会话已补齐目录，切到无需补页的短会话。界面释放长会话的历史后，在服务端仍保留原日志代次时切回。
+    impact: 目录漏掉早期问题，无法从目录跳到这些问题。
+    cause: 短会话在更新补页状态前就返回。重新订阅时，首批记录的日志代次和目录版本与旧记录相同，时间线误用了上次补齐的结果。
+    evidence: 30 个问题的会话切到短会话后立即返回仍有 30 项。等待界面释放历史再返回，首批 60 行仅显示 15 项，未重新请求旧页。
+    fix: 先按工作区、会话、日志代次和目录版本更新补页状态，再判断是否需要请求。用请求发起时的状态对象区分迟到的返回和重试。
+    files:
+      - packages/ui/src/v4/ConversationTimeline.tsx
+    regression:
+      - packages/ui/test/timelinePrepend-openzwork.test.ts
+    refs:
+      - docs/specs/ui-platform-boundaries-openzwork.md
+    retire: 上游能在重新订阅时补齐问题目录，且旧请求和重试不影响新订阅。

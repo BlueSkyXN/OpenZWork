@@ -624,10 +624,10 @@ function ConversationTimelineImpl({
   >(null);
   const turnNavigatorHydrationAttemptRef = useRef<{
     attemptCount: number;
-    key: string | null;
+    key: string;
     retryTimer: number | null;
     status: "idle" | "in-flight" | "waiting" | "terminal";
-  }>({ attemptCount: 0, key: null, retryTimer: null, status: "idle" });
+  } | null>(null);
   const [turnNavigatorHydrationRetryRevision, setTurnNavigatorHydrationRetryRevision] = useState(0);
   const timelineRootRef = useRef<HTMLDivElement>(null);
   const composerDockRef = useRef<HTMLDivElement>(null);
@@ -694,7 +694,27 @@ function ConversationTimelineImpl({
     return () => window.removeEventListener("resize", readWidth);
   }, []);
 
+  const workspaceKey = rowContext.workspaceIdentity?.trim() || rowContext.workspacePath;
   useEffect(() => {
+    // OW-P129：短会话不补页，也要先换掉上一会话的终态。重新订阅可能拿到相同的
+    // logEpoch 和目录版本，旧请求与重试只能更新发起时的对象。
+    const hydrationKey = JSON.stringify([
+      workspaceKey,
+      sessionKey,
+      rowContext.logEpoch,
+      turnNavigatorDirectoryRevision,
+    ]);
+    let attempt = turnNavigatorHydrationAttemptRef.current;
+    if (attempt?.key !== hydrationKey) {
+      if (attempt?.retryTimer != null) window.clearTimeout(attempt.retryTimer);
+      attempt = {
+        attemptCount: 0,
+        key: hydrationKey,
+        retryTimer: null,
+        status: "idle",
+      };
+      turnNavigatorHydrationAttemptRef.current = attempt;
+    }
     if (
       hideTurnNavigator ||
       !shouldHydrateConversationTurnNavigatorDirectory({
@@ -706,20 +726,6 @@ function ConversationTimelineImpl({
     ) {
       return;
     }
-    // terminal key 必须与 store turnNavigatorDirectoryRevision 同步。
-    // 仅用 sessionKey + logEpoch 时，real-user query 增删不换 epoch，
-    // 组件层 terminal 永久拦截，store 即使失效缓存也无法重新探测。
-    const hydrationKey = `${sessionKey}:${rowContext.logEpoch ?? "unknown"}:${turnNavigatorDirectoryRevision}`;
-    const attempt = turnNavigatorHydrationAttemptRef.current;
-    if (attempt.key !== hydrationKey) {
-      if (attempt.retryTimer !== null) window.clearTimeout(attempt.retryTimer);
-      Object.assign(attempt, {
-        attemptCount: 0,
-        key: hydrationKey,
-        retryTimer: null,
-        status: "idle" as const,
-      });
-    }
     if (attempt.status !== "idle" || !onLoadAllOlder) return;
     attempt.status = "in-flight";
     logger.debug("[v4-turn-navigator] 目录请求补齐完整历史", {
@@ -729,7 +735,7 @@ function ConversationTimelineImpl({
       totalRows: totalCount,
     });
     void onLoadAllOlder().then((result) => {
-      if (attempt.key !== hydrationKey) return;
+      if (turnNavigatorHydrationAttemptRef.current !== attempt) return;
       if (result.status === "hydrated" || result.status === "not-enough-queries") {
         attempt.status = "terminal";
         return;
@@ -748,7 +754,7 @@ function ConversationTimelineImpl({
       }
       attempt.status = "waiting";
       attempt.retryTimer = window.setTimeout(() => {
-        if (attempt.key !== hydrationKey) return;
+        if (turnNavigatorHydrationAttemptRef.current !== attempt) return;
         attempt.retryTimer = null;
         attempt.status = "idle";
         setTurnNavigatorHydrationRetryRevision((revision) => revision + 1);
@@ -766,12 +772,14 @@ function ConversationTimelineImpl({
     hideTurnNavigator,
     turnNavigatorDirectoryRevision,
     turnNavigatorHydrationRetryRevision,
+    workspaceKey,
   ]);
 
   useEffect(
     () => () => {
-      const timer = turnNavigatorHydrationAttemptRef.current.retryTimer;
-      if (timer !== null) window.clearTimeout(timer);
+      const timer = turnNavigatorHydrationAttemptRef.current?.retryTimer;
+      if (timer != null) window.clearTimeout(timer);
+      turnNavigatorHydrationAttemptRef.current = null;
     },
     [],
   );
@@ -1720,7 +1728,7 @@ function ConversationTimelineImpl({
   const findReply = useConversationTimelineFind({
     rootRef: scrollRef,
     userScrollRevisionRef,
-    workspaceKey: rowContext.workspaceIdentity?.trim() || rowContext.workspacePath,
+    workspaceKey,
     sessionKey,
     renderUnits,
     rows,
