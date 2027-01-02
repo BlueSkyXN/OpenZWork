@@ -3,10 +3,12 @@ import { isWithdrawal } from "./content.js";
 import { chapterSections, type ChapterSections } from "./origin.js";
 
 // 只用可辨认的对象判断两条要求互不相干。版本号、流水号不能证明它们属于不同项目。
+// 修复原因：原 (?:[A-Z][a-zA-Z]*)+ 在连续大写后遇数字/下划线触发指数级回溯（ReDoS），
+// 与单次 [A-Z][a-zA-Z]* 匹配的正则语言完全等价且严格线性。
 function subjects(text: string) {
   const ids = new Set<string>();
   for (const m of text.matchAll(
-    /\b[A-Z][a-z]+(?:[A-Z][a-zA-Z]*)+\b|\b[A-Z][a-zA-Z]*\b(?=\s*\p{Script=Han})|(?:项目|任务|模块|工程|project\s+|module\s+)\s*[:：]?\s*([A-Za-z][\w-]{0,62})\b|[「《“]([^」》”\n]{1,48})[」》”]/gu,
+    /\b[A-Z][a-z]+[A-Z][a-zA-Z]*\b|\b[A-Z][a-zA-Z]*\b(?=\s*\p{Script=Han})|(?:项目|任务|模块|工程|project\s+|module\s+)\s*[:：]?\s*([A-Za-z][\w-]{0,62})\b|[「《“]([^」》”\n]{1,48})[」》”]/gu,
   )) {
     ids.add((m[1] ?? m[2] ?? m[0]).toLowerCase());
   }

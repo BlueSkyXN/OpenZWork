@@ -10,8 +10,10 @@ export function memoryInputText(intent: unknown, input?: string): string | undef
   };
   const source = value.source;
   // OW-P091：扩展代建也请求 startNow。仅 Zbot 普通首发来自本人，首次请教带 textOnly，返工和回流请求 queue。
+  // OW-P091：群聊机器人消息包含系统投递说明与他人发言归属，不作为本人长期项目记忆来源。
   const requested = value.delivery?.requested ?? value.requestedDelivery;
   if (
+    value.botGroupSource ||
     source?.kind === "session" ||
     (source?.kind === "extension" &&
       (source.pluginId !== ZBOT_PLUGIN_ID || source.textOnly || requested !== "startNow"))
