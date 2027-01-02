@@ -230,6 +230,8 @@ export interface AgentRuntimeConfig {
     enabled?: boolean;
     modelSelection?: ModelSelection;
     timeoutMs?: number;
+    /** OpenZWork(OZ-F020)：auto 缺席即开启 sidecar；first_input/off 关闭 sidecar。 */
+    strategy?: "auto" | "first_input" | "off";
   };
   parentSessionId?: SessionId;
   taskType?: SessionTaskType;

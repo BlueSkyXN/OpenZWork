@@ -384,6 +384,10 @@ export interface AppSettings {
   /** OpenZWork(OZ-F019)：按设备选择压缩算法，缺省使用标准摘要。 */
   compactionStrategy?: "standard" | "semantic-reconstruction";
   reconstructionOptions?: import("./app-runtime-preferences.js").ReconstructionOptions;
+  /** OpenZWork(OZ-F020)：会话标题策略；缺席为自动生成。新建或冷恢复时读取。 */
+  titleGenerationStrategy?: import("./app-runtime-preferences.js").TitleGenerationStrategy;
+  /** OpenZWork(OZ-F020)：生成会话标题的模型；未设置时用会话模型。新建或冷恢复时读取。 */
+  titleModelSelection?: ModelSelection | null;
   /** Agent 回复语言（自由文本，未设置时跟随对话语言）；只由 Main 写入，见 docs/i18n/agent-reply-language.md。 */
   replyLanguage?: string;
   onboardingOccupation?:

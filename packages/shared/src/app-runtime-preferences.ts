@@ -23,6 +23,10 @@ export type AppRuntimePreferencesChangedBroadcastPayload = z.infer<
   typeof appRuntimePreferencesChangedBroadcastPayloadSchema
 >;
 
+// OpenZWork(OZ-F020)：会话标题策略。缺席或 auto 与改动前相同。
+export const titleGenerationStrategySchema = z.enum(["auto", "first_input", "off"]);
+export type TitleGenerationStrategy = z.infer<typeof titleGenerationStrategySchema>;
+
 // OpenZWork(OZ-F019)：设备设置、协议与独立 Runtime 使用相同的限额。未授权额外调用时保持零预算。
 export const compactionStrategySchema = z.enum(["standard", "semantic-reconstruction"]);
 export const reconstructionOptionsSchema = z

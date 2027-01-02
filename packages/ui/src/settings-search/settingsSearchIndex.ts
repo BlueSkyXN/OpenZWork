@@ -273,6 +273,19 @@ export const SETTINGS_SEARCH_ITEMS = [
     description: "settings.memoryDescription",
     visibility: "all",
   },
+  // OpenZWork(OZ-F020)
+  {
+    id: "sessionTitle.strategy",
+    section: "memory",
+    description: "sessionTitle.strategyDescription",
+    visibility: "all",
+  },
+  {
+    id: "sessionTitle.model",
+    section: "memory",
+    description: "sessionTitle.modelDescription",
+    visibility: "all",
+  },
   {
     id: "settings.pluginAutoRecommendation",
     section: "agentBehavior",

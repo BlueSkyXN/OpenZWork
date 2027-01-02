@@ -3,6 +3,14 @@ const idID: Record<string, string> = {
   // OpenZWork(OZ-F019)
   "auxiliaryModels.chapters": "Segmentasi semantik paralel asinkron dan rekonstruksi konteks",
   "auxiliaryModels.chaptersDescription": "Gabungkan ringkasan dengan kutipan dan hasil alat yang relevan. Nonaktifkan untuk pemadatan standar. Berlaku saat sesi baru atau dimuat ulang.",
+  // OpenZWork(OZ-F020)
+  "sessionTitle.strategy": "Judul percakapan",
+  "sessionTitle.strategyDescription": "Cara percakapan baru mendapat judul daftar. Berlaku saat sesi baru atau dimuat ulang.",
+  "sessionTitle.strategy.auto": "Buat otomatis",
+  "sessionTitle.strategy.firstInput": "Gunakan pesan pertama",
+  "sessionTitle.strategy.off": "Jangan beri nama otomatis",
+  "sessionTitle.model": "Model judul",
+  "sessionTitle.modelDescription": "Model dan tingkat penalaran untuk judul singkat. Saat mewarisi, memakai model sesi pada tingkat terendah. Berlaku saat sesi baru atau dimuat ulang.",
   "reconstruction.retention": "Retensi teks asli",
   "reconstruction.compact": "Ringkas",
   "reconstruction.balanced": "Seimbang",

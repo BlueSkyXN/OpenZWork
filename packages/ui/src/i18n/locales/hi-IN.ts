@@ -3,6 +3,14 @@ const hiIN: Record<string, string> = {
   // OpenZWork(OZ-F019)
   "auxiliaryModels.chapters": "असिंक्रोनस समानांतर अर्थ-आधारित विभाजन और संदर्भ पुनर्निर्माण",
   "auxiliaryModels.chaptersDescription": "सारांश के साथ प्रासंगिक मूल अंश और टूल के परिणाम रखें। सामान्य संक्षेपण के लिए बंद करें। नए या फिर से लोड किए गए सत्र पर लागू होगा।",
+  // OpenZWork(OZ-F020)
+  "sessionTitle.strategy": "बातचीत का शीर्षक",
+  "sessionTitle.strategyDescription": "नई बातचीत को सूची शीर्षक कैसे मिलता है। नए या फिर से लोड किए गए सत्र पर लागू होगा।",
+  "sessionTitle.strategy.auto": "स्वचालित रूप से बनाएँ",
+  "sessionTitle.strategy.firstInput": "पहला संदेश इस्तेमाल करें",
+  "sessionTitle.strategy.off": "स्वतः नाम न दें",
+  "sessionTitle.model": "शीर्षक मॉडल",
+  "sessionTitle.modelDescription": "छोटा सूची शीर्षक बनाने का मॉडल और तर्क स्तर। विरासत में सत्र मॉडल का न्यूनतम स्तर लगता है। नए या फिर से लोड किए गए सत्र पर लागू होगा।",
   "reconstruction.retention": "मूल पाठ का संरक्षण",
   "reconstruction.compact": "संक्षिप्त",
   "reconstruction.balanced": "संतुलित",

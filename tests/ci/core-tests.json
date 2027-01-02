@@ -358,6 +358,10 @@
     {
       "capability": "auxiliary-models",
       "files": ["packages/ui/test/auxiliaryModelSettings-openzwork.test.ts"]
+    },
+    {
+      "capability": "session-title-generation",
+      "files": ["packages/ui/test/titleGenerationSettings-openzwork.test.ts"]
     }
   ]
 }

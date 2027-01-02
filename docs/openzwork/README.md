@@ -78,6 +78,7 @@
 | OZ-F017 | 可选企业服务 v1              | 通过企业清单同步模型、技能、MCP、插件、设置和更新，按需回报处理结果或投稿。          | [接入指南](enterprise/README.md)                                          |
 | OZ-F018 | OpenTelemetry 导出           | 可选 Collector 或直连 Langfuse 项目。默认关闭，Langfuse 只接收链路。                 | [接入与规格](../specs/otel-export-openzwork.md)                           |
 | OZ-F019 | 异步并行语义分片与上下文重构 | 按任务保留跨章节原文和工具证据，可开启异步并行预处理、复核和历史回读。               | [规格](../../apps/zcode-cli/docs/design/v2/compact/chapters-openzwork.md) |
+| OZ-F020 | 会话标题的模型与策略         | 新对话可自动生成、仅用首条输入或关闭自动命名，并可指定生成标题的模型与思考强度。     | [规格](../specs/session-title-generation-openzwork.md)                    |
 
 ### 上游已删除、OpenZWork 保留
 

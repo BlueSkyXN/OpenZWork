@@ -90,7 +90,7 @@ import {
 } from "../browser-use/backend.js";
 import { browserClientModeSchema, browserCommandSchema } from "../browser-use/commands.js";
 import { browserCommandResultSchema } from "../browser-use/result.js";
-import { appToolSearchModeSchema, compactionStrategySchema, reconstructionOptionsSchema } from "../app-runtime-preferences.js";
+import { appToolSearchModeSchema, compactionStrategySchema, reconstructionOptionsSchema, titleGenerationStrategySchema } from "../app-runtime-preferences.js";
 import {
   integratedTerminalShellSelectionSchema,
   replyLanguageSchema,
@@ -2184,6 +2184,9 @@ export const zcodeSessionRuntimePreferencesResultSchema = z
       .strict()
       .optional(),
     assignedModel: modelSelectionSchema.optional(), // OpenZWork(OZ-F015)：Host 要交给这条会话的模型（Zbot 助理），CLI 冷恢复后切换。
+    // OpenZWork(OZ-F020)：会话标题策略与模型。缺席（旧 Host）= 自动生成并继承会话模型。
+    titleGenerationStrategy: titleGenerationStrategySchema.optional(),
+    titleModelSelection: modelSelectionSchema.nullable().optional(),
     systemPromptSettings: systemPromptSettingsSchema.optional(),
     askUserQuestionAutoResolutionEnabled: z.boolean().default(true),
     integratedTerminalShell: integratedTerminalShellSelectionSchema.optional(),

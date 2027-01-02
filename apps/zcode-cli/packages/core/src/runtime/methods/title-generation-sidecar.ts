@@ -19,17 +19,25 @@ import { createRuntimeModel } from "./runtime-model.js";
 import type { ModelRequestDependencies } from "@zcode/contracts";
 import { cloneModelSelection } from "../model-selection.js";
 import { auxiliaryModelOptions } from "../../model/auxiliary-model-options.js";
+import { resolveTitleGenerationModel } from "../helpers/title-generation-openzwork/index.js"; // OpenZWork(OZ-F020)
 import { latestAnnouncedLanguage } from "./context-refresh.js";
 
 export interface TitleModelContext {
   selection: ModelSelection | undefined;
+  /** OpenZWork(OZ-F020)：自定义标题模型的合法思考档；缺席时 sidecar 用最低档。 */
+  reasoningLevel?: string;
   requestDependencies?: ModelRequestDependencies;
   release(): void;
 }
 
 export function retainTitleModelContext(runtime: AgentRuntimeInternal): TitleModelContext {
-  const selection = runtime.config.titleGeneration?.modelSelection ?? runtime.getSessionModelSelection();
-  return { selection: selection && cloneModelSelection(selection), release() {} };
+  // OpenZWork(OZ-F020)：自定义标题模型失败时回退会话模型。
+  const resolved = resolveTitleGenerationModel(runtime);
+  return {
+    selection: resolved.selection && cloneModelSelection(resolved.selection),
+    ...(resolved.reasoningLevel ? { reasoningLevel: resolved.reasoningLevel } : {}),
+    release() {},
+  };
 }
 
 export const SESSION_TITLE_QUERY_SOURCE = "session_title";
@@ -81,7 +89,7 @@ export async function generateTitleCandidate(
     selection: requestedModelSelection,
     requestDependencies: context.requestDependencies,
   });
-  const model = baseModel.bind(auxiliaryModelOptions(baseModel));
+  const model = baseModel.bind(auxiliaryModelOptions(baseModel, context.reasoningLevel)); // OpenZWork(OZ-F020)
   const modelSelection = cloneModelSelection(requestedModelSelection);
   const modelTraceContext = createChildTraceContext(options.traceContext, {
     attributes: {

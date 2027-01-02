@@ -3,6 +3,14 @@ const ptBR: Record<string, string> = {
   // OpenZWork(OZ-F019)
   "auxiliaryModels.chapters": "Segmentação semântica paralela assíncrona e reconstrução do contexto",
   "auxiliaryModels.chaptersDescription": "Combina o resumo com trechos e resultados relevantes. Desative para usar a compactação padrão. Aplica-se ao criar ou recarregar a sessão.",
+  // OpenZWork(OZ-F020)
+  "sessionTitle.strategy": "Título da conversa",
+  "sessionTitle.strategyDescription": "Como novas conversas recebem o título na lista. Aplica-se ao criar ou recarregar uma sessão.",
+  "sessionTitle.strategy.auto": "Gerar automaticamente",
+  "sessionTitle.strategy.firstInput": "Usar a primeira mensagem",
+  "sessionTitle.strategy.off": "Não nomear automaticamente",
+  "sessionTitle.model": "Modelo do título",
+  "sessionTitle.modelDescription": "Modelo e esforço de raciocínio para um título curto. Ao herdar, usa o modelo da sessão no nível mais baixo. Aplica-se ao criar ou recarregar uma sessão.",
   "reconstruction.retention": "Retenção do original",
   "reconstruction.compact": "Reduzida",
   "reconstruction.balanced": "Equilibrada",

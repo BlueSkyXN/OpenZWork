@@ -26,7 +26,10 @@ import {
   type MemoryViewerLoadingState,
 } from "@/settings/MemorySettingsViewer.js";
 import { SettingsGroupCard, SettingsRow } from "@/settings/SettingsPageParts.js";
-import { AuxiliaryModelSettings } from "@/auxiliary-models-openzwork/index.js"; // OpenZWork(OZ-F016)
+import {
+  AuxiliaryModelSettings,
+  TitleGenerationSettings,
+} from "@/auxiliary-models-openzwork/index.js"; // OpenZWork(OZ-F016, OZ-F020)
 
 interface MemorySettingsPageProps {
   workspacePath?: string | null;
@@ -182,6 +185,8 @@ function MemoryDeviceSettings({
           workspaceDisplayNames={workspaceDisplayNames}
         />
       ) : null}
+      {/* OpenZWork(OZ-F020)：本设备会话标题的策略与生成模型。 */}
+      {settings ? <TitleGenerationSettings services={services} /> : null}
       {/* OpenZWork(OZ-F016)：本设备后台记忆与上下文压缩的模型。 */}
       {settings ? <AuxiliaryModelSettings services={services} /> : null}
     </div>
