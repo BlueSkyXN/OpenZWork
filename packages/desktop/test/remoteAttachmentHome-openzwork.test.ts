@@ -222,3 +222,146 @@ it("清理也按读完后的私有根目录校验路径", async () => {
   expect(backend.exec).toHaveBeenCalledTimes(2);
   expect(backend.exec.mock.calls[1]?.[0]).toContain(`rm -f '${ref}'`);
 });
+
+// OW-P125：路径穿越、控制字符与根目录本身都必须被拒绝，不能跳过上传或触发越界删除。
+it.each([
+  "~/.openzwork/tmp/prompt-attachments",
+  "~/.openzwork/tmp/prompt-attachments/",
+  "~/.openzwork/tmp/prompt-attachments/../../../secret",
+  `${root}`,
+  `${root}/a/../../secret`,
+  `${root}/trace/./a.txt`,
+  `${root}/trace/a.txt\nrm -rf /`,
+])("OW-P125：清理拒绝非法或越界附件路径 %j", async (badPath) => {
+  const { stdout, exit, backend } = fixture();
+  stdout.end(home);
+  exit.fire(0);
+  await cleanupRemotePromptAttachment(backend, badPath);
+  expect(backend.exec).toHaveBeenCalledTimes(1);
+});
+
+it("OW-P125：暂存不跳过含 .. 的路径，且清理直接子文件不 rmdir 私有根目录", async () => {
+  const { stdout, exit, backend } = fixture();
+  stdout.end(home);
+  exit.fire(0);
+  const traversalPath = "~/.openzwork/tmp/prompt-attachments/../../../secret";
+  const result = await materializeRemotePromptAttachments(
+    {
+      content: traversalPath,
+      traceId: "trace",
+      attachments: [
+        {
+          kind: "file",
+          filename: "secret",
+          localPath: traversalPath,
+          mimeType: "text/plain",
+          sizeBytes: 1,
+        },
+      ],
+    },
+    { backend },
+  );
+  expect(result.uploadedCount).toBe(1);
+  expect(backend.upload).toHaveBeenCalledTimes(1);
+
+  const directChild = `${root}/direct.txt`;
+  const cleanupFixture = fixture();
+  cleanupFixture.stdout.end(home);
+  cleanupFixture.exit.fire(0);
+  await cleanupRemotePromptAttachment(cleanupFixture.backend, directChild);
+  expect(cleanupFixture.backend.exec).toHaveBeenCalledTimes(2);
+  expect(cleanupFixture.backend.exec.mock.calls[1]?.[0]).toBe(`rm -f '${directChild}'`);
+});
+
+it("OW-P125：含换行的远端 HOME 输出被拒绝", async () => {
+  const { stage, stdout, exit, backend } = fixture();
+  stdout.end("/home/banner\n/home/user");
+  exit.fire(0);
+  await expect(stage()).rejects.toThrow("remote HOME is not an absolute path");
+  expect(backend.exec).toHaveBeenCalledTimes(1);
+});
+
+// OW-P126：mkdir/chmod 与清理命令在流报错或取消时不得产生未捕获 error 或悬挂订阅。
+it.each(["stdout", "stderr"] as const)(
+  "OW-P126：waitForRemoteCommand 在 %s 报错时受控拒绝并清理监听",
+  async (side) => {
+    const cmdStdout = new PassThrough();
+    const cmdStderr = new PassThrough();
+    const cmdExit = createCloseEventController();
+    const exec = vi.fn(async (command: string): Promise<StdioStream> => {
+      if (command === homeCommand) {
+        const io = new PassThrough();
+        io.end(home);
+        const done = createCloseEventController();
+        done.fire(0);
+        return { stdin: io, stdout: io, stderr: io, onClose: done.event };
+      }
+      return { stdin: cmdStdout, stdout: cmdStdout, stderr: cmdStderr, onClose: cmdExit.event };
+    });
+    const pending = cleanupRemotePromptAttachment({ exec }, `${root}/trace/nonce/a.txt`);
+    await nextTurn();
+    const failure = new Error("channel reset during cleanup");
+    (side === "stdout" ? cmdStdout : cmdStderr).destroy(failure);
+    await expect(pending).rejects.toBe(failure);
+    cmdStdout.destroy();
+    cmdStderr.destroy();
+    await nextTurn();
+    expect(cmdStdout.listenerCount("error")).toBe(0);
+    expect(cmdStderr.listenerCount("error")).toBe(0);
+  },
+);
+
+it("OW-P126：暂存在目录创建期间取消时立即中止并清理迟到流错误", async () => {
+  const mkdirStdout = new PassThrough();
+  const mkdirStderr = new PassThrough();
+  const mkdirExit = createCloseEventController();
+  const upload = vi.fn<IRemoteBackend["upload"]>().mockResolvedValue(undefined);
+  const exec = vi.fn(async (command: string): Promise<StdioStream> => {
+    if (command === homeCommand) {
+      const io = new PassThrough();
+      io.end(home);
+      const done = createCloseEventController();
+      done.fire(0);
+      return { stdin: io, stdout: io, stderr: io, onClose: done.event };
+    }
+    if (command.startsWith("mkdir -p ")) {
+      return {
+        stdin: mkdirStdout,
+        stdout: mkdirStdout,
+        stderr: mkdirStderr,
+        onClose: mkdirExit.event,
+      };
+    }
+    const io = new PassThrough();
+    io.end();
+    const done = createCloseEventController();
+    done.fire(0);
+    return { stdin: io, stdout: io, stderr: io, onClose: done.event };
+  });
+  const controller = new AbortController();
+  const pending = materializeRemotePromptAttachments(
+    {
+      content: "/local/a.txt",
+      traceId: "trace",
+      attachments: [
+        {
+          kind: "file",
+          filename: "a.txt",
+          localPath: "/local/a.txt",
+          mimeType: "text/plain",
+          sizeBytes: 1,
+        },
+      ],
+    },
+    { backend: { exec, upload }, uploadOptions: { signal: controller.signal } },
+  );
+  await nextTurn();
+  controller.abort();
+  await expect(pending).rejects.toThrow("远端附件上传失败：a.txt");
+  expect(upload).not.toHaveBeenCalled();
+  mkdirStdout.destroy(new Error("late disconnect"));
+  mkdirStderr.destroy();
+  await nextTurn();
+  expect(mkdirStdout.listenerCount("error")).toBe(0);
+  expect(mkdirStderr.listenerCount("error")).toBe(0);
+});
