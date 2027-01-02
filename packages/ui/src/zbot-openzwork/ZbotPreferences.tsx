@@ -30,9 +30,10 @@ export function ZbotPreferences({
       data-testid="zbot-preferences-form"
       className="@container min-w-0 gap-3"
     >
+      {/* 修复原因：TabsList 使用 bg-secondary 且 TabsTrigger 默认暗色激活态依赖未定义的 muted/input 透明叠加，改用显式语义表面令牌保证深浅主题对比度。 */}
       <TabsList
         className={
-          "grid h-auto w-full min-w-0 gap-1 group-data-horizontal/tabs:h-auto bg-secondary " +
+          "grid h-auto w-full min-w-0 gap-1 rounded-lg border border-border bg-surface p-1 group-data-horizontal/tabs:h-auto " +
           (grantService ? "grid-cols-2 @min-[600px]:grid-cols-4" : "grid-cols-3")
         }
       >
@@ -41,17 +42,18 @@ export function ZbotPreferences({
             key={name}
             value={name}
             data-testid={"zbot-tab-" + name}
-            className="h-auto min-h-8 min-w-0 data-active:shadow-xs whitespace-normal break-words px-1 text-center compact-web:min-h-10"
+            className="h-auto min-h-8 min-w-0 whitespace-normal break-words px-2 py-1 text-center text-ui-sm text-foreground-subtle hover:text-foreground data-[state=active]:border-border data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-none dark:data-[state=active]:border-border dark:data-[state=active]:bg-card compact-web:min-h-10"
           >
             {intl.formatMessage({ id: "zbot.tabs." + name })}
           </TabsTrigger>
         ))}
       </TabsList>
-      <TabsContent value="soul" className="min-w-0">
+      <TabsContent value="soul" className="min-w-0 rounded-xl border border-border bg-card p-4">
         <ZbotSoulForm service={service} />
-        <div className="flex justify-end px-2 pb-2">
+        <div className="mt-4 flex justify-end border-t border-border pt-3">
           <Button
             variant="outline"
+            size="lg"
             data-testid="zbot-open-memory"
             onClick={() => {
               close?.();
@@ -63,14 +65,17 @@ export function ZbotPreferences({
           </Button>
         </div>
       </TabsContent>
-      <TabsContent value="models" className="min-w-0">
+      <TabsContent value="models" className="min-w-0 rounded-xl border border-border bg-card p-4">
         <ZbotModelForm service={service} modelSelectionService={modelSelectionService} />
       </TabsContent>
-      <TabsContent value="automatic" className="min-w-0">
+      <TabsContent
+        value="automatic"
+        className="min-w-0 rounded-xl border border-border bg-card p-4"
+      >
         <ZbotAutomaticForm service={service} />
       </TabsContent>
       {grantService && (
-        <TabsContent value="grants" className="min-w-0">
+        <TabsContent value="grants" className="min-w-0 rounded-xl border border-border bg-card p-4">
           <ZbotGrantForm service={grantService} />
         </TabsContent>
       )}

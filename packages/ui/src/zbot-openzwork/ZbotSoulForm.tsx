@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { IZbotService, ZbotSoul } from "@/zbot-openzwork/contract.js";
 import { Button } from "@/components/ui/button.js";
 import { Input } from "@/components/ui/input.js";
@@ -20,6 +20,7 @@ export function ZbotSoulForm({
   assistantId?: string;
 }) {
   const { intl } = useZCodeIntl();
+  const fieldId = useId();
   const [soul, setSoul] = useState<ZbotSoul | null>(null);
   const [draft, setDraft] = useState({ name: "", content: "" });
   const [saving, setSaving] = useState(false);
@@ -50,8 +51,11 @@ export function ZbotSoulForm({
 
   if (loadFailed)
     return (
-      <div role="alert" className="flex items-center gap-2 text-ui-sm">
-        {intl.formatMessage({ id: "zbot.error.unavailable" })}
+      <div
+        role="alert"
+        className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-destructive-surface px-3 py-2 text-ui-sm text-destructive-surface-foreground"
+      >
+        <span>{intl.formatMessage({ id: "zbot.error.unavailable" })}</span>
         <Button variant="outline" size="sm" onClick={() => retry((value) => value + 1)}>
           {intl.formatMessage({ id: "common.retry" })}
         </Button>
@@ -85,39 +89,42 @@ export function ZbotSoulForm({
     draft.content.length > 12000 || (companion && (!draft.name.trim() || draft.name.length > 120));
   return (
     <form
-      className="flex flex-col gap-3 px-2 py-2"
+      className="flex flex-col gap-3"
       data-testid="zbot-soul-form"
       onSubmit={(event) => {
         event.preventDefault();
         if (!saving && !invalid) void save();
       }}
     >
-      <p className="text-ui-sm text-muted-foreground">
+      {/* 修复原因：改用语义次要文本令牌 text-foreground-subtle 并使用 useId 避免多助理表单 ID 冲突。 */}
+      <p className="text-ui-sm text-foreground-subtle">
         {intl.formatMessage({ id: "zbot.soul.description" })}
       </p>
       {companion ? (
         <div className="flex flex-col gap-1.5">
-          <Label htmlFor="zbot-soul-name">{intl.formatMessage({ id: "zbot.soul.name" })}</Label>
+          <Label htmlFor={`${fieldId}-name`}>{intl.formatMessage({ id: "zbot.soul.name" })}</Label>
           <Input
-            id="zbot-soul-name"
+            id={`${fieldId}-name`}
+            size="lg"
+            className="compact-web:text-mobile-input-safe"
             value={draft.name}
             onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))}
           />
         </div>
       ) : null}
       <div className="flex flex-col gap-1.5">
-        <Label htmlFor="zbot-soul-content">SOUL.md</Label>
+        <Label htmlFor={`${fieldId}-content`}>SOUL.md</Label>
         <SettingsFormTextarea
-          id="zbot-soul-content"
+          id={`${fieldId}-content`}
           data-testid="zbot-soul-content"
           rows={8}
-          className="font-mono"
+          className="font-mono compact-web:text-mobile-input-safe"
           value={draft.content}
           onChange={(event) => setDraft((current) => ({ ...current, content: event.target.value }))}
         />
       </div>
       <div className="flex justify-end">
-        <Button type="submit" data-testid="zbot-soul-save" disabled={saving || invalid}>
+        <Button type="submit" size="lg" data-testid="zbot-soul-save" disabled={saving || invalid}>
           {intl.formatMessage({ id: "zbot.soul.save" })}
         </Button>
       </div>

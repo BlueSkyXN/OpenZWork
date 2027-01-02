@@ -97,7 +97,7 @@ function Plans({ state }: { state: ZbotWorkspaceState }) {
               {p.title}
             </span>
             {p.nextRunAt && (
-              <time className="text-foreground-subtle">
+              <time className="shrink-0 tabular-nums text-foreground-subtle">
                 {new Date(p.nextRunAt).toLocaleString(locale, {
                   month: "short",
                   day: "numeric",
@@ -142,10 +142,10 @@ export function ZbotDialog({ state }: { state: ZbotWorkspaceState }) {
     (d) => !["pending", "running", "needs_attention"].includes(d.status),
   );
   const close = () => state.request(false);
-  const action = "h-8 w-8 shrink-0 compact-web:size-10";
+  const action = "shrink-0 compact-web:size-10";
   return (
     <div
-      className="flex h-full min-h-0 min-w-0 flex-col bg-background text-foreground compact-web:[&_button]:min-h-10 compact-web:[&_input:not([type=checkbox])]:min-h-10"
+      className="flex h-full min-h-0 min-w-0 flex-col bg-background text-foreground compact-web:[&_button:not([role=checkbox]):not([role=switch])]:min-h-10 compact-web:[&_input:not([type=checkbox])]:min-h-10"
       data-testid="zbot-dialog"
       // 主会话的默认右栏缩窄时可以收起；用户开始处置或编辑后，继续在抽屉显示。
       onClickCapture={(event) => {
@@ -163,7 +163,7 @@ export function ZbotDialog({ state }: { state: ZbotWorkspaceState }) {
       <div className="flex min-h-12 shrink-0 items-center gap-1 border-b border-border px-3">
         {settings && (
           <Button
-            size="icon-md"
+            size="icon-lg"
             className={action}
             variant="ghost"
             data-testid="zbot-preferences-back"
@@ -181,7 +181,7 @@ export function ZbotDialog({ state }: { state: ZbotWorkspaceState }) {
           <>
             <Button
               variant="ghost"
-              size="icon-md"
+              size="icon-lg"
               className={action}
               data-testid="zbot-workbench-refresh"
               title={t("work.refresh")}
@@ -192,7 +192,7 @@ export function ZbotDialog({ state }: { state: ZbotWorkspaceState }) {
             </Button>
             <Button
               variant="ghost"
-              size="icon-md"
+              size="icon-lg"
               className={action}
               data-testid="zbot-preferences"
               title={t("work.settings")}
@@ -208,7 +208,7 @@ export function ZbotDialog({ state }: { state: ZbotWorkspaceState }) {
         )}
         <Button
           variant="ghost"
-          size="icon-md"
+          size="icon-lg"
           className={action}
           data-testid="zbot-workbench-close"
           aria-label={t("work.close")}
@@ -235,14 +235,14 @@ export function ZbotDialog({ state }: { state: ZbotWorkspaceState }) {
             >
               <TabsList
                 className={
-                  "grid h-auto w-full bg-secondary group-data-horizontal/tabs:h-auto " +
+                  "grid h-auto w-full gap-1 rounded-lg border border-border bg-surface p-1 group-data-horizontal/tabs:h-auto " +
                   (companionService ? "grid-cols-2" : "grid-cols-1")
                 }
               >
                 <TabsTrigger
                   value="overview"
                   data-testid="zbot-tab-attention"
-                  className="h-auto min-h-8 whitespace-normal compact-web:min-h-10"
+                  className="h-auto min-h-8 whitespace-normal px-2 py-1 text-ui-sm text-foreground-subtle hover:text-foreground data-[state=active]:border-border data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-none dark:data-[state=active]:border-border dark:data-[state=active]:bg-card compact-web:min-h-10"
                 >
                   {t("work.overview")}
                 </TabsTrigger>
@@ -250,7 +250,7 @@ export function ZbotDialog({ state }: { state: ZbotWorkspaceState }) {
                   <TabsTrigger
                     value="companions"
                     data-testid="zbot-tab-companions"
-                    className="h-auto min-h-8 whitespace-normal compact-web:min-h-10"
+                    className="h-auto min-h-8 whitespace-normal px-2 py-1 text-ui-sm text-foreground-subtle hover:text-foreground data-[state=active]:border-border data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-none dark:data-[state=active]:border-border dark:data-[state=active]:bg-card compact-web:min-h-10"
                   >
                     {t("tabs.companions")}
                   </TabsTrigger>
@@ -261,6 +261,7 @@ export function ZbotDialog({ state }: { state: ZbotWorkspaceState }) {
                   <Button
                     className="w-full"
                     variant="outline"
+                    size="lg"
                     data-testid="zbot-open-chat"
                     onClick={() => void open(overview.core!.session!)}
                   >
@@ -269,14 +270,14 @@ export function ZbotDialog({ state }: { state: ZbotWorkspaceState }) {
                 )}
                 {!overview.attention.length && !running.length ? (
                   <div
-                    className="flex flex-wrap items-center gap-x-5 gap-y-1 text-ui-sm text-foreground-subtle"
+                    className="flex flex-wrap items-center gap-x-5 gap-y-1 rounded-lg bg-surface px-3 py-2 text-ui-sm text-foreground-subtle"
                     data-testid="zbot-activity-summary"
                   >
-                    <span className="inline-flex items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1.5 tabular-nums">
                       <Inbox className="size-3.5" />
                       {t("tabs.attention")} 0
                     </span>
-                    <span className="inline-flex items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1.5 tabular-nums">
                       <CircleDashed className="size-3.5" />
                       {t("status.running")} 0
                     </span>
@@ -287,25 +288,31 @@ export function ZbotDialog({ state }: { state: ZbotWorkspaceState }) {
                       <h3 className="flex items-center gap-2 text-ui-base font-medium">
                         <Inbox className="size-4" />
                         {t("tabs.attention")}
-                        <span className="text-ui-sm text-foreground-subtle">
-                          {overview.attention.length || ""}
-                        </span>
+                        {overview.attention.length > 0 && (
+                          <span className="rounded-md bg-tag px-1.5 py-0.5 text-ui-xs font-medium tabular-nums text-foreground-subtle">
+                            {overview.attention.length}
+                          </span>
+                        )}
                       </h3>
                       {overview.attention.length ? (
-                        <ul className="flex flex-col gap-1" data-testid="zbot-attention-list">
+                        <ul className="flex flex-col gap-1.5" data-testid="zbot-attention-list">
                           {overview.attention.map((item) => {
                             const key = JSON.stringify([
                               item.session.sourceServerId,
                               item.session.sessionId,
                             ]);
                             return (
-                              <li key={key} className="flex flex-col gap-1 rounded-lg px-2 py-1.5">
+                              <li
+                                key={key}
+                                className="flex flex-col gap-1.5 rounded-xl border border-border bg-card p-2.5"
+                              >
                                 <div className="flex flex-wrap items-center gap-2">
                                   <div className="min-w-0 basis-full">
-                                    <div className="truncate text-ui-base text-foreground">
+                                    <div className="truncate text-ui-base font-medium text-foreground">
                                       {item.title}
                                     </div>
-                                    <div className="truncate text-ui-sm text-muted-foreground">
+                                    {/* 修复原因：改用语义次要文本令牌 text-foreground-subtle 替换未定义令牌。 */}
+                                    <div className="truncate text-ui-sm text-foreground-subtle">
                                       {item.attention?.message ??
                                         intl.formatMessage({ id: attentionLabel(item) })}
                                     </div>
@@ -346,7 +353,7 @@ export function ZbotDialog({ state }: { state: ZbotWorkspaceState }) {
                         </p>
                       )}
                     </section>
-                    <section className="space-y-2">
+                    <section className="space-y-2 border-t border-border pt-4">
                       <h3 className="flex items-center gap-2 text-ui-base font-medium">
                         <CircleDashed className="size-4" />
                         {t("status.running")}
@@ -368,7 +375,7 @@ export function ZbotDialog({ state }: { state: ZbotWorkspaceState }) {
                 )}
                 <ZbotDeliveryFiles state={state} />
                 <Plans state={state} />
-                <section className="space-y-2">
+                <section className="space-y-2 border-t border-border pt-4">
                   <h3 className="flex items-center gap-2 text-ui-base font-medium">
                     <CheckCircle2 className="size-4" />
                     {t("work.results")}

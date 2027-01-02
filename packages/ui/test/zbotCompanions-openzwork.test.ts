@@ -2,7 +2,7 @@
 // OZ-F015：Zbot 小 bot 列表与创建表单（docs/specs/zbot-openzwork.md「小 bot」）。
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createElement } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { IZbotCompanionService, IZbotService, ZbotCompanion } from "@zcode/services";
 import { ZbotCompanions } from "@/zbot-openzwork/ZbotCompanions.js";
 
@@ -27,9 +27,22 @@ vi.mock("@/hooks/useModelSelectionView.js", () => ({
   }),
 }));
 
+beforeEach(() => {
+  // Radix Checkbox 在表单内渲染隐藏同步节点时会使用 ResizeObserver，jsdom 未内置该接口。
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+});
+
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
 });
 
 function createMocks(companionsList: ZbotCompanion[], directories: string[] = []) {

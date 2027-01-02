@@ -45,7 +45,7 @@ export function ZbotNavEntry({
           </span>
           {attention > 0 && (
             <span
-              className="rounded-md bg-secondary px-1.5 text-ui-xs text-foreground"
+              className="rounded-md bg-tag px-1.5 py-0.5 text-ui-xs font-medium tabular-nums text-foreground"
               aria-label={intl.formatMessage({ id: "zbot.nav.attention" }, { count: attention })}
             >
               {attention}

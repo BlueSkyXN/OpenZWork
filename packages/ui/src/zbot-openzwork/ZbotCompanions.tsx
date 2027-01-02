@@ -1,11 +1,18 @@
 import { useEffect, useRef, useState } from "react";
-import { Bot } from "lucide-react";
+import { Bot, ChevronRight } from "lucide-react";
 import { createUuid } from "@zcode/shared";
 import { ModelChoiceField, type ModelChoice } from "@/auxiliary-models-openzwork/index.js";
 import { Button } from "@/components/ui/button.js";
+import { Checkbox } from "@/components/ui/checkbox.js";
 import { Input } from "@/components/ui/input.js";
 import { SettingsFormTextarea } from "@/settings/SettingsFormTextarea.js";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog.js";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog.js";
 import { useModelSelectionServiceView } from "@/hooks/useModelSelectionView.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { logger } from "@/logger.js";
@@ -28,16 +35,22 @@ function Directory({ path, choices }: { path: string; choices: readonly string[]
   const duplicate = choices.some((item) => item !== path && basename(item) === name);
   return (
     <details
-      className="min-w-0 flex-1 text-ui-sm text-foreground-subtle"
+      className="group min-w-0 flex-1 text-ui-sm text-foreground-subtle"
       open={duplicate || undefined}
     >
       <summary
-        className="cursor-pointer break-all py-1 text-foreground compact-web:py-2"
+        className="flex cursor-pointer list-none items-center gap-1 break-all py-0.5 text-foreground marker:hidden [&::-webkit-details-marker]:hidden compact-web:py-1.5"
         title={path}
       >
-        {name}
+        <ChevronRight
+          className="size-3.5 shrink-0 text-foreground-subtle transition-transform group-open:rotate-90"
+          aria-hidden="true"
+        />
+        <span>{name}</span>
       </summary>
-      <span className="block select-text break-all">{path}</span>
+      <span className="block select-text break-all pl-4.5 font-mono text-ui-xs text-foreground-subtle">
+        {path}
+      </span>
     </details>
   );
 }
@@ -129,12 +142,16 @@ export function ZbotCompanions(props: {
   const toggleDir = (dir: string, checked: boolean) =>
     setDirs((prev) => (checked ? [...prev, dir] : prev.filter((x) => x !== dir)));
   return (
-    <div className="grid gap-3">
+    <div className="flex flex-col gap-4">
       {error && (
-        <p role="alert">
-          {label("zbot.companion.failed")}{" "}
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-destructive-surface px-3 py-2 text-ui-sm text-destructive-surface-foreground"
+        >
+          <span>{label("zbot.companion.failed")}</span>
           <Button
             variant="outline"
+            size="sm"
             onClick={() => {
               setError(false);
               reload((x) => x + 1);
@@ -142,19 +159,23 @@ export function ZbotCompanions(props: {
           >
             {label("zbot.auto.retry")}
           </Button>
-        </p>
+        </div>
       )}
-      <ul className="grid gap-2" data-testid="zbot-companion-list">
+      <ul className="flex flex-col gap-2" data-testid="zbot-companion-list">
         {state?.companions.map((bot) => (
-          <li key={bot.id} className="grid gap-2 rounded-md border border-border p-2">
+          <li
+            key={bot.id}
+            className="flex flex-col gap-2.5 rounded-xl border border-border bg-card p-3"
+          >
             <div className="flex flex-wrap items-center gap-2">
-              <span className="flex min-w-0 basis-full items-center gap-2 break-words font-medium">
-                <Bot className="size-3.5 shrink-0" />
+              <span className="flex min-w-0 basis-full items-center gap-2 break-words text-ui-base font-medium text-foreground">
+                <Bot className="size-3.5 shrink-0 text-foreground-subtle" />
                 <span className="min-w-0 [overflow-wrap:anywhere]">{bot.name}</span>
               </span>
               {bot.session ? (
                 <Button
                   variant="outline"
+                  size="sm"
                   data-testid="zbot-companion-open"
                   onClick={() => props.open(bot.session!)}
                 >
@@ -162,6 +183,7 @@ export function ZbotCompanions(props: {
                 </Button>
               ) : (
                 <Button
+                  size="sm"
                   disabled={busy}
                   onClick={() => void act(() => props.companions.resume(bot.id))}
                 >
@@ -171,6 +193,7 @@ export function ZbotCompanions(props: {
               {bot.status === "ready" && (
                 <Button
                   variant="outline"
+                  size="sm"
                   onClick={() => setEdit((old) => (old === bot.id ? undefined : bot.id))}
                 >
                   {label("zbot.companion.edit")}
@@ -178,6 +201,7 @@ export function ZbotCompanions(props: {
               )}
               <Button
                 variant="outline"
+                size="sm"
                 disabled={busy}
                 onClick={() => {
                   setDeleteDir(false);
@@ -188,7 +212,7 @@ export function ZbotCompanions(props: {
               </Button>
             </div>
             {bot.directories.length > 0 && (
-              <ul>
+              <ul className="space-y-1 border-t border-border pt-2">
                 {bot.directories.map((dir) => (
                   <li className="min-w-0" key={dir}>
                     <Directory path={dir} choices={bot.directories} />
@@ -197,40 +221,47 @@ export function ZbotCompanions(props: {
               </ul>
             )}
             {edit === bot.id && (
-              <div className="grid gap-3">
+              <div className="flex flex-col gap-4 border-t border-border pt-3">
                 <ZbotSoulForm service={props.service} assistantId={bot.id} />
-                <ZbotModelForm
-                  service={props.service}
-                  modelSelectionService={props.modelSelectionService}
-                  assistantId={bot.id}
-                />
+                <div className="border-t border-border pt-3">
+                  <ZbotModelForm
+                    service={props.service}
+                    modelSelectionService={props.modelSelectionService}
+                    assistantId={bot.id}
+                  />
+                </div>
               </div>
             )}
           </li>
         ))}
       </ul>
       <form
-        className="grid gap-2"
+        className="flex flex-col gap-3 rounded-xl border border-border bg-card p-3"
         onSubmit={(e) => {
           e.preventDefault();
           if (!cannotCreate) void act(create);
         }}
       >
-        <h3 className="text-ui-base font-medium">{label("zbot.companion.create")}</h3>
-        <label className="grid gap-1">
-          {label("zbot.soul.name")}
+        <h3 className="text-ui-base font-medium text-foreground">
+          {label("zbot.companion.create")}
+        </h3>
+        <label className="flex flex-col gap-1.5 text-ui-sm font-medium text-foreground">
+          <span>{label("zbot.soul.name")}</span>
           <Input
             data-testid="zbot-companion-name"
+            size="lg"
+            className="compact-web:text-mobile-input-safe"
             maxLength={120}
             value={name}
             onChange={(e) => setName(e.target.value)}
             disabled={busy}
           />
         </label>
-        <label className="grid gap-1">
-          {label("zbot.companion.role")}
+        <label className="flex flex-col gap-1.5 text-ui-sm font-medium text-foreground">
+          <span>{label("zbot.companion.role")}</span>
           <SettingsFormTextarea
             data-testid="zbot-companion-role"
+            className="compact-web:text-mobile-input-safe"
             maxLength={roleLimit}
             rows={2}
             value={role}
@@ -239,19 +270,21 @@ export function ZbotCompanions(props: {
           />
         </label>
         {!!state?.directories.length && (
-          <fieldset className="grid max-h-32 gap-1 overflow-auto">
-            <legend>{label("zbot.companion.directories")}</legend>
+          <fieldset className="flex max-h-36 flex-col gap-1.5 overflow-auto rounded-lg border border-border bg-surface/50 p-2.5">
+            <legend className="px-1 text-ui-sm font-medium text-foreground">
+              {label("zbot.companion.directories")}
+            </legend>
+            {/* 修复原因：改用 Radix Checkbox 替换原生复选框，统一主题配色与焦点/禁用态样式。 */}
             {state.directories.map((dir) => (
               <div key={dir} className="flex min-w-0 items-start gap-2">
-                <input
-                  className="mt-1.5 shrink-0 compact-web:size-5"
+                <Checkbox
+                  className="mt-0.5 shrink-0"
                   aria-label={dir}
                   data-testid="zbot-companion-root"
-                  type="checkbox"
                   value={dir}
                   checked={dirs.includes(dir)}
                   disabled={busy || (!dirs.includes(dir) && dirs.length >= 8)}
-                  onChange={(e) => toggleDir(dir, e.target.checked)}
+                  onCheckedChange={(checked) => toggleDir(dir, checked === true)}
                 />
                 <Directory path={dir} choices={state.directories} />
               </div>
@@ -269,20 +302,30 @@ export function ZbotCompanions(props: {
           disabled={busy}
           testId="zbot-companion-chat"
         />
-        <Button type="submit" data-testid="zbot-companion-create" disabled={cannotCreate}>
-          {label("zbot.companion.create")}
-        </Button>
+        <div className="flex justify-end pt-1">
+          <Button
+            type="submit"
+            size="lg"
+            data-testid="zbot-companion-create"
+            disabled={cannotCreate}
+          >
+            {label("zbot.companion.create")}
+          </Button>
+        </div>
       </form>
-      <Button
-        variant="outline"
-        onClick={() => {
-          props.close();
-          setPendingSettingsSection("memory");
-          tabs.getState().openSettingsTab();
-        }}
-      >
-        {label("zbot.companion.memory")}
-      </Button>
+      <div className="flex justify-end">
+        <Button
+          variant="outline"
+          size="lg"
+          onClick={() => {
+            props.close();
+            setPendingSettingsSection("memory");
+            tabs.getState().openSettingsTab();
+          }}
+        >
+          {label("zbot.companion.memory")}
+        </Button>
+      </div>
       {remove && (
         <Dialog
           open
@@ -291,22 +334,24 @@ export function ZbotCompanions(props: {
           }}
         >
           <DialogContent>
-            <DialogTitle>
-              {intl.formatMessage({ id: "zbot.companion.confirm" }, { name: remove.name })}
-            </DialogTitle>
-            <label className="flex items-center gap-2">
-              <input
-                type="checkbox"
+            <DialogHeader className="pr-7">
+              <DialogTitle>
+                {intl.formatMessage({ id: "zbot.companion.confirm" }, { name: remove.name })}
+              </DialogTitle>
+            </DialogHeader>
+            <label className="flex cursor-pointer items-center gap-2 text-ui-base text-foreground">
+              <Checkbox
                 checked={deleteDir}
-                onChange={(e) => setDeleteDir(e.target.checked)}
+                onCheckedChange={(checked) => setDeleteDir(checked === true)}
               />
-              {label("zbot.companion.deleteDir")}
+              <span>{label("zbot.companion.deleteDir")}</span>
             </label>
-            <div className="flex justify-end gap-2">
+            <DialogFooter>
               <Button variant="outline" disabled={busy} onClick={() => setRemove(undefined)}>
                 {label("common.cancel")}
               </Button>
               <Button
+                variant="destructive"
                 disabled={busy}
                 onClick={() =>
                   void act(async () => {
@@ -318,7 +363,7 @@ export function ZbotCompanions(props: {
               >
                 {label("zbot.companion.remove")}
               </Button>
-            </div>
+            </DialogFooter>
           </DialogContent>
         </Dialog>
       )}

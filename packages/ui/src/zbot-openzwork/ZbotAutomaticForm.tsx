@@ -40,9 +40,15 @@ export function ZbotAutomaticForm({ service }: { service: IZbotService }) {
 
   if (!usage)
     return loadFailed ? (
-      <Button variant="outline" onClick={() => setRetry((count) => count + 1)}>
-        {intl.formatMessage({ id: "zbot.auto.retry" })}
-      </Button>
+      <div
+        role="alert"
+        className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-destructive-surface px-3 py-2 text-ui-sm text-destructive-surface-foreground"
+      >
+        <span>{intl.formatMessage({ id: "zbot.error.unavailable" })}</span>
+        <Button variant="outline" size="sm" onClick={() => setRetry((count) => count + 1)}>
+          {intl.formatMessage({ id: "zbot.auto.retry" })}
+        </Button>
+      </div>
     ) : null;
   const limitText = limitEdit ?? String(usage.dailyLimit);
   const limit = Number(limitText);
@@ -71,11 +77,13 @@ export function ZbotAutomaticForm({ service }: { service: IZbotService }) {
     }
   };
   return (
-    <div className="grid gap-3">
-      <label className="grid gap-1">
-        {intl.formatMessage({ id: "zbot.auto.limit" })}
+    <div className="flex flex-col gap-4">
+      <label className="flex flex-col gap-1.5 text-ui-sm font-medium text-foreground">
+        <span>{intl.formatMessage({ id: "zbot.auto.limit" })}</span>
         <Input
           data-testid="zbot-automatic-limit"
+          size="lg"
+          className="font-mono tabular-nums compact-web:text-mobile-input-safe"
           type="number"
           min={1}
           step={1}
@@ -85,10 +93,12 @@ export function ZbotAutomaticForm({ service }: { service: IZbotService }) {
           aria-invalid={!limitValid}
         />
       </label>
-      <label className="grid gap-1">
-        {intl.formatMessage({ id: "zbot.auto.interval" })}
+      <label className="flex flex-col gap-1.5 text-ui-sm font-medium text-foreground">
+        <span>{intl.formatMessage({ id: "zbot.auto.interval" })}</span>
         <Input
           data-testid="zbot-minimum-interval"
+          size="lg"
+          className="font-mono tabular-nums compact-web:text-mobile-input-safe"
           type="number"
           min={1}
           max={200}
@@ -99,31 +109,38 @@ export function ZbotAutomaticForm({ service }: { service: IZbotService }) {
           onChange={(event) => setIntervalEdit(event.target.value)}
         />
       </label>
-      <p>
-        {intl.formatMessage(
-          { id: "zbot.auto.used" },
-          { used: usage.used, limit: usage.dailyLimit },
-        )}
-      </p>
-      {usage.skipped.length ? (
-        <div>
-          <p>{intl.formatMessage({ id: "zbot.auto.skipped" })}</p>
-          <ul>
-            {usage.skipped.map((item, index) => (
-              <li key={`${item.at}/${index}`}>
-                {item.label} · {intl.formatMessage({ id: `zbot.schedule.${item.reason}` })}
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-      <Button
-        data-testid="zbot-automatic-save"
-        disabled={saving || !dirty || !valid}
-        onClick={() => void save()}
-      >
-        {intl.formatMessage({ id: "common.save" })}
-      </Button>
+      <div className="space-y-2 rounded-lg bg-surface px-3 py-2.5 text-ui-sm text-foreground-subtle">
+        <p className="tabular-nums">
+          {intl.formatMessage(
+            { id: "zbot.auto.used" },
+            { used: usage.used, limit: usage.dailyLimit },
+          )}
+        </p>
+        {usage.skipped.length ? (
+          <div className="space-y-1 border-t border-border pt-2">
+            <p className="font-medium text-foreground">
+              {intl.formatMessage({ id: "zbot.auto.skipped" })}
+            </p>
+            <ul className="space-y-1">
+              {usage.skipped.map((item, index) => (
+                <li key={`${item.at}/${index}`} className="break-words">
+                  {item.label} · {intl.formatMessage({ id: `zbot.schedule.${item.reason}` })}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+      </div>
+      <div className="flex justify-end">
+        <Button
+          size="lg"
+          data-testid="zbot-automatic-save"
+          disabled={saving || !dirty || !valid}
+          onClick={() => void save()}
+        >
+          {intl.formatMessage({ id: "common.save" })}
+        </Button>
+      </div>
     </div>
   );
 }

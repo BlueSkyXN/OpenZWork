@@ -33,7 +33,7 @@ function Welcome({ state }: { state: ZbotWorkspaceState }) {
     >
       <div className="flex items-center justify-end gap-1 p-3">
         {!state.visible && (
-          <Button variant="ghost" size="sm" className="h-8 compact-web:h-10" onClick={state.manage}>
+          <Button variant="ghost" size="lg" className="compact-web:h-10" onClick={state.manage}>
             <PanelRight />
             {t("work.title")}
           </Button>
@@ -56,7 +56,7 @@ function Welcome({ state }: { state: ZbotWorkspaceState }) {
           <p className="max-w-md text-ui-base text-foreground-subtle">{t("work.welcome")}</p>
         </div>
         <form
-          className="rounded-2xl border border-border bg-card px-3 py-3 shadow-sm focus-within:border-border-hover"
+          className="rounded-2xl border border-border bg-card px-3 py-3 focus-within:border-border-hover"
           onSubmit={(e) => {
             e.preventDefault();
             void state.start();
@@ -64,7 +64,7 @@ function Welcome({ state }: { state: ZbotWorkspaceState }) {
         >
           <Textarea
             ref={ref}
-            className="min-h-20 max-h-60 resize-none border-0 bg-transparent p-1 text-ui-base shadow-none focus-visible:ring-0 compact-web:text-mobile-input-safe"
+            className="min-h-20 max-h-60 resize-none border-0 bg-transparent p-1 text-ui-base text-foreground shadow-none placeholder:text-foreground-subtlest focus-visible:ring-0 compact-web:text-mobile-input-safe"
             data-testid="zbot-start-input"
             placeholder={t("start.placeholder")}
             aria-label={t("start.placeholder")}
@@ -196,6 +196,7 @@ export function ZbotWorkspaceBoundary({
             if (!v) value.request(false);
           }}
         >
+          {/* 修复原因：Windows Electron titleBarOverlay 位于视口右上角，抽屉顶部需让出安全高度并禁用拖拽区以免遮挡关闭按钮。 */}
           <DialogContent
             showCloseButton={false}
             aria-describedby={undefined}
@@ -204,7 +205,7 @@ export function ZbotWorkspaceBoundary({
               if (event.target instanceof Node && mount?.contains(event.target))
                 event.preventDefault();
             }}
-            className="inset-y-0 right-0 left-auto flex h-dvh w-full max-w-md translate-x-0 translate-y-0 flex-col gap-0 rounded-none border-y-0 border-r-0 p-0"
+            className="inset-y-0 right-0 left-auto flex h-dvh w-full max-w-md translate-x-0 translate-y-0 flex-col gap-0 rounded-none border-y-0 border-r-0 p-0 [app-region:no-drag] platform-win-desktop:pt-9"
           >
             <DialogTitle className="sr-only">
               {intl.formatMessage({ id: "zbot.work.title" })}

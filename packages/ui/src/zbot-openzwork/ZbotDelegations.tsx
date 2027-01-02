@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ChevronRight } from "lucide-react";
 import { useStore } from "zustand";
 import { createRevisionDraft, revisionKey, type RevisionEditor } from "./revisionDraft.js";
 import type { IZbotService, ZbotDelegation, ZbotSessionRef } from "@/zbot-openzwork/contract.js";
@@ -95,6 +96,7 @@ function Revision(props: {
       <SettingsFormTextarea
         value={text}
         rows={2}
+        className="compact-web:text-mobile-input-safe"
         placeholder={intl.formatMessage({ id: "zbot.delegation.revisionPlaceholder" })}
         onChange={(event) => editor.setState({ text: event.target.value })}
       />
@@ -144,7 +146,7 @@ export function ZbotDelegations(props: {
     );
   if (!props.delegations.length)
     return (
-      <p className="px-2 py-4 text-ui-sm text-muted-foreground">
+      <p className="px-2 py-4 text-ui-sm text-foreground-subtle">
         {intl.formatMessage({ id: "zbot.delegations.empty" })}
       </p>
     );
@@ -154,24 +156,37 @@ export function ZbotDelegations(props: {
         const key = revisionKey(delegation, props.core);
         const isOpen = expanded === key;
         return (
-          <li key={delegation.id} className="rounded-lg px-2 py-1.5" data-testid="zbot-delegation">
+          <li
+            key={delegation.id}
+            className="rounded-lg px-2 py-1.5 transition-colors hover:bg-hover"
+            data-testid="zbot-delegation"
+          >
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                className="min-w-0 flex-1 text-left"
+                className="flex min-w-0 flex-1 cursor-pointer items-start gap-1.5 text-left"
                 aria-expanded={isOpen}
                 onClick={() => setExpanded(isOpen ? null : key)}
               >
-                <div className="truncate text-ui-base text-foreground">
-                  {delegation.revisionOf
-                    ? `${intl.formatMessage({ id: "zbot.delegation.revisionOf" })} · `
-                    : ""}
-                  {delegation.title}
-                </div>
-                <div className="truncate text-ui-sm text-muted-foreground">
-                  {intl.formatMessage({ id: `zbot.status.${delegation.status}` })}
-                  {delegation.attention?.message ? ` · ${delegation.attention.message}` : ""}
-                </div>
+                <ChevronRight
+                  className={
+                    "mt-1 size-3.5 shrink-0 text-foreground-subtle transition-transform " +
+                    (isOpen ? "rotate-90" : "")
+                  }
+                  aria-hidden="true"
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-ui-base text-foreground">
+                    {delegation.revisionOf
+                      ? `${intl.formatMessage({ id: "zbot.delegation.revisionOf" })} · `
+                      : ""}
+                    {delegation.title}
+                  </span>
+                  <span className="block truncate text-ui-sm text-foreground-subtle">
+                    {intl.formatMessage({ id: `zbot.status.${delegation.status}` })}
+                    {delegation.attention?.message ? ` · ${delegation.attention.message}` : ""}
+                  </span>
+                </span>
               </button>
               <Button
                 variant="outline"
