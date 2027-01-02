@@ -44,6 +44,7 @@ export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
   interface RuntimeEntry {
     controller: AbortController;
     inboundGeneration?: string;
+    credentialRef?: string;
     fingerprint: string;
     done: Promise<void>;
   }
@@ -65,21 +66,43 @@ export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
   }
 
   async function pollBot(bot: BotConfig, signal: AbortSignal): Promise<void | "refresh"> {
-    const token = bot.credentialRef
-      ? await deps.credentialService.load(bot.credentialRef)
-      : null;
-    if (!token?.trim()) {
-      deps.statusSink.setRuntimeStatus({
-        botId: bot.id,
-        provider: "weixin",
-        status: "error",
-        message: "Weixin bot token is missing.",
-      });
-      return;
-    }
-
+    let token: string | null = null;
     let consecutiveFailures = 0;
     while (!signal.aborted) {
+      if (!token) {
+        try {
+          // OW-P131：凭据库临时不可读时不能让后台 pollBot 直接拒绝，必须记录告警并退避重试。
+          token = bot.credentialRef
+            ? await deps.credentialService.load(bot.credentialRef)
+            : null;
+        } catch (error) {
+          if (signal.aborted) return;
+          const message = error instanceof Error ? error.message : String(error);
+          consecutiveFailures += 1;
+          const retryDelayMs = getBotPollingRetryDelayMs(consecutiveFailures);
+          deps.logger.warn(
+            undefined,
+            `weixin credential load failed bot=${bot.id} failures=${consecutiveFailures} retryInMs=${retryDelayMs}: ${message}`,
+          );
+          deps.statusSink.setRuntimeStatus({
+            botId: bot.id,
+            provider: "weixin",
+            status: "error",
+            message: `Weixin credential load failed: ${message}`,
+          });
+          await waitFor(retryDelayMs, signal);
+          continue;
+        }
+        if (!token?.trim()) {
+          deps.statusSink.setRuntimeStatus({
+            botId: bot.id,
+            provider: "weixin",
+            status: "error",
+            message: "Weixin bot token is missing.",
+          });
+          return;
+        }
+      }
       let lock: Awaited<ReturnType<typeof acquireWeixinPollingLock>>;
       try {
         lock = await (deps.acquirePollingLock ?? acquireWeixinPollingLock)(
@@ -272,10 +295,17 @@ export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
     const runtime: RuntimeEntry = {
       controller,
       inboundGeneration: bot.inboundGeneration,
+      credentialRef: bot.credentialRef,
       fingerprint,
       done: Promise.resolve(),
     };
-    runtime.done = pollBot(bot, controller.signal).finally(() => {
+    runtime.done = pollBot(bot, controller.signal).catch((error: unknown) => {
+      // OW-P131：后台 runtime 的最终 Promise 必须显式收口，避免异常升级为 host 未处理 rejection。
+      deps.logger.warn(
+        undefined,
+        `Weixin polling stopped unexpectedly bot=${bot.id}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }).finally(() => {
       if (runtimes.get(bot.id) === runtime) {
         runtimes.delete(bot.id);
         const previous = deps.statusSink.getRuntimeStatus(bot.id);
@@ -387,8 +417,14 @@ export function createWeixinChannelRuntime(deps: WeixinChannelRuntimeDeps) {
 
   return {
     dispose,
-    // OW-P110：恢复检查只比较正在接收或等锁的实例，不读取凭据或重新登记菜单。
-    hasCurrentGeneration: (bot: BotConfig) => runtimes.get(bot.id)?.inboundGeneration === bot.inboundGeneration,
+    // OW-P110、OW-P106：恢复检查只比较正在接收或等锁的实例，不读取凭据；凭据引用变化也要触发重建。
+    hasCurrentGeneration: (bot: BotConfig) => {
+      const runtime = runtimes.get(bot.id);
+      return !!runtime &&
+        runtime.inboundGeneration === bot.inboundGeneration &&
+        runtime.credentialRef === bot.credentialRef;
+    },
+    hasRuntime: (botId: string) => runtimes.has(botId),
     resume: refreshQueue.resume,
     refresh,
     scheduleRefresh,

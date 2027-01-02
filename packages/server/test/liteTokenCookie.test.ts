@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { AddressInfo } from "node:net";
 import { once } from "node:events";
 import WebSocket from "ws";
-import { ServiceCollection } from "@zcode/services";
+import { IBotsService, ServiceCollection } from "@zcode/services";
 import { createHttpServer, createHttpRequestAccess } from "../src/http.js";
 
 // v3.17.1 同步复核：上游退役了原 serverInfoHttp.test.ts 全文件，
@@ -92,4 +92,29 @@ it("OW-P054：来源与浏览器地址匹配，包括经代理保留的端口与
   const lan = createHttpRequestAccess("192.0.2.1", false, true);
   expect(lan("192.0.2.1:3030", "http://192.0.2.1:3030", "http:")).toBe(true);
   expect(lan("192.0.2.1:3030", "null", "http:")).toBe(false);
+});
+
+it("OW-P132：webhook 回调返回 409 冲突时透传 HTTP 409 而非 200", async () => {
+  const services = new ServiceCollection();
+  services.register(IBotsService, {
+    handleProviderCallbackResponse: async () => ({
+      ok: false,
+      replies: [],
+      status: 409,
+    }),
+  } as unknown as IBotsService);
+  const server = createHttpServer(services, 0);
+  try {
+    if (!server.listening) await once(server, "listening");
+    const address = server.address() as AddressInfo;
+    const response = await fetch(`http://127.0.0.1:${address.port}/api/bots/webhook/demo`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ userId: "u1", text: "/status" }),
+    });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ ok: false, replies: [] });
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
 });

@@ -2232,3 +2232,114 @@ it.each(channels)("%s 停用已保存、通知未到，旧连接不处理新消�
     await runtime.dispose();
   }
 });
+
+// OW-P131：微信凭据加载抛错和飞书后台运行时异常必须被显式收口，不能触发 unhandledRejection。
+it("OW-P131：微信凭据加载临时失败退避重试且不触发 unhandledRejection", async () => {
+  const target = bot("weixin");
+  await repo.writeConfig({ version: 3, bots: [target] });
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => {
+    unhandled.push(reason);
+  };
+  process.on("unhandledRejection", onUnhandled);
+  const release = vi.fn(async () => {});
+  const { runtime, deps } = channel("weixin", async () => ({ release }));
+  let loads = 0;
+  deps.credentialService.load = async (key: string) => {
+    loads += 1;
+    // 第 1 次在 reconcile 读取指纹时成功，第 2 次在 pollBot 内模拟钥匙串锁定抛错。
+    if (loads === 2) throw new Error("keyring locked");
+    return key;
+  };
+  try {
+    await runtime.refresh();
+    await wait(() =>
+      expect(deps.logger.warn).toHaveBeenCalledWith(
+        undefined,
+        expect.stringContaining("weixin credential load failed"),
+      ),
+    );
+    await nextTurn();
+    expect(unhandled).toEqual([]);
+    expect(deps.statusSink.setRuntimeStatus).toHaveBeenCalledWith(
+      expect.objectContaining({
+        botId: target.id,
+        provider: "weixin",
+        status: "error",
+        message: expect.stringContaining("keyring locked"),
+      }),
+    );
+  } finally {
+    await runtime.dispose();
+    process.off("unhandledRejection", onUnhandled);
+  }
+});
+
+it("OW-P131：飞书后台 runtime 意外抛错时显式告警收口，不触发 unhandledRejection", async () => {
+  const target = bot("feishu");
+  await repo.writeConfig({ version: 3, bots: [target] });
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => {
+    unhandled.push(reason);
+  };
+  process.on("unhandledRejection", onUnhandled);
+  const { runtime, deps } = channel("feishu", async () => {
+    throw new Error("lock io failed");
+  });
+  deps.statusSink.setRuntimeStatus.mockImplementation((status: { status?: string }) => {
+    if (status.status === "error") throw new Error("unexpected sink failure");
+  });
+  try {
+    await runtime.refresh();
+    await wait(() =>
+      expect(deps.logger.warn).toHaveBeenCalledWith(
+        undefined,
+        expect.stringContaining("Feishu WebSocket stopped unexpectedly"),
+      ),
+    );
+    await nextTurn();
+    expect(unhandled).toEqual([]);
+  } finally {
+    await runtime.dispose();
+    process.off("unhandledRejection", onUnhandled);
+  }
+});
+
+// OW-P106、OW-P110：文件通知丢失时，恢复周期必须能识别另一窗口删除机器人、移除凭据或轮换凭据引用。
+it.each(["deleted", "secret-removed", "credential-rotated"] as const)(
+  "OW-P106：漏掉配置通知时恢复周期处理 %s 变更",
+  async (scenario) => {
+    watcher.missed = true;
+    watcher.count = 0;
+    const target = bot("feishu");
+    await repo.writeConfig({ version: 3, bots: [target] });
+    const intervals = vi.spyOn(globalThis, "setInterval");
+    const owner = host();
+    const tick = intervals.mock.calls.find(([, ms]) => ms === 10_000)?.[0];
+    expect(typeof tick).toBe("function");
+    await wait(() => expect(active("feishu")).toHaveLength(1));
+    const initialConnection = connections.at(-1)!;
+    if (scenario === "deleted") {
+      await repo.writeConfig({ version: 3, bots: [] });
+    } else if (scenario === "secret-removed") {
+      await repo.writeConfig({
+        version: 3,
+        bots: [{ ...target, credentialRef: undefined, feishuAppId: undefined }],
+      });
+    } else {
+      await repo.writeConfig({
+        version: 3,
+        bots: [{ ...target, credentialRef: "ref-feishu-v2" }],
+      });
+    }
+    (tick as () => void)();
+    await wait(() => expect(initialConnection.closed).toBe(true));
+    if (scenario === "credential-rotated") {
+      await wait(() => expect(active("feishu")).toHaveLength(1));
+      expect(connections.filter((item) => item.provider === "feishu")).toHaveLength(2);
+    } else {
+      expect(active("feishu")).toHaveLength(0);
+    }
+    await owner.disposeAllAndWait();
+  },
+);

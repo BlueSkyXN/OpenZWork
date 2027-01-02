@@ -44,7 +44,10 @@ interface FeishuChannelRuntimeDeps {
 export function createFeishuChannelRuntime(deps: FeishuChannelRuntimeDeps) {
   interface RuntimeEntry {
     controller: AbortController;
+    provider: BotProvider;
     inboundGeneration?: string;
+    feishuAppId?: string;
+    credentialRef?: string;
     fingerprint: string;
     done: Promise<void>;
   }
@@ -256,11 +259,20 @@ export function createFeishuChannelRuntime(deps: FeishuChannelRuntimeDeps) {
     });
     const runtime: RuntimeEntry = {
       controller,
+      provider: bot.provider,
       inboundGeneration: bot.inboundGeneration,
+      feishuAppId: bot.feishuAppId,
+      credentialRef: bot.credentialRef,
       fingerprint,
       done: Promise.resolve(),
     };
-    runtime.done = runBot(bot, controller.signal).finally(() => {
+    runtime.done = runBot(bot, controller.signal).catch((error: unknown) => {
+      // OW-P131：后台 WebSocket runtime 必须显式收口异常，避免未处理 rejection 导致 host 崩溃。
+      deps.logger.warn(
+        undefined,
+        `Feishu WebSocket stopped unexpectedly bot=${bot.id}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }).finally(() => {
       if (runtimes.get(bot.id) === runtime) {
         runtimes.delete(bot.id);
         const previous = deps.statusSink.getRuntimeStatus(bot.id);
@@ -380,8 +392,16 @@ export function createFeishuChannelRuntime(deps: FeishuChannelRuntimeDeps) {
 
   return {
     dispose,
-    // OW-P110：恢复检查只比较正在接收或等锁的实例，不读取凭据或重新登记菜单。
-    hasCurrentGeneration: (bot: BotConfig) => runtimes.get(bot.id)?.inboundGeneration === bot.inboundGeneration,
+    // OW-P110、OW-P106：恢复检查只比较正在接收或等锁的实例，不读取凭据；渠道、App ID 或凭据引用变化也要触发重建。
+    hasCurrentGeneration: (bot: BotConfig) => {
+      const runtime = runtimes.get(bot.id);
+      return !!runtime &&
+        runtime.provider === bot.provider &&
+        runtime.inboundGeneration === bot.inboundGeneration &&
+        runtime.feishuAppId === bot.feishuAppId &&
+        runtime.credentialRef === bot.credentialRef;
+    },
+    hasRuntime: (botId: string) => runtimes.has(botId),
     resume: refreshQueue.resume,
     refresh,
     scheduleRefresh,

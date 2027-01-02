@@ -4417,8 +4417,117 @@ for (const provider of ["feishu", "lark"] as const) {
     });
     await send(A, "already accepted");
     expect(A.task.submitBotGroupInput).toHaveBeenCalledOnce();
+    expect(A.task.stopGeneration).not.toHaveBeenCalled();
     expect(A.task.deleteTask).not.toHaveBeenCalled();
     expect((await state()).activeTaskId).toBeNull();
     expect(Object.values((await state()).group!.inputs!)).toMatchObject([{ admission: "pending" }]);
   });
+}
+
+// OW-P110：轮询控制命令在准备阶段跨过停用/重启用时，不得执行副作用，也不得在 state.polling.pending 留下悬挂占位。
+for (const provider of ["telegram", "weixin"] as const) {
+  const deliverPolled = (h: ReturnType<typeof host>, config: BotConfig, id: number, text: string) =>
+    provider === "weixin"
+      ? h.weixin.processProviderCallback(
+          "weixin",
+          {
+            botId: config.id,
+            messages: [{ id: String(id), from: member, text, context_token: "fixture" }],
+          },
+          config,
+        )
+      : h.cursor.processProviderCallback(
+          "telegram",
+          {
+            botId: config.id,
+            update: {
+              update_id: id,
+              message: {
+                message_id: id,
+                from: { id: 17 },
+                chat: { type: "private", id: 17 },
+                text,
+              },
+            },
+          },
+          config,
+          { queueFingerprint: "fixture-queue", onFirstBinding: () => {} },
+        );
+
+  it.each(["disabled", "reenabled"] as const)(
+    provider + " /stop 准备期间 %s 不停止任务且不残留 pending 占位",
+    async (change) => {
+      const config = polledBot(provider);
+      await a.writeConfig({ version: 3, bots: [config] });
+      await a.writeState({
+        version: 3,
+        bots: {
+          [config.id]: {
+            ...existing(config),
+            ...(provider === "weixin" ? { weixinActivatedAt: 1, privateRecipientId: member } : {}),
+          },
+        },
+      });
+      const A = host(a),
+        B = host(b);
+      let tripped = false;
+      const readProjectsOrig = A.readProjects.getMockImplementation();
+      A.readProjects.mockImplementation(async (target) => {
+        const projects = await readProjectsOrig!(target);
+        if (!tripped) {
+          tripped = true;
+          const off = await B.service.saveBot({
+            previous: config,
+            bot: { ...config, enabled: false },
+          });
+          if (change === "reenabled") {
+            await B.service.saveBot({ previous: off, bot: { ...off, enabled: true } });
+          }
+        }
+        return projects;
+      });
+      const result = await deliverPolled(A, config, 801, "/stop");
+      expect(tripped).toBe(true);
+      expect(A.task.stopGeneration).not.toHaveBeenCalled();
+      expect(result.ok).toBe(false);
+      expect(result.status).toBe(409);
+      expect((await a.readState()).polling?.[config.id]?.pending ?? {}).toEqual({});
+    },
+  );
+
+  it(
+    provider + " /reply 准备期间被另一窗口停用不修改 replyMode 且不残留 pending 占位",
+    async () => {
+      const config = { ...polledBot(provider), replyMode: "summary_changes" as const };
+      await a.writeConfig({ version: 3, bots: [config] });
+      await a.writeState({
+        version: 3,
+        bots: {
+          [config.id]: {
+            ...existing(config),
+            ...(provider === "weixin" ? { weixinActivatedAt: 1, privateRecipientId: member } : {}),
+          },
+        },
+      });
+      const A = host(a),
+        B = host(b);
+      let tripped = false;
+      const readProjectsOrig = A.readProjects.getMockImplementation();
+      A.readProjects.mockImplementation(async (target) => {
+        const projects = await readProjectsOrig!(target);
+        if (!tripped) {
+          tripped = true;
+          await B.service.saveBot({ previous: config, bot: { ...config, enabled: false } });
+        }
+        return projects;
+      });
+      const result = await deliverPolled(A, config, 802, "/reply full");
+      expect(tripped).toBe(true);
+      expect(result.ok).toBe(false);
+      expect(result.status).toBe(409);
+      const saved = (await a.readConfig()).bots.find((item) => item.id === config.id);
+      expect(saved).toMatchObject({ enabled: false, replyMode: "summary_changes" });
+      expect((await a.readState()).polling?.[config.id]?.pending ?? {}).toEqual({});
+    },
+  );
 }
