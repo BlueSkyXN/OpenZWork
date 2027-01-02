@@ -27,9 +27,12 @@ export function WebRemoteControlProfileList({
   const { intl } = useZCodeIntl();
 
   return (
-    <div data-testid="web-remote-profile-list" className="mb-4 min-w-0 space-y-2">
+    <div
+      data-testid="web-remote-profile-list"
+      className="mb-4 min-w-0 space-y-2 border-t border-border pt-4"
+    >
       <div className="flex min-h-8 items-center justify-between gap-2">
-        <span className="text-ui-caption font-medium text-foreground-subtle">
+        <span className="text-ui-sm font-medium text-foreground-subtle">
           {intl.formatMessage({ id: "webRemoteControl.connection.profiles" })}
         </span>
         <Button
@@ -54,10 +57,11 @@ export function WebRemoteControlProfileList({
             intl.formatMessage({ id: `webRemoteControl.connection.${profile.mode}` });
           return (
             <div key={profileId} className="flex min-w-0 items-center gap-1.5">
+              {/* 修复原因：原 size="sm"(24px) 与右侧删除按钮 size="icon"(28px) 行高不齐，改为 default(28px) 对齐。 */}
               <Button
                 type="button"
                 variant={profileId === selectedProfileId ? "secondary" : "ghost"}
-                size="sm"
+                size="default"
                 data-testid={`web-remote-profile-${profileId}`}
                 aria-pressed={profileId === selectedProfileId}
                 className="min-w-0 flex-1 justify-start gap-2"
@@ -67,7 +71,7 @@ export function WebRemoteControlProfileList({
                   className={`size-1.5 shrink-0 rounded-full ${getStatusDotClassName(profileStatus ?? { status: "idle" })}`}
                 />
                 <span className="min-w-0 flex-1 truncate text-left">{label}</span>
-                <span className="shrink-0 text-ui-xs text-foreground-subtle">
+                <span className="shrink-0 rounded-md bg-tag px-1.5 py-0.5 text-ui-xs text-foreground-subtle">
                   {intl.formatMessage({ id: `webRemoteControl.connection.${profile.mode}` })}
                 </span>
               </Button>

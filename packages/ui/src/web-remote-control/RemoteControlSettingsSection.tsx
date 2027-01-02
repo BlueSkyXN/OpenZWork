@@ -562,11 +562,15 @@ export const RemoteControlSettingsSection = memo(function RemoteControlSettingsS
             onDelete={(profileId) => void handleDeleteProfile(profileId)}
           />
           {running ? (
-            <div className="mb-3 space-y-2">
-              <p className="text-ui-caption text-foreground-subtle">
-                {intl.formatMessage({ id: "webRemoteControl.connection.mode" })}:{" "}
-                {intl.formatMessage({ id: `webRemoteControl.connection.${connection.mode}` })}
-              </p>
+            <div className="mb-3 space-y-2 border-t border-border pt-4">
+              <div className="flex flex-wrap items-center gap-2 text-ui-sm">
+                <span className="font-medium text-foreground">
+                  {intl.formatMessage({ id: "webRemoteControl.connection.mode" })}
+                </span>
+                <span className="rounded-md bg-tag px-2 py-0.5 text-ui-xs font-medium text-foreground-subtle">
+                  {intl.formatMessage({ id: `webRemoteControl.connection.${connection.mode}` })}
+                </span>
+              </div>
               <WebRemoteControlConnectionHelp mode={connection.mode} />
             </div>
           ) : (
@@ -579,6 +583,7 @@ export const RemoteControlSettingsSection = memo(function RemoteControlSettingsS
           {!running ? (
             <Button
               type="button"
+              size="lg"
               data-testid="web-remote-start"
               className="mb-3 w-full self-end sm:w-auto"
               disabled={loading || !canStart}
@@ -595,14 +600,17 @@ export const RemoteControlSettingsSection = memo(function RemoteControlSettingsS
             </p>
           ) : null}
           {operationError ? (
-            <p role="alert" className="mb-3 text-ui-base text-destructive">
+            <p
+              role="alert"
+              className="mb-3 rounded-lg bg-destructive-surface px-3 py-2 text-ui-sm text-destructive-surface-foreground"
+            >
               {operationError}
             </p>
           ) : null}
           {status.status !== "idle" ? (
             <div
               data-testid="web-remote-control-connection-card"
-              className="mb-3 rounded-lg bg-surface px-3 py-2"
+              className="mb-3 rounded-lg border border-border bg-surface px-3 py-3"
             >
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0 flex-1 space-y-1">
@@ -613,7 +621,7 @@ export const RemoteControlSettingsSection = memo(function RemoteControlSettingsS
                       <span className="truncate">{statusTagLabel}</span>
                     </div>
                   </div>
-                  <div className="text-ui-base/relaxed text-foreground-subtle">{statusDetail}</div>
+                  <div className="text-ui-sm/relaxed text-foreground-subtle">{statusDetail}</div>
                 </div>
                 {loading ? (
                   <LoaderCircle className="size-4 animate-spin text-foreground-subtle" />
@@ -631,21 +639,23 @@ export const RemoteControlSettingsSection = memo(function RemoteControlSettingsS
                 )}
               </div>
               {failureDescription ? (
-                <div className="mt-3 rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2 text-ui-base/relaxed text-destructive">
+                <div className="mt-3 rounded-md bg-destructive-surface px-3 py-2 text-ui-sm/relaxed text-destructive-surface-foreground">
                   <p>{failureDescription}</p>
                   {status.failure?.message && status.failure.message !== failureDescription ? (
-                    <p className="mt-1 text-ui-xs/relaxed opacity-80">{status.failure.message}</p>
+                    <p className="mt-1 text-ui-sm/relaxed">{status.failure.message}</p>
                   ) : null}
                 </div>
               ) : status.error ? (
-                <p className="mt-3 text-ui-base/relaxed text-destructive">{status.error}</p>
+                <p className="mt-3 rounded-md bg-destructive-surface px-3 py-2 text-ui-sm/relaxed text-destructive-surface-foreground">
+                  {status.error}
+                </p>
               ) : null}
               {running ? (
                 <div
                   data-testid="web-remote-control-copy-link-row"
                   className="mt-3 flex min-h-10 flex-wrap items-center gap-3 border-t border-border pt-3"
                 >
-                  <div className="min-w-48 flex-1 text-ui-base/relaxed text-foreground-subtle">
+                  <div className="min-w-0 flex-1 basis-40 text-ui-sm/relaxed text-foreground-subtle">
                     {intl.formatMessage({
                       id: "webRemoteControl.copyLink.description",
                     })}
