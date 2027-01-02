@@ -22,6 +22,7 @@ import { isRevision, json, rank } from "../content.js";
 interface Preparation {
   model: string;
   frozen: ChapterPlan;
+  controller: AbortController;
   signal?: AbortSignal;
   hints?: string[];
 }
@@ -32,6 +33,7 @@ interface WindowState {
   spent: number;
   lastTokens?: number;
   active: number;
+  backgroundActive: number;
   preparation?: Preparation;
 }
 type Owner = Pick<AgentRuntimeInternal, "shutdownSignal">;
@@ -59,6 +61,7 @@ function windowFor(runtime: AgentRuntimeInternal) {
       controller: new AbortController(),
       spent: 0,
       active: 0,
+      backgroundActive: 0,
     };
     windows.set(runtime, state);
   }
@@ -78,10 +81,13 @@ async function request(
   trace: TraceContext,
   prompt: string,
   parent?: AbortSignal,
+  kind: "foreground" | "background" = "foreground",
 ) {
   const config = settingsFor(runtime.config.compact?.reconstructionOptions);
+  // 修复原因：后台预处理与正式压缩复核分槽计数，避免尚未结束的后台准备在 parallel=false 时占满并发槽位并静默跳过 reviewSelection。
+  const currentActive = kind === "background" ? state.backgroundActive : state.active;
   if (
-    state.active >= (config.parallel ? config.concurrency : 1) ||
+    currentActive >= (config.parallel ? config.concurrency : 1) ||
     state.spent >= config.extraRequests ||
     runtime.branchGeneration !== state.generation ||
     state.controller.signal.aborted ||
@@ -97,7 +103,8 @@ async function request(
   ]);
   // 同步预占名额，失败也计入本窗口，避免重试、并发或换话题导致隐性追加调用。
   state.spent++;
-  state.active++;
+  if (kind === "background") state.backgroundActive++;
+  else state.active++;
   const traceContext = createChildTraceContext(trace, {
     attributes: { querySource: "compact", model: model.providerId + "/" + model.modelId },
   });
@@ -156,7 +163,8 @@ async function request(
     });
     return "";
   } finally {
-    state.active--;
+    if (kind === "background") state.backgroundActive--;
+    else state.active--;
   }
 }
 
@@ -189,6 +197,7 @@ async function analyze(
   model: Model,
   trace: TraceContext,
   signal?: AbortSignal,
+  kind: "foreground" | "background" = "foreground",
 ) {
   const config = settingsFor(runtime.config.compact?.reconstructionOptions);
   const remaining = config.extraRequests - state.spent - Number(config.review === "always");
@@ -207,7 +216,7 @@ async function analyze(
         json(plan.focus.slice(0, 240)) +
         "\n" +
         json(payload);
-      const text = await request(runtime, state, model, trace, prompt, signal);
+      const text = await request(runtime, state, model, trace, prompt, signal, kind);
       const offered = new Set(payload.flatMap(sampleIds));
       return (text.toUpperCase().match(/\b[CTF]\d+\b/g) ?? []).filter((id) => offered.has(id));
     }),
@@ -270,12 +279,19 @@ export function startPreparation(
   const frozen = prepareChapters(entries.slice(0, cut), entries.slice(cut), undefined, options);
   if (!frozen.chapters.length) return;
   const compact = configuredAuxiliaryModel(runtime, "compaction")?.model ?? session;
-  const preparation: Preparation = { model: modelKey(session, compact), frozen, signal };
+  const controller = new AbortController();
+  const prepSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+  const preparation: Preparation = {
+    model: modelKey(session, compact),
+    frozen,
+    controller,
+    signal: prepSignal,
+  };
   state.preparation = preparation;
-  void analyze(runtime, state, frozen, compact, trace, signal)
+  void analyze(runtime, state, frozen, compact, trace, prepSignal, "background")
     .then((ids) => {
       if (
-        signal?.aborted ||
+        prepSignal.aborted ||
         state.controller.signal.aborted ||
         runtime.shutdownSignal.aborted ||
         state.generation !== runtime.branchGeneration ||
@@ -368,6 +384,10 @@ export async function reviewSelection(
   const settings = settingsFor(runtime.config.compact?.reconstructionOptions);
   if (!settings.extraRequests || settings.review === "off" || !decision.summary) return decision;
   const state = windowFor(runtime);
+  if (state.preparation && !state.preparation.hints) {
+    // 修复原因：进入正式复核前中止未完成的后台预处理，确保过时后台任务不会拖慢或干扰复核。
+    state.preparation.controller.abort();
+  }
   if (
     state.spent >= settings.extraRequests ||
     (settings.review === "auto" &&

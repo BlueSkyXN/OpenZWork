@@ -2392,3 +2392,68 @@ describe("SR-10 已选工具回执按观察保留", () => {
     },
   );
 });
+
+describe("SR-10 主题提取线性时间与后台预处理不阻塞正式复核", () => {
+  it("连续大写的混合标识不触发正则指数回溯，同时保留驼峰项目识别", () => {
+    const adversarial = `禁止修改 My${"A".repeat(40)}1，保留 RiverDB 基准。`;
+    const plan = prepareChapters(
+      [user(adversarial), reply("已记录"), user("继续处理 OtherProject 任务"), reply("ok")],
+      [user("继续 RiverDB")],
+    );
+    const choice = parseChapterSummary(plan, "KEEP: C1,C2\nPIN: C1\nbrief");
+    const startedAt = performance.now();
+    const packed = packChapterQuotes(plan, choice.recommended, 4000, choice);
+    const elapsedMs = performance.now() - startedAt;
+    expect(elapsedMs).toBeLessThan(500);
+    expect(packed).toContain("RiverDB");
+  });
+
+  it("后台预处理尚未完成时，正式压缩仍中止过时准备并执行 review: always 复核", async () => {
+    const prepStarted = Promise.withResolvers<void>();
+    const releasePrep = Promise.withResolvers<string>();
+    let prepAborted = false;
+    const seenPrompts: string[] = [];
+    const { internal } = runtime({
+      background: true,
+      parallel: false,
+      extraRequests: 2,
+      review: "always",
+    });
+    const model = createTestRuntimeModel({
+      providerId: "test",
+      modelId: "compact-review",
+      async generateText({ messages, abortSignal }) {
+        const body = requestText(messages);
+        seenPrompts.push(body);
+        if (body.startsWith("[Reconstruction analysis]")) {
+          abortSignal?.addEventListener(
+            "abort",
+            () => {
+              prepAborted = true;
+              releasePrep.resolve("");
+            },
+            { once: true },
+          );
+          prepStarted.resolve();
+          return stopResult(await releasePrep.promise, 10);
+        }
+        if (body.startsWith("[Reconstruction review]")) {
+          return stopResult("KEEP: C1\nPIN: C1\nREPLACES: none", 20);
+        }
+        return stopResult("", 10);
+      },
+    });
+    startPreparation(internal, entries, model, 900, 1000, trace);
+    await prepStarted.promise;
+    const plan = prepareChapters(entries.slice(0, -1), entries.slice(-1));
+    const initial = parseChapterSummary(plan, "KEEP: C2\nPIN: C2\n交接");
+    const { reviewSelection } =
+      await import("../src/compact/chapters-openzwork/adapters/analysis.js");
+    const reviewed = await reviewSelection(internal, plan, initial, model, trace);
+    expect(prepAborted).toBe(true);
+    expect(seenPrompts.some((p) => p.startsWith("[Reconstruction review]"))).toBe(true);
+    expect(reviewed.reviewed).toBe(true);
+    expect(reviewed.recommended).toEqual(["C1"]);
+    expect(reviewed.pinned).toEqual(["C1"]);
+  });
+});

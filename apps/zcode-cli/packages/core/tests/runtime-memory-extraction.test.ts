@@ -76,6 +76,20 @@ describe("AgentRuntime background Memory extraction", () => {
     ["自动回流", forwarded, turnIntent({ source: extension })],
     ["空闲时立即执行的手动返工", forwarded, turnIntent({ source: extension, admittedDelivery: "startNow" })],
     ["带长引文的简短回复", "好", turnIntent({ conversationQuotes: [{ text: forwarded }] })],
+    [
+      "群聊机器人消息",
+      forwarded,
+      turnIntent({
+        ...firstDelivery,
+        botGroupSource: {
+          botId: "bot-1",
+          chatId: "chat-1",
+          messageId: "msg-1",
+          mentionedBot: true,
+          botIdentity: { openId: "bot-open-1", displayName: "Helper" },
+        },
+      }),
+    ],
   ] as const)("%s 不写入记忆，下一轮只提取本人正文", async (_name, input, intent) => {
     const extracted: string[] = [];
     const main: string[] = [];
