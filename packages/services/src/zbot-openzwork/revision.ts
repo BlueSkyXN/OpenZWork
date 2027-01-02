@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { SessionControlError } from "@zcode/session-control/contracts";
 import { atomicWritePrivateTextFile } from "@zcode/shared/node";
 import { z } from "zod";
+import { hostCommandDispatch } from "#src/zcode-agent/zcodeAgent.js";
 import { lockZbotDispatch } from "./companion-workspace.js";
 import type { ZbotRevisionInput, ZbotRevisionResult, ZbotSessionRef } from "./contract.js";
 import { needsCommandQuery, toAppRef, toRef } from "./session-refs.js";
@@ -154,7 +155,12 @@ export function createZbotRevisions(
       const session = toAppRef(original.target);
       await handle.service.control.readSession(context, { session, view: "summary" });
       await checkEnabled();
-      await ports.ensureSessionReady(original.target);
+      // 修复原因：与自动跟进的 createReportPreparation 对齐，恢复目标会话期间也携带 hostCommandDispatch，
+      // 确保能力协商与存储启动后再次复核开关与代次，避免跨窗口停用后仍冷唤醒 CLI 会话。
+      const prepareDispatch = checkedZbotDispatch(ports.root, checkEnabled, ports.assertOpen);
+      const readyTarget = { ...original.target };
+      hostCommandDispatch.set(readyTarget, prepareDispatch);
+      await prepareDispatch(() => ports.ensureSessionReady(readyTarget));
       await checkEnabled();
       const result = await handle.service.control.sendToSession(context, {
         session,

@@ -81,22 +81,19 @@ export function bindZbotReportSender(
         if (observed.status === "queued" || observed.status === "accepted")
           return { outcome: "unknown" };
         // 用户撤回时原命令已终结。按拒绝换号会绕过 CLI 对原命令的去重。
-        if (observed.status === "failed" && observed.reason === "fault.command.inputCancelled")
-          return { outcome: "cancelled" };
-        // CLI 重启会丢弃尚未进入回合的排队输入：换传输请求，同一逻辑批次可再次送达。
+        // 不可重试的协议载荷错误同样直接终止并退还未使用额度，避免每分钟无限重试。
         if (
           observed.status === "failed" &&
-          [
-            "fault.command.inputDiscardedOnRestart",
-            "fault.command.inputRejected",
-            "modelUnavailable",
-            "restoreWarning",
-            "heldQueueDispositionRequired",
-            "activePrompt",
-            "guard.actionUnavailable",
-          ].includes(observed.reason ?? "")
+          (observed.reason === "fault.command.inputCancelled" ||
+            observed.reason === "proto.payloadTooLarge" ||
+            observed.reason === "proto.invalidPayload")
         )
-          return { outcome: "rejected" };
+          return { outcome: "cancelled" };
+        // 修复原因：observation.ts 仅在命令未进入回合的 ACK 失败分支携带 reason（已进入回合后
+        // 失败的 turnHeader reason 为 undefined）。除上述不可重试终态外，任意带 reason 的前置
+        // 失败码（如 fault.command.executionFailed、proto.sessionNotResident、重启丢弃等）
+        // 均未送达会话，不能落入 accepted 静默吞批并永久扣减当日额度。
+        if (observed.status === "failed" && observed.reason) return { outcome: "rejected" };
         return { outcome: "accepted" };
       }
     }
@@ -244,6 +241,8 @@ export class ZbotReportDelivery {
               error instanceof SessionControlError &&
               (error.code === "cancelled" || error.code === "unavailable"))
           ) {
+            // 修复原因：Host 关闭后停止写入 zbot.sqlite（CONTRACT.md），避免与 store.close() 竞态。
+            if (this.hostSignal.aborted) return;
             store.automatic.finish(batch, "deferred", this.ports.now());
             if (signal.aborted) return;
             this.ports.changed();
@@ -260,8 +259,9 @@ export class ZbotReportDelivery {
         }
         // 停用撤销派发资格，但原命令已明确撤回时仍须退还预占，否则下一批可能被误判超限。
         // Host 关闭后不再写入；其他窗口接手时由 finish 核对批次认领者。
+        const settleDeferred = result.outcome === "deferred" && !this.hostSignal.aborted;
         const settleCancellation = result.outcome === "cancelled" && !this.hostSignal.aborted;
-        if (signal.aborted && result.outcome !== "deferred" && !settleCancellation) return;
+        if (signal.aborted && !settleDeferred && !settleCancellation) return;
         store.automatic.finish(batch, result.outcome, this.ports.now(), result.commandId);
         if (signal.aborted) return;
         this.ports.changed();

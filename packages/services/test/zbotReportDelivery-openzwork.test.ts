@@ -362,3 +362,58 @@ it.each(["撤回", "排队", "回执丢失"] as const)("ZB-42 %s 时不为核账
   expect(h.ensure).not.toHaveBeenCalled();
   expect(usage().used).toBe(mode === "撤回" ? 0 : 1);
 });
+
+it.each([
+  ["fault.command.executionFailed", "rejected", 0, true],
+  ["proto.sessionNotResident", "rejected", 0, true],
+  ["proto.payloadTooLarge", "cancelled", 0, false],
+  ["proto.invalidPayload", "cancelled", 0, false],
+  [undefined, "accepted", 1, false],
+] as const)(
+  "ZB-42 回查命令账本按前置失败码区分重试、终止与已进入回合：%s",
+  async (reason, expectedOutcome, expectedUsed, keepsDue) => {
+    const h = setup();
+    const prior = peer.automatic.claim(clock);
+    if (!prior || prior === "skipped") throw new Error("missing batch");
+    peer.automatic.beginSubmission(prior, clock);
+    peer.automatic.finish(prior, "unknown", clock, "pending-cmd");
+    vi.spyOn(h.app.control, "waitSessions").mockResolvedValue({
+      operations: [
+        {
+          operation: {
+            commandId: "pending-cmd",
+            sessionId: core.sessionId,
+            session: { ...core, kind: "app" },
+          },
+          status: "failed",
+          ...(reason ? { reason } : {}),
+        },
+      ],
+    } as never);
+    clock += minute;
+    await service.resume();
+    await vi.waitFor(() => expect(h.finish).toHaveBeenCalled());
+    expect(h.finish.mock.calls[0]![1]).toBe(expectedOutcome);
+    expect(usage().used).toBe(expectedUsed);
+    if (keepsDue) expect(peer.automatic.nextDue()).toBeDefined();
+    else expect(peer.automatic.nextDue()).toBeUndefined();
+  },
+);
+
+it("ZB-42 Host 已关闭时，准备阶段失败不再向 zbot.sqlite 写回 deferred", async () => {
+  const h = setup();
+  const gate = Promise.withResolvers<void>();
+  h.ensure.mockImplementationOnce(async () => {
+    await gate.promise;
+    throw new SessionControlError("cancelled", "host closed");
+  });
+  try {
+    await service.resume();
+    await vi.waitFor(() => expect(h.ensure).toHaveBeenCalledOnce());
+    service.dispose();
+  } finally {
+    gate.resolve();
+  }
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(h.finish).not.toHaveBeenCalled();
+});

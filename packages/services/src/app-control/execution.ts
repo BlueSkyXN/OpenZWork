@@ -268,7 +268,9 @@ export function createAppExecutionPorts(
     // OW-P122：普通审批通过后，调用仍可能在配置刷新或存储启动期间被取消。
     if (
       "callerSessionId" in binding &&
-      (envelope.type === "createSession" || envelope.type === "sendText")
+      (envelope.type === "createSession" ||
+        envelope.type === "sendText" ||
+        envelope.type === "forkAssistant")
     ) {
       // OpenZWork(OZ-F015)：发出命令前同时复核派工许可。
       const verify = binding.assertDispatchPermit;

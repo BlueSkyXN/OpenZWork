@@ -2400,22 +2400,22 @@ patches:
     retire: 上游附件暂存和清理在两种事件顺序下都只使用完整输出，且取消或读流失败时不会使用前缀。
 
   - id: OW-P122
-    title: 会话工具在准备新建或续办时收到取消，命令仍可能发出或被误记为待处理
+    title: 会话工具在准备新建、续办或分叉时收到取消，命令仍可能发出或被误记为待处理
     kind: product
     status: fixed
     upstream: { since: 4.2.0, checked: 4.2.0 }
-    trigger: 会话工具获普通审批或项目许可后，在目标 Agent 刷新配置或协议客户端等待存储启动时取消调用、撤销许可或遇到准备失败。
-    impact: 发起方已经取消，目标仍可能收到一次输入。准备失败时，未发出的命令也可能出现在待处理委托里。
-    cause: AppControl 在交给 Agent 前检查调用状态，此后配置和存储准备仍可异步等待。只在准备完成后复核，无法区分准备中断和发送后丢失回执。
-    evidence: 上游 4.2.0 在构建命令和等待存储后直接发出请求。合成传输中，普通审批的两项续办回归在修复前均收到已接纳回执。补上复核后，准备报错或客户端关闭时，新建和续办仍会在业务命令发送次数为零时返回接纳未知。
-    fix: 仅会话类新建和续办复用 Host 进程内的发送前检查，在异步准备后核对原连接和取消信号。按本机准备状态识别明确未发出的错误；已交给传输或无法确认时保留原回执语义。
+    trigger: 会话工具获普通审批或项目许可后，在目标 Agent 刷新配置或协议客户端等待存储启动时取消调用、撤销许可或遇到准备失败（覆盖 createSession、sendText 与 forkAssistant）。
+    impact: 发起方已经取消，目标仍可能收到一次输入或创建孤立分叉会话。准备失败时，未发出的命令也可能出现在待处理委托里。
+    cause: AppControl 在交给 Agent 前检查调用状态，此后配置和存储准备仍可异步等待。只在准备完成后复核，无法区分准备中断和发送后丢失回执；forkAssistant 也遗漏了发送前复核入口。
+    evidence: 上游 4.2.0 在构建命令和等待存储后直接发出请求。合成传输中，普通审批的两项续办回归与分叉取消回归在修复前均收到已接纳回执。补上复核后，准备报错、取消或客户端关闭时，新建、续办与分叉均会在业务命令发送次数为零时拦截。
+    fix: 会话类新建、续办和分叉均复用 Host 进程内的发送前检查，在异步准备后核对原连接和取消信号。按本机准备状态识别明确未发出的错误；已交给传输或无法确认时保留原回执语义。
     files:
       - packages/services/src/app-control/execution.ts
     regression:
       - packages/services/test/zcodeAgentService.providerRefreshBarrier.test.ts
     refs:
       - docs/specs/zbot-openzwork.md
-    retire: 上游在目标 Agent 和协议客户端的准备结束后均能拦截已取消的调用，区分确认未发出和回执不明，并保留已发出命令的回执。
+    retire: 上游在目标 Agent 和协议客户端的准备结束后均能拦截已取消的新建、续办与分叉调用，区分确认未发出和回执不明，并保留已发出命令的回执。
 
   - id: OW-P124
     title: Windows 后台记忆测试找不到夹具中的文件
@@ -2432,3 +2432,19 @@ patches:
     regression:
       - apps/zcode-cli/packages/core/tests/runtime-memory-extraction.test.ts
     retire: 上游在 Windows 和 POSIX 上均用与读取、编辑工具一致的路径构造夹具，并覆盖原有四个场景。
+
+  - id: OW-P130
+    title: 长等待期间排队命令被撤回时 observeAppOperation 沿用旧 ACK 误返 unknown
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: WaitSessions 或 Zbot 跟踪以 timeoutMs > 0 观察已排队的 sendText 命令期间，用户在队列中撤回该命令。
+    impact: 排队项从快照消失后，观察流误报 status=unknown 而非 failed/fault.command.inputCancelled，导致 WaitSessions 返回错误状态并使 Zbot 跟踪空等整个轮询周期。
+    cause: observeAppOperation 仅在订阅建立初期查询一次 queryConversationCommandsV4 并缓存首次 accepted ACK，增量快照移出队列项时未重新查询命令账本。
+    evidence: 在合成 V4 订阅流中，初始为 queued、随后增量快照移出队列且命令账本更新为 failed/fault.command.inputCancelled 时，修复前 waitSessions 立即返回 unknown；修复后立即返回 failed/fault.command.inputCancelled。
+    fix: 当先前状态为 queued 或 accepted 的命令在增量快照中降为 unknown 且观察未取消时，observeAppOperation 复查一次 queryConversationCommandsV4 刷新 ACK 与回合状态后再输出快照。
+    files:
+      - packages/services/src/app-control/observation.ts
+    regression:
+      - packages/services/test/zbotTracking-openzwork.test.ts
+    retire: 上游 observeAppOperation 在排队命令从增量快照消失时刷新命令账本，能立即输出撤回或终结状态。

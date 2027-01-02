@@ -591,3 +591,186 @@ it.each([
   expect(store.getDelegation(a)?.preview).toBe(last);
   expect(store.getDelegation(b)?.preview).toBe(long);
 });
+
+it("OW-P130：长等待期间排队命令被撤回时立即刷新命令账本返回 failed/inputCancelled", async () => {
+  const { observeAppOperation } = await import("../src/app-control/observation.js");
+  let emitFrame: ((wire: unknown) => void) | undefined;
+  const makeSnapshot = (seq: number, queued: boolean) => ({
+    protocolVersion: 1,
+    sessionId: "sess_wait",
+    logEpoch: "epoch-1",
+    seq,
+    revision: seq,
+    control: {
+      phase: "completedSuccess",
+      sessionEnded: false,
+      canStop: false,
+      stopState: "idle",
+      stopTargetKind: "unknown",
+      activeWorks: [],
+      lastError: null,
+      apiRetry: null,
+    },
+    availability: {
+      fork: { allowed: true },
+      compact: { allowed: false, reasonCode: "noHistory" },
+      switchModelConfig: { allowed: true },
+      setFollowupMode: { allowed: true },
+      queueEdit: { allowed: true },
+      sendQueuedNow: { allowed: false, reasonCode: "emptyQueue" },
+      pauseGoal: { allowed: false, reasonCode: "noGoalToPause" },
+      resumeGoal: { allowed: false, reasonCode: "noGoalToResume" },
+    },
+    inputRouting: { mode: "startNow" },
+    meta: { title: "", titleSource: "default" },
+    config: {
+      provider: "personal",
+      model: "model",
+      thought: "low",
+      followupMode: "queue",
+      mode: "build",
+    },
+    usage: {
+      contextWindow: null,
+      cumulative: {
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+      },
+    },
+    queue: {
+      items: queued
+        ? [
+            {
+              queueItemId: "q-1",
+              sourceCommandId: "cmd-cancel",
+              clientId: "assistant",
+              kind: "sendText",
+              text: "hello",
+              attachments: [],
+              delivery: { requested: "queue", admitted: "queue" },
+              order: { admissionSeq: 1, queuePosition: 0 },
+              steer: { state: "notRequested" },
+              dispatch: { state: "queued" },
+              admittedAt: 1,
+            },
+          ]
+        : [],
+      autoDrain: true,
+    },
+    pendingInteractions: [],
+    pendingCommands: [],
+    backgroundWorks: [],
+    goal: null,
+    plan: null,
+    rows: { window: [], totalCount: 0, firstRowId: null },
+  });
+  let queryCount = 0;
+  const agent = {
+    onDynamicConversationFrame: () => (listener: (wire: unknown) => void) => {
+      emitFrame = listener;
+      return { dispose: () => undefined };
+    },
+    onAgentRuntimeRestarted: () => ({ dispose: () => undefined }),
+    subscribeConversationV4: vi.fn(async () => {
+      queueMicrotask(() =>
+        emitFrame?.({
+          wireVersion: 1,
+          kind: "complete",
+          deliveryKind: "initial",
+          logicalFrameId: "frame-1",
+          logicalFrameOrdinal: 1,
+          topic: "conversation/sess_wait",
+          subscriptionId: "sub-1",
+          frame: {
+            topic: "conversation/sess_wait",
+            subscriptionId: "sub-1",
+            fromSeq: 0,
+            toSeq: 1,
+            sentAt: 1,
+            payload: { kind: "snapshot", snapshot: makeSnapshot(1, true) },
+          },
+        }),
+      );
+      return { ack: { subscriptionId: "sub-1", logEpoch: "epoch-1" } };
+    }),
+    unsubscribeConversationV4: vi.fn(async () => {}),
+    queryConversationCommandsV4: vi.fn(async () => {
+      queryCount += 1;
+      return {
+        results: [
+          {
+            key: { sessionId: "sess_wait", commandId: "cmd-cancel" },
+            result:
+              queryCount === 1
+                ? {
+                    commandId: "cmd-cancel",
+                    status: "accepted",
+                    result: { type: "inputAccepted", delivery: "queue", inputId: "cmd-cancel" },
+                  }
+                : {
+                    commandId: "cmd-cancel",
+                    status: "failed",
+                    reasonCode: "fault.command.inputCancelled",
+                  },
+          },
+        ],
+      };
+    }),
+  };
+  const controller = new AbortController();
+  const feed = await observeAppOperation(
+    agent as never,
+    {
+      commandId: "cmd-cancel",
+      sessionId: "sess_wait",
+      session: {
+        kind: "app",
+        sourceServerId: "local",
+        workspacePath: "/work",
+        sessionId: "sess_wait",
+      },
+    },
+    controller.signal,
+    "conn-1",
+  );
+  try {
+    expect(feed.initial.status).toBe("queued");
+    const iterator = feed.updates[Symbol.asyncIterator]();
+    const nextUpdate = iterator.next();
+    emitFrame?.({
+      wireVersion: 1,
+      kind: "complete",
+      deliveryKind: "online",
+      logicalFrameId: "frame-2",
+      logicalFrameOrdinal: 2,
+      topic: "conversation/sess_wait",
+      subscriptionId: "sub-1",
+      frame: {
+        topic: "conversation/sess_wait",
+        subscriptionId: "sub-1",
+        fromSeq: 1,
+        toSeq: 2,
+        sentAt: 2,
+        payload: {
+          kind: "deltas",
+          deltas: [{ op: "state.updated", patch: { queue: { items: [], autoDrain: true } } }],
+        },
+      },
+    });
+    const result = await nextUpdate;
+    expect(result.done).toBe(false);
+    expect(result.value).toMatchObject({
+      type: "snapshot",
+      snapshot: {
+        status: "failed",
+        reason: "fault.command.inputCancelled",
+      },
+    });
+    expect(queryCount).toBe(2);
+  } finally {
+    controller.abort();
+    await feed.close();
+  }
+});
