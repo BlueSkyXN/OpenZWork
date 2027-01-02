@@ -63,9 +63,10 @@ function SessionTitle({ value, className = "" }: { value: string; className?: st
   return (
     <Tooltip>
       <TooltipTrigger asChild>
+        {/* 修复原因：styles.css 全局禁用 outline，改用语义下划线提供键盘焦点反馈。 */}
         <span
           tabIndex={0}
-          className={`min-w-0 line-clamp-2 break-words [overflow-wrap:anywhere] focus-visible:outline focus-visible:outline-input-border-focused ${className}`}
+          className={`min-w-0 line-clamp-2 break-words [overflow-wrap:anywhere] focus-visible:underline ${className}`}
         >
           {value}
         </span>
@@ -104,7 +105,7 @@ export function SessionUsageView({
     <TooltipProvider>
       <div className="space-y-3" data-testid="usage-session-details">
         <div
-          className="hidden overflow-hidden rounded-lg border border-border @min-[640px]/usage:block"
+          className="hidden overflow-hidden rounded-xl border border-border bg-card @min-[640px]/usage:block"
           data-testid="usage-session-table"
         >
           <table className="w-full table-fixed text-ui-sm">
@@ -123,7 +124,10 @@ export function SessionUsageView({
             </thead>
             <tbody>
               {page.rows.map((row) => (
-                <tr key={row.sessionId} className="border-b border-border">
+                <tr
+                  key={row.sessionId}
+                  className="border-b border-border transition-colors hover:bg-hover"
+                >
                   <td className="px-3 py-2">
                     <SessionTitle value={title(row)} />
                   </td>
@@ -133,7 +137,7 @@ export function SessionUsageView({
                     </td>
                   ) : null}
                   {[row.mainTokens, row.subagentTokens, row.totalTokens].map((n, i) => (
-                    <td key={i} className="px-3 py-2 text-right tabular-nums">
+                    <td key={i} className="px-3 py-2 text-right font-mono tabular-nums">
                       {format(n)}
                     </td>
                   ))}
@@ -147,7 +151,7 @@ export function SessionUsageView({
                 </td>
                 {[page.totals.mainTokens, page.totals.subagentTokens, page.totals.totalTokens].map(
                   (n, i) => (
-                    <td key={i} className="px-3 py-3 text-right tabular-nums">
+                    <td key={i} className="px-3 py-3 text-right font-mono tabular-nums">
                       {format(n)}
                     </td>
                   ),
@@ -157,7 +161,7 @@ export function SessionUsageView({
           </table>
         </div>
         <div
-          className="divide-y divide-border @min-[640px]/usage:hidden"
+          className="divide-y divide-border rounded-xl border border-border bg-card px-3 @min-[640px]/usage:hidden"
           data-testid="usage-session-list"
         >
           {page.rows.map((row) => (

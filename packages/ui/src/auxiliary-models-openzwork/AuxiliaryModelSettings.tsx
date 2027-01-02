@@ -51,6 +51,7 @@ export function AuxiliaryModelSettings({ services }: { services: IServiceAccesso
   ];
   const row = (key: ModelKey, titleId: string, descriptionId: string) => (
     <SettingsRow
+      controlLayout="wide"
       label={intl.formatMessage({ id: titleId })}
       description={intl.formatMessage({ id: descriptionId })}
       control={
@@ -70,35 +71,39 @@ export function AuxiliaryModelSettings({ services }: { services: IServiceAccesso
     />
   );
   return (
-    <SettingsGroupCard>
-      {row("memoryModelSelection", "auxiliaryModels.memory", "auxiliaryModels.memoryDescription")}
-      {row(
-        "compactionModelSelection",
-        "auxiliaryModels.compaction",
-        "auxiliaryModels.compactionDescription",
-      )}
-      <SettingsRow
-        label={intl.formatMessage({ id: "auxiliaryModels.chapters" })}
-        description={intl.formatMessage({ id: "auxiliaryModels.chaptersDescription" })}
-        control={
-          <Switch
-            data-testid="settings-compaction-chapters"
-            aria-label={intl.formatMessage({ id: "auxiliaryModels.chapters" })}
-            checked={settings.compactionStrategy === "semantic-reconstruction"}
-            disabled={saving !== null}
-            onCheckedChange={(checked) =>
-              void save("compactionStrategy", checked ? "semantic-reconstruction" : "standard")
-            }
-          />
-        }
-      />
-      {settings.compactionStrategy === "semantic-reconstruction" && (
-        <ReconstructionSettings
-          value={settings.reconstructionOptions}
-          disabled={saving !== null}
-          onChange={(value) => void save("reconstructionOptions", value)}
+    <div className="space-y-4">
+      <SettingsGroupCard>
+        {row("memoryModelSelection", "auxiliaryModels.memory", "auxiliaryModels.memoryDescription")}
+        {row(
+          "compactionModelSelection",
+          "auxiliaryModels.compaction",
+          "auxiliaryModels.compactionDescription",
+        )}
+        <SettingsRow
+          label={intl.formatMessage({ id: "auxiliaryModels.chapters" })}
+          description={intl.formatMessage({ id: "auxiliaryModels.chaptersDescription" })}
+          control={
+            <Switch
+              data-testid="settings-compaction-chapters"
+              aria-label={intl.formatMessage({ id: "auxiliaryModels.chapters" })}
+              checked={settings.compactionStrategy === "semantic-reconstruction"}
+              disabled={saving !== null}
+              onCheckedChange={(checked) =>
+                void save("compactionStrategy", checked ? "semantic-reconstruction" : "standard")
+              }
+            />
+          }
         />
+      </SettingsGroupCard>
+      {settings.compactionStrategy === "semantic-reconstruction" && (
+        <SettingsGroupCard>
+          <ReconstructionSettings
+            value={settings.reconstructionOptions}
+            disabled={saving !== null}
+            onChange={(value) => void save("reconstructionOptions", value)}
+          />
+        </SettingsGroupCard>
       )}
-    </SettingsGroupCard>
+    </div>
   );
 }

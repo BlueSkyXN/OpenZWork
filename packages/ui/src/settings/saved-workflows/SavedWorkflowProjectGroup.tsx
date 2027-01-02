@@ -420,7 +420,7 @@ export function SavedWorkflowProjectGroup({
 
       {/* OW-P024：运行历史读取失败不再伪装成「尚未运行」——保留列表与上次已知 runs，给可重试的提示。 */}
       {state.runsError ? (
-        <p className="mt-2 flex items-center gap-2 text-ui-sm text-warning">
+        <p className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-warning-surface px-3 py-2 text-ui-sm text-warning-surface-foreground">
           <span>
             {intl.formatMessage({ id: "workflows.hub.runsError" }, { error: state.runsError })}
           </span>

@@ -128,7 +128,7 @@ export function SidebarTaskFilterChips({ filters, onChange }: Props) {
   const chip = (label: string, clear: () => void) => (
     <button
       type="button"
-      className="inline-flex min-h-7 items-center gap-1 rounded-md bg-selected px-2 text-ui-sm text-foreground"
+      className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md bg-tag px-2 text-ui-sm text-foreground transition-colors hover:bg-hover"
       aria-label={intl.formatMessage({ id: "sidebarFilters.remove" }, { filter: label })}
       onClick={clear}
     >

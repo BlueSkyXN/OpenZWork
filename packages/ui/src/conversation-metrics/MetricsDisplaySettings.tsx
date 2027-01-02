@@ -56,7 +56,7 @@ export function MetricsDisplaySettings() {
       <Card className="border border-border bg-card py-0 shadow-none">
         <CardContent className="space-y-4 p-4">
           <div className="flex items-center justify-between gap-4">
-            <span className="text-ui-base">{t("enabled")}</span>
+            <span className="text-ui-base font-medium text-foreground">{t("enabled")}</span>
             <Switch
               checked={preferences.enabled}
               onCheckedChange={(enabled) => update({ enabled })}

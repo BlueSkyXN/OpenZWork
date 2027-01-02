@@ -1,4 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { ChevronRight } from "lucide-react";
 import {
   DEFAULT_SYSTEM_PROMPT_PREVIEW_SCENARIO,
   systemPromptSettingsSchema,
@@ -65,7 +66,7 @@ export function PromptDocumentView({
           placeholder={t("search")}
           value={search}
           onChange={(event) => setSearch(event.target.value)}
-          className="min-w-0 flex-1 text-mobile-input-safe md:text-ui-base"
+          className="min-w-0 flex-1 text-ui-base compact-web:text-mobile-input-safe"
         />
         <Button
           variant="outline"
@@ -84,7 +85,10 @@ export function PromptDocumentView({
         </Button>
       </div>
       {copyError ? (
-        <p role="alert" className="text-ui-sm text-warning">
+        <p
+          role="alert"
+          className="rounded-lg bg-warning-surface px-3 py-2 text-ui-sm text-warning-surface-foreground"
+        >
           {t("copyError")}
         </p>
       ) : null}
@@ -99,18 +103,24 @@ export function PromptDocumentView({
               <details
                 key={pair.id}
                 open={!before || pair.before?.content !== pair.after?.content}
-                className="min-w-0 rounded-lg border border-border p-3"
+                className="group min-w-0 overflow-hidden rounded-lg border border-border p-3"
               >
-                <summary className="cursor-pointer break-words text-ui-base font-medium">
-                  {pair.after?.title ?? pair.before?.title}
+                <summary className="flex cursor-pointer list-none items-center gap-1.5 break-words text-ui-base font-medium marker:hidden [&::-webkit-details-marker]:hidden">
+                  <ChevronRight
+                    className="size-3.5 shrink-0 text-foreground-subtle transition-transform group-open:rotate-90"
+                    aria-hidden="true"
+                  />
+                  <span>{pair.after?.title ?? pair.before?.title}</span>
                 </summary>
                 {before ? (
-                  <PromptTextDiff
-                    before={pair.before?.content ?? ""}
-                    after={pair.after?.content ?? ""}
-                  />
+                  <div className="mt-2">
+                    <PromptTextDiff
+                      before={pair.before?.content ?? ""}
+                      after={pair.after?.content ?? ""}
+                    />
+                  </div>
                 ) : (
-                  <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words font-mono text-ui-sm leading-relaxed">
+                  <pre className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md bg-surface p-2.5 font-mono text-ui-sm leading-relaxed">
                     {pair.after?.content}
                   </pre>
                 )}
@@ -134,9 +144,9 @@ function ActualPromptView({ draft }: { draft: SystemPromptSettings }) {
   const comparisonCurrent = observation.comparedDraft === JSON.stringify(draft);
   return (
     <div className="space-y-4" data-testid="system-prompt-actual">
-      <label className="block text-ui-base">{t("chooseSession")}</label>
+      <label className="block text-ui-base font-medium">{t("chooseSession")}</label>
       <Select value={selected} onValueChange={setSelected}>
-        <SelectTrigger aria-label={t("chooseSession")} className="w-full">
+        <SelectTrigger aria-label={t("chooseSession")} size="lg" className="w-full">
           <SelectValue placeholder={t("chooseSession")} />
         </SelectTrigger>
         <SelectContent>
@@ -147,7 +157,11 @@ function ActualPromptView({ draft }: { draft: SystemPromptSettings }) {
           ))}
         </SelectContent>
       </Select>
-      {!targets.length ? <p className="text-ui-sm">{t("noSessions")}</p> : null}
+      {!targets.length ? (
+        <p className="rounded-lg bg-surface px-3 py-2 text-ui-sm text-foreground-subtle">
+          {t("noSessions")}
+        </p>
+      ) : null}
       <div className="flex flex-wrap gap-2">
         <Button disabled={!target || observation.loading} onClick={() => void observation.read()}>
           {t("refreshActual")}
@@ -162,25 +176,46 @@ function ActualPromptView({ draft }: { draft: SystemPromptSettings }) {
           </Button>
         ) : null}
       </div>
-      {observation.loading ? <p role="status">{t("loading")}</p> : null}
+      {observation.loading ? (
+        <p role="status" className="text-ui-sm text-foreground-subtle">
+          {t("loading")}
+        </p>
+      ) : null}
       {observation.error ? (
-        <p role="alert" className="text-ui-base text-destructive">
+        <p
+          role="alert"
+          className="rounded-lg bg-destructive-surface px-3 py-2 text-ui-sm text-destructive-surface-foreground"
+        >
           {t(observation.error)}
         </p>
       ) : null}
-      {data?.status === "unavailable" ? <p role="status">{t(data.reason)}</p> : null}
+      {data?.status === "unavailable" ? (
+        <p
+          role="status"
+          className="rounded-lg bg-surface px-3 py-2 text-ui-sm text-foreground-subtle"
+        >
+          {t(data.reason)}
+        </p>
+      ) : null}
       {data?.status === "available" ? (
         <>
           <p className="break-words text-ui-sm text-foreground-subtle">
-            {data.model} · {new Date(data.capturedAt).toLocaleString()} · {t("requestBoundary")}
+            <span className="font-mono">{data.model}</span> ·{" "}
+            {new Date(data.capturedAt).toLocaleString()} · {t("requestBoundary")}
           </p>
           {data.comparisonUnavailable ? (
-            <p role="status" className="text-ui-sm text-warning">
+            <p
+              role="status"
+              className="rounded-lg bg-warning-surface px-3 py-2 text-ui-sm text-warning-surface-foreground"
+            >
               {t(data.comparisonUnavailable)}
             </p>
           ) : null}
           {data.comparison && !comparisonCurrent ? (
-            <p role="status" className="text-ui-sm text-warning">
+            <p
+              role="status"
+              className="rounded-lg bg-warning-surface px-3 py-2 text-ui-sm text-warning-surface-foreground"
+            >
               {t("comparisonStale")}
             </p>
           ) : null}
@@ -250,7 +285,7 @@ export function PromptPreviewDialog({
       }}
     >
       <DialogContent className="flex max-h-[92dvh] min-h-0 flex-col sm:max-w-6xl">
-        <DialogHeader>
+        <DialogHeader className="shrink-0 pr-7">
           <DialogTitle>{t("fullPreview")}</DialogTitle>
           <DialogDescription>
             {tab === "draft" ? t("exampleSource") : t("actualHint")}
@@ -273,13 +308,19 @@ export function PromptPreviewDialog({
             {t("actual")}
           </Button>
         </div>
-        <div className="min-h-0 min-w-0 space-y-4 overflow-y-auto">
+        <div className="min-h-0 min-w-0 space-y-4 overflow-y-auto pr-1">
           {tab === "actual" ? (
             <ActualPromptView draft={draft} />
           ) : (
             <>
-              <details className="rounded-lg border border-border p-3">
-                <summary className="cursor-pointer text-ui-base">{t("conditions")}</summary>
+              <details className="group overflow-hidden rounded-lg border border-border p-3">
+                <summary className="flex cursor-pointer list-none items-center gap-1.5 text-ui-base font-medium marker:hidden [&::-webkit-details-marker]:hidden">
+                  <ChevronRight
+                    className="size-3.5 shrink-0 text-foreground-subtle transition-transform group-open:rotate-90"
+                    aria-hidden="true"
+                  />
+                  <span>{t("conditions")}</span>
+                </summary>
                 <div className="mt-3 grid gap-3 sm:grid-cols-2">
                   <div className="flex items-center justify-between gap-3">
                     <label htmlFor="prompt-surface">{t("desktop")}</label>
@@ -310,7 +351,7 @@ export function PromptPreviewDialog({
                   )}
                 </div>
               </details>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <Button
                   variant={!diff ? "secondary" : "ghost"}
                   aria-pressed={!diff}
@@ -328,15 +369,28 @@ export function PromptPreviewDialog({
                 </Button>
               </div>
               {diff ? (
-                <details open>
-                  <summary>{t("configurationChanges")}</summary>
-                  <PromptChanges before={baseline} after={draft} summaryOnly />
+                <details open className="group overflow-hidden rounded-lg border border-border p-3">
+                  <summary className="flex cursor-pointer list-none items-center gap-1.5 text-ui-base font-medium marker:hidden [&::-webkit-details-marker]:hidden">
+                    <ChevronRight
+                      className="size-3.5 shrink-0 text-foreground-subtle transition-transform group-open:rotate-90"
+                      aria-hidden="true"
+                    />
+                    <span>{t("configurationChanges")}</span>
+                  </summary>
+                  <div className="mt-2">
+                    <PromptChanges before={baseline} after={draft} summaryOnly />
+                  </div>
                 </details>
               ) : null}
               {!current ? (
-                <p role="status">{t("loading")}</p>
+                <p role="status" className="text-ui-sm text-foreground-subtle">
+                  {t("loading")}
+                </p>
               ) : current.error ? (
-                <p role="alert" className="text-ui-base text-destructive">
+                <p
+                  role="alert"
+                  className="rounded-lg bg-destructive-surface px-3 py-2 text-ui-sm text-destructive-surface-foreground"
+                >
                   {current.error}
                 </p>
               ) : current.result ? (

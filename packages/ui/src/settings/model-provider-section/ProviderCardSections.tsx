@@ -486,6 +486,7 @@ export function ProviderModelsSection({
           {supportsModelDiscovery(apiFormat) && <Button
             type="button"
             variant="outline"
+            className="rounded-lg"
             disabled={!providerEnabled}
             onClick={() => setDiscoveryOpen(true)}
             data-testid="provider-model-discovery-open"

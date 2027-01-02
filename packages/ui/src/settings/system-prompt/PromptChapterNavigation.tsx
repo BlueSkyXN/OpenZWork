@@ -70,7 +70,7 @@ export function PromptChapterNavigation({
       <nav
         aria-label={t("chapters")}
         data-testid="system-prompt-chapter-list"
-        className="hidden max-h-128 flex-col gap-0.5 overflow-y-auto border-r border-border bg-background p-2 md:flex md:self-start"
+        className="hidden max-h-128 flex-col gap-0.5 overflow-y-auto border-r border-border bg-surface/40 p-2 md:flex"
       >
         {groups.map((group) => (
           <div key={group.label} className="shrink-0 space-y-0.5">
@@ -85,11 +85,11 @@ export function PromptChapterNavigation({
                 data-testid={`system-prompt-chapter-${section.id}`}
                 aria-current={selected === section.id ? "true" : undefined}
                 onClick={() => onSelect(section.id)}
-                className={`flex min-h-8 w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-ui-base hover:bg-hover ${selected === section.id ? "bg-selected font-medium" : ""}`}
+                className={`flex min-h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-ui-base transition-colors hover:bg-hover ${selected === section.id ? "bg-selected font-medium" : ""}`}
               >
                 <span className="min-w-0 flex-1 break-words">{t(`chapter.${section.id}`)}</span>
                 {draft.sections[section.id] && draft.sections[section.id]?.mode !== "default" ? (
-                  <span className="shrink-0 text-ui-xs text-foreground-subtle">
+                  <span className="shrink-0 rounded-md bg-tag px-1.5 py-0.5 text-ui-xs font-medium text-foreground-subtle">
                     {t("modified")}
                   </span>
                 ) : null}
@@ -97,17 +97,19 @@ export function PromptChapterNavigation({
             ))}
           </div>
         ))}
-        <button
-          type="button"
-          disabled={disabled}
-          data-testid="system-prompt-chapter-custom"
-          aria-current={selected === "custom" ? "true" : undefined}
-          onClick={() => onSelect("custom")}
-          className={`mt-1 flex min-h-8 shrink-0 items-center gap-2 rounded-md border-t border-border px-2 py-1.5 text-left text-ui-base hover:bg-hover ${selected === "custom" ? "bg-selected font-medium" : ""}`}
-        >
-          <Plus className="size-4" />
-          {t("customChapters")}
-        </button>
+        <div className="mt-1 shrink-0 border-t border-border pt-1.5">
+          <button
+            type="button"
+            disabled={disabled}
+            data-testid="system-prompt-chapter-custom"
+            aria-current={selected === "custom" ? "true" : undefined}
+            onClick={() => onSelect("custom")}
+            className={`flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-ui-base transition-colors hover:bg-hover ${selected === "custom" ? "bg-selected font-medium" : ""}`}
+          >
+            <Plus className="size-4 shrink-0" />
+            {t("customChapters")}
+          </button>
+        </div>
       </nav>
     </>
   );

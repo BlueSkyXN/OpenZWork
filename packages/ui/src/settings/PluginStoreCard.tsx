@@ -432,7 +432,7 @@ export function PluginStoreCard({
           <PluginStoreTrustPendingBadge item={item} />
         </div>
         {item.sourceLabel && (
-          <div className="break-all text-ui-sm text-foreground-subtle" data-testid="plugin-store-card-source">
+          <div className="truncate text-ui-sm text-foreground-subtle" data-testid="plugin-store-card-source">
             {item.sourceLabel}
           </div>
         )}
