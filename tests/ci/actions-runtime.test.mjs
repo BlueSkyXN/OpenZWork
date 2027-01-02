@@ -277,6 +277,52 @@ test("Linux packaging verifies tool commands immediately after installation with
 
 const execute = promisify(execFile);
 
+test("CLI 多命令步骤在任一必跑命令失败时立即返回原退出码", async (t) => {
+  const groups = ciSteps
+    .filter((step) => step.if === "matrix.lane == 'cli'" && step.run?.trim().includes("\n"))
+    .map((step) => ({ step, args: [...step.run.matchAll(/^pnpm (.+)$/gm)].map((m) => m[1]) }));
+  assert.deepEqual(Object.fromEntries(groups.map(({ step, args }) => [step.name, args.length])), {
+    "Conversation usage accuracy regression": 3,
+    "Office panel manual refresh regression": 3,
+    "Provider-native WebSearch regression": 2,
+    "Zbot profile hook build, typecheck and runtime regression": 6,
+    "Auxiliary model runtime regression": 3,
+    "ToolSearch MCP and connection lifecycle regression": 2,
+    "Workflow concurrency persistence regression": 2,
+  });
+  for (const { step } of groups) {
+    assert.equal(step.shell, "bash", step.name);
+    assert.equal(step["continue-on-error"], undefined, step.name);
+  }
+  if (process.platform === "win32") return;
+
+  const bin = await mkdtemp(join(tmpdir(), "ozw-cli-step-"));
+  t.after(() => rm(bin, { recursive: true, force: true }));
+  // 用外部程序记录调用次序，避免真实构建或运行插件。PATH 中只放这个替身。
+  await writeFile(
+    join(bin, "pnpm"),
+    '#!/bin/bash\necho "$*" >> "$LOG"\nif [[ "$*" == "$FAIL" ]]; then exit 37; fi\n',
+    { mode: 0o755 },
+  );
+  const log = join(bin, "calls");
+  for (const { step, args } of groups) {
+    for (let index = 0; index <= args.length; index++) {
+      await writeFile(log, "");
+      const run = execute(
+        "/bin/bash",
+        ["--noprofile", "--norc", "-eo", "pipefail", "-c", step.run],
+        {
+          env: { PATH: bin, LOG: log, FAIL: args[index] ?? "" },
+        },
+      );
+      if (index < args.length) await assert.rejects(run, { code: 37 }, step.name);
+      else await run;
+      const calls = (await readFile(log, "utf8")).trimEnd().split("\n");
+      assert.deepEqual(calls, args.slice(0, index + 1), step.name);
+    }
+  }
+});
+
 async function runLinuxToolchainProbe({ missing, failing } = {}) {
   const verify = linuxToolchainStep("Verify Linux packaging toolchain");
   const fixture = await mkdtemp(join(tmpdir(), "ozw-linux-toolchain-"));
