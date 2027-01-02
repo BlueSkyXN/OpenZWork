@@ -393,20 +393,20 @@ async function saveEvidence() {
 async function grantProject(project: string) {
   await byId("zbot-preferences").click();
   await byId("zbot-tab-grants").click();
-  const select = byId("zbot-grant-target");
-  await select.waitForDisplayed();
-  await select.selectByAttribute("value", "project/" + project);
+  const opt = `[data-testid="zbot-grant-target-option"][data-value="project/${project}"]`;
+  for (const el of [byId("zbot-grant-target"), $(opt)]) {
+    await el.waitForDisplayed();
+    await el.click();
+  }
   // 按 renderer 所在时区设置本次运行的限时授权。网页没有管理入口。
   await browser.execute(() => {
-    const date = new Date(Date.now() + 3600000);
-    const input = document.querySelector<HTMLInputElement>(
-      '[data-testid="zbot-dialog"] input[type="datetime-local"]',
-    )!;
-    const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000)
+    const sel = '[data-testid="zbot-dialog"] input[type="datetime-local"]';
+    const el = document.querySelector<HTMLInputElement>(sel)!;
+    const val = new Date(Date.now() + 3600000 - new Date().getTimezoneOffset() * 60000)
       .toISOString()
       .slice(0, 16);
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, local);
-    input.dispatchEvent(new Event("input", { bubbles: true }));
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, val);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await byId("zbot-grant-add").click();
   await byId("zbot-grant-revoke").waitForDisplayed();

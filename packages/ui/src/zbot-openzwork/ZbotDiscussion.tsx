@@ -152,9 +152,12 @@ export function ZbotInvite({
                 <Button
                   key={key}
                   type="button"
-                  variant={checked ? "secondary" : "ghost"}
+                  variant="ghost"
                   size="sm"
-                  className="h-auto w-full justify-start gap-2 py-1.5"
+                  className={
+                    "h-auto w-full justify-start gap-2 py-1.5 " +
+                    (checked ? "bg-selected text-foreground" : "")
+                  }
                   aria-pressed={checked}
                   data-testid={"zbot-invite-" + target.kind}
                   title={target.name + " · " + detail}
@@ -201,7 +204,7 @@ export function ZbotDiscussionStrip({
     return onUnavailable ? (
       <div
         role="alert"
-        className="mb-2 flex flex-wrap items-center gap-2 text-ui-sm text-destructive"
+        className="mb-2 flex flex-wrap items-center gap-2 rounded-lg bg-destructive-surface px-3 py-2 text-ui-sm text-destructive-surface-foreground"
       >
         <span className="min-w-0 flex-1">{t("blocked")}</span>
         <Button
@@ -223,7 +226,7 @@ export function ZbotDiscussionStrip({
     : "";
   return (
     <div
-      className="relative z-10 mb-2 min-w-0 space-y-1 rounded-lg border border-border bg-card px-2 py-1.5 text-ui-base text-card-foreground"
+      className="relative z-10 mb-2 min-w-0 space-y-1 rounded-xl border border-border bg-card px-2.5 py-2 text-ui-base text-foreground"
       data-testid="zbot-discussion-draft"
     >
       {targets.length > 0 && (

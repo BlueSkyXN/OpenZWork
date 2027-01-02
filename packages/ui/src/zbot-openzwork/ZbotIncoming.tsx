@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowUpRight, MessagesSquare } from "lucide-react";
+import { ArrowUpRight, ChevronRight, MessagesSquare } from "lucide-react";
 import { ZBOT_PLUGIN_ID, ZBOT_DISCUSSION_PREFIX } from "@zcode/shared";
 import { Button } from "@/components/ui/button.js";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
@@ -124,9 +124,15 @@ export function ZbotIncoming({
         <ZbotQuestion value={message.question} />
       </div>
       {!!message.replies?.length && (
-        <details className="mt-2 text-ui-sm">
-          <summary className="cursor-pointer text-foreground-subtle">
-            {t("references")} ({message.replies.length})
+        <details className="group mt-2 border-t border-border pt-2 text-ui-sm">
+          <summary className="flex cursor-pointer list-none items-center gap-1 text-foreground-subtle hover:text-foreground marker:hidden [&::-webkit-details-marker]:hidden">
+            <ChevronRight
+              className="size-3.5 shrink-0 transition-transform group-open:rotate-90"
+              aria-hidden="true"
+            />
+            <span>
+              {t("references")} ({message.replies.length})
+            </span>
           </summary>
           {message.replies.map((r, i) => (
             <blockquote className="mt-2 whitespace-pre-wrap border-l-2 border-border pl-2" key={i}>

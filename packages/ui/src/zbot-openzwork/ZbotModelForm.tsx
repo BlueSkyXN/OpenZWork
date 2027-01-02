@@ -75,16 +75,17 @@ export function ZbotModelForm(props: {
     },
   ];
   return (
-    <div className="flex flex-col gap-4 px-2 py-2" data-testid="zbot-model-form">
+    <div className="flex flex-col divide-y divide-border" data-testid="zbot-model-form">
       {rows.map((row) => (
         <section
           key={row.key}
           aria-label={label(row.title)}
-          className="flex flex-wrap items-center justify-between gap-2"
+          className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
         >
           <div className="min-w-0 flex-1 basis-56">
-            <div className="text-ui-base text-foreground">{label(row.title)}</div>
-            <div className="text-ui-sm text-muted-foreground">{label(row.description)}</div>
+            <div className="text-ui-base font-medium text-foreground">{label(row.title)}</div>
+            {/* 修复原因：styles.css 未定义 --color-muted-foreground，改用语义令牌 text-foreground-subtle。 */}
+            <div className="mt-0.5 text-ui-sm text-foreground-subtle">{label(row.description)}</div>
           </div>
           <ModelChoiceField
             value={toChoice(settings[row.key])}

@@ -37,7 +37,7 @@ export function ZbotInteraction({ session, isWebRemoteControl, onSettled }: Zbot
       }}
       sessionId={session.sessionId}
       unavailableFallback={
-        <p className="px-2 py-2 text-ui-sm text-muted-foreground">
+        <p className="px-2 py-2 text-ui-sm text-foreground-subtle">
           {intl.formatMessage({ id: "zbot.interaction.unavailable" })}
         </p>
       }
@@ -113,7 +113,7 @@ function ZbotInteractionBody({ session, isWebRemoteControl, onSettled }: ZbotInt
 
   if (!snapshot)
     return (
-      <p className="px-2 py-2 text-ui-sm text-muted-foreground">
+      <p className="px-2 py-2 text-ui-sm text-foreground-subtle">
         {intl.formatMessage({
           id: unavailable ? "zbot.interaction.unavailable" : "zbot.interaction.loading",
         })}
@@ -121,7 +121,10 @@ function ZbotInteractionBody({ session, isWebRemoteControl, onSettled }: ZbotInt
     );
   if (!snapshot.pendingInteractions.length)
     return (
-      <p className="px-2 py-2 text-ui-sm text-muted-foreground" data-testid="zbot-interaction-done">
+      <p
+        className="px-2 py-2 text-ui-sm text-foreground-subtle"
+        data-testid="zbot-interaction-done"
+      >
         {intl.formatMessage({ id: "zbot.interaction.none" })}
       </p>
     );
@@ -129,7 +132,7 @@ function ZbotInteractionBody({ session, isWebRemoteControl, onSettled }: ZbotInt
   if (!inlineCount)
     return (
       <p
-        className="px-2 py-2 text-ui-sm text-muted-foreground"
+        className="px-2 py-2 text-ui-sm text-foreground-subtle"
         data-testid="zbot-interaction-elsewhere"
       >
         {intl.formatMessage({ id: "zbot.interaction.elsewhere" })}

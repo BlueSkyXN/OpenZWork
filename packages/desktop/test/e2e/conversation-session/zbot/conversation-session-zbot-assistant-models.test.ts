@@ -783,7 +783,10 @@ describe("Zbot 助理模型 E2E", () => {
     await openZbotModels();
     await $(css("zbot-tab-grants")).click();
     await $(css("zbot-grant-target")).waitForDisplayed();
-    await $(css("zbot-grant-target")).selectByIndex(1);
+    await $(css("zbot-grant-target")).click();
+    const firstGrantOption = $('[data-testid="zbot-grant-target-option"]');
+    await firstGrantOption.waitForDisplayed();
+    await firstGrantOption.click();
     await $(css("zbot-grant-add")).click();
     await $(css("zbot-grant-revoke")).waitForDisplayed();
     await $(css("zbot-grant-revoke")).click();
@@ -795,7 +798,7 @@ describe("Zbot 助理模型 E2E", () => {
     await $(css("zbot-companion-role")).setValue("Summarize documents.");
     const directory = $(css("zbot-companion-root"));
     await directory.waitForDisplayed();
-    const selectedDirectory = await directory.getValue();
+    const selectedDirectory = await directory.getAttribute("value");
     await directory.click();
     await $(css("zbot-companion-create")).click();
     await clickInPanel("zbot-companion-open");

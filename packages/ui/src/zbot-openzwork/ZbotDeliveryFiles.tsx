@@ -61,12 +61,13 @@ export function ZbotDeliveryFiles({ state }: { state: ZbotWorkspaceState }) {
             return (
               <li
                 key={deliveryKey(file)}
-                className="group flex min-w-0 items-center gap-1 rounded-lg hover:bg-secondary"
+                className="group flex min-w-0 items-center gap-1 rounded-lg transition-colors hover:bg-hover"
               >
+                {/* 修复原因：styles.css 全局禁用 outline 且未定义 --color-ring，改用语义悬停背景表现焦点。 */}
                 <button
                   type="button"
                   data-testid="zbot-delivery-file"
-                  className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg py-2 pl-1 text-left focus-visible:outline-ring"
+                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-lg py-2 pl-1 text-left focus-visible:bg-hover"
                   aria-label={t("open", { name: file.relativePath }) + " · " + origin}
                   title={file.relativePath}
                   onClick={() => void preview(file)}
@@ -77,7 +78,7 @@ export function ZbotDeliveryFiles({ state }: { state: ZbotWorkspaceState }) {
                     <span className="mt-0.5 flex min-w-0 items-center gap-1 text-ui-sm text-foreground-subtle">
                       <span className="truncate">{sourceLabel}</span>
                       <span aria-hidden="true">·</span>
-                      <time className="shrink-0" dateTime={time.toISOString()}>
+                      <time className="shrink-0 tabular-nums" dateTime={time.toISOString()}>
                         {when}
                       </time>
                     </span>
