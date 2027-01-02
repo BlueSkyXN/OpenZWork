@@ -2432,3 +2432,35 @@ patches:
     regression:
       - apps/zcode-cli/packages/core/tests/runtime-memory-extraction.test.ts
     retire: 上游在 Windows 和 POSIX 上均用与读取、编辑工具一致的路径构造夹具，并覆盖原有四个场景。
+
+  - id: OW-P125
+    title: 远端附件路径归属校验未拒绝路径穿越与根目录自身
+    kind: product
+    status: fixed
+    upstream: { since: 4.0.0, checked: 4.2.0 }
+    trigger: 附件暂存或清理请求传入含 .. 段、控制字符或等于私有根目录本身的路径，或远端 HOME 输出包含换行。
+    impact: 暂存可能跳过上传保留穿越路径，清理可能对私有根目录外任意路径执行 rm -f 或尝试 rmdir 私有根上级目录。
+    cause: isPathInRoot 仅用 path === root || path.startsWith(`${root}/`) 做字面量前缀匹配，未拒绝 . / .. 段与根目录相等，cleanupRemotePromptAttachment 亦未校验父目录仍在私有根内。
+    evidence: 在合成远端后端中传入含 ../secret 的路径与根目录本身，修复前暂存跳过上传、清理下发含 ../secret 的 rm -f 及 rmdir ~/.openzwork/tmp；修复后全部拒绝且不执行删除。
+    fix: isPathInRoot 拒绝空串、控制字符、尾斜杠、根目录自身以及 . / .. 路径段，要求路径严格位于私有根目录之下；cleanupRemotePromptAttachment 仅在父目录仍位于私有根内时追加 rmdir，并拒绝含换行或空字符的远端 HOME。
+    files:
+      - packages/desktop/src/host/remotePromptAttachments.ts
+    regression:
+      - packages/desktop/test/remoteAttachmentHome-openzwork.test.ts
+    retire: 上游远端附件路径归属校验拒绝穿越段、控制字符与根目录本身，清理不会越界删除文件或私有根上级目录。
+
+  - id: OW-P126
+    title: 远端附件目录与清理命令未监听流错误且不支持取消信号
+    kind: product
+    status: fixed
+    upstream: { since: 4.0.0, checked: 4.2.0 }
+    trigger: 远端附件暂存执行 mkdir/chmod 或清理执行 rm/find 期间，SSH/WSL/Docker 通道断连触发 stdout/stderr error 事件，或上传请求被取消。
+    impact: 未捕获的流 error 会升级为 uncaughtException 导致整窗口共享 Local Host 退出，取消上传时无法及时中止远端命令且 onClose 订阅残留。
+    cause: waitForRemoteCommand 仅订阅 stream.onClose，未挂接 stdout/stderr error 监听、未排空输出、未释放 onClose 订阅，也未接收 AbortSignal。
+    evidence: 在合成通道中对 mkdir/cleanup 的 stdout 派发 error，修复前错误直接未捕获逃逸；修复后命令按流错误或取消信号受控失败并释放监听器。
+    fix: 复用流错误守卫辅助函数为 waitForRemoteCommand 挂接 stdout/stderr error 监听（流关闭时自动解除），排空输出、支持 AbortSignal 并在 finally 释放 onClose 订阅，暂存链路将取消信号透传至目录创建与权限收紧。
+    files:
+      - packages/desktop/src/host/remotePromptAttachments.ts
+    regression:
+      - packages/desktop/test/remoteAttachmentHome-openzwork.test.ts
+    retire: 上游 waitForRemoteCommand 完整监听并清理 stdout/stderr error、排空输出、释放 onClose 订阅并响应取消信号。

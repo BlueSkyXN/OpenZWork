@@ -1452,8 +1452,10 @@ entries:
       - packages/desktop/src/host/index.ts
       - packages/services/src/node.ts
       - packages/ui/src/preinstalled-tools/PreinstalledToolsDialog.tsx
+      - packages/desktop/tsup.config.ts
     tests:
       - packages/desktop/test/preinstalledToolsCatalog.test.ts
+      - packages/desktop/test/desktopTsupConfig.test.ts
       - scripts/preinstalled-tools/catalog.test.ts
     source: v4.0.0 同步（OZK-DEC-001、WP-08）
   - id: OZ-C016

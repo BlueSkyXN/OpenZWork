@@ -40,3 +40,15 @@ it("keeps production minification and E2E coverage source maps separate", async 
     sourcemap: true,
   });
 });
+
+it("forwards ZCODE_CDN_BASE_URL from process.env to all desktop build targets", async () => {
+  vi.stubEnv("ZCODE_ENV", "test");
+  vi.stubEnv("ZCODE_CDN_BASE_URL", "https://cdn.example.com/releases");
+  const config = await import("../tsup.config.js");
+  if (!Array.isArray(config.default)) throw new Error("Expected desktop build targets");
+  for (const target of config.default) {
+    expect(target.define?.__ZCODE_CDN_BASE_URL__).toBe(
+      JSON.stringify("https://cdn.example.com/releases"),
+    );
+  }
+});
