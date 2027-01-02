@@ -399,41 +399,46 @@ export async function observeAppOperation(
 ): Promise<OperationFeed<AppSessionRef>> {
   const feed = await observeAppConversation(agent, operation, signal, connectionId);
   try {
-    const query = await agent.queryConversationCommandsV4(
-      withTrustedZCodeAgentV4Connection(
-        {
-          workspacePath: operation.session.workspacePath,
-          workspaceIdentity: operation.session.workspaceIdentity,
-          commands: [
-            { sessionId: operation.session.sessionId, commandId: operation.commandId },
-            { sessionId: null, commandId: operation.commandId },
-          ],
-        },
-        { connectionId, clientMode: "desktop-continuous" },
-      ),
-    );
-    const sessionItem = query.results.find(
-      (item) =>
-        item.key.sessionId === operation.session.sessionId &&
-        item.key.commandId === operation.commandId,
-    );
-    const sessionResult = sessionItem?.result;
-    const ownerTurn = sessionItem?.turn;
-    const globalResult = query.results.find(
-      (item) => item.key.sessionId === null && item.key.commandId === operation.commandId,
-    )?.result;
-    // create ACK 属于 global bucket，只能凭 ACK 内的精确 child 身份关联，不能串到同名命令。
-    const ack =
-      sessionResult && sessionResult !== "unknown"
-        ? sessionResult
-        : globalResult &&
-            globalResult !== "unknown" &&
-            globalResult.result?.type === "createSession" &&
-            globalResult.result.sessionId === operation.session.sessionId
-          ? globalResult
-          : undefined;
+    const readCommandFacts = async () => {
+      const query = await agent.queryConversationCommandsV4(
+        withTrustedZCodeAgentV4Connection(
+          {
+            workspacePath: operation.session.workspacePath,
+            workspaceIdentity: operation.session.workspaceIdentity,
+            commands: [
+              { sessionId: operation.session.sessionId, commandId: operation.commandId },
+              { sessionId: null, commandId: operation.commandId },
+            ],
+          },
+          { connectionId, clientMode: "desktop-continuous" },
+        ),
+      );
+      const sessionItem = query.results.find(
+        (item) =>
+          item.key.sessionId === operation.session.sessionId &&
+          item.key.commandId === operation.commandId,
+      );
+      const sessionResult = sessionItem?.result;
+      const ownerTurn = sessionItem?.turn;
+      const globalResult = query.results.find(
+        (item) => item.key.sessionId === null && item.key.commandId === operation.commandId,
+      )?.result;
+      // create ACK 属于 global bucket，只能凭 ACK 内的精确 child 身份关联，不能串到同名命令。
+      const ack =
+        sessionResult && sessionResult !== "unknown"
+          ? sessionResult
+          : globalResult &&
+              globalResult !== "unknown" &&
+              globalResult.result?.type === "createSession" &&
+              globalResult.result.sessionId === operation.session.sessionId
+            ? globalResult
+            : undefined;
+      return { ack, ownerTurn };
+    };
+    let { ack, ownerTurn } = await readCommandFacts();
     const baseline = feed.takeCurrent();
     const initial = operationSnapshotFromFacts(operation, baseline.snapshot, ack, ownerTurn);
+    let lastStatus = baseline.invalidated ? "unknown" : initial.status;
     return {
       initial: baseline.invalidated
         ? { ...initial, status: "unknown", reason: baseline.invalidated }
@@ -441,12 +446,28 @@ export async function observeAppOperation(
       updates: {
         async *[Symbol.asyncIterator](): AsyncGenerator<OperationUpdate<AppSessionRef>> {
           for await (const next of feed.updates) {
-            yield "invalidated" in next
-              ? { type: "invalidated", operation, reason: next.invalidated }
-              : {
-                  type: "snapshot",
-                  snapshot: operationSnapshotFromFacts(operation, next, ack, ownerTurn),
-                };
+            if ("invalidated" in next) {
+              lastStatus = "unknown";
+              yield { type: "invalidated", operation, reason: next.invalidated };
+              continue;
+            }
+            let snapshot = operationSnapshotFromFacts(operation, next, ack, ownerTurn);
+            // OW-P130：等待期间排队命令被用户撤回时，快照会移出队列项，沿用首次缓存的 accepted ACK 会误判为 unknown；
+            // 在此复查一次命令账本，立即返回 inputCancelled 或已终结回合状态，避免误报与空等轮询周期。
+            if (
+              (lastStatus === "queued" || lastStatus === "accepted") &&
+              snapshot.status === "unknown" &&
+              !signal.aborted
+            ) {
+              try {
+                ({ ack, ownerTurn } = await readCommandFacts());
+                snapshot = operationSnapshotFromFacts(operation, next, ack, ownerTurn);
+              } catch {
+                // 命令账本查询失败时保留原 unknown 快照，不中断观察流。
+              }
+            }
+            lastStatus = snapshot.status;
+            yield { type: "snapshot", snapshot };
           }
         },
       },

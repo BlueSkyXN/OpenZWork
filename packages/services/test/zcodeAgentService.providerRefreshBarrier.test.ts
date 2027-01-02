@@ -1092,3 +1092,226 @@ describe.each(["desktop-continuous", "web-remote-replayable"] as const)(
     });
   },
 );
+
+it("OW-P122：forkSession 在配置刷新期间被取消时于发送前拦截，不创建孤立分叉会话", async () => {
+  const callerSessionId = "sess_core";
+  const sessionId = "sess_target";
+  const tasks = [callerSessionId, sessionId].map((taskId) => ({
+    taskId,
+    hostId: "local",
+    workspacePath: root,
+    projectId: null,
+  }));
+  const reserveFork = vi.fn(async () => {});
+  let emitFrame: ((wire: unknown) => void) | undefined;
+  const forkSnapshot = {
+    protocolVersion: 1,
+    sessionId,
+    logEpoch: "epoch-1",
+    seq: 1,
+    revision: 1,
+    control: {
+      phase: "completedSuccess",
+      sessionEnded: false,
+      canStop: false,
+      stopState: "idle",
+      stopTargetKind: "unknown",
+      activeWorks: [],
+      lastError: null,
+      apiRetry: null,
+    },
+    availability: {
+      fork: { allowed: true },
+      compact: { allowed: false, reasonCode: "noHistory" },
+      switchModelConfig: { allowed: true },
+      setFollowupMode: { allowed: true },
+      queueEdit: { allowed: true },
+      sendQueuedNow: { allowed: false, reasonCode: "emptyQueue" },
+      pauseGoal: { allowed: false, reasonCode: "noGoalToPause" },
+      resumeGoal: { allowed: false, reasonCode: "noGoalToResume" },
+    },
+    inputRouting: { mode: "startNow" },
+    meta: { title: "", titleSource: "default" },
+    config: {
+      provider: "personal",
+      model: "model",
+      thought: "low",
+      followupMode: "queue",
+      mode: "build",
+    },
+    usage: {
+      contextWindow: null,
+      cumulative: {
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+      },
+    },
+    queue: { items: [], autoDrain: true },
+    pendingInteractions: [],
+    pendingCommands: [],
+    backgroundWorks: [],
+    goal: null,
+    plan: null,
+    rows: {
+      window: [
+        {
+          rowId: 1,
+          entityId: "entity-1",
+          turnId: "turn-1",
+          createdAt: 1,
+          createdAtSeq: 1,
+          kind: "assistantText",
+          state: "complete",
+          text: "ok",
+          actions: { canFork: true },
+        },
+      ],
+      totalCount: 1,
+      firstRowId: 1,
+    },
+  };
+  const agent = Object.assign(Object.create(service), {
+    onDynamicConversationFrame: () => (listener: (wire: unknown) => void) => {
+      emitFrame = listener;
+      return { dispose: () => undefined };
+    },
+    onAgentRuntimeRestarted: () => ({ dispose: () => undefined }),
+    subscribeConversationV4: vi.fn(async () => {
+      queueMicrotask(() =>
+        emitFrame?.({
+          wireVersion: 1,
+          kind: "complete",
+          deliveryKind: "initial",
+          logicalFrameId: "frame-1",
+          logicalFrameOrdinal: 1,
+          topic: `conversation/${sessionId}`,
+          subscriptionId: "sub-fork",
+          frame: {
+            topic: `conversation/${sessionId}`,
+            subscriptionId: "sub-fork",
+            fromSeq: 0,
+            toSeq: 1,
+            sentAt: 1,
+            payload: { kind: "snapshot", snapshot: forkSnapshot },
+          },
+        }),
+      );
+      return { ack: { subscriptionId: "sub-fork", logEpoch: "epoch-1" } };
+    }),
+    unsubscribeConversationV4: vi.fn(async () => {}),
+    sendConversationCommandV4: (params: Parameters<typeof service.sendConversationCommandV4>[0]) =>
+      service.sendConversationCommandV4(params),
+  });
+  const control = createAppControlService({
+    sourceServerId: "local",
+    projects: { readTree: async () => ({ projects: [], tasks }), readProjects: async () => [] },
+    reserveFork,
+    agent,
+  } as never);
+  const controller = new AbortController();
+  const context = await control.bind({
+    workspacePath: root,
+    callerSessionId,
+    connectionId: "assistant",
+    sourceServerId: "local",
+    signal: controller.signal,
+    assertCurrent() {},
+  });
+  refresh = async () => {
+    controller.abort();
+    return { refreshed: true };
+  };
+  await expect(
+    control.control.forkSession(context, {
+      session: { kind: "app", sourceServerId: "local", workspacePath: root, sessionId },
+      atMessage: "entity-1",
+      requestId: "fork-cancel-1",
+    }),
+  ).rejects.toMatchObject({ code: "cancelled" });
+  expect(request.mock.calls.filter(([method]) => method === V4_METHODS.command)).toHaveLength(0);
+  expect(reserveFork).not.toHaveBeenCalled();
+});
+
+it("OZ-F015：本人返工恢复目标会话时携带 hostCommandDispatch，协商能力期间跨窗口停用不发出恢复请求", async () => {
+  const store = await ZbotStore.open(join(getAppConfigDir(), "zbot.sqlite"), join(root, "backup"));
+  const target = { workspacePath: root, sourceServerId: "local", sessionId: "sess_revision" };
+  const { id } = store.insertDelegation({
+    assistantId: "core",
+    target,
+    commandId: "original",
+    kind: "send",
+    title: "初版",
+    createdAt: 1,
+  });
+  store.updateDelegation(id, { status: "completed", settledAt: 2 }, 2);
+  let enabled = true;
+  let activationCount = 0;
+  const ensure = vi.fn((p: typeof target) => service.ensureSessionReady(p));
+  const deps = {
+    agent: {
+      listPlugins: async () => ({ plugins: [{ id: ZBOT_PLUGIN_ID, enabled }] }),
+      setPluginEnabled: async (input: { enabled: boolean }) => {
+        enabled = input.enabled;
+      },
+      ensureSessionReady: ensure,
+    },
+    models: { onDidChange: () => ({ dispose() {} }) },
+  } as never;
+  const owner = createHostZbot(deps);
+  const peer = createHostZbot(deps);
+  const incoming = new Emitter<ZCodeProtocolMessage>();
+  const protocol = new ZCodeProtocolClient({
+    kind: "memory",
+    onMessage: incoming.event,
+    onClose: () => ({ dispose() {} }),
+    dispose() {},
+    async send(message) {
+      if (!("method" in message) || !("id" in message))
+        throw new Error("expected lifecycle request");
+      if (message.method === zcodeProtocolMethods.runtimeCapabilities) {
+        await peer.service.setEnabled(false);
+        incoming.fire({ id: message.id, result: { sessionLifecycleWorkspace: true } });
+      } else if (message.method === zcodeProtocolMethods.sessionLifecycleEnsureReady) {
+        activationCount++;
+        incoming.fire({ id: message.id, result: { completed: true } });
+      }
+    },
+  });
+  Object.assign(client, { sessionLifecycle: protocol.sessionLifecycle });
+  vi.spyOn(service, "readSession").mockResolvedValue({
+    runtime: {},
+    projection: { pendingPermissions: [], status: "completed" },
+  } as never);
+  const task = {
+    taskId: target.sessionId,
+    hostId: "local",
+    workspacePath: root,
+    title: "Notes",
+    archived: false,
+    pinned: false,
+  };
+  const control = createAppControlService({
+    sourceServerId: "local",
+    projects: { readTree: async () => ({ projects: [], tasks: [task] }) },
+    agent: service,
+  } as never);
+  try {
+    owner.attach({ sourceServerId: "local", service: owner.observe(control) });
+    await expect(
+      owner.service.requestRevision({
+        delegationId: id,
+        requestId: "rev-1",
+        text: "再改一处",
+      }),
+    ).rejects.toMatchObject({ code: expect.stringMatching(/cancelled|unavailable/) });
+    expect(activationCount).toBe(0);
+    expect(request.mock.calls.filter(([m]) => m === V4_METHODS.command)).toHaveLength(0);
+  } finally {
+    owner.dispose();
+    peer.dispose();
+    protocol.dispose();
+    store.close();
+  }
+});
