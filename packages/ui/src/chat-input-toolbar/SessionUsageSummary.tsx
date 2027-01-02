@@ -44,14 +44,16 @@ export function SessionUsageSummary({
       <dl className="space-y-1.5 text-ui-sm">
         {USAGE_ROWS.map(([key, label]) => (
           <div className="flex min-w-0 items-baseline justify-between gap-3" key={key}>
-            <dt className="min-w-0 text-foreground-subtle">{intl.formatMessage({ id: label })}</dt>
-            <dd className="min-w-0 break-all text-right font-mono tabular-nums text-foreground">
+            <dt className="min-w-0 truncate text-foreground-subtle">
+              {intl.formatMessage({ id: label })}
+            </dt>
+            <dd className="shrink-0 text-right font-mono tabular-nums text-foreground">
               {formatCount(key)}
             </dd>
           </div>
         ))}
       </dl>
-      <p className="text-ui-sm text-foreground-subtle">
+      <p className="text-ui-sm text-foreground-subtlest">
         {intl.formatMessage({ id: "chat.sessionUsage.description" })}
       </p>
     </section>

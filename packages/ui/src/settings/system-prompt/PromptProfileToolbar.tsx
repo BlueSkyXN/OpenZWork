@@ -180,108 +180,120 @@ export function PromptProfileToolbar({
           if (!value) close();
         }}
       >
-        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-4xl">
-          <DialogHeader>
+        <DialogContent className="flex max-h-[90dvh] flex-col sm:max-w-4xl">
+          <DialogHeader className="shrink-0 pr-7">
             <DialogTitle>{action ? t(action) : ""}</DialogTitle>
             <DialogDescription>
               {t(action === "export" ? "exportHint" : "applyHint")}
             </DialogDescription>
           </DialogHeader>
-          {action === "import" ? (
-            <div className="space-y-3">
-              {files.canReadFile ? (
-                <Button
-                  variant="outline"
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
+            {action === "import" ? (
+              <div className="space-y-3">
+                {files.canReadFile ? (
+                  <Button
+                    variant="outline"
+                    disabled={busy || disabled}
+                    onClick={() => void readFile()}
+                  >
+                    {t("chooseFile")}
+                  </Button>
+                ) : null}
+                <label className="block text-ui-base font-medium" htmlFor="prompt-profile-json">
+                  {t("pasteJson")}
+                </label>
+                <SettingsFormTextarea
+                  id="prompt-profile-json"
+                  data-testid="system-prompt-profile-json"
+                  value={text}
                   disabled={busy || disabled}
-                  onClick={() => void readFile()}
-                >
-                  {t("chooseFile")}
-                </Button>
-              ) : null}
-              <label className="block text-ui-base" htmlFor="prompt-profile-json">
-                {t("pasteJson")}
-              </label>
-              <SettingsFormTextarea
-                id="prompt-profile-json"
-                data-testid="system-prompt-profile-json"
-                value={text}
-                disabled={busy || disabled}
-                className="min-h-48 font-mono text-mobile-input-safe md:text-ui-base"
-                onChange={(event) => {
-                  setText(event.target.value);
-                  setProfile(null);
-                  setError("");
-                }}
-              />
-              <Button
-                data-testid="system-prompt-profile-preview"
-                disabled={busy || disabled || !text.trim()}
-                onClick={() => {
-                  try {
-                    setProfile(parseSystemPromptProfile(text));
+                  className="min-h-48 font-mono text-ui-base compact-web:text-mobile-input-safe"
+                  onChange={(event) => {
+                    setText(event.target.value);
+                    setProfile(null);
                     setError("");
-                  } catch (caught) {
-                    setError(promptEditorError(caught));
-                  }
-                }}
-              >
-                {t("review")}
-              </Button>
-              {profile ? <p className="text-ui-base font-medium">{profile.name}</p> : null}
-            </div>
-          ) : null}
-          {action === "export" ? (
-            <div className="space-y-3">
-              <label htmlFor="prompt-profile-name">{t("profileName")}</label>
-              <Input
-                id="prompt-profile-name"
-                value={name}
-                maxLength={80}
-                onChange={(event) => setName(event.target.value)}
-              />
-              <SettingsFormTextarea
-                aria-label={t("export")}
-                readOnly
-                value={exported.text}
-                className="min-h-64 font-mono text-mobile-input-safe md:text-ui-base"
-              />
-              <div className="flex gap-2">
-                <Button disabled={busy || !exported.text} onClick={() => void exportFile()}>
-                  {t("download")}
-                </Button>
+                  }}
+                />
                 <Button
-                  variant="outline"
-                  disabled={!exported.text}
+                  data-testid="system-prompt-profile-preview"
+                  disabled={busy || disabled || !text.trim()}
                   onClick={() => {
-                    setError("");
-                    if (!navigator.clipboard) {
-                      setError(t("copyError"));
-                      return;
+                    try {
+                      setProfile(parseSystemPromptProfile(text));
+                      setError("");
+                    } catch (caught) {
+                      setError(promptEditorError(caught));
                     }
-                    void navigator.clipboard
-                      .writeText(exported.text)
-                      .catch(() => setError(t("copyError")));
                   }}
                 >
-                  {t("copy")}
+                  {t("review")}
                 </Button>
+                {profile ? <p className="text-ui-base font-medium">{profile.name}</p> : null}
               </div>
-            </div>
-          ) : null}
-          {error || candidate.error || exported.error ? (
-            <p role="alert" className="text-ui-base text-destructive">
-              {error || candidate.error || exported.error}
-            </p>
-          ) : null}
-          {action === "fromDefault" || action === "fromCurrent" ? (
-            <p role="alert" className="text-ui-sm text-warning">
-              {t("conversionWarning")}
-            </p>
-          ) : null}
-          {candidate.value ? (
-            <PromptChanges before={draft} after={candidate.value} catalog={catalog} />
-          ) : null}
-          <DialogFooter>
+            ) : null}
+            {action === "export" ? (
+              <div className="space-y-3">
+                <label className="block text-ui-base font-medium" htmlFor="prompt-profile-name">
+                  {t("profileName")}
+                </label>
+                <Input
+                  id="prompt-profile-name"
+                  size="lg"
+                  className="compact-web:text-mobile-input-safe"
+                  value={name}
+                  maxLength={80}
+                  onChange={(event) => setName(event.target.value)}
+                />
+                <SettingsFormTextarea
+                  aria-label={t("export")}
+                  readOnly
+                  value={exported.text}
+                  className="min-h-64 font-mono text-ui-base compact-web:text-mobile-input-safe"
+                />
+                <div className="flex flex-wrap gap-2">
+                  <Button disabled={busy || !exported.text} onClick={() => void exportFile()}>
+                    {t("download")}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    disabled={!exported.text}
+                    onClick={() => {
+                      setError("");
+                      if (!navigator.clipboard) {
+                        setError(t("copyError"));
+                        return;
+                      }
+                      void navigator.clipboard
+                        .writeText(exported.text)
+                        .catch(() => setError(t("copyError")));
+                    }}
+                  >
+                    {t("copy")}
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+            {error || candidate.error || exported.error ? (
+              <p
+                role="alert"
+                className="rounded-lg bg-destructive-surface px-3 py-2 text-ui-sm text-destructive-surface-foreground"
+              >
+                {error || candidate.error || exported.error}
+              </p>
+            ) : null}
+            {action === "fromDefault" || action === "fromCurrent" ? (
+              <p
+                role="alert"
+                className="rounded-lg bg-warning-surface px-3 py-2 text-ui-sm text-warning-surface-foreground"
+              >
+                {t("conversionWarning")}
+              </p>
+            ) : null}
+            {candidate.value ? (
+              <PromptChanges before={draft} after={candidate.value} catalog={catalog} />
+            ) : null}
+          </div>
+          <DialogFooter className="shrink-0">
             <Button variant="outline" onClick={close}>
               {t("cancel")}
             </Button>

@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { LoaderCircle } from "lucide-react";
 import {
   langfuseProjectIdSchema,
   normalizeOtelEndpoint,
@@ -77,6 +78,7 @@ export function OtelSettings({ service }: OtelSettingsProps) {
     <SettingsGroupCard>
       <SettingsRow
         searchId="settings.otel"
+        controlLayout="wide"
         label={t("")}
         description={t("description")}
         control={
@@ -88,7 +90,16 @@ export function OtelSettings({ service }: OtelSettingsProps) {
               setOpen(next);
             }}
           >
-            <span className="text-ui-sm text-foreground-subtle" role="status">
+            <span
+              className={
+                readError
+                  ? "inline-flex items-center rounded-md bg-destructive-surface px-2 py-0.5 text-ui-xs font-medium text-destructive-surface-foreground"
+                  : state?.config.enabled
+                    ? "inline-flex items-center rounded-md bg-success-surface px-2 py-0.5 text-ui-xs font-medium text-success-surface-foreground"
+                    : "inline-flex items-center rounded-md bg-tag px-2 py-0.5 text-ui-xs font-medium text-foreground-subtle"
+              }
+              role="status"
+            >
               {readError
                 ? t("unavailable")
                 : state
@@ -106,11 +117,9 @@ export function OtelSettings({ service }: OtelSettingsProps) {
                 <DialogDescription>{t("privacy")}</DialogDescription>
               </DialogHeader>
               {readError ? (
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p role="alert" className="text-ui-base text-destructive">
-                    {t(readError)}
-                  </p>
-                  <Button variant="outline" onClick={refresh}>
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-destructive-surface px-3 py-2 text-ui-sm text-destructive-surface-foreground">
+                  <p role="alert">{t(readError)}</p>
+                  <Button variant="outline" size="sm" onClick={refresh}>
                     {t("common.retry")}
                   </Button>
                 </div>
@@ -127,7 +136,13 @@ export function OtelSettings({ service }: OtelSettingsProps) {
                   }}
                 />
               ) : (
-                <p role="status">{t("common.loading")}</p>
+                <div
+                  role="status"
+                  className="flex items-center gap-2 rounded-lg bg-surface px-3 py-4 text-ui-sm text-foreground-subtle"
+                >
+                  <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+                  <span>{t("common.loading")}</span>
+                </div>
               )}
             </DialogContent>
           </Dialog>
@@ -411,48 +426,59 @@ function Editor({
           </div>
           {direct && serviceNameField}
         </div>
-        {!direct && (
-          <fieldset disabled={!!busy} className="min-w-0 space-y-2">
-            <legend className={labelClass}>{t("signals")}</legend>
-            <div className="flex flex-wrap gap-x-5 gap-y-2">
-              {OTEL_SIGNALS.map((signal) => (
-                <label key={signal} className="flex cursor-pointer items-center gap-2 text-ui-base">
-                  <Checkbox
-                    checked={config.signals.includes(signal)}
-                    disabled={!!busy}
-                    onCheckedChange={(checked) =>
-                      change({
-                        signals: OTEL_SIGNALS.filter((s) =>
-                          s === signal ? checked === true : config.signals.includes(s),
-                        ),
-                      })
-                    }
-                  />
-                  {t(signal)}
-                </label>
-              ))}
-            </div>
-          </fieldset>
-        )}
-        <label className="flex cursor-pointer items-center gap-2 text-ui-base">
-          <Checkbox
-            disabled={!!busy}
-            checked={config.includeModel}
-            onCheckedChange={(checked) => change({ includeModel: checked === true })}
-          />
-          {t("includeModel")}
-        </label>
+        <div className="space-y-3 border-t border-border pt-4">
+          {!direct && (
+            <fieldset disabled={!!busy} className="min-w-0 space-y-2">
+              <legend className={labelClass}>{t("signals")}</legend>
+              <div className="flex flex-wrap gap-x-5 gap-y-2">
+                {OTEL_SIGNALS.map((signal) => (
+                  <label
+                    key={signal}
+                    className="flex cursor-pointer items-center gap-2 text-ui-base"
+                  >
+                    <Checkbox
+                      checked={config.signals.includes(signal)}
+                      disabled={!!busy}
+                      onCheckedChange={(checked) =>
+                        change({
+                          signals: OTEL_SIGNALS.filter((s) =>
+                            s === signal ? checked === true : config.signals.includes(s),
+                          ),
+                        })
+                      }
+                    />
+                    {t(signal)}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          )}
+          <label className="flex cursor-pointer items-center gap-2 text-ui-base">
+            <Checkbox
+              disabled={!!busy}
+              checked={config.includeModel}
+              onCheckedChange={(checked) => change({ includeModel: checked === true })}
+            />
+            {t("includeModel")}
+          </label>
+        </div>
         {(error || results.length > 0) && (
-          <div ref={feedback}>
+          <div ref={feedback} className="space-y-2">
             {results.length > 0 ? (
               <ul
                 aria-live="polite"
-                className="space-y-1 rounded-lg bg-surface px-3 py-2 text-ui-sm"
+                className="space-y-1 rounded-xl border border-border bg-surface px-3 py-2.5 text-ui-sm"
               >
                 {results.map(({ result, signal, status }) => (
                   <li key={signal} className="flex items-baseline justify-between gap-3">
                     <span>{t(signal)}</span>
-                    <span className={result === "ok" ? "text-foreground" : "text-destructive"}>
+                    <span
+                      className={
+                        result === "ok"
+                          ? "font-medium text-success"
+                          : "font-medium text-destructive"
+                      }
+                    >
                       {result === "http"
                         ? t(status === 401 || status === 403 ? "auth" : "http", {
                             status: status ?? 0,
@@ -464,10 +490,19 @@ function Editor({
               </ul>
             ) : null}
             {error ? (
-              <div role="alert" className="text-ui-base text-destructive">
-                {t(error)}
+              <div
+                role="alert"
+                className="flex flex-wrap items-center gap-2 rounded-lg bg-destructive-surface px-3 py-2 text-ui-sm text-destructive-surface-foreground"
+              >
+                <span className="min-w-0 flex-1">{t(error)}</span>
                 {error === "conflict" ? (
-                  <Button type="button" variant="link" onClick={onReload}>
+                  <Button
+                    type="button"
+                    variant="link"
+                    size="sm"
+                    className="h-auto p-0"
+                    onClick={onReload}
+                  >
                     {t("reload")}
                   </Button>
                 ) : null}
@@ -480,16 +515,23 @@ function Editor({
         <Button
           type="button"
           variant="outline"
+          size="lg"
           disabled={!!busy}
           onClick={() => void submit("test")}
         >
           {t(busy === "test" ? "testing" : "test")}
         </Button>
         <div className="ml-auto flex flex-wrap gap-2">
-          <Button type="button" variant="ghost" disabled={busy === "save"} onClick={onClose}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="lg"
+            disabled={busy === "save"}
+            onClick={onClose}
+          >
             {t("common.cancel")}
           </Button>
-          <Button type="submit" disabled={!!busy}>
+          <Button type="submit" size="lg" disabled={!!busy}>
             {t(busy === "save" ? "common.saving" : "common.save")}
           </Button>
         </div>

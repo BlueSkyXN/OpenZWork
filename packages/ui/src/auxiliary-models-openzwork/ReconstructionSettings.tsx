@@ -54,6 +54,7 @@ export function ReconstructionSettings({ value, disabled, onChange }: Props) {
     const choices = values.includes(options[key]) ? values : [...values, options[key]];
     return (
       <SettingsRow
+        controlLayout="wide"
         label={label(key)}
         description={description}
         control={
@@ -65,10 +66,12 @@ export function ReconstructionSettings({ value, disabled, onChange }: Props) {
               if (selected !== undefined) update(key, selected);
             }}
           >
+            {/* 修复原因：此前未指定固定列宽导致相邻下拉框宽窄参差，统一为 size="lg" 与固定右列宽度。 */}
             <SelectTrigger
               data-testid={"settings-reconstruction-" + key}
               aria-label={label(key)}
-              className="h-8 max-w-full min-w-0 rounded-lg px-3 text-ui-base"
+              size="lg"
+              className="w-full min-w-0 tabular-nums sm:w-44"
             >
               <SelectValue />
             </SelectTrigger>

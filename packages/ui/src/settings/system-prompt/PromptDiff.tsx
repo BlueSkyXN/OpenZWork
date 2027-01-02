@@ -1,4 +1,5 @@
 import { lazy, Suspense, useState, useSyncExternalStore } from "react";
+import { ChevronRight } from "lucide-react";
 import {
   GENERATED_SYSTEM_PROMPT_SECTIONS,
   resolveSystemPromptSection,
@@ -74,7 +75,13 @@ export function PromptTextDiff({
       {before === after ? (
         <p className="text-ui-sm text-foreground-subtle">{t("noChanges")}</p>
       ) : (
-        <Suspense fallback={<p role="status">{t("loading")}</p>}>
+        <Suspense
+          fallback={
+            <p role="status" className="text-ui-sm text-foreground-subtle">
+              {t("loading")}
+            </p>
+          }
+        >
           <Diff
             oldFile={{ name: "before.md", contents: before }}
             newFile={{ name: "after.md", contents: after }}
@@ -89,7 +96,7 @@ export function PromptTextDiff({
               overflow: "wrap",
             }}
             // 通用查看器的 h-full 会连同上方标签一起撑出对话框行，覆盖后续按钮。
-            className="h-auto max-h-96 min-w-0 overflow-auto rounded-lg border border-border"
+            className="h-auto max-h-96 min-w-0 overflow-auto rounded-md border border-border"
           />
         </Suspense>
       )}
@@ -136,7 +143,10 @@ export function PromptChanges({
   return (
     <div data-testid="system-prompt-changes" className="space-y-3">
       {(modeChanged || securityChanged) && (
-        <p role="alert" className="text-ui-sm text-warning">
+        <p
+          role="alert"
+          className="rounded-lg bg-warning-surface px-3 py-2 text-ui-sm text-warning-surface-foreground"
+        >
           {t(
             modeChanged && after.mode === "replace"
               ? "editor.wholeWarning"
@@ -152,20 +162,43 @@ export function PromptChanges({
         </p>
       )}
       {replacementChanged && (
-        <details open className="rounded-lg border border-border p-3">
-          <summary>{t("replacement")}</summary>
-          {!summaryOnly && <PromptTextDiff before={before.replacement} after={after.replacement} />}
+        <details open className="group overflow-hidden rounded-lg border border-border p-3">
+          <summary className="flex cursor-pointer list-none items-center gap-1.5 text-ui-base font-medium marker:hidden [&::-webkit-details-marker]:hidden">
+            <ChevronRight
+              className="size-3.5 shrink-0 text-foreground-subtle transition-transform group-open:rotate-90"
+              aria-hidden="true"
+            />
+            <span>{t("replacement")}</span>
+          </summary>
+          {!summaryOnly && (
+            <div className="mt-2">
+              <PromptTextDiff before={before.replacement} after={after.replacement} />
+            </div>
+          )}
         </details>
       )}
       {changes.map((id) => (
-        <details open key={id} className="rounded-lg border border-border p-3">
-          <summary className="cursor-pointer text-ui-base font-medium">
-            {t(`chapter.${id}`)}: {t(`chapterMode.${before.sections[id]?.mode ?? "default"}`)} →{" "}
-            {t(`chapterMode.${after.sections[id]?.mode ?? "default"}`)}
+        <details
+          open
+          key={id}
+          className="group overflow-hidden rounded-lg border border-border p-3"
+        >
+          <summary className="flex cursor-pointer list-none items-center gap-1.5 text-ui-base font-medium marker:hidden [&::-webkit-details-marker]:hidden">
+            <ChevronRight
+              className="size-3.5 shrink-0 text-foreground-subtle transition-transform group-open:rotate-90"
+              aria-hidden="true"
+            />
+            <span>
+              {t(`chapter.${id}`)}: {t(`chapterMode.${before.sections[id]?.mode ?? "default"}`)} →{" "}
+              {t(`chapterMode.${after.sections[id]?.mode ?? "default"}`)}
+            </span>
           </summary>
           {GENERATED_SYSTEM_PROMPT_SECTIONS.includes(id) &&
           after.sections[id]?.mode === "disabled" ? (
-            <p role="alert" className="text-ui-sm text-warning">
+            <p
+              role="alert"
+              className="mt-2 rounded-lg bg-warning-surface px-3 py-2 text-ui-sm text-warning-surface-foreground"
+            >
               {t(
                 id === "request_user_context"
                   ? "editor.instructionsWarning"
@@ -174,18 +207,20 @@ export function PromptChanges({
             </p>
           ) : null}
           {!summaryOnly && !GENERATED_SYSTEM_PROMPT_SECTIONS.includes(id) && (
-            <PromptTextDiff
-              before={resolveSystemPromptSection(
-                { ...before, mode: "sections" },
-                id,
-                catalog?.sections.find((section) => section.id === id)?.content ?? "",
-              )}
-              after={resolveSystemPromptSection(
-                { ...after, mode: "sections" },
-                id,
-                catalog?.sections.find((section) => section.id === id)?.content ?? "",
-              )}
-            />
+            <div className="mt-2">
+              <PromptTextDiff
+                before={resolveSystemPromptSection(
+                  { ...before, mode: "sections" },
+                  id,
+                  catalog?.sections.find((section) => section.id === id)?.content ?? "",
+                )}
+                after={resolveSystemPromptSection(
+                  { ...after, mode: "sections" },
+                  id,
+                  catalog?.sections.find((section) => section.id === id)?.content ?? "",
+                )}
+              />
+            </div>
           )}
         </details>
       ))}
@@ -193,26 +228,38 @@ export function PromptChanges({
         const a = before.customSections.find((x) => x.id === id),
           b = after.customSections.find((x) => x.id === id);
         return (
-          <details open key={id} className="rounded-lg border border-border p-3">
-            <summary>
-              {a
-                ? b
-                  ? t("editor.modified")
-                  : `− ${t("editor.removed")}`
-                : `+ ${t("editor.added")}`}{" "}
-              · {b?.title ?? a?.title}
+          <details
+            open
+            key={id}
+            className="group overflow-hidden rounded-lg border border-border p-3"
+          >
+            <summary className="flex cursor-pointer list-none items-center gap-1.5 text-ui-base font-medium marker:hidden [&::-webkit-details-marker]:hidden">
+              <ChevronRight
+                className="size-3.5 shrink-0 text-foreground-subtle transition-transform group-open:rotate-90"
+                aria-hidden="true"
+              />
+              <span>
+                {a
+                  ? b
+                    ? t("editor.modified")
+                    : `− ${t("editor.removed")}`
+                  : `+ ${t("editor.added")}`}{" "}
+                · {b?.title ?? a?.title}
+              </span>
             </summary>
             {!summaryOnly && (
-              <PromptTextDiff
-                before={a ? `# ${a.title}\n\n${a.content}` : ""}
-                after={b ? `# ${b.title}\n\n${b.content}` : ""}
-              />
+              <div className="mt-2">
+                <PromptTextDiff
+                  before={a ? `# ${a.title}\n\n${a.content}` : ""}
+                  after={b ? `# ${b.title}\n\n${b.content}` : ""}
+                />
+              </div>
             )}
           </details>
         );
       })}
       {orderChanged && (
-        <p className="text-ui-sm">
+        <p className="text-ui-sm text-foreground-subtle">
           {t("editor.customOrder")}: {after.customSections.map((x) => x.title).join(" → ") || "—"}
         </p>
       )}
@@ -221,7 +268,7 @@ export function PromptChanges({
       !changes.length &&
       !customChanged.length &&
       !orderChanged ? (
-        <p className="text-ui-sm">{t("editor.noChanges")}</p>
+        <p className="text-ui-sm text-foreground-subtle">{t("editor.noChanges")}</p>
       ) : null}
     </div>
   );

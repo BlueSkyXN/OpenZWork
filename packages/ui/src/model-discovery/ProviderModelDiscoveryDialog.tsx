@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { LoaderCircle } from "lucide-react";
 import { useZCodeIntl } from "@/i18n/IntlProvider.js";
 import { useProviderModelDiscovery } from "@/hooks/useProviderModelDiscovery.js";
 import { Button } from "@/components/ui/button.js";
@@ -94,36 +95,50 @@ function DiscoveryContents({
           <DialogDescription>{providerName || providerId}</DialogDescription>
         </DialogHeader>
         {query.loading ? (
-          <p role="status" className="text-ui-base">
-            {t("loading")}
-          </p>
+          <div
+            role="status"
+            className="flex items-center gap-2 rounded-lg bg-surface px-3 py-4 text-ui-sm text-foreground-subtle"
+          >
+            <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+            <span>{t("loading")}</span>
+          </div>
         ) : null}
         {query.result && !query.result.ok ? (
-          <div role="alert" className="space-y-2">
-            <p className="text-ui-base text-destructive">{t(`error.${query.result.error}`)}</p>
-            <Button variant="outline" onClick={query.refresh}>
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-destructive-surface px-3 py-2.5 text-ui-sm text-destructive-surface-foreground"
+          >
+            <p className="min-w-0 flex-1">{t(`error.${query.result.error}`)}</p>
+            <Button variant="outline" size="sm" onClick={query.refresh}>
               {t("retry")}
             </Button>
           </div>
         ) : null}
         {query.result?.ok && !candidates.length ? (
-          <p role="status" className="text-ui-base text-foreground-subtle">
+          <p
+            role="status"
+            className="rounded-lg bg-surface px-3 py-4 text-ui-sm text-foreground-subtle"
+          >
             {t("empty")}
           </p>
         ) : null}
         {candidates.length ? (
-          <div className="max-h-80 min-h-16 overflow-y-auto rounded-lg border border-border">
+          <div className="max-h-80 min-h-16 overflow-y-auto rounded-xl border border-border">
             {candidates.map((candidate) => {
               const added = existing.has(candidate.modelId);
               const incomplete = candidate.configComplete !== true;
+              const rowDisabled = added || incomplete || saving;
               return (
                 <div
                   key={candidate.modelId}
-                  className="flex min-w-0 items-center justify-between gap-2 border-b border-border p-3 last:border-b-0"
+                  className="flex min-w-0 items-center justify-between gap-2 border-b border-border p-3 transition-colors last:border-b-0 hover:bg-hover"
                 >
-                  <label className="flex min-w-0 flex-1 items-center gap-2 text-ui-base">
+                  <label
+                    className={`flex min-w-0 flex-1 items-start gap-2.5 text-ui-base ${rowDisabled ? "cursor-default" : "cursor-pointer"}`}
+                  >
                     <Checkbox
-                      disabled={added || incomplete || saving}
+                      className="mt-0.5"
+                      disabled={rowDisabled}
                       checked={!added && selected.has(candidate.modelId)}
                       onCheckedChange={(checked) =>
                         setSelected((previous) => {
@@ -135,9 +150,19 @@ function DiscoveryContents({
                       }
                       aria-label={candidate.modelId}
                     />
-                    <span className="min-w-0 break-all">
-                      <span>{candidate.modelId}</span>
-                      <span className="block text-ui-sm text-foreground-subtle">
+                    <span className="min-w-0 flex-1 space-y-1">
+                      <span className="block break-all font-mono text-ui-base text-foreground">
+                        {candidate.modelId}
+                      </span>
+                      <span
+                        className={
+                          added
+                            ? "inline-flex items-center rounded-md bg-tag px-1.5 py-0.5 text-ui-xs font-medium text-foreground-subtle"
+                            : incomplete
+                              ? "inline-flex items-center rounded-md bg-warning-surface px-1.5 py-0.5 text-ui-xs font-medium text-warning-surface-foreground"
+                              : "inline-flex items-center rounded-md bg-success-surface px-1.5 py-0.5 text-ui-xs font-medium text-success-surface-foreground"
+                        }
+                      >
                         {added ? t("added") : incomplete ? t("incomplete") : t("ready")}
                       </span>
                       {failed.has(candidate.modelId) ? (
@@ -167,10 +192,11 @@ function DiscoveryContents({
           <p className="text-ui-sm text-foreground-subtle">{t("truncated")}</p>
         ) : null}
         <DialogFooter className="shrink-0">
-          <Button variant="outline" disabled={saving} onClick={() => onOpenChange(false)}>
+          <Button variant="outline" size="lg" disabled={saving} onClick={() => onOpenChange(false)}>
             {t("cancel")}
           </Button>
           <Button
+            size="lg"
             disabled={saving || !selectedIds.length || query.loading}
             onClick={() => void commit()}
             data-testid="provider-model-discovery-add"

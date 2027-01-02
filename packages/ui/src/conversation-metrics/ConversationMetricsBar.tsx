@@ -62,7 +62,9 @@ function MetricsExpanded(props: ConversationMetricsBarProps) {
         {app.available ? (
           <span>
             {t("today")}{" "}
-            <strong className="font-mono font-normal">
+            <strong
+              className={app.error ? "font-normal text-destructive" : "font-mono font-normal"}
+            >
               {app.error
                 ? t("loadFailed")
                 : app.loading
@@ -102,7 +104,11 @@ function MetricsExpanded(props: ConversationMetricsBarProps) {
             className={cn("size-3 transition-transform", showChildren && "rotate-180")}
           />
         </Button>
-        {children.error ? <p role="status">{t("loadFailed")}</p> : null}
+        {children.error ? (
+          <p role="status" className="mt-1 text-destructive">
+            {t("loadFailed")}
+          </p>
+        ) : null}
         {showChildren ? (
           <div className="mt-2 max-h-40 space-y-1 overflow-y-auto">
             {entries.map((child) => (

@@ -198,10 +198,16 @@ export function ModelRanking({ snapshot, locale }: { snapshot: AppUsageSnapshot;
           {snapshot.models.map((model, index) => (
             <li className="min-w-0" key={`${model.modelId ?? "unknown"}-${index}`}>
               <div className="flex min-w-0 items-baseline justify-between gap-3">
-                <span className="truncate text-ui-base font-medium text-foreground">
+                <span
+                  className={
+                    model.modelId
+                      ? "truncate font-mono text-ui-base font-medium text-foreground"
+                      : "truncate text-ui-base font-medium text-foreground"
+                  }
+                >
                   {model.modelId ?? intl.formatMessage({ id: "settings.usage.unknownModel" })}
                 </span>
-                <span className="shrink-0 text-ui-sm text-foreground-subtle">
+                <span className="shrink-0 text-ui-sm tabular-nums text-foreground-subtle">
                   {formatInteger(model.totalTokens, locale)} · {formatPercent(model.share, locale)}
                 </span>
               </div>
@@ -216,7 +222,7 @@ export function ModelRanking({ snapshot, locale }: { snapshot: AppUsageSnapshot;
                   }}
                 />
               </div>
-              <div className="mt-1 text-ui-xs text-foreground-subtle">
+              <div className="mt-1 text-ui-xs tabular-nums text-foreground-subtle">
                 {formatInteger(model.requestCount, locale)}{" "}
                 {intl.formatMessage({ id: "settings.usage.calls" })}
               </div>
@@ -243,8 +249,10 @@ export function ToolRanking({ snapshot, locale }: { snapshot: AppUsageSnapshot; 
               className="flex min-w-0 items-center justify-between gap-3"
               key={`${tool.toolName}-${index}`}
             >
-              <span className="truncate text-ui-base text-foreground">{tool.toolName}</span>
-              <span className="shrink-0 text-ui-sm text-foreground-subtle">
+              <span className="truncate font-mono text-ui-base text-foreground">
+                {tool.toolName}
+              </span>
+              <span className="shrink-0 text-ui-sm tabular-nums text-foreground-subtle">
                 {formatInteger(tool.callCount, locale)} · {formatPercent(tool.errorRate, locale)}{" "}
                 {intl.formatMessage({ id: "settings.usage.errorRate" })}
               </span>

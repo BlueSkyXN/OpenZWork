@@ -14,7 +14,7 @@ import {
 import { useMetricsOverflow } from "./useMetricsOverflow.js";
 
 const TRIGGER_CLASS =
-  "shrink-0 gap-0.5 px-1 text-ui-xs font-normal text-foreground-subtle aria-expanded:bg-transparent focus-visible:ring-2 focus-visible:ring-input-border-focused/30";
+  "shrink-0 gap-0.5 px-1 text-ui-xs font-normal text-foreground-subtle aria-expanded:bg-transparent focus-visible:bg-hover focus-visible:text-foreground";
 type SummaryHeader = Pick<TurnHeaderRow, "state" | "activeMs" | "metrics" | "toolCallCount">;
 
 export function MetricsSummaryRow({

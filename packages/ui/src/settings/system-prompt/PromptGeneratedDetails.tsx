@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ChevronRight } from "lucide-react";
 import {
   createDefaultSystemPromptSettings,
   DEFAULT_SYSTEM_PROMPT_PREVIEW_SCENARIO,
@@ -55,19 +56,32 @@ export function PromptGeneratedDetails({
   return (
     <details
       data-testid={`system-prompt-generated-${id}`}
-      className="rounded-lg border border-border p-3"
+      className="group overflow-hidden rounded-lg border border-border p-3"
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary className="cursor-pointer text-ui-sm font-medium">{t("expandExample")}</summary>
+      <summary className="flex cursor-pointer list-none items-center gap-1.5 text-ui-sm font-medium text-foreground marker:hidden [&::-webkit-details-marker]:hidden">
+        <ChevronRight
+          className="size-3.5 shrink-0 text-foreground-subtle transition-transform group-open:rotate-90"
+          aria-hidden="true"
+        />
+        <span>{t("expandExample")}</span>
+      </summary>
       <p className="my-2 text-ui-sm text-foreground-subtle">
         {t(enabled ? "exampleSource" : "disabledExample")}
       </p>
       {!preview || (state?.id === id && state.error) ? (
-        <p role="alert">{t("previewError")}</p>
+        <p
+          role="alert"
+          className="rounded-lg bg-destructive-surface px-3 py-2 text-ui-sm text-destructive-surface-foreground"
+        >
+          {t("previewError")}
+        </p>
       ) : state?.id !== id ? (
-        <p role="status">{t("loading")}</p>
+        <p role="status" className="text-ui-sm text-foreground-subtle">
+          {t("loading")}
+        </p>
       ) : (
-        <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words font-mono text-ui-sm">
+        <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md bg-surface p-2.5 font-mono text-ui-sm">
           {state.text || t("emptyContext")}
         </pre>
       )}

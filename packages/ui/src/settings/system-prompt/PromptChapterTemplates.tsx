@@ -97,19 +97,24 @@ export function PromptChapterTemplates({
           if (!open) setSelected(null);
         }}
       >
-        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-3xl">
-          <DialogHeader>
+        <DialogContent className="flex max-h-[90dvh] flex-col sm:max-w-3xl">
+          <DialogHeader className="shrink-0 pr-7">
             <DialogTitle>{t("chapterTemplates")}</DialogTitle>
             <DialogDescription>{t("applyHint")}</DialogDescription>
           </DialogHeader>
-          {candidate.error ? (
-            <p role="alert" className="text-destructive">
-              {candidate.error}
-            </p>
-          ) : candidate.value ? (
-            <PromptChanges before={draft} after={candidate.value} catalog={catalog} />
-          ) : null}
-          <DialogFooter>
+          <div className="min-h-0 flex-1 overflow-y-auto pr-1">
+            {candidate.error ? (
+              <p
+                role="alert"
+                className="rounded-lg bg-destructive-surface px-3 py-2 text-ui-sm text-destructive-surface-foreground"
+              >
+                {candidate.error}
+              </p>
+            ) : candidate.value ? (
+              <PromptChanges before={draft} after={candidate.value} catalog={catalog} />
+            ) : null}
+          </div>
+          <DialogFooter className="shrink-0">
             <Button variant="outline" onClick={() => setSelected(null)}>
               {t("cancel")}
             </Button>

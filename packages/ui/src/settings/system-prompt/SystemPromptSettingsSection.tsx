@@ -5,7 +5,7 @@ import { PromptChapterTemplates } from "./PromptChapterTemplates.js";
 import { PromptGeneratedDetails } from "./PromptGeneratedDetails.js";
 import { PromptTextDiff } from "./PromptDiff.js";
 import { useEffect, useRef, useState } from "react";
-import { Plus, RotateCcw, Trash2 } from "lucide-react";
+import { ChevronRight, Plus, RotateCcw, Trash2 } from "lucide-react";
 import {
   createDefaultSystemPromptSettings,
   resolveSystemPromptSection,
@@ -33,7 +33,12 @@ export function SystemPromptSettingsSection({ hostAvailable = true }: { hostAvai
   const { intl } = useZCodeIntl();
   if (!hostAvailable)
     return (
-      <p role="status">{intl.formatMessage({ id: "settings.systemPrompt.hostUnavailable" })}</p>
+      <p
+        role="status"
+        className="rounded-xl border border-border bg-surface p-4 text-ui-base text-foreground-subtle"
+      >
+        {intl.formatMessage({ id: "settings.systemPrompt.hostUnavailable" })}
+      </p>
     );
   return <ConnectedSystemPromptSettingsSection />;
 }
@@ -43,18 +48,24 @@ function ConnectedSystemPromptSettingsSection() {
   const { intl } = useZCodeIntl();
   if (state.error)
     return (
-      <div role="alert" className="space-y-3">
-        <p className="text-ui-base text-destructive">
+      <div
+        role="alert"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-destructive-surface p-4 text-ui-base text-destructive-surface-foreground"
+      >
+        <p className="min-w-0 flex-1">
           {intl.formatMessage({ id: "settings.systemPrompt.loadError" })}
         </p>
-        <Button variant="outline" onClick={state.retry}>
+        <Button variant="outline" size="sm" onClick={state.retry}>
           {intl.formatMessage({ id: "settings.systemPrompt.retry" })}
         </Button>
       </div>
     );
   if (state.loading || !state.catalog)
     return (
-      <p role="status" className="text-ui-base text-foreground-subtle">
+      <p
+        role="status"
+        className="rounded-xl border border-border bg-surface p-4 text-ui-base text-foreground-subtle"
+      >
         {intl.formatMessage({ id: "settings.systemPrompt.loading" })}
       </p>
     );
@@ -209,7 +220,10 @@ export function SystemPromptEditor({
       </div>
       <p className="text-ui-base text-foreground-subtle">{t("scope")}</p>
       {conflict && dirty && !saving ? (
-        <p role="alert" className="text-ui-base text-warning">
+        <p
+          role="alert"
+          className="rounded-lg bg-warning-surface px-3 py-2 text-ui-sm text-warning-surface-foreground"
+        >
           {t("conflict")}
         </p>
       ) : null}
@@ -226,7 +240,7 @@ export function SystemPromptEditor({
               value={draft.replacement}
               maxLength={64_000}
               disabled={saving}
-              className="min-h-80 font-mono text-mobile-input-safe md:text-ui-base"
+              className="min-h-80 font-mono text-ui-base compact-web:text-mobile-input-safe"
               onChange={(event) => {
                 const replacement = event.target.value;
                 setDraft((current) => ({ ...current, replacement }));
@@ -279,7 +293,7 @@ export function SystemPromptEditor({
                           value={custom.title}
                           disabled={saving}
                           maxLength={80}
-                          className="text-mobile-input-safe md:text-ui-base"
+                          className="text-ui-base compact-web:text-mobile-input-safe"
                           onChange={(event) => {
                             const title = event.target.value;
                             setDraft((current) => ({
@@ -292,6 +306,7 @@ export function SystemPromptEditor({
                         />
                         <Button
                           variant="ghost"
+                          size="icon"
                           disabled={saving}
                           aria-label={t("removeChapter")}
                           onClick={() =>
@@ -311,7 +326,7 @@ export function SystemPromptEditor({
                         value={custom.content}
                         disabled={saving}
                         maxLength={32_000}
-                        className="min-h-40 font-mono text-mobile-input-safe md:text-ui-base"
+                        className="min-h-40 font-mono text-ui-base compact-web:text-mobile-input-safe"
                         onChange={(event) => {
                           const content = event.target.value;
                           setDraft((current) => ({
@@ -455,7 +470,7 @@ export function SystemPromptEditor({
                             value={override?.content ?? ""}
                             maxLength={32_000}
                             disabled={saving}
-                            className="min-h-64 font-mono text-mobile-input-safe md:text-ui-base"
+                            className="min-h-64 font-mono text-ui-base compact-web:text-mobile-input-safe"
                             onChange={(event) => changeChapter({ content: event.target.value })}
                           />
                         </div>
@@ -491,9 +506,13 @@ export function SystemPromptEditor({
                       </div>
                     ) : null}
                     {entry.runtime ? (
-                      <details className="rounded-lg border border-border">
-                        <summary className="cursor-pointer px-3 py-2 text-ui-base font-medium">
-                          {t("runtimeContent")}
+                      <details className="group overflow-hidden rounded-lg border border-border">
+                        <summary className="flex cursor-pointer list-none items-center gap-1.5 px-3 py-2 text-ui-base font-medium marker:hidden [&::-webkit-details-marker]:hidden">
+                          <ChevronRight
+                            className="size-3.5 shrink-0 text-foreground-subtle transition-transform group-open:rotate-90"
+                            aria-hidden="true"
+                          />
+                          <span>{t("runtimeContent")}</span>
                         </summary>
                         <pre
                           data-testid="system-prompt-runtime"
@@ -570,13 +589,17 @@ export function SystemPromptEditor({
                       <details
                         key={entry.id}
                         data-testid="system-prompt-default-source"
-                        className="rounded-lg border border-border"
+                        className="group overflow-hidden rounded-lg border border-border"
                       >
                         <summary
                           data-testid="system-prompt-default-toggle"
-                          className="cursor-pointer px-3 py-2 text-ui-base font-medium"
+                          className="flex cursor-pointer list-none items-center gap-1.5 px-3 py-2 text-ui-base font-medium marker:hidden [&::-webkit-details-marker]:hidden"
                         >
-                          {t("defaultContent")}
+                          <ChevronRight
+                            className="size-3.5 shrink-0 text-foreground-subtle transition-transform group-open:rotate-90"
+                            aria-hidden="true"
+                          />
+                          <span>{t("defaultContent")}</span>
                         </summary>
                         <pre
                           data-testid="system-prompt-default"
@@ -586,9 +609,13 @@ export function SystemPromptEditor({
                         </pre>
                       </details>
                       {defaultsChanged ? (
-                        <details className="rounded-lg border border-border">
-                          <summary className="cursor-pointer px-3 py-2 text-ui-base text-warning">
-                            {t("defaultsChanged")}
+                        <details className="group overflow-hidden rounded-lg border border-border bg-warning-surface/40">
+                          <summary className="flex cursor-pointer list-none items-center gap-1.5 px-3 py-2 text-ui-base text-warning-surface-foreground marker:hidden [&::-webkit-details-marker]:hidden">
+                            <ChevronRight
+                              className="size-3.5 shrink-0 transition-transform group-open:rotate-90"
+                              aria-hidden="true"
+                            />
+                            <span>{t("defaultsChanged")}</span>
                           </summary>
                           <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words px-3 pb-3 font-mono text-ui-sm">
                             {override?.baseContent}

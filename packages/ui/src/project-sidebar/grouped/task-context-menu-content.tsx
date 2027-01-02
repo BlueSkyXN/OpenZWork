@@ -232,7 +232,6 @@ export function GroupedTaskContextMenuContent({
           {intl.formatMessage({ id: "appHeader.goToProviderConfig" })}
         </span>
       </ContextMenuItem>
-      <ContextMenuSeparator />
     </ContextMenuContent>
   );
 }

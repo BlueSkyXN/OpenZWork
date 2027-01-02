@@ -243,7 +243,7 @@ export function SavedWorkflowGlobalGroup(props: SavedWorkflowGlobalGroupProps) {
       {/* OW-P024 R4：运行历史读取失败不再伪装成「尚未运行」——与项目组同款：
           保留列表与卡片上上次已知 run 的徽标，组上给可重试的错误提示。 */}
       {state.runsError ? (
-        <p className="mt-4 flex items-center gap-2 text-ui-sm text-warning">
+        <p className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-warning-surface px-3 py-2 text-ui-sm text-warning-surface-foreground">
           <span>
             {intl.formatMessage({ id: "workflows.hub.runsError" }, { error: state.runsError })}
           </span>

@@ -59,11 +59,9 @@ function SummaryMetric({
 }) {
   return (
     <div role="group" aria-label={label} className="min-w-0 space-y-2 p-4">
-      <div className="relative text-ui-sm text-foreground-subtle">
-        {label}
-        {action ? (
-          <span className="absolute inset-y-0 right-0 flex items-center">{action}</span>
-        ) : null}
+      <div className="flex min-w-0 items-center justify-between gap-2 text-ui-sm text-foreground-subtle">
+        <span className="min-w-0 truncate">{label}</span>
+        {action ? <span className="flex shrink-0 items-center">{action}</span> : null}
       </div>
       <div
         className={
@@ -246,7 +244,7 @@ export function AppUsageSection() {
         onChange={updateProject}
         disabled={!active.available}
       />
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <span className="text-ui-sm text-foreground-subtle">
           {intl.formatMessage({ id: "settings.usage.appUsageRangeTitle" })}
         </span>
@@ -262,7 +260,7 @@ export function AppUsageSection() {
                 range === option
                   ? "rounded-md bg-selected px-2 py-1 text-ui-sm text-foreground"
                   : "rounded-md px-2 py-1 text-ui-sm text-foreground-subtle hover:bg-hover hover:text-foreground"
-              } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-input-border-focused`}
+              } cursor-pointer focus-visible:bg-hover focus-visible:text-foreground`}
               key={option}
               onClick={() => updateRange(option)}
               type="button"
@@ -351,7 +349,7 @@ export function AppUsageSection() {
         {details.error ? (
           <div
             role="alert"
-            className="flex items-center justify-between gap-3 rounded-xl border border-destructive/40 p-4 text-ui-base"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-destructive-surface p-4 text-ui-base text-destructive-surface-foreground"
           >
             <span>{intl.formatMessage({ id: "settings.usage.error" })}</span>
             <Button variant="outline" size="sm" onClick={refresh}>
@@ -431,10 +429,10 @@ export function AppUsageSection() {
       ) : null}
       {available && error ? (
         <div
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-surface p-4"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-destructive-surface p-4 text-destructive-surface-foreground"
           role="alert"
         >
-          <div className="min-w-0 text-ui-base text-foreground">
+          <div className="min-w-0 text-ui-base">
             {intl.formatMessage({ id: "settings.usage.error" })}
           </div>
           <Button disabled={loading} onClick={refresh} size="sm" variant="outline">
