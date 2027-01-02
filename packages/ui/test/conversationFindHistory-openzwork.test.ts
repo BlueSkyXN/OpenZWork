@@ -6,6 +6,10 @@ import type { ConversationRow } from "@zcode/shared/zcode-protocol-v4";
 import { TooltipProvider } from "@/components/ui/tooltip.js";
 import { ZCodeIntlProvider } from "@/i18n/IntlProvider.js";
 import { DEFAULT_CODE_PREVIEW_SETTINGS } from "@/lib/codePreviewSettings.js";
+import {
+  clearChatSessionScrollMemoryForTest,
+  saveChatSessionScrollMemoryState,
+} from "@/lib/chatSessionScrollMemory.js";
 import { ConversationTimeline } from "@/v4/ConversationTimeline.js";
 import { buildConversationTurnRenderUnits } from "@/v4/conversationTurnRenderUnits.js";
 import { useConversationTimelineFind } from "@/v4/useConversationTimelineFind.js";
@@ -165,3 +169,217 @@ it("OW-P123：前页插入同词命中时，原回复保持收起且不滚向旧
   rerender(query(loaded, 0, 1));
   expect(result.current?.rowId).toBe(11);
 });
+
+it("OW-P125：相同查找词、行号和游标在不同会话中分别补页和定位", () => {
+  const scrollToUnit = vi.fn();
+  const loadA = vi.fn();
+  const loadB = vi.fn();
+  const view = (sessionKey: string, onLoadOlder: () => void, detail = "复核") => {
+    const rows = turn(sessionKey, 61, detail);
+    return {
+      workspaceKey: "/project",
+      sessionKey,
+      rows,
+      renderUnits: { history: buildConversationTurnRenderUnits(rows), tail: [] },
+      rootRef: { current: null },
+      mountedRowsKey: "tail",
+      canLoadOlder: true,
+      loadingOlder: false,
+      onLoadOlder,
+      conversationFindQuery: "复核",
+      conversationFindActiveIndex: 0,
+      conversationFindNavigationRequestId: 0,
+      scrollToUnit,
+      isMountedLayoutMeasured: () => true,
+    };
+  };
+  const { result, rerender } = renderHook(useConversationTimelineFind, {
+    initialProps: view("A", loadA),
+  });
+  act(() => result.current!.dismiss());
+  rerender({ ...view("A", loadA), loadingOlder: true });
+  expect(result.current).toBeUndefined();
+  expect(loadA).toHaveBeenCalledTimes(1);
+  expect(scrollToUnit).toHaveBeenCalledTimes(1);
+
+  rerender(view("B", loadB));
+  expect(result.current?.rowId).toBe(63);
+  expect(loadB).toHaveBeenCalledTimes(1);
+  expect(scrollToUnit).toHaveBeenCalledTimes(2);
+  rerender(view("B", loadB));
+  expect(loadB).toHaveBeenCalledTimes(1);
+  expect(scrollToUnit).toHaveBeenCalledTimes(2);
+
+  // 即使中途的会话没有可定位的行，切回后也不能沿用离开前的定位记录。
+  rerender(view("C", vi.fn(), "无关"));
+  const sameWindow = view("B", loadB);
+  rerender(sameWindow);
+  expect(scrollToUnit).toHaveBeenCalledTimes(3);
+  rerender({ ...sameWindow, workspaceKey: "/other" });
+  expect(loadB).toHaveBeenCalledTimes(3);
+  expect(scrollToUnit).toHaveBeenCalledTimes(4);
+});
+
+it("OW-P125：查找解除跟随后，短正文没有回底按钮，内容增减时按实际溢出更新", () => {
+  const context = {
+    workspacePath: "/project",
+    theme: "light" as const,
+    codePreviewSettings: DEFAULT_CODE_PREVIEW_SETTINGS,
+  };
+  const display = (query: string, text: string) =>
+    createElement(ZCodeIntlProvider, {
+      initialLocale: "zh-CN",
+      children: createElement(ConversationTimeline, {
+        sessionKey: "short",
+        rows: turn("current", 1, "复核", text),
+        totalCount: 4,
+        rowContext: context,
+        conversationFindQuery: query,
+        conversationFindActiveIndex: 0,
+      }),
+    });
+  const view = render(display("", "短答复"), { wrapper: TooltipProvider });
+  const root = screen.getByTestId("v4-timeline");
+  let height = 600;
+  Object.defineProperties(root, {
+    scrollHeight: { get: () => height },
+    clientHeight: { value: 600 },
+  });
+  for (const size of [600, 900, 600, 900]) {
+    height = size;
+    view.rerender(display("复核", size === 600 ? "短答复" : "较长的答复"));
+    expect(root.dataset.following).toBe("false");
+    expect(screen.queryByTestId("v4-timeline-bottom") !== null).toBe(size > 600);
+  }
+  fireEvent.click(screen.getByTestId("v4-timeline-bottom"));
+  expect(root.dataset.following).toBe("true");
+  expect(screen.queryByTestId("v4-timeline-bottom")).toBeNull();
+});
+
+it.each([
+  ["复核", 1200, false],
+  ["无匹配", 350, false],
+  ["复核", 1200, true],
+] as const)(
+  "OW-P125：切回时先收到空窗口，再收到正文，查找 %s 后保留落点 %i 和回底入口（历史测高 %s）",
+  (query, expected, withHistory) => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    try {
+      saveChatSessionScrollMemoryState("A", {
+        scrollTop: 350,
+        scrollHeight: 2000,
+        clientHeight: 600,
+        wasPinnedToBottom: false,
+        updatedAt: Date.now(),
+      });
+      const context = {
+        workspacePath: "/project",
+        theme: "light" as const,
+        codePreviewSettings: DEFAULT_CODE_PREVIEW_SETTINGS,
+      };
+      const display = (rows: ConversationRow[]) =>
+        createElement(ZCodeIntlProvider, {
+          initialLocale: "zh-CN",
+          children: createElement(ConversationTimeline, {
+            sessionKey: "A",
+            scrollMemoryKey: "A",
+            rows,
+            totalCount: rows.length,
+            rowContext: context,
+            conversationFindQuery: query,
+            conversationFindActiveIndex: 0,
+          }),
+        });
+      if (withHistory) vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
+      const view = render(display([]), { wrapper: TooltipProvider });
+      const root = screen.getByTestId("v4-timeline");
+      Object.defineProperties(root, {
+        scrollHeight: { value: 2000 },
+        clientHeight: { value: 600 },
+      });
+      // jsdom 没有布局。尾轮在内容中距顶部 1200px，随容器滚动改变视口坐标。
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+        function (this: HTMLElement) {
+          return new DOMRect(
+            0,
+            this.hasAttribute("data-v4-live-tail") ? 1200 - root.scrollTop : 0,
+            800,
+            this.hasAttribute("data-v4-turn-unit") ? 280 : 600,
+          );
+        },
+      );
+      const history = withHistory ? turn("earlier", 57, "已完成") : [];
+      view.rerender(display([...history, ...turn("current", 61, "复核")]));
+      expect(root.scrollTop).toBe(expected);
+      act(() => vi.advanceTimersToNextFrame());
+      expect(root.scrollTop).toBe(expected);
+      // OW-P125：空窗口只恢复了离底意图，正文到达后还要能操作回底按钮。
+      expect(root.dataset.following).toBe("false");
+      fireEvent.click(screen.getByTestId("v4-timeline-bottom"));
+      expect(root.scrollTop).toBeGreaterThanOrEqual(root.scrollHeight - root.clientHeight);
+      expect(root.dataset.following).toBe("true");
+      expect(screen.queryByTestId("v4-timeline-bottom")).toBeNull();
+    } finally {
+      cleanup();
+      clearChatSessionScrollMemoryForTest();
+      vi.useRealTimers();
+    }
+  },
+);
+
+it.each([
+  { measured: true, scrolled: true, relocate: false },
+  { measured: false, scrolled: true, relocate: true },
+  { measured: true, scrolled: false, relocate: true },
+])(
+  "OW-P126：补页后同一命中的定位取决于完成状态和后续滚动 $measured/$scrolled",
+  ({ measured, scrolled, relocate }) => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    try {
+      const root = document.createElement("div");
+      const target = document.createElement("div");
+      target.dataset.rowId = "91";
+      target.textContent = "复核";
+      root.append(target);
+      const scrollToUnit = vi.fn();
+      const userScrollRevisionRef = { current: 0 };
+      const recent = turn("recent", 89, "复核");
+      const loaded = [...turn("older", 1, "旧页复核"), ...recent];
+      const view = (rows: ConversationRow[], navigation = 0) => ({
+        workspaceKey: "/project",
+        sessionKey: "A",
+        rows,
+        renderUnits: { history: buildConversationTurnRenderUnits(rows), tail: [] },
+        rootRef: { current: root },
+        mountedRowsKey: String(rows.length),
+        canLoadOlder: false,
+        loadingOlder: false,
+        conversationFindQuery: "复核",
+        conversationFindActiveIndex: navigation ? 1 : 0,
+        conversationFindNavigationRequestId: navigation,
+        scrollToUnit,
+        userScrollRevisionRef,
+        isMountedLayoutMeasured: () => rows === loaded || measured,
+      });
+      const { result, rerender } = renderHook(useConversationTimelineFind, {
+        initialProps: view(recent),
+      });
+      act(() => vi.advanceTimersToNextFrame());
+      expect(scrollToUnit).toHaveBeenCalledWith(0);
+      scrollToUnit.mockClear();
+      if (scrolled) userScrollRevisionRef.current++;
+      target.remove();
+      rerender(view(loaded));
+      act(() => vi.advanceTimersToNextFrame());
+      expect(result.current?.rowId).toBe(91);
+      expect(result.current?.unitIndex).toBe(1);
+      if (relocate) expect(scrollToUnit).toHaveBeenCalledWith(1);
+      else expect(scrollToUnit).not.toHaveBeenCalled();
+      scrollToUnit.mockClear();
+      rerender(view(loaded, 1));
+      expect(scrollToUnit).toHaveBeenCalledWith(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);

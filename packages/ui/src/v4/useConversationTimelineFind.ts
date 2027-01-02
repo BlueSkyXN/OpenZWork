@@ -32,6 +32,7 @@ const SEARCH_RESULT_HIGHLIGHT_DURATION_MS = 3000;
 
 export interface UseConversationTimelineFindOptions {
   rootRef: React.RefObject<HTMLElement | null>;
+  userScrollRevisionRef?: React.RefObject<number>;
   workspaceKey: string;
   sessionKey: string;
   /** 按「历史 + 尾轮」分区的 render unit；历史段引用在流式帧之间不变。 */
@@ -140,6 +141,7 @@ function appendUnitFindMatches({
 
 export function useConversationTimelineFind({
   rootRef,
+  userScrollRevisionRef,
   workspaceKey,
   sessionKey,
   renderUnits,
@@ -282,7 +284,7 @@ export function useConversationTimelineFind({
       ? rebasedIndex
       : resolveConversationFindActiveIndex(conversationFindIndex, conversationFindActiveIndex);
   const lastFindScrollKeyRef = useRef("");
-  const lastFindHighlightScrollKeyRef = useRef("");
+  const completedFindRef = useRef<{ key: string; scrollRevision: number } | null>(null);
   const lastFindAutoLoadAttemptRef = useRef("");
   const lastSearchResultAutoLoadAttemptRef = useRef("");
   const searchResultAppliedRequestRef = useRef<number | null>(null);
@@ -312,33 +314,47 @@ export function useConversationTimelineFind({
   // OW-P123：补页会移动回合下标并卸载虚拟行。由查找保留本次定位的收起操作，
   // 下标只用于找到回合。离开命中或关闭查找就丢弃，显式再定位也有新版本。
   const [dismissedFind, setDismissedFind] = useState<string>();
+  // OW-P126：回合下标是虚拟列表坐标，补页会改变它，但不会改变用户选中的命中。
+  const findRequestKey = activeFindMatch
+    ? JSON.stringify([
+        workspaceKey,
+        sessionKey,
+        conversationFindQuery,
+        activeFindMatch.rowKind,
+        activeFindMatch.rowId,
+        activeFindMatch.rowMatchIndex,
+        conversationFindNavigationRequestId,
+      ])
+    : "";
   const findReply = useMemo(() => {
     if (activeFindMatch?.rowKind !== "assistantText") return undefined;
-    const { unitIndex, rowId, rowMatchIndex } = activeFindMatch;
-    const requestKey = JSON.stringify([
-      workspaceKey,
-      sessionKey,
-      conversationFindQuery,
-      rowId,
-      rowMatchIndex,
-      conversationFindNavigationRequestId,
-    ]);
-    return { unitIndex, rowId, requestKey, dismiss: () => setDismissedFind(requestKey) };
-  }, [activeFindMatch, workspaceKey, sessionKey, conversationFindQuery, conversationFindNavigationRequestId]);
+    const { unitIndex, rowId } = activeFindMatch;
+    return { unitIndex, rowId, requestKey: findRequestKey, dismiss: () => setDismissedFind(findRequestKey) };
+  }, [activeFindMatch, findRequestKey]);
   const dismissed = dismissedFind !== undefined && dismissedFind === findReply?.requestKey;
   if (dismissedFind !== undefined && !dismissed) setDismissedFind(undefined);
 
+  // OW-P125：同一窗格切换会话时会复用时间线。行号和分页游标只在本会话内有效，
+  // 即使中间的会话没有命中，也要在下一次补页和定位前丢弃旧记录。
   useEffect(() => {
-    if (!conversationFindIndex.query) {
+    lastFindAutoLoadAttemptRef.current = "";
+    lastFindScrollKeyRef.current = "";
+    completedFindRef.current = null;
+  }, [workspaceKey, sessionKey]);
+
+  useEffect(() => {
+    if (!activeFindMatch) {
       lastFindScrollKeyRef.current = "";
-      lastFindHighlightScrollKeyRef.current = "";
+      completedFindRef.current = null;
+    }
+    if (!conversationFindIndex.query) {
       clearConversationFindHighlights();
     }
     onConversationFindMatchStateChange?.({
       matchCount: conversationFindIndex.matchCount,
       activeIndex: resolvedFindActiveIndex,
     });
-  }, [resolvedFindActiveIndex, conversationFindIndex, onConversationFindMatchStateChange]);
+  }, [activeFindMatch, resolvedFindActiveIndex, conversationFindIndex, onConversationFindMatchStateChange]);
 
   useEffect(() => {
     if (
@@ -356,7 +372,7 @@ export function useConversationTimelineFind({
     }
     lastFindAutoLoadAttemptRef.current = attemptKey;
     void onLoadOlder?.();
-  }, [canLoadOlder, conversationFindIndex.query, findStable, loadingOlder, onLoadOlder, rows]);
+  }, [canLoadOlder, conversationFindIndex.query, findStable, loadingOlder, onLoadOlder, rows, workspaceKey, sessionKey]);
 
   useEffect(() => {
     if (!conversationFindIndex.query || !activeFindMatch) {
@@ -364,17 +380,29 @@ export function useConversationTimelineFind({
     }
     // Bug 根因：单命中回环只更新 DOM 高亮请求，离开虚拟窗口后已没有 Range 可滚动。
     // 显式导航同样驱动虚拟窗口定位；被动命中回报仍按相同请求去重。
-    const scrollKey = `${conversationFindNavigationRequestId}:${conversationFindIndex.query}:${activeFindMatch.rowId}:${activeFindMatch.rowMatchIndex}:${activeFindMatch.unitIndex}`;
+    const scrollKey = `${findRequestKey}:${activeFindMatch.unitIndex}`;
     if (lastFindScrollKeyRef.current === scrollKey) {
       return;
     }
+    // 已完成定位且用户随后滚走，保留前插锚点。未完成的请求仍按新坐标找行。
+    const completed = completedFindRef.current;
+    if (
+      completed?.key === findRequestKey &&
+      completed.scrollRevision !== (userScrollRevisionRef?.current ?? 0)
+    ) {
+      return;
+    }
+    completedFindRef.current = null;
     lastFindScrollKeyRef.current = scrollKey;
     scrollToUnit(activeFindMatch.unitIndex);
   }, [
     activeFindMatch,
     conversationFindIndex.query,
-    conversationFindNavigationRequestId,
+    findRequestKey,
+    userScrollRevisionRef,
     scrollToUnit,
+    workspaceKey,
+    sessionKey,
   ]);
 
   useEffect(() => {
@@ -391,18 +419,18 @@ export function useConversationTimelineFind({
         matches: conversationFindIndex.matches,
         activeMatch: activeFindMatch,
       });
-      const highlightScrollKey = `${conversationFindNavigationRequestId}:${conversationFindIndex.query}:${activeFindMatch?.rowId ?? "none"}:${activeFindMatch?.rowMatchIndex ?? -1}:${activeFindMatch?.unitIndex ?? -1}`;
       // 挂载不等于布局已入账；尺寸仍是估计值时居中会使用即将失效的坐标。
       // 用本批实际布局确认交接，尺寸提交由 mountedRowsKey 唤醒，不依赖固定延时。
       if (
-        lastFindHighlightScrollKeyRef.current !== highlightScrollKey &&
+        activeFindMatch &&
+        completedFindRef.current?.key !== findRequestKey &&
         isMountedLayoutMeasured()
       ) {
         // 宽度改变时暂停测高补偿，目标可能被前方行增高挤出虚拟窗口。
         // 仅未完成的请求随测量提交重新定位；到位后用户滚走不能再次拉回。
         // 源 Markdown 标记、链接地址可能没有 DOM Range；已挂载的目标必须结束请求，
         // 否则用户滚走触发窗口更新后会被反复拉回。只有目标行未挂载才继续粗定位。
-        if (!activeRange && activeFindMatch) {
+        if (!activeRange) {
           // OW-P123：手动收起后正文不再挂载。补页时仍要找到原回合，回合挂载后即结束定位。
           const mounted = dismissed
             ? root.querySelector(`[data-v4-turn-unit][data-index="${activeFindMatch.unitIndex}"]`)
@@ -412,7 +440,10 @@ export function useConversationTimelineFind({
             return;
           }
         }
-        lastFindHighlightScrollKeyRef.current = highlightScrollKey;
+        completedFindRef.current = {
+          key: findRequestKey,
+          scrollRevision: userScrollRevisionRef?.current ?? 0,
+        };
         if (activeRange) scrollConversationFindRangeIntoView(activeRange);
       }
     });
@@ -423,11 +454,14 @@ export function useConversationTimelineFind({
     conversationFindIndex,
     dismissed,
     conversationFindQuery,
-    conversationFindNavigationRequestId,
+    findRequestKey,
+    userScrollRevisionRef,
     mountedRowsKey,
     isMountedLayoutMeasured,
     scrollToUnit,
     rootRef,
+    workspaceKey,
+    sessionKey,
   ]);
 
   useEffect(() => {

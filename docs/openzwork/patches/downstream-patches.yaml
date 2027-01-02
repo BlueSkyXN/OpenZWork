@@ -2375,6 +2375,7 @@ patches:
       - packages/ui/src/v4/useConversationTimelineFind.ts
       - packages/ui/src/v4/ConversationTimeline.tsx
       - packages/ui/src/v4/ConversationTurnGroup.tsx
+      - packages/ui/test/browser/manual-review/pending/render-boundaries.fixture.tsx
     regression:
       - packages/ui/test/conversationFindHistory-openzwork.test.ts
     refs:
@@ -2432,3 +2433,96 @@ patches:
     regression:
       - apps/zcode-cli/packages/core/tests/runtime-memory-extraction.test.ts
     retire: 上游在 Windows 和 POSIX 上均用与读取、编辑工具一致的路径构造夹具，并覆盖原有四个场景。
+
+  - id: OW-P125
+    title: 补页期间切换会话后查找跳过定位或被旧阅读位置覆盖
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 保持查找框打开，切换到行号或分页游标相同的会话，或在历史窗口变化后切回。
+    impact: 可能显示 1/1 却看不到命中，或未加载只在旧页出现的结果。切回后长会话可能缺少回底按钮，短会话没有纵向溢出时却出现无效按钮。
+    cause: 时间线复用上一会话的补页、滚动和高亮去重记录。查找开始定位后，未完成的阅读位置恢复仍会重写滚动坐标并抑制测高补偿。
+    evidence: 两会话的尾窗均从第 61 行开始，第二个会话未请求旧页。第 91 行同词命中显示 1/1 但无可见高亮。切回后查找写入的落点被下一帧的旧阅读位置覆盖。
+    fix: 切换工作区或会话时重置查找去重记录并重新评估。查找定位接管滚动时结束旧坐标恢复及其测高保护，无命中时保留阅读位置恢复。定位、测高及视口变化时按跟随意图、回合数和实际纵向溢出判断回底按钮可见性。
+    files:
+      - packages/ui/src/v4/useConversationTimelineFind.ts
+      - packages/ui/src/v4/ConversationTimeline.tsx
+    regression:
+      - packages/ui/test/conversationFindHistory-openzwork.test.ts
+    refs:
+      - docs/specs/ui-platform-boundaries-openzwork.md
+    retire: 上游会话查找已按工作区和会话隔离补页与定位，且滚动记忆不会覆盖当前查找命中。
+
+  - id: OW-P126
+    title: 查找定位后用户滚离，补页又将视口拉回原命中
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 查找已定位，用户滚到其他回合、点击目录或通过按钮、直发和立即发送回底，当前会话的旧页随后返回。
+    impact: 用户正在阅读的内容被原命中替换。
+    cause: 前插改变了回合下标，查找将其当作新的定位请求。目录和回底按钮没有更新手动操作记录，查找期间也没有按目录跳转后的阅读位置补偿前插。
+    evidence: 第 23 轮命中后滚到第 27 轮，旧页没有同词，计数仍为 1/1，补页后视口回到第 23 轮。只跳过重复定位仍会漂到第 25 轮。
+    fix: 按会话、查询、行内命中和导航版本识别请求。定位完成后用户滚动或点击目录时按最新阅读回合及偏移补偿前插，按钮与会话窗格共用回底动作恢复自然跟随。未完成或新发起的定位仍按最新下标执行。
+    files:
+      - packages/ui/src/v4/useConversationTimelineFind.ts
+      - packages/ui/src/v4/ConversationTimeline.tsx
+    regression:
+      - packages/ui/test/conversationFindHistory-openzwork.test.ts
+      - packages/ui/test/timelinePrepend-openzwork.test.ts
+    refs:
+      - docs/specs/ui-platform-boundaries-openzwork.md
+    retire: 上游查找补页能保留手动阅读位置，且不阻止未完成的定位和显式导航。
+
+  - id: OW-P127
+    title: 问题目录补齐历史时离底阅读位置跳动
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 未打开查找，用户离底阅读，问题目录在后台补齐旧页。
+    impact: 原来可见的内容被更早的回合替换，点击目录后的落点也可能偏移。
+    cause: 目录补页不经过顶部预取，没有记录阅读锚点。挂载旧页时虚拟列表同步测高已移动视口，此时再按总高度差平移会重复计入测高偏移。目录跳转按问题行对齐后，虚拟列表还可能按旧下标校正，覆盖前插补偿。
+    evidence: 在宽窗离底后静止等候旧页，正文可见回合改变。先在窄窗阅读再放宽窗口也能复现。阅读常驻末轮的长答复时，即使只补入一轮，可见段落也会偏移。点击未挂载的问题并对齐后，旧页返回可使正文和目录当前项一起跳到更早的问题。
+    fix: 无其他定位接管时，按前插前已提交的虚拟窗口、常驻末轮起点和滚动位置恢复回合锚点，复用原有前插补偿。按下标挂载回合后，用问题行的实际坐标替换虚拟列表的下标目标。
+    files:
+      - packages/ui/src/v4/ConversationTimeline.tsx
+    regression:
+      - packages/ui/test/timelinePrepend-openzwork.test.ts
+    refs:
+      - docs/specs/ui-platform-boundaries-openzwork.md
+    retire: 上游目录补页能保持离底阅读回合及偏移，并保留原有跟随、预取和显式导航行为。
+
+  - id: OW-P128
+    title: 目录平滑跳转被前方回合测高打断
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 点击已挂载但位于视口上方的问题，平滑滚动从底部起步或途中前方回合从估算高度变为实测高度。
+    impact: 滚动提前停止，正文和目录当前项停在另一个问题。
+    cause: 测高补偿写入滚动位置，打断原生平滑滚动。原定位只使用点击时的问题行坐标。贴底起步或用户上滚打断动画时，微小位移还会被当成用户滚回底部，导致重新跟随。
+    evidence: 无旧页的会话连续测试两个已挂载的问题，分别点击后都停在同一个后续问题。减少动态效果时均能对齐。贴底跳转刚起步就补入旧页时，前插和测高的重复滚动结束通知会提前清除刚续接的目标。
+    fix: 平滑滚动结束时仅在问题坐标已改变且仍未到达可滚动落点时有限次续接。向上定位的动画沿用程序化滚动规则，上滚打断时保留离底意图。连点同一问题或在续接起点收到相同坐标的重复通知时保留在途动画，恢复跟随、用户滚动、改点其他问题或切换会话时取消旧目标。
+    files:
+      - packages/ui/src/v4/ConversationTimeline.tsx
+    regression:
+      - packages/ui/test/timelinePrepend-openzwork.test.ts
+    refs:
+      - docs/specs/ui-platform-boundaries-openzwork.md
+    retire: 上游已挂载问题的平滑定位能处理测高造成的目标偏移，且允许用户随时接管。
+
+  - id: OW-P129
+    title: 切到短会话再返回时，长会话目录只显示末段问题
+    kind: product
+    status: fixed
+    upstream: { since: 4.2.0, checked: 4.2.0 }
+    trigger: 宽屏长会话已补齐目录，切到无需补页的短会话。界面释放长会话的历史后，在服务端仍保留原日志代次时切回。
+    impact: 目录漏掉早期问题，无法从目录跳到这些问题。
+    cause: 短会话在更新补页状态前就返回。重新订阅时，首批记录的日志代次和目录版本与旧记录相同，时间线误用了上次补齐的结果。
+    evidence: 30 个问题的会话切到短会话后立即返回仍有 30 项。等待界面释放历史再返回，首批 60 行仅显示 15 项，未重新请求旧页。
+    fix: 先按工作区、会话、日志代次和目录版本更新补页状态，再判断是否需要请求。用请求发起时的状态对象区分迟到的返回和重试。
+    files:
+      - packages/ui/src/v4/ConversationTimeline.tsx
+    regression:
+      - packages/ui/test/timelinePrepend-openzwork.test.ts
+    refs:
+      - docs/specs/ui-platform-boundaries-openzwork.md
+    retire: 上游能在重新订阅时补齐问题目录，且旧请求和重试不影响新订阅。

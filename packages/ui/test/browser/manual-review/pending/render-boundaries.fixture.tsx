@@ -174,6 +174,9 @@ function Search() {
   const scrollToUnit = useMemo(() => () => undefined, []);
   useConversationTimelineFind({
     rootRef,
+    // OW-P123：直接测试查找 hook 时也要提供时间线传入的工作区和会话标识。
+    workspaceKey: workspace,
+    sessionKey: "find-regression",
     renderUnits: units,
     rows: source,
     mountedRowsKey: "all",
@@ -281,6 +284,8 @@ function SearchNavigation() {
   );
   useConversationTimelineFind({
     rootRef,
+    workspaceKey: workspace,
+    sessionKey: "find-regression",
     renderUnits: units,
     rows: source,
     mountedRowsKey: `${mountTarget}:${items.map((item) => `${item.index}:${item.size}`).join(":")}`,

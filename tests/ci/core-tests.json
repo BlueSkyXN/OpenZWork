@@ -295,6 +295,10 @@
       "files": ["packages/ui/test/conversationFindHistory-openzwork.test.ts"]
     },
     {
+      "capability": "timeline-prepend",
+      "files": ["packages/ui/test/timelinePrepend-openzwork.test.ts"]
+    },
+    {
       "capability": "websearch-responses",
       "files": ["packages/provider/test/nativeWebSearchCapabilities.test.ts"]
     },

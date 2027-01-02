@@ -17,7 +17,7 @@ import {
   type WheelEvent as ReactWheelEvent,
 } from "react";
 import { flushSync } from "react-dom";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { useVirtualizer, type VirtualItem } from "@tanstack/react-virtual";
 import { ArrowDownIcon } from "lucide-react";
 import { TID_V4_TIMELINE, TID_V4_TIMELINE_BOTTOM } from "@zcode/shared/test-ids";
 import type {
@@ -248,6 +248,12 @@ class ConversationScrollMemoryScopeCapture extends Component<
   render(): null {
     return null;
   }
+}
+
+// OW-P128：末尾问题可能无法顶对齐，以当前可达位置判断是否还需滚动。
+function needsScrollAdjustment(element: HTMLElement, top: number): boolean {
+  const reachable = Math.max(0, Math.min(top, element.scrollHeight - element.clientHeight));
+  return Math.abs(reachable - element.scrollTop) > 1;
 }
 
 /** tanstack 默认测量的竖向复刻：优先 ResizeObserver entry（不触发同步布局）。 */
@@ -565,11 +571,14 @@ function ConversationTimelineImpl({
   const userScrollIntentRef = useRef<{
     intent: TimelineUserScrollIntent;
     observedAt: number;
+    interruptedQuery?: boolean;
   }>({ intent: "none", observedAt: 0 });
   const touchClientYRef = useRef<number | null>(null);
   const scrollbarPointerIdRef = useRef<number | null>(null);
   const layoutScrollGuardUntilRef = useRef(0);
   const userAdjustedScrollSinceRestoreRef = useRef(false);
+  const userScrollRevisionRef = useRef(0);
+  const readingQueryDuringFindRef = useRef(false);
   const suppressVirtualizerAdjustmentDuringRestoreRef = useRef(false);
   const latestScrollMemoryStateRef = useRef<{
     key: string;
@@ -584,13 +593,19 @@ function ConversationTimelineImpl({
   const prependAnchorRef = useRef<{
     firstRowId: number | null;
     totalSize: number;
+    readingWindow?: readonly VirtualItem[];
+    readingTail?: { key: string; start: number };
   }>({ firstRowId: null, totalSize: 0 });
-  const pendingPrependVirtualAnchorRef = useRef<PrependVirtualAnchor | null>(null);
+  const pendingPrependVirtualAnchorRef = useRef<
+    (PrependVirtualAnchor & { findReading?: boolean }) | null
+  >(null);
   const heightCacheRef = useRef<TimelineRowHeightCache | null>(null);
   if (heightCacheRef.current === null) {
     heightCacheRef.current = new TimelineRowHeightCache();
   }
-  const [backToBottomVisible, setBackToBottomVisible] = useState(false);
+  // OW-P125：短正文查找也会解除跟随，隐藏按钮不能把这次定位标成贴底。
+  const [bottomButton, setBottomButton] = useState<"following" | "hidden" | "visible">("following");
+  const backToBottomVisible = bottomButton === "visible";
   const [turnNavigatorActiveQueryRowId, setTurnNavigatorActiveQueryRowId] = useState<number>();
   const [turnNavigatorContainerWide, setTurnNavigatorContainerWide] = useState(false);
   const turnNavigatorEnabled =
@@ -604,12 +619,15 @@ function ConversationTimelineImpl({
     elements: HTMLElement[];
   } | null>(null);
   const turnNavigatorJumpFrameRef = useRef<number | null>(null);
+  const smoothQueryRef = useRef<
+    { rowId: number; top: number; remaining: number; resumedFrom?: number } | "bottom" | null
+  >(null);
   const turnNavigatorHydrationAttemptRef = useRef<{
     attemptCount: number;
-    key: string | null;
+    key: string;
     retryTimer: number | null;
     status: "idle" | "in-flight" | "waiting" | "terminal";
-  }>({ attemptCount: 0, key: null, retryTimer: null, status: "idle" });
+  } | null>(null);
   const [turnNavigatorHydrationRetryRevision, setTurnNavigatorHydrationRetryRevision] = useState(0);
   const timelineRootRef = useRef<HTMLDivElement>(null);
   const composerDockRef = useRef<HTMLDivElement>(null);
@@ -676,7 +694,27 @@ function ConversationTimelineImpl({
     return () => window.removeEventListener("resize", readWidth);
   }, []);
 
+  const workspaceKey = rowContext.workspaceIdentity?.trim() || rowContext.workspacePath;
   useEffect(() => {
+    // OW-P129：短会话不补页，也要先换掉上一会话的终态。重新订阅可能拿到相同的
+    // logEpoch 和目录版本，旧请求与重试只能更新发起时的对象。
+    const hydrationKey = JSON.stringify([
+      workspaceKey,
+      sessionKey,
+      rowContext.logEpoch,
+      turnNavigatorDirectoryRevision,
+    ]);
+    let attempt = turnNavigatorHydrationAttemptRef.current;
+    if (attempt?.key !== hydrationKey) {
+      if (attempt?.retryTimer != null) window.clearTimeout(attempt.retryTimer);
+      attempt = {
+        attemptCount: 0,
+        key: hydrationKey,
+        retryTimer: null,
+        status: "idle",
+      };
+      turnNavigatorHydrationAttemptRef.current = attempt;
+    }
     if (
       hideTurnNavigator ||
       !shouldHydrateConversationTurnNavigatorDirectory({
@@ -688,20 +726,6 @@ function ConversationTimelineImpl({
     ) {
       return;
     }
-    // terminal key 必须与 store turnNavigatorDirectoryRevision 同步。
-    // 仅用 sessionKey + logEpoch 时，real-user query 增删不换 epoch，
-    // 组件层 terminal 永久拦截，store 即使失效缓存也无法重新探测。
-    const hydrationKey = `${sessionKey}:${rowContext.logEpoch ?? "unknown"}:${turnNavigatorDirectoryRevision}`;
-    const attempt = turnNavigatorHydrationAttemptRef.current;
-    if (attempt.key !== hydrationKey) {
-      if (attempt.retryTimer !== null) window.clearTimeout(attempt.retryTimer);
-      Object.assign(attempt, {
-        attemptCount: 0,
-        key: hydrationKey,
-        retryTimer: null,
-        status: "idle" as const,
-      });
-    }
     if (attempt.status !== "idle" || !onLoadAllOlder) return;
     attempt.status = "in-flight";
     logger.debug("[v4-turn-navigator] 目录请求补齐完整历史", {
@@ -711,7 +735,7 @@ function ConversationTimelineImpl({
       totalRows: totalCount,
     });
     void onLoadAllOlder().then((result) => {
-      if (attempt.key !== hydrationKey) return;
+      if (turnNavigatorHydrationAttemptRef.current !== attempt) return;
       if (result.status === "hydrated" || result.status === "not-enough-queries") {
         attempt.status = "terminal";
         return;
@@ -730,7 +754,7 @@ function ConversationTimelineImpl({
       }
       attempt.status = "waiting";
       attempt.retryTimer = window.setTimeout(() => {
-        if (attempt.key !== hydrationKey) return;
+        if (turnNavigatorHydrationAttemptRef.current !== attempt) return;
         attempt.retryTimer = null;
         attempt.status = "idle";
         setTurnNavigatorHydrationRetryRevision((revision) => revision + 1);
@@ -748,12 +772,14 @@ function ConversationTimelineImpl({
     hideTurnNavigator,
     turnNavigatorDirectoryRevision,
     turnNavigatorHydrationRetryRevision,
+    workspaceKey,
   ]);
 
   useEffect(
     () => () => {
-      const timer = turnNavigatorHydrationAttemptRef.current.retryTimer;
-      if (timer !== null) window.clearTimeout(timer);
+      const timer = turnNavigatorHydrationAttemptRef.current?.retryTimer;
+      if (timer != null) window.clearTimeout(timer);
+      turnNavigatorHydrationAttemptRef.current = null;
     },
     [],
   );
@@ -863,17 +889,41 @@ function ConversationTimelineImpl({
     });
   }, []);
 
-  const commitFollowing = useCallback((following: boolean) => {
-    if (followingRef.current === following) return;
+  const commitFollowing = useCallback((following: boolean, refreshButton = false) => {
+    if (followingRef.current === following && (following || !refreshButton)) return;
     followingRef.current = following;
-    setBackToBottomVisible(shouldShowBackToBottom(following, renderUnitCountRef.current));
+    // OW-P128：恢复跟随后，补页产生的 scrollend 不能再续接旧问题。
+    if (following) smoothQueryRef.current = null;
+    // OW-P125：回合数不代表可滚动范围。复用正文测高和视口变化的对账时机，
+    // 在解除跟随期间按实际溢出更新显示，不改变查找或滚动意图。
+    const element = scrollRef.current;
+    const visible =
+      shouldShowBackToBottom(following, renderUnitCountRef.current) &&
+      element && element.scrollHeight > element.clientHeight;
+    setBottomButton(following ? "following" : visible ? "visible" : "hidden");
+  }, []);
+
+  const cancelSmoothQuery = useCallback(() => {
+    const pending = smoothQueryRef.current;
+    smoothQueryRef.current = null;
+    if (!pending || pending === "bottom") return false;
+    // 同时停下浏览器尚未结束的动画，后续滚动交给当前输入或新的定位。
+    const element = scrollRef.current;
+    if (element) element.scrollTo({ top: element.scrollTop, behavior: "instant" });
+    return true;
   }, []);
 
   const clearUserScrollIntent = useCallback(() => {
+    cancelSmoothQuery();
+    readingQueryDuringFindRef.current = false;
+    // OW-P126：导航或会话恢复接管视口后，旧页不能再套用查找期间的阅读位置。
+    if (pendingPrependVirtualAnchorRef.current?.findReading) {
+      pendingPrependVirtualAnchorRef.current = null;
+    }
     userScrollIntentRef.current = { intent: "none", observedAt: 0 };
     touchClientYRef.current = null;
     scrollbarPointerIdRef.current = null;
-  }, []);
+  }, [cancelSmoothQuery]);
 
   const getActiveUserScrollIntent = useCallback((): TimelineUserScrollIntent => {
     const current = userScrollIntentRef.current;
@@ -892,7 +942,8 @@ function ConversationTimelineImpl({
   const markUserScrollIntent = useCallback(
     (intent: TimelineUserScrollIntent) => {
       if (intent === "none") return;
-      userScrollIntentRef.current = { intent, observedAt: Date.now() };
+      const interruptedQuery = cancelSmoothQuery();
+      userScrollIntentRef.current = { intent, observedAt: Date.now(), interruptedQuery };
       const element = scrollRef.current;
       // running -> terminal 会折叠工作历史并触发测高。
       // 向上滚动必须在 scroll 事件之前先拿走滚动权，否则终态
@@ -901,7 +952,7 @@ function ConversationTimelineImpl({
         commitFollowing(false);
       }
     },
-    [commitFollowing],
+    [cancelSmoothQuery, commitFollowing],
   );
 
   const handleWheelCapture = useCallback(
@@ -1125,7 +1176,11 @@ function ConversationTimelineImpl({
       if (!element) return;
       const viewportHeightChanged = observedViewportHeight !== element.clientHeight;
       observedViewportHeight = element.clientHeight;
-      if (nextWidth === stableContentWidthRef.current && !viewportHeightChanged) return;
+      if (nextWidth === stableContentWidthRef.current && !viewportHeightChanged) {
+        // OW-P125：输入区变高时，视口和历史列宽度均可不变，实际内容却已溢出。
+        if (!followingRef.current) commitFollowing(false, true);
+        return;
+      }
       markLayoutScrollGuard();
       commitFollowing(
         reconcileFollowingForContentAnchor({
@@ -1138,6 +1193,7 @@ function ConversationTimelineImpl({
           lastObservedScrollTop: lastObservedScrollTopRef.current,
           userScrollIntent: getActiveUserScrollIntent(),
         }),
+        true,
       );
       if (followingRef.current) {
         if (contentWidthResizeSettleTimerRef.current !== null) {
@@ -1219,6 +1275,7 @@ function ConversationTimelineImpl({
     });
     observer.observe(contentColumn);
     if (scrollRef.current) observer.observe(scrollRef.current);
+    if (composerDockRef.current) observer.observe(composerDockRef.current);
 
     return () => {
       disposed = true;
@@ -1233,6 +1290,7 @@ function ConversationTimelineImpl({
   }, [
     commitFollowing,
     getActiveUserScrollIntent,
+    hasBottomDock,
     markLayoutScrollGuard,
     measureElement,
     renderUnitCount === 0,
@@ -1275,7 +1333,7 @@ function ConversationTimelineImpl({
         lastObservedScrollTop: lastObservedScrollTopRef.current,
         userScrollIntent: getActiveUserScrollIntent(),
       });
-      commitFollowing(following);
+      commitFollowing(following, true);
       if (anchorActionAfterContentChange(following, isContentWidthChanging()) === "stickToBottom") {
         scrollToBottom();
       }
@@ -1315,8 +1373,7 @@ function ConversationTimelineImpl({
       markProgrammaticScroll();
       element.scrollTop = resolveChatSessionScrollRestoreTop(state, element);
       lastObservedScrollTopRef.current = element.scrollTop;
-      followingRef.current = false;
-      setBackToBottomVisible(shouldShowBackToBottom(false, renderUnitCountRef.current));
+      commitFollowing(false, true);
       syncTurnNavigatorViewport(element);
       userAdjustedScrollSinceRestoreRef.current = false;
       cacheCurrentScrollMemoryState(element);
@@ -1324,17 +1381,23 @@ function ConversationTimelineImpl({
     [
       cacheCurrentScrollMemoryState,
       clearUserScrollIntent,
+      commitFollowing,
       markProgrammaticScroll,
       syncTurnNavigatorViewport,
     ],
   );
 
+  const findActive = conversationFindQuery.trim() !== "";
   const handleScroll = useCallback(() => {
     const element = scrollRef.current;
     if (!element) return;
+    // OW-P128：从底部向上平滑定位时，起步仍在贴底范围内。把这段程序化
+    // 位移当作用户滚回底部，会在下一次测高时打断跳转。真实输入仍优先。
+    const query = smoothQueryRef.current;
     const programmaticScroll =
-      programmaticScrollFrameRef.current !== null &&
-      Math.abs(element.scrollTop - lastObservedScrollTopRef.current) < 1;
+      (query !== null && query !== "bottom" && query.top < element.scrollTop) ||
+      (programmaticScrollFrameRef.current !== null &&
+        Math.abs(element.scrollTop - lastObservedScrollTopRef.current) < 1);
     const userScrollIntent = getActiveUserScrollIntent();
     // 用户输入优先；其余 scroll 若落在内容/测高 guard 内视为布局补偿，guard 外的
     // 未分类事件继续按真实用户滚动处理，兼容原生滚动条和辅助技术。
@@ -1351,6 +1414,13 @@ function ConversationTimelineImpl({
     if (scrollSource !== "layout") {
       suppressVirtualizerAdjustmentDuringRestoreRef.current = false;
     }
+    // OW-P126：查找只采纳有输入意图且位置确实变化的滚动，排除测高和程序化定位。
+    const userScrolled =
+      userScrollIntent !== "none" && element.scrollTop !== lastObservedScrollTopRef.current;
+    const scrolledDuringFind = userScrolled && findActive;
+    if (scrolledDuringFind) {
+      userScrollRevisionRef.current++;
+    }
     lastObservedScrollTopRef.current = element.scrollTop;
     syncTurnNavigatorViewport(element);
     const following = resolveFollowingAfterScroll({
@@ -1362,7 +1432,11 @@ function ConversationTimelineImpl({
         contentHeight: element.scrollHeight,
       },
     });
-    commitFollowing(following);
+    // OW-P128：上滚打断目录动画后，浏览器可能只报告停下时的微小位移。
+    // 这次输入仍是离底阅读，不能按靠近底部的落点判成用户滚回。
+    const leavingQuery =
+      userScrollIntent === "awayFromBottom" && userScrollIntentRef.current.interruptedQuery;
+    commitFollowing(following && !leavingQuery);
     if (scrollSource === "user") {
       pendingDetachedScrollRestoreRef.current = null;
       userAdjustedScrollSinceRestoreRef.current = true;
@@ -1372,14 +1446,17 @@ function ConversationTimelineImpl({
     // 视口预取，让桌面和手机 Web 共用的 renderer 在用户抵达边界前完成补页。
     const loadOlder = loadOlderRef.current;
     const triggerPx = historyPrefetchTriggerPx(element.clientHeight);
-    if (
-      shouldTriggerLoadOlder({
-        scrollTop: element.scrollTop,
-        canLoadOlder: loadOlder.canLoadOlder,
-        loadingOlder: loadOlder.loadingOlder,
-        triggerPx,
-      })
-    ) {
+    const shouldLoad = shouldTriggerLoadOlder({
+      scrollTop: element.scrollTop,
+      canLoadOlder: loadOlder.canLoadOlder,
+      loadingOlder: loadOlder.loadingOlder,
+      triggerPx,
+    });
+    // OW-P126：查找已发起补页时，用户可能又读到另一轮。按最新阅读位置更新锚点，不重复请求。
+    const updateReadingAnchor =
+      userScrolled &&
+      ((findActive && loadOlder.loadingOlder) || pendingPrependVirtualAnchorRef.current?.findReading === true);
+    if (shouldLoad || updateReadingAnchor) {
       // 前插超过 viewport + overscan 后旧可见 turn 会被卸载，DOM 不能作为跨
       // commit 锚点；这里保存 virtualizer 按稳定 turn key 维护的 measurement 起点。
       const anchorMeasurement = virtualizer.getVirtualItemForOffset(element.scrollTop);
@@ -1390,10 +1467,13 @@ function ConversationTimelineImpl({
         anchorMeasurement && anchorUnit?.key === anchorMeasurement.key
           ? {
               key: anchorUnit.key,
+              findReading: scrolledDuringFind || updateReadingAnchor,
               offsetTop: anchorMeasurement.start - element.scrollTop,
               start: anchorMeasurement.start,
             }
           : null;
+    }
+    if (shouldLoad) {
       logger.debug("[v4-timeline] 接近历史窗口顶部，自动预取更早行", {
         scrollTop: element.scrollTop,
         triggerPx,
@@ -1402,6 +1482,7 @@ function ConversationTimelineImpl({
     }
   }, [
     commitFollowing,
+    findActive,
     getActiveUserScrollIntent,
     saveCurrentScrollMemory,
     syncTurnNavigatorViewport,
@@ -1409,14 +1490,20 @@ function ConversationTimelineImpl({
   ]);
 
   const handleBackToBottom = useCallback(() => {
+    // OW-P126：按钮和窗格的显式回底共用此动作。直发获接受或点击立即发送后，
+    // 补页不能再拉回旧命中。测高和消息更新仍只调用底层 scrollToBottom。
+    if (findActive) userScrollRevisionRef.current++;
+    const interruptedQuery = smoothQueryRef.current !== null;
     pendingDetachedScrollRestoreRef.current = null;
     clearUserScrollIntent();
     commitFollowing(true);
+    // 目录动画被打断后，浏览器可能再提交一帧旧位移。仅此次回底在结束时复核一次。
+    if (interruptedQuery) smoothQueryRef.current = "bottom";
     scrollToBottom();
     // scrollToBottom 只更新组件内 ref；若用户点击后立刻切任务，scope
     // cleanup/scroll 事件可能还没运行，旧 Map 会把下次恢复重新带回中部甚至顶部。
     saveCurrentScrollMemory();
-  }, [clearUserScrollIntent, commitFollowing, saveCurrentScrollMemory, scrollToBottom]);
+  }, [clearUserScrollIntent, commitFollowing, findActive, saveCurrentScrollMemory, scrollToBottom]);
 
   useLayoutEffect(() => {
     if (!scrollToBottomActionRef) return;
@@ -1429,8 +1516,48 @@ function ConversationTimelineImpl({
     };
   }, [handleBackToBottom, scrollToBottomActionRef]);
 
+  // OW-P128：前方缓冲回合的测高补偿会打断原生平滑滚动。只在滚动结束且
+  // 问题行的实际坐标发生变化时续接；用户输入、再次定位或切换会话立即取消。
+  const handleQueryScrollEnd = useCallback(() => {
+    const pending = smoothQueryRef.current;
+    smoothQueryRef.current = null;
+    const element = scrollRef.current;
+    if (!pending || !element) return;
+    if (pending === "bottom") {
+      if (followingRef.current && needsScrollAdjustment(element, element.scrollHeight)) {
+        scrollToBottom();
+      }
+      return;
+    }
+    if (pending.remaining === 0) return;
+    const row = element.querySelector<HTMLElement>(`[data-row-id="${pending.rowId}"]`);
+    if (!row) return;
+    const top =
+      element.scrollTop + row.getBoundingClientRect().top - element.getBoundingClientRect().top;
+    if (!needsScrollAdjustment(element, top)) return;
+    if (Math.abs(top - pending.top) <= 1) {
+      // OW-P128：前插和测高可能在同一位置各派发一次 scrollend。续接还没
+      // 离开起点时，重复通知不结束新动画，也不消耗下一次测高的校正机会。
+      if (element.scrollTop === pending.resumedFrom) smoothQueryRef.current = pending;
+      return;
+    }
+    smoothQueryRef.current = {
+      rowId: pending.rowId,
+      top,
+      remaining: pending.remaining - 1,
+      resumedFrom: element.scrollTop,
+    };
+    element.scrollTo({ top, behavior: "smooth" });
+  }, [scrollToBottom]);
+
   const scrollToQuery = useCallback(
     (target: { unitIndex: number; rowId: number }, behavior: ScrollBehavior = "auto") => {
+      // OW-P128：同一问题还在平滑定位时，先停再向相同落点滚动可能让浏览器
+      // 停在半途且不再派发 scrollend。沿用在途定位及其剩余的测高校正次数。
+      const pending = smoothQueryRef.current;
+      if (behavior === "smooth" && pending && pending !== "bottom" && pending.rowId === target.rowId) {
+        return;
+      }
       clearUserScrollIntent();
       commitFollowing(false);
       if (turnNavigatorJumpFrameRef.current !== null) {
@@ -1438,16 +1565,29 @@ function ConversationTimelineImpl({
         turnNavigatorJumpFrameRef.current = null;
       }
 
-      const scrollMountedQuery = (element: HTMLDivElement): boolean => {
+      const scrollMountedQuery = (element: HTMLDivElement, afterIndexScroll = false): boolean => {
         const rowElement = element.querySelector<HTMLElement>(`[data-row-id="${target.rowId}"]`);
         if (!rowElement) return false;
         const targetTop =
           element.scrollTop +
           rowElement.getBoundingClientRect().top -
           element.getBoundingClientRect().top;
-        if (behavior === "auto") {
+        // OW-P127：挂载后若只写 DOM，虚拟列表还会按旧下标校正，补页时跳到另一轮。
+        // 把定位目标交接为问题行的实际坐标，保留原来的滚动方式。
+        if (afterIndexScroll) {
+          virtualizer.scrollToOffset(targetTop, { behavior });
+        } else if (behavior === "auto") {
           element.scrollTop = targetTop;
         } else {
+          // 已到达可滚动边界时不会收到 scrollend。只为实际移动登记目标，
+          // 续接次数限于前方缓冲回合及一次在途前插，不轮询或延长挂载等待。
+          if (behavior === "smooth" && needsScrollAdjustment(element, targetTop)) {
+            smoothQueryRef.current = {
+              rowId: target.rowId,
+              top: targetTop,
+              remaining: ROW_OVERSCAN + (loadOlderRef.current.loadingOlder ? 1 : 0),
+            };
+          }
           element.scrollTo({ top: targetTop, behavior });
         }
         lastObservedScrollTopRef.current = element.scrollTop;
@@ -1484,7 +1624,9 @@ function ConversationTimelineImpl({
       const alignMountedQuery = () => {
         turnNavigatorJumpFrameRef.current = null;
         const currentElement = scrollRef.current;
-        if (currentElement && scrollMountedQuery(currentElement)) return;
+        if (currentElement && scrollMountedQuery(currentElement, target.unitIndex !== liveUnitIndex)) {
+          return;
+        }
         remainingAttempts -= 1;
         if (remainingAttempts <= 0) {
           logger.warn("[v4-turn-navigator] query 锚点挂载超时", {
@@ -1499,6 +1641,16 @@ function ConversationTimelineImpl({
     },
     [clearUserScrollIntent, commitFollowing, liveUnitIndex, syncTurnNavigatorViewport, virtualizer],
   );
+
+  // OW-P126：目录点击也会交还已完成命中的滚动权。跳转清掉旧滚轮锚点后，
+  // 由目录的实际落点接管前插补偿，不能沿用跳转前的回合。
+  const handleJumpToQuery = useCallback<typeof scrollToQuery>((target, behavior) => {
+    scrollToQuery(target, behavior);
+    if (findActive) {
+      userScrollRevisionRef.current++;
+      readingQueryDuringFindRef.current = true;
+    }
+  }, [findActive, scrollToQuery]);
 
   useLayoutEffect(() => {
     if (!scrollToQueryActionRef) return;
@@ -1525,8 +1677,17 @@ function ConversationTimelineImpl({
 
   const scrollToUnit = useCallback(
     (unitIndex: number, behavior: ScrollBehavior = "auto") => {
+      // OW-P125：切回会话时正文可能晚于滚动记忆到达。查找已经定位命中后，
+      // 不再让首帧校正或后续测高把视口拉回补页前的旧坐标。
+      if (findActive) {
+        pendingDetachedScrollRestoreRef.current = null;
+        userAdjustedScrollSinceRestoreRef.current = true;
+        suppressVirtualizerAdjustmentDuringRestoreRef.current = false;
+      }
       clearUserScrollIntent();
-      commitFollowing(false);
+      // OW-P125：空窗口恢复时已经离底，但还没有回合可显示按钮。查找接管后
+      // 不再重放旧坐标，仍需按当前回合数完成按钮可见性对账。
+      commitFollowing(false, findActive);
       if (unitIndex === liveUnitIndex) {
         const element = scrollRef.current;
         const liveTail = liveTailRef.current;
@@ -1550,7 +1711,7 @@ function ConversationTimelineImpl({
       const offset = virtualizer.getOffsetForIndex(unitIndex, "start")?.[0];
       if (offset !== undefined) scrollRef.current?.scrollTo({ top: offset, behavior });
     },
-    [clearUserScrollIntent, commitFollowing, liveUnitIndex, syncTurnNavigatorViewport, virtualizer],
+    [clearUserScrollIntent, commitFollowing, findActive, liveUnitIndex, syncTurnNavigatorViewport, virtualizer],
   );
 
   const isMountedLayoutMeasured = useCallback(
@@ -1566,7 +1727,8 @@ function ConversationTimelineImpl({
   // OW-P123：只通知命中的回合，虚拟历史和常驻尾轮共用查找索引。
   const findReply = useConversationTimelineFind({
     rootRef: scrollRef,
-    workspaceKey: rowContext.workspaceIdentity?.trim() || rowContext.workspacePath,
+    userScrollRevisionRef,
+    workspaceKey,
     sessionKey,
     renderUnits,
     rows,
@@ -1633,7 +1795,7 @@ function ConversationTimelineImpl({
       if (!restoredState || restoredState.wasPinnedToBottom === true) {
         suppressVirtualizerAdjustmentDuringRestoreRef.current = false;
         followingRef.current = initialFollowing();
-        setBackToBottomVisible(false);
+        setBottomButton("following");
         scrollToBottom();
         return;
       }
@@ -1752,13 +1914,40 @@ function ConversationTimelineImpl({
     const pendingRestoreOwnsAnchor = pendingRestore?.key === scrollMemoryKey;
     const didPrepend =
       prev.firstRowId !== null && nextFirstRowId !== null && nextFirstRowId < prev.firstRowId;
+    const preserveReading = !findActive || readingQueryDuringFindRef.current;
+    const keepReadingWindow = loadingOlder && preserveReading;
+    const readingTail =
+      liveUnit && (keepReadingWindow || prev.readingTail)
+        ? { key: liveUnit.key, start: headerSlotHeight + nextTotalSize }
+        : undefined;
     let viewportAdjustment: number | null = null;
     if (didPrepend && !pendingRestoreOwnsAnchor && scrollRef.current) {
-      const previousVirtualAnchor = pendingPrependVirtualAnchorRef.current;
+      let previousVirtualAnchor = pendingPrependVirtualAnchorRef.current;
+      // OW-P127：目录后台补页不经过顶部预取。新行同步测高可能已改写 scrollTop，
+      // 用前插前最后一次观察到的视口和已提交窗口找回阅读中的回合。
+      if (
+        !previousVirtualAnchor &&
+        !followingRef.current &&
+        preserveReading &&
+        !searchResultHighlightRequest
+      ) {
+        const top = lastObservedScrollTopRef.current;
+        // OW-P127：常驻末轮紧接虚拟历史，不在 virtualRows 中。长答复可独占视口，
+        // 补页前后都用回合键定位；若期间有新轮，原末轮已移入虚拟历史。
+        const row =
+          prev.readingTail && top >= prev.readingTail.start
+            ? prev.readingTail
+            : prev.readingWindow?.find((item) => item.start <= top && top < item.end);
+        if (row && typeof row.key === "string") {
+          previousVirtualAnchor = { key: row.key, start: row.start, offsetTop: row.start - top };
+        }
+      }
       const nextAnchorMeasurement = previousVirtualAnchor
-        ? virtualizer.measurementsCache.find(
-            (measurement) => measurement.key === previousVirtualAnchor.key,
-          )
+        ? readingTail?.key === previousVirtualAnchor.key
+          ? readingTail
+          : virtualizer.measurementsCache.find(
+              (measurement) => measurement.key === previousVirtualAnchor.key,
+            )
         : undefined;
       if (previousVirtualAnchor && nextAnchorMeasurement) {
         viewportAdjustment = prependVirtualAnchorAdjustment(
@@ -1772,7 +1961,11 @@ function ConversationTimelineImpl({
         );
       }
     }
-    if (didPrepend) pendingPrependVirtualAnchorRef.current = null;
+    // 连续补页仍沿用同一阅读锚点，后续用户输入会更新它，显式定位会释放它。
+    const reading = pendingPrependVirtualAnchorRef.current?.findReading;
+    if (reading ? !loadingOlder && !(findActive && canLoadOlder) : didPrepend) {
+      pendingPrependVirtualAnchorRef.current = null;
+    }
     const adjustment = pendingRestoreOwnsAnchor
       ? null
       : (viewportAdjustment ??
@@ -1801,6 +1994,9 @@ function ConversationTimelineImpl({
     prependAnchorRef.current = {
       firstRowId: nextFirstRowId,
       totalSize: nextTotalSize,
+      // 只保留窗口引用。确认发生前插后才查找回合，不在滚动或测高时遍历。
+      readingWindow: keepReadingWindow ? virtualRows : undefined,
+      readingTail: keepReadingWindow ? readingTail : undefined,
     };
   });
 
@@ -1823,7 +2019,7 @@ function ConversationTimelineImpl({
         lastObservedScrollTop: lastObservedScrollTopRef.current,
         userScrollIntent: getActiveUserScrollIntent(),
       });
-      commitFollowing(following);
+      commitFollowing(following, true);
     }
     if (
       anchorActionAfterContentChange(followingRef.current, isContentWidthChanging()) ===
@@ -1868,11 +2064,11 @@ function ConversationTimelineImpl({
         return;
       }
       followingRef.current = initialFollowing();
-      if (backToBottomVisible) {
-        setBackToBottomVisible(false);
+      if (bottomButton !== "following") {
+        setBottomButton("following");
       }
     }
-  }, [rowCount, backToBottomVisible, scrollMemoryKey]);
+  }, [rowCount, bottomButton, scrollMemoryKey]);
 
   useEffect(() => {
     return () => {
@@ -1918,7 +2114,7 @@ function ConversationTimelineImpl({
           viewportHeightPx={virtualizer.scrollRect?.height ?? 0}
           virtualItems={turnNavigatorVirtualItems}
           activeQueryRowId={turnNavigatorActiveQueryRowId}
-          onJumpToQuery={scrollToQuery}
+          onJumpToQuery={handleJumpToQuery}
         />
       )}
       <div
@@ -1930,13 +2126,14 @@ function ConversationTimelineImpl({
         data-window-row-count={rows.length}
         data-render-unit-count={renderUnitCount}
         data-total-row-count={totalCount}
-        data-following={backToBottomVisible ? "false" : "true"}
+        data-following={bottomButton === "following" ? "true" : "false"}
         data-loading-older={loadingOlder ? "true" : "false"}
         onKeyDownCapture={handleKeyDownCapture}
         onPointerCancelCapture={handlePointerEndCapture}
         onPointerDownCapture={handlePointerDownCapture}
         onPointerUpCapture={handlePointerEndCapture}
         onScroll={handleScroll}
+        onScrollEnd={handleQueryScrollEnd}
         onTouchCancelCapture={handleTouchEndCapture}
         onTouchEndCapture={handleTouchEndCapture}
         onTouchMoveCapture={handleTouchMoveCapture}
