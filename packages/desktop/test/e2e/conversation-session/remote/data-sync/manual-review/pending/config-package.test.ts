@@ -171,7 +171,7 @@ describe("E2E_T4_CONFIG_PACKAGE", () => {
       "hooks",
       "commands",
     ])
-      expect(await tid("category-" + category).isSelected()).toBe(true);
+      expect(await tid("category-" + category).getAttribute("aria-checked")).toBe("true");
     await click("next");
     for (const term of ["API Key", "环境变量", "请求头", "钩子"])
       expect(await tid("dialog").getText()).toContain(term);
@@ -214,15 +214,15 @@ describe("E2E_T4_CONFIG_PACKAGE", () => {
     const difference = $('[data-testid="config-package-row"][data-key="/t4-local"]');
     await difference.waitForDisplayed();
     expect(await difference.getAttribute("data-status")).toBe("different");
-    expect(await difference.$("input").isSelected()).toBe(false);
+    expect(await difference.$('[role="checkbox"]').getAttribute("aria-checked")).toBe("false");
     const added = $('[data-testid="config-package-row"][data-key="/t4-new"]');
     expect(await added.getAttribute("data-status")).toBe("new");
-    expect(await added.$("input").isSelected()).toBe(true);
+    expect(await added.$('[role="checkbox"]').getAttribute("aria-checked")).toBe("true");
     await resizeWindow(390);
     expect(await dialogFits()).toBe(true);
     expect(await tid("dialog").getText()).toContain("Different");
     await capture("T4-preview-en-390");
-    await difference.$("input").click();
+    await difference.$('[role="checkbox"]').click();
     await click("apply");
     await tid("imported").waitForDisplayed();
     expect(await tid("imported").getText()).toContain("Overwritten");
@@ -308,9 +308,9 @@ describe("E2E_T4_CONFIG_PACKAGE", () => {
             (matcher === "Read" ? "t4-formatter" : "t4-shell-formatter"),
         );
       await choosePackage();
-      await hookRow("Read").$("input").click();
+      await hookRow("Read").$('[role="checkbox"]').click();
       expect(await hookRow("Write").getText()).not.toContain("--private-fixture");
-      await hookRow("Write").$("input").click();
+      await hookRow("Write").$('[role="checkbox"]').click();
       expect(await tid("default-preview").getText()).toContain(
         desired.providerId + " / " + desired.modelId,
       );
@@ -325,7 +325,7 @@ describe("E2E_T4_CONFIG_PACKAGE", () => {
       await capture("T4-default-applied");
       await click("close");
       await choosePackage();
-      await hookRow("Read").$("input").click();
+      await hookRow("Read").$('[role="checkbox"]').click();
       expect(await tid("default-preview").isExisting()).toBe(false);
       await click("apply");
       await tid("imported").waitForDisplayed();
@@ -336,7 +336,7 @@ describe("E2E_T4_CONFIG_PACKAGE", () => {
       await click("close");
       await repo.update((current) => ({ ...current, defaultModelSelection: undefined }));
       await choosePackage();
-      await hookRow("Read").$("input").click();
+      await hookRow("Read").$('[role="checkbox"]').click();
       await tid("default-preview").waitForDisplayed();
       await repo.update((current) => ({ ...current, defaultModelSelection: localChoice }));
       await click("apply");

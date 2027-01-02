@@ -628,10 +628,16 @@ export function SkillsSection({
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <span className="truncate text-ui-base font-medium text-foreground">{skill.name}</span>
             {skill.enterprise && (
-              <span className="text-ui-xs text-foreground-subtle">
-                {intl.formatMessage({ id: "enterprise.origin" })} · {skill.enterprise.version}
-                {skill.enterprise.dependencyBlocked && ` · ${intl.formatMessage({ id: "enterprise.skillPaused" })}`}
-              </span>
+              <>
+                <span className="inline-flex items-center rounded-md bg-tag px-1.5 py-0.5 text-ui-xs font-medium text-foreground-subtle">
+                  {intl.formatMessage({ id: "enterprise.origin" })} · {skill.enterprise.version}
+                </span>
+                {skill.enterprise.dependencyBlocked && (
+                  <span className="inline-flex items-center rounded-md bg-warning-surface px-1.5 py-0.5 text-ui-xs font-medium text-warning-surface-foreground">
+                    {intl.formatMessage({ id: "enterprise.skillPaused" })}
+                  </span>
+                )}
+              </>
             )}
           </div>
           <div className="mt-0.5 truncate text-ui-sm text-foreground-subtle">

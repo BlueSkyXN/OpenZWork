@@ -128,7 +128,7 @@ function ProviderRow({
       title={provider.name}
       detail={
         <>
-          <div>{provider.api.baseUrl}</div>
+          <div className="font-mono">{provider.api.baseUrl}</div>
           <div>{provider.models.map((m) => m.name).join(" · ")}</div>
           {unavailable && provider.enabled !== false && provider.credentialMode !== "none" && (
             <div role="alert" className="text-destructive">
@@ -139,9 +139,13 @@ function ProviderRow({
       }
     >
       {provider.enabled === false ? (
-        <span>{t("disabled")}</span>
+        <span className="inline-flex items-center rounded-md bg-tag px-2 py-0.5 text-ui-xs font-medium text-foreground-subtle">
+          {t("disabled")}
+        </span>
       ) : provider.credentialMode === "none" ? (
-        <span className="text-ui-sm text-foreground-subtle">{t("noKey")}</span>
+        <span className="inline-flex items-center rounded-md bg-tag px-2 py-0.5 text-ui-xs font-medium text-foreground-subtle">
+          {t("noKey")}
+        </span>
       ) : unavailable || editing === "stale" ? (
         <Button
           variant="outline"
@@ -165,7 +169,7 @@ function ProviderRow({
         >
           <Input
             type="password"
-            className="min-w-40 flex-1"
+            className="min-w-0 flex-1 basis-40 font-mono"
             name="enterprise-model"
             autoComplete="new-password"
             placeholder={t("modelKey")}
@@ -314,9 +318,13 @@ function Items({
           }
         >
           {item.enabled === false ? (
-            <span>{t("disabled")}</span>
+            <span className="inline-flex items-center rounded-md bg-tag px-2 py-0.5 text-ui-xs font-medium text-foreground-subtle">
+              {t("disabled")}
+            </span>
           ) : current.installedSkills.includes(item.id) ? (
-            <span className="text-ui-sm text-foreground-subtle">{t("installed")}</span>
+            <span className="inline-flex items-center rounded-md bg-tag px-2 py-0.5 text-ui-xs font-medium text-foreground-subtle">
+              {t("installed")}
+            </span>
           ) : (
             <Button
               variant="outline"
@@ -338,13 +346,19 @@ function Items({
             key={item.id}
             title={item.name}
             detail={
-              item.type === "stdio" ? [item.command, ...(item.args ?? [])].join(" ") : item.url
+              <span className="font-mono">
+                {item.type === "stdio" ? [item.command, ...(item.args ?? [])].join(" ") : item.url}
+              </span>
             }
           >
             {item.type === "stdio" ? (
-              <span className="text-ui-sm text-foreground-subtle">{t("manual")}</span>
+              <span className="inline-flex items-center rounded-md bg-tag px-2 py-0.5 text-ui-xs font-medium text-foreground-subtle">
+                {t("manual")}
+              </span>
             ) : item.enabled === false ? (
-              <span>{t("disabled")}</span>
+              <span className="inline-flex items-center rounded-md bg-tag px-2 py-0.5 text-ui-xs font-medium text-foreground-subtle">
+                {t("disabled")}
+              </span>
             ) : (
               <Button
                 variant="outline"
@@ -368,7 +382,11 @@ function Items({
       });
     case "marketplaces":
       return resources.marketplaces?.items.map((item) => (
-        <Row key={item.id} title={item.name} detail={item.source}>
+        <Row
+          key={item.id}
+          title={item.name}
+          detail={<span className="font-mono">{item.source}</span>}
+        >
           <PluginAction
             key={item.source}
             source={item.source}
@@ -387,7 +405,7 @@ function Items({
           <Row
             key={item.id}
             title={[item.name, item.version].filter(Boolean).join(" · ")}
-            detail={source}
+            detail={source ? <span className="font-mono">{source}</span> : undefined}
           >
             <PluginAction
               key={JSON.stringify([source, item.name, item.version])}
@@ -410,12 +428,20 @@ function Items({
         ).includes(item.id);
         return (
           <div key={item.id} className="border-t border-border px-4 py-3">
-            <details>
-              <summary className="cursor-pointer break-words font-medium">{item.name}</summary>
+            <details className="group/item">
+              <summary className="flex cursor-pointer list-none items-center gap-2 break-words font-medium [&::-webkit-details-marker]:hidden">
+                <ChevronRight
+                  aria-hidden="true"
+                  className="size-3.5 shrink-0 text-foreground-subtle transition-transform group-open/item:rotate-90"
+                />
+                <span className="min-w-0 break-words">{item.name}</span>
+              </summary>
               {item.description && (
-                <div className="mt-1 text-ui-sm text-foreground-subtle">{item.description}</div>
+                <div className="mt-1 pl-5.5 text-ui-sm text-foreground-subtle">
+                  {item.description}
+                </div>
               )}
-              <pre className="my-3 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md bg-surface p-3 text-ui-sm">
+              <pre className="my-3 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md bg-surface p-3 font-mono text-ui-sm">
                 {item.content}
               </pre>
               <div className="flex flex-wrap gap-2">
@@ -462,7 +488,7 @@ function Items({
             detail={
               <>
                 {item.releaseNotes}
-                <div>{new URL(item.downloadUrl).host}</div>
+                <div className="font-mono">{new URL(item.downloadUrl).host}</div>
               </>
             }
           >
@@ -515,7 +541,7 @@ function Items({
               )
             }
           >
-            <span>
+            <span className="inline-flex items-center rounded-md bg-tag px-2 py-0.5 text-ui-xs font-medium text-foreground-subtle">
               {workflow ? t(item.enabled ? "defaultOn" : "defaultOff") : String(item.enabled)}
             </span>
           </Row>
@@ -530,7 +556,9 @@ function Items({
             title={channel ? t("updateChannel") : item.id}
             detail={channel ? undefined : t("viewOnly")}
           >
-            <span className="max-w-full break-words">{String(item.value)}</span>
+            <span className="inline-flex max-w-full items-center break-words rounded-md bg-tag px-2 py-0.5 font-mono text-ui-xs font-medium text-foreground-subtle">
+              {String(item.value)}
+            </span>
           </Row>
         );
       });
@@ -543,22 +571,27 @@ export function EnterpriseResources(props: SectionProps) {
   const kinds = enterpriseResourceKinds.filter(
     (k) => current.resources[k]?.items.length || state.categoryErrors[k],
   );
-  if (!kinds.length) return <p className="text-ui-sm text-foreground-subtle">{t("empty")}</p>;
+  if (!kinds.length)
+    return (
+      <p className="rounded-xl border border-border bg-surface px-4 py-3 text-ui-sm text-foreground-subtle">
+        {t("empty")}
+      </p>
+    );
   return (
     <div className="flex flex-col gap-3">
-      <h3 className="font-medium">{t("resources")}</h3>
+      <h3 className="text-ui-base font-medium text-foreground">{t("resources")}</h3>
       {kinds.map((category, index) => {
         const error = state.categoryErrors[category];
         return (
           <details
             key={category}
-            className="group rounded-xl border border-border bg-card"
+            className="group overflow-hidden rounded-xl border border-border bg-card"
             open={index === 0 || !!error}
           >
-            <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 rounded-xl px-4 py-3">
+            <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 px-4 py-3 transition-colors hover:bg-surface-hover [&::-webkit-details-marker]:hidden">
               <ChevronRight
                 aria-hidden="true"
-                className="size-4 text-foreground-subtle group-open:rotate-90"
+                className="size-4 text-foreground-subtle transition-transform group-open:rotate-90"
               />
               <span className="font-medium">{t("kind." + category)}</span>
               {category !== "updates" && (
@@ -568,7 +601,7 @@ export function EnterpriseResources(props: SectionProps) {
               )}
             </summary>
             {error && (
-              <p className="border-t border-border px-4 py-2 text-ui-sm text-destructive">
+              <p className="border-t border-border bg-destructive-surface px-4 py-2 text-ui-sm text-destructive-surface-foreground">
                 {errorText(t, error)}
               </p>
             )}

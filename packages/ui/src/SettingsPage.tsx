@@ -1001,21 +1001,20 @@ export function SettingsPage({
                       </div>
                     );
                   })}
+                  {/* OpenZWork(OZ-C005)：保留本仓引导入口；放进横向导航容器并清除窄屏 mt-4，避免手机端跌落第二行撑破顶栏。 */}
+                  <SettingsSidebarButton
+                    icon={Rocket}
+                    label={intl.formatMessage({ id: "settings.onboarding" })}
+                    className="mt-4 border border-dashed border-border hover:border-border-hover compact-web:mt-0 compact-web:shrink-0"
+                    onClick={() => {
+                      requestOnboardingDialog();
+                    }}
+                  >
+                    <span className="text-ui-base text-foreground">
+                      {intl.formatMessage({ id: "settings.onboarding" })}
+                    </span>
+                  </SettingsSidebarButton>
                 </div>
-
-                {/* 保留本仓引导入口（本地 OnboardingDialog，无官方 onboarding 记录链路）。 */}
-                <SettingsSidebarButton
-                  icon={Rocket}
-                  label={intl.formatMessage({ id: "settings.onboarding" })}
-                  className="mt-4 border border-dashed border-border hover:border-border-hover"
-                  onClick={() => {
-                    requestOnboardingDialog();
-                  }}
-                >
-                  <span className="text-ui-base text-foreground">
-                    {intl.formatMessage({ id: "settings.onboarding" })}
-                  </span>
-                </SettingsSidebarButton>
               </nav>
 
               <div className="max-lg:hidden">

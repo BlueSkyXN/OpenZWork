@@ -1344,7 +1344,7 @@ export function BotsDialog({
                 onCopyBindCommand={() => void copyBindCommand()}
               />
               {bindScope && bindingWaiting && !(isFeishuBotProvider(selectedBot.provider) && selectedRuntime?.status === "error") && (
-                <div role="status" className="text-ui-base text-foreground-subtle">
+                <div role="status" className="rounded-xl border border-border bg-surface px-4 py-3 text-ui-sm text-foreground-subtle">
                   {intl.formatMessage({ id: "bots.runtime.connectionBlocksBinding" })}
                 </div>
               )}
